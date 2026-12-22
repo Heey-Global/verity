@@ -237,6 +237,40 @@ describe('brokered HTTP grant store (ADR 0011 D2)', () => {
     await expect(store.check({ ...target, sessionId: 'session-2' })).resolves.toBe(false);
   });
 
+  // A session grant may now carry plaintext (ADR 0036). Without the plaintext key a plain
+  // grant would silently start handing values to commands, or a grant for one value to
+  // commands reading another.
+  it('covers plaintext only from a session grant for exactly the same values', async () => {
+    const store = createBrokeredHttpGrantStore(ctx.db);
+    const plaintext = ['REVENUECAT_ADMIN_KEY'];
+    const approvedBinding = {
+      bindings: [
+        {
+          bindingId: 'binding-row',
+          connectionId: 'connection',
+          dopplerProject: 'portal',
+          dopplerConfig: 'prd',
+        },
+      ],
+      plaintext,
+    };
+    await store.grant({ ...target, scope: 'session' });
+    await expect(store.check({ ...target, plaintext })).resolves.toBe(false);
+    await expect(store.grant({ ...target, scope: 'project', approvedBinding })).rejects.toThrow(
+      /session/,
+    );
+    await store.grant({ ...target, scope: 'session', approvedBinding });
+    await expect(store.check({ ...target, plaintext })).resolves.toBe(true);
+    await expect(
+      store.check({ ...target, plaintext: ['REVENUECAT_ADMIN_KEY', 'X'] }),
+    ).resolves.toBe(false);
+    await expect(store.check({ ...target, plaintext, sessionId: 'session-2' })).resolves.toBe(
+      false,
+    );
+    // Both grants live side by side; the plain one still covers only plain calls.
+    await expect(store.check(target)).resolves.toBe(true);
+  });
+
   it('does not duplicate an already active matching grant', async () => {
     const store = createBrokeredHttpGrantStore(ctx.db);
     await Promise.all(

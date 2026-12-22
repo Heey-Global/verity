@@ -124,8 +124,17 @@ export function registerSessionControlRoutes(
         error: 'You do not have permission for one or more requested secrets or resources.',
       };
     }
-    // A card that lets a command receive plaintext is allowed once, and only by an app that
-    // showed its warning (ADR 0036); live and saved cards alike carry their snapshot.
+    // A request card grants at most this session; standing project rules are managed in the
+    // project's settings. An older app offering "30 days" gets an answer, never a wider grant.
+    if (body.behavior === 'allow' && (body.scope === 'project' || body.scope === 'forever')) {
+      reply.code(409);
+      return {
+        code: 'scope_unavailable',
+        error: 'Update the app to allow this request once or for this session. Nothing ran.',
+      };
+    }
+    // A card that lets a command receive plaintext is allowed only by an app that showed its
+    // warning (ADR 0036); live and saved cards alike carry their snapshot.
     if (
       body.behavior === 'allow' &&
       snapshotHasPlaintext(deps.conductor.secretApprovalSnapshot(id, toolUseId))
@@ -136,10 +145,6 @@ export function registerSessionControlRoutes(
           code: 'plaintext_update_required',
           error: 'Update the app to allow plaintext. Nothing ran.',
         };
-      }
-      if (body.scope !== undefined && body.scope !== 'once') {
-        reply.code(400);
-        return { code: 'plaintext_once_only', error: 'Plaintext can only be allowed once.' };
       }
     }
     const deviceApproval = body.behavior === 'allow' ? body.deviceApproval : undefined;

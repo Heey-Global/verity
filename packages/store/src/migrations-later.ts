@@ -5,6 +5,7 @@ import { brokeredToolApprovalMigration } from './brokered-tool-approval-migratio
 import { projectQAMigration } from './project-qa-migration.js';
 import { sessionMessageRecencyMigration } from './session-message-recency-migration.js';
 import { projectCodePermissionMigration } from './project-code-permission-migration.js';
+import { plaintextSessionGrantMigration } from './plaintext-session-grant-migration.js';
 import { sessionCreatorMigration } from './session-creator-migration.js';
 import { changeSubmissionsMigration } from './change-submissions-migration.js';
 import { githubRepositoryIdentityMigration } from './github-repository-identity-migration.js';
@@ -1000,3 +1001,5 @@ migrations['0280_session_mockup_plan_done'] = {
     await sql`alter table sessions drop column mockup_plan_done`.execute(db);
   },
 };
+
+migrations['0281_plaintext_session_grants'] = plaintextSessionGrantMigration;

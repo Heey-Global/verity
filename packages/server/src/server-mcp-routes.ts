@@ -2002,9 +2002,9 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
             authorizationSnapshot !== undefined
               ? { brokeredGrantBindingId: authorizationSnapshot }
               : {}),
-            // Secret tools reuse consent for their bound request shape, and only the
-            // calling turn's person's own consent (ADR 0023 §3); never for plaintext.
-            allowStandingGrant: reusableSecretConsent(toolName, authorizationSnapshot),
+            // Secret tools reuse their bound request shape's consent, only the calling turn's
+            // person's (ADR 0023 §3); plaintext only from a session grant for the same set.
+            allowStandingGrant: reusableSecretConsent(toolName),
             grantUserId: (await runningTurnInitiator(sessionId, turnId))?.userId ?? null,
             signal,
           });

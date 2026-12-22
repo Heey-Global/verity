@@ -34,13 +34,10 @@ describe('plaintext in an approval snapshot (ADR 0036)', () => {
     ).toBeUndefined();
   });
 
-  it('lets only secret tools without plaintext use or create reusable grants', () => {
-    const plain = JSON.stringify(brokeredDopplerSnapshot([legacy]));
-    const plaintext = JSON.stringify(brokeredDopplerSnapshot([legacy], ['KEY']));
-    expect(reusableSecretConsent('verity_secret_run', plain)).toBe(true);
-    expect(reusableSecretConsent('verity_http_request', plain)).toBe(true);
-    expect(reusableSecretConsent('verity_secret_run', plaintext)).toBe(false);
-    expect(reusableSecretConsent('verity_gmail', plain)).toBe(false);
+  it('lets only secret tools use or create reusable grants', () => {
+    expect(reusableSecretConsent('verity_secret_run')).toBe(true);
+    expect(reusableSecretConsent('verity_http_request')).toBe(true);
+    expect(reusableSecretConsent('verity_gmail')).toBe(false);
   });
 
   it('accepts less plaintext than approved, never more, and other sources never', () => {

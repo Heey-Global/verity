@@ -127,13 +127,14 @@ it('sends a device another one must add to Secret approvals', async () => {
   expect(decide).not.toHaveBeenCalled();
 });
 
-it('offers only Deny for a card this app cannot read', async () => {
+it('allows only Deny for a card this app cannot read', async () => {
   readiness.mockResolvedValue({ state: 'ready' });
   const { decide } = await renderCard({
     ...httpCard('none'),
     input: { ...httpRequest, secretApproval: { projectId: 'shop', secrets: 'newer' } } as never,
   });
-  expect(screen.queryByRole('button', { name: /^Allow/u })).toBeNull();
+  for (const name of ['Allow once', 'Allow for this session'])
+    expect(screen.getByRole('button', { name })).toBeDisabled();
   expect(screen.getByText('Update the app')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Deny' }));
   expect(decide).toHaveBeenCalledWith({ behavior: 'deny' });

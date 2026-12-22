@@ -39,15 +39,12 @@ it('lets a manager allow and remember the destination', async () => {
   viewer(true);
   const decide = actions();
   await render(<SecretApprovalCard request={offered} actions={decide} />);
-  await screen.findByText('Remember this destination for the secret');
-  // Standing grants stay available until the person chooses to remember the host.
-  expect(screen.getByRole('button', { name: 'Allow this session' })).toBeTruthy();
+  await fireEvent.press(await screen.findByText('Remember this destination for the secret'));
+  // Remembering changes what an allow stores, never which answers the card offers.
+  expect(screen.getByRole('button', { name: 'Allow for this session' })).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Allow once' }));
-  expect(decide.allow).toHaveBeenCalledWith();
-  await fireEvent.press(screen.getByText('Remember this destination for the secret'));
-  expect(screen.queryByRole('button', { name: 'Allow this session' })).toBeNull();
-  await fireEvent.press(await screen.findByRole('button', { name: 'Allow and remember' }));
-  expect(decide.allowAndRemember).toHaveBeenCalledTimes(1);
+  expect(decide.allowAndRemember).toHaveBeenCalledWith();
+  expect(decide.allow).not.toHaveBeenCalled();
 });
 
 it('tells everyone else this request is the only one', async () => {
@@ -67,5 +64,5 @@ it('offers nothing where the decision cannot carry it', async () => {
   const { allowAndRemember: _omitted, ...decide } = actions();
   await render(<SecretApprovalCard request={offered} actions={decide} />);
   expect(screen.queryByText('Remember this destination for the secret')).toBeNull();
-  expect(screen.getByRole('button', { name: 'Allow this session' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Allow for this session' })).toBeTruthy();
 });

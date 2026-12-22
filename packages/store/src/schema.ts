@@ -1395,11 +1395,11 @@ interface SecretProviderPermissionsTable {
   granted_by: string;
   /** Whose consent this is (ADR 0023 §3); a prompt grant applies only in their turns. */
   user_id: ColumnType<string | null, string | null | undefined, string | null>;
-  /** Which subsystem issued this row. The table has two independent writers, and a
-   *  `tool_id` prefix does not tell them apart (a catalog profile id may contain `:`),
-   *  so the brokered-prompt grant store keys its list/revoke/auto-approve on this.
+  /** Which of the two writers issued this row (a `tool_id` prefix cannot tell them apart);
    *  NULL means the catalog authorization path or a row predating migration 0070. */
   issuer: string | null;
+  /** Sorted plaintext references, comma-joined ('' for none); covers only this exact set. */
+  plaintext: ColumnType<string, string | undefined, string>;
   state: string;
   created_at: ColumnType<Date, string | undefined, never>;
   updated_at: ColumnType<Date, string | undefined, string>;

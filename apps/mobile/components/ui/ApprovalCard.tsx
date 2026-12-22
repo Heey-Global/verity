@@ -1,4 +1,11 @@
-import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
@@ -16,8 +23,8 @@ export const ApprovalHeight = createContext<number | undefined>(undefined);
 export interface ApprovalAction {
   label: string;
   onPress: () => void;
-  /** `primary` for the action the card asks for; everything else is secondary. */
-  variant?: 'primary' | 'secondary' | 'destructive';
+  /** `primary` for the action the card asks for; `answer` marks the wider session grant. */
+  variant?: 'primary' | 'secondary' | 'destructive' | 'answer';
   icon?: IconName;
   disabled?: boolean;
   loading?: boolean;
@@ -25,6 +32,41 @@ export interface ApprovalAction {
   accessibilityHint?: string;
   onPressIn?: (timestamp: number) => void;
 }
+
+/** The three answers to an access request, identical on every card. */
+export type AccessChoice = 'deny' | 'once' | 'session';
+
+/**
+ * An access request decided with the fixed three answers: Deny (this request
+ * only), Allow once (exactly one use) and Allow for this session (the same
+ * access for the requesting session until it ends). A card passes what each
+ * answer does, never its own labels, icons or order.
+ */
+export interface AccessDecision {
+  onDecide: (choice: AccessChoice) => void;
+  /** No decision possible: missing right, request gone, nothing bound to a session. */
+  disabled?: boolean;
+  /** Only Deny stays possible: the app cannot read what allowing would hand over. */
+  allowDisabled?: boolean;
+  /** The answer that is being sent; every button is locked meanwhile. */
+  pending?: AccessChoice | undefined;
+  /** Read after "Allow for this session": what the session grant covers. */
+  sessionHint?: string | undefined;
+  onPressIn?: (timestamp: number) => void;
+}
+
+export const ACCESS_LABELS: Record<AccessChoice, string> = {
+  deny: 'Deny',
+  once: 'Allow once',
+  session: 'Allow for this session',
+};
+
+/** How a decided access request reads in the history. */
+export const ACCESS_OUTCOMES: Record<AccessChoice, { intent: StatusIntent; label: string }> = {
+  deny: { intent: 'needsSetup', label: 'Denied' },
+  once: { intent: 'ready', label: 'Allowed once' },
+  session: { intent: 'action', label: 'Allowed this session' },
+};
 
 /**
  * Every approval looks the same (docs/design-system.md § 5.11): what it is about
@@ -59,6 +101,7 @@ export function ApprovalCard({
   alertLabel,
   actions = [],
   moreActions = [],
+  access,
   footer,
   testID,
   bodyTestID,
@@ -91,6 +134,8 @@ export function ApprovalCard({
   actions?: readonly ApprovalAction[];
   /** A second row for wider grants ("Allow this session"), under the main decisions. */
   moreActions?: readonly ApprovalAction[];
+  /** An access request: replaces `actions` and `moreActions` with the fixed three answers. */
+  access?: AccessDecision | undefined;
   /** Kept outside the scrolling part and shown even when folded: a warning that
    *  belongs next to its button, or an error from the last decision. */
   footer?: ReactNode;
@@ -147,8 +192,14 @@ export function ApprovalCard({
       </View>
       {body}
       {footer}
-      <ActionRow actions={actions} />
-      <ActionRow actions={moreActions} />
+      {access ? (
+        <AccessActions decision={access} />
+      ) : (
+        <>
+          <ActionRow actions={actions} />
+          <ActionRow actions={moreActions} />
+        </>
+      )}
     </Card>
   );
 }
@@ -169,6 +220,44 @@ export function ApprovalNote({
         {children}
       </Text>
     </View>
+  );
+}
+
+function AccessActions({ decision }: { decision: AccessDecision }) {
+  // A second tap can land before the parent marks the first as pending; the ref keeps
+  // it from sending a second, possibly wider, answer. Only the end of a sent answer
+  // (it failed and the card is still open) frees the buttons again.
+  const sent = useRef(false);
+  const wasPending = useRef(false);
+  if (decision.pending !== undefined) wasPending.current = true;
+  else if (wasPending.current) {
+    wasPending.current = false;
+    sent.current = false;
+  }
+  const locked = decision.disabled === true || decision.pending !== undefined;
+  const action = (choice: AccessChoice): ApprovalAction => ({
+    label: ACCESS_LABELS[choice],
+    icon: choice === 'deny' ? 'x' : choice === 'once' ? 'check' : 'check-circle',
+    variant: choice === 'once' ? 'primary' : choice === 'session' ? 'answer' : 'secondary',
+    disabled:
+      (locked && decision.pending !== choice) ||
+      (choice !== 'deny' && decision.allowDisabled === true),
+    loading: decision.pending === choice,
+    ...(choice === 'session' && decision.sessionHint
+      ? { accessibilityHint: decision.sessionHint }
+      : {}),
+    ...(decision.onPressIn ? { onPressIn: decision.onPressIn } : {}),
+    onPress: () => {
+      if (locked || sent.current || (choice !== 'deny' && decision.allowDisabled)) return;
+      sent.current = true;
+      decision.onDecide(choice);
+    },
+  });
+  return (
+    <>
+      <ActionRow actions={[action('deny'), action('once')]} />
+      <ActionRow actions={[action('session')]} />
+    </>
   );
 }
 
