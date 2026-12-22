@@ -33,6 +33,7 @@ export interface SandboxCardNotice {
 }
 
 export interface SandboxCardUpdate {
+  diagnostics?: string | undefined;
   title: string;
   detail?: string | undefined;
   action?:
@@ -184,6 +185,13 @@ export function SandboxCard({
             <Text variant="bodySmall" tone="muted">
               {update.detail}
             </Text>
+          ) : null}
+          {update.diagnostics ? (
+            <Disclosure title="Technical details">
+              <Text variant="footnote" tone="muted" selectable>
+                {update.diagnostics}
+              </Text>
+            </Disclosure>
           ) : null}
         </View>
         {update.action ? (

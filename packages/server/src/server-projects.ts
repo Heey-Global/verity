@@ -37,6 +37,7 @@ import {
   type LinkCloneToGitHubResult,
 } from './provisioner.js';
 import { cachedTrustedToolkitIdentity } from './runner-boundary-attestation.js';
+import { activityToken } from './sandbox-lifecycle.js';
 import { createSandboxUpdateView } from './sandbox-update-view.js';
 import { type SandboxUpdateStatus } from './sandbox-updates.js';
 import { type ServerContext } from './server-context.js';
@@ -253,6 +254,14 @@ export function installProjects(
     current: string | undefined,
   ): ProjectToolkitDrift | null => reportedToolkitDrift(project, current);
 
+  const activeUpdate = (id: string) => deps.provisioner?.sandboxUpdateProgress?.().get(id);
+  const conflict =
+    'The sandbox update is already in progress. Refresh the sandbox before trying again.';
+  const serviceNames = async (id: string, snapshot: ProjectActivitySnapshot) =>
+    snapshot.observations.some((o) => o.reason === 'dev_server') &&
+    deps.eventStore.managedDevServers
+      ? runningDevServerNames(deps.eventStore.managedDevServers, id)
+      : [];
   const { withSelfRepair, sandboxRepairVerdicts } = createSandboxUpdateView(deps);
 
   const viewerRights = createProjectViewerRights(
@@ -462,6 +471,43 @@ export function installProjects(
         (await deps.sandboxUpdates?.status(resolved.project)) ?? UNKNOWN_SANDBOX_UPDATE,
         sandboxRepairVerdicts(),
       );
+      const sessions = await listSessionsAs(localUserId, id);
+      const rights = await viewerRights.inProject(viewer, id);
+      const flow = sandboxUpdate.lifecycle;
+      if (
+        flow &&
+        (rights.isAdministrator ||
+          (rights.canDelete && ['queued', 'building', 'switching'].includes(flow.phase)))
+      ) {
+        const snapshot = await projectActivity(id);
+        const services = await serviceNames(id, snapshot);
+        const names = snapshot.observations
+          .filter((o) => o.reason === 'turn')
+          .map(
+            (o) =>
+              sessions.find((session) => session.sessionId === o.sessionId)?.name ||
+              'another session',
+          );
+        names.push(...services);
+        sandboxUpdate.lifecycle = {
+          ...flow,
+          confirmation: activityToken(snapshot, services),
+          blockers: [...new Set([...flow.blockers, ...snapshot.observations.map((o) => o.reason)])],
+          names: !rights.isAdministrator
+            ? names.length
+              ? ['other project activity']
+              : []
+            : [
+                ...new Set(
+                  names.map((name) =>
+                    name
+                      .replace(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi, 'another session')
+                      .slice(0, 100),
+                  ),
+                ),
+              ],
+        };
+      }
       // The project page shows this person's dismissed health items too, so the
       // project carries their view state just as its sessions do.
       const presented = {
@@ -489,10 +535,10 @@ export function installProjects(
                 // The viewer's own default, not anyone else's.
                 defaultModel: await ownDefaultModel(deps.eventStore, viewer, id, settings),
               },
-        sessions: await listSessionsAs(localUserId, id),
+        sessions,
         // What this person may change here, so the app offers only that. The
         // routes check again; this only spares an edit the server would refuse.
-        viewer: await viewerRights.inProject(viewer, id),
+        viewer: rights,
       };
     },
     projectExists: async (id) => (await deps.eventStore.getProject(id)) !== undefined,
@@ -855,6 +901,22 @@ export function installProjects(
           error: `A turn is still running in ${projectLabel(project)}. Finish or cancel it, then try again.`,
         };
       }
+      const override = request.headers['x-verity-update-attempt'];
+      if (override !== undefined) {
+        const confirmed = request.headers['x-verity-update-confirmation'];
+        const unchanged = async () => {
+          const snapshot = await projectActivity(id);
+          return confirmed === activityToken(snapshot, await serviceNames(id, snapshot));
+        };
+        if (
+          purge ||
+          typeof override !== 'string' ||
+          !(await unchanged()) ||
+          !(await deps.provisioner?.overrideSandboxUpdate?.(id, override)) ||
+          !(await unchanged())
+        )
+          return { code: 409, error: conflict };
+      } else if (activeUpdate(id)) return { code: 409, error: conflict };
       try {
         return {
           code: 200,
@@ -873,6 +935,7 @@ export function installProjects(
       if (project === undefined || project.hiddenAt !== null) {
         return { code: 404, error: `project ${id} not found` };
       }
+      if (activeUpdate(id)) return { code: 409, error: conflict };
       if (project.state === 'active') return { code: 200, project };
       if (deps.secretCipher?.isSealed() === true) {
         return { code: 503, error: 'secret store is sealed', status: 'sealed' as const };
@@ -1012,24 +1075,60 @@ export function installProjects(
         reply.code(404);
         return { error: `project ${id} not found` };
       }
+      const body = parseRecreateContainerBody(request.body);
+      const changed = () => {
+        reply.code(409);
+        return {
+          code: 'update_changed',
+          error: 'Project activity changed. Review the sandbox and confirm again.',
+        };
+      };
+      const live = activeUpdate(id);
+      if (body?.overrideAttempt !== undefined) {
+        if (!body.confirmation || !body.forceRebuild || live?.attemptId !== body.overrideAttempt)
+          return changed();
+      } else if (live) {
+        if (!live.attemptId || body?.forceRebuild || body?.cancelTurns) return changed();
+        return { project };
+      }
       if (project.state === 'absent') {
         reply.code(409);
         return { error: `project ${id} is absent; provision it instead` };
       }
-      if (project.state === 'cloning' || project.state === 'container_starting') {
+      if (!live && (project.state === 'cloning' || project.state === 'container_starting')) {
         reply.code(409);
         return { error: `project ${id} is already provisioning` };
       }
-      const body = parseRecreateContainerBody(request.body);
       let snapshot = await projectActivity(id);
+      let names = body?.confirmation ? await serviceNames(id, snapshot) : [];
+      if (body?.confirmation && activityToken(snapshot, names) !== body.confirmation)
+        return changed();
+      if (body?.overrideAttempt) {
+        if (!(await provisioner.overrideSandboxUpdate?.(id, body.overrideAttempt)))
+          return changed();
+        snapshot = await projectActivity(id);
+        names = await serviceNames(id, snapshot);
+        if (body.confirmation && activityToken(snapshot, names) !== body.confirmation)
+          return changed();
+      }
+      if (activeUpdate(id)) return changed();
+      const confirmedServices = body?.confirmation
+        ? activityToken(
+            { observations: snapshot.observations.filter((o) => o.reason !== 'turn') },
+            names,
+          )
+        : undefined;
       if (body?.cancelTurns === true) {
         const cancelled = new Set<string>();
         for (const observation of snapshot.observations) {
+          if (observation.reason !== 'turn' || !observation.sessionId) continue;
           if (
-            observation.reason === 'turn' &&
-            observation.sessionId &&
-            (await conductor.cancelTurn(observation.sessionId))
+            body.confirmation &&
+            (!observation.turnIdentity ||
+              conductor.activeTurnIdentity(observation.sessionId) !== observation.turnIdentity)
           )
+            return changed();
+          if (await conductor.cancelTurn(observation.sessionId))
             cancelled.add(observation.sessionId);
         }
         // Cancellation acknowledges the request before the runner releases its fence.
@@ -1050,6 +1149,14 @@ export function installProjects(
           await new Promise((resolve) => setTimeout(resolve, 50));
         } while (Date.now() < deadline);
       }
+      if (
+        confirmedServices &&
+        activityToken(
+          { observations: snapshot.observations.filter((o) => o.reason !== 'turn') },
+          await serviceNames(id, snapshot),
+        ) !== confirmedServices
+      )
+        return changed();
       const activity = activityReasons(snapshot).filter(
         (reason) => !body?.interruptServices || !['dev_server', 'preview'].includes(reason),
       );
@@ -1069,6 +1176,16 @@ export function installProjects(
         updated = await recreateContainer(project.id, {
           confirmWarnings: body?.confirmWarnings === true,
           forceRebuild: body?.forceRebuild === true,
+          ...(confirmedServices
+            ? {
+                checkActivity: async () => {
+                  const current = await projectActivity(id);
+                  return (
+                    activityToken(current, await serviceNames(id, current)) === confirmedServices
+                  );
+                },
+              }
+            : {}),
           ...(body?.interruptServices === true ? { interruptServices: true } : {}),
           initiator: { kind: 'user', userId: request.localUserId },
         });

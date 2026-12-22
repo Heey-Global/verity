@@ -173,7 +173,14 @@ export function projectBadge(
     sandboxUpdate?: ProjectRecord['sandboxUpdate'];
   },
 ): ProjectBadge {
+  const phase = project.sandboxUpdate?.lifecycle?.phase;
+  if (phase === 'switching') return { ...UPDATING_BADGE, label: 'Switching' };
+  if (phase === 'queued' || phase === 'building')
+    return { ...UPDATING_BADGE, label: phase === 'queued' ? 'Queued' : 'Building new version' };
   const badge = projectLifecycleBadge(project);
+  if (phase === 'failed' && badge.needsRepair)
+    return { ...badge, label: 'Update failed', needsRepair: false };
+  if (phase === 'scheduled' || phase === 'waiting') return badge;
   // A container the reconciler marked `failed` is gone, whatever else was running
   // in the background when it went. Repair is the answer and it must reach both
   // the dot and the row's text, so neither override may bury it — a project that

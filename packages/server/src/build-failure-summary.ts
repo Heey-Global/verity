@@ -11,19 +11,19 @@
 /** Set by the build command runner on the error of a command it stopped at its time limit. */
 export const BUILD_TIMEOUT_MS = Symbol('build timeout ms');
 
-export const STACK_FRAME = /^\s+at\s.+(?:\(.*\)|:\d+:\d+)$/;
+const STACK_FRAME = /^\s+at\s.+(?:\(.*\)|:\d+:\d+)$/;
 
 // Callers redact credentials by exact value after formatting. A cut inside a
 // token would leave a fragment that redaction no longer matches, so output is
 // cut only at whitespace and the token the limit falls in is dropped whole.
-export function keepLast(text: string, max: number): string {
+function keepLast(text: string, max: number): string {
   if (text.length <= max) return text;
   const window = text.slice(-max);
   const boundary = window.search(/\s/);
   return boundary === -1 ? '' : window.slice(boundary + 1);
 }
 
-export function keepFirst(text: string, max: number): string {
+function keepFirst(text: string, max: number): string {
   if (text.length <= max) return text;
   const window = text.slice(0, max + 1);
   const boundary = window.search(/\s\S*$/);
@@ -150,4 +150,82 @@ export function describeBuildTimeout(phase: string, error: unknown, timeoutMs: n
     `${stopped} in step ${header}; its last output, ${seconds} s into the step, was ` +
     `"${keepFirst(step.lastOutput.text, STEP_TEXT_CHARS)}"`
   );
+}
+
+const COMMAND_OUTPUT_TAIL_LINES = 12;
+const COMMAND_OUTPUT_MAX_CHARS = 1000;
+const COMMAND_OUTPUT_CAUSE_LINES = 3;
+const COMMAND_OUTPUT_CAUSE_CHARS = 500;
+const BUILD_FAILURE_LINE = /^(?:#\d+ )?ERROR\b|failed to solve|did not complete successfully/;
+
+/** Actionable hint for common devcontainer failures under Verity's sandbox
+ *  hardening. The raw command output often BURIES the real cause (e.g. a long
+ *  successful `pip install` log before the one fatal line), so we scan the whole
+ *  output for a known signature and lead the surfaced message with a concrete
+ *  fix. Returns undefined when nothing matches — the caller then just shows the
+ *  output tail. */
+function devcontainerFailureHint(output: string): string | undefined {
+  // `sudo`/root elevation blocked by the no-new-privileges hardening (audit C1).
+  // The classic case: a postCreateCommand that installs tooling system-wide via
+  // sudo (into /usr/local/bin), which cannot elevate in a Verity sandbox.
+  if (
+    /no new privileges/i.test(output) ||
+    /\bsudo\b[^\n]*\b(privile|not allowed|unable to|setuid|askpass|no( |-)tty)/i.test(output)
+  ) {
+    return (
+      'This sandbox runs with no-new-privileges (security hardening), so `sudo` cannot elevate to ' +
+      'root. Change the devcontainer to install tools without sudo — e.g. into ~/.local/bin (already ' +
+      'on PATH) — or set VERITY_SANDBOX_ALLOW_PRIVILEGE_ESCALATION=1 to allow sudo in sandboxes.'
+    );
+  }
+  return undefined;
+}
+
+export function commandFailureMessage(error: unknown): string {
+  const stdout = (error as { stdout?: unknown } | null)?.stdout;
+  const stderr = (error as { stderr?: unknown } | null)?.stderr;
+  const output = [stdout, stderr]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .map((value) => value.trim())
+    .join('\n');
+  const raw = output.length > 0 ? output : error instanceof Error ? error.message : String(error);
+  // Surface the TAIL lines — where the real failure is — not an arbitrary
+  // char-slice that leads with earlier success noise (e.g. a long install log).
+  // A failing devcontainer CLI ends with its own Node stack trace, which alone
+  // fills the tail; its frames name the CLI, never the cause, so they are dropped.
+  const lines = raw
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0 && !STACK_FRAME.test(line));
+  const tail = keepLast(
+    lines.slice(-COMMAND_OUTPUT_TAIL_LINES).join('\n'),
+    COMMAND_OUTPUT_MAX_CHARS,
+  );
+  // BuildKit names the failed step and its exit status once, mid-output; keep it
+  // even when later output pushes it out of the tail.
+  const causes = [...new Set(lines.filter((line) => BUILD_FAILURE_LINE.test(line)))]
+    .slice(-COMMAND_OUTPUT_CAUSE_LINES)
+    .map((line) => keepFirst(line, COMMAND_OUTPUT_CAUSE_CHARS))
+    .filter((line) => !tail.includes(line));
+  const body = causes.length > 0 ? `${causes.join('\n')}\n…\n${tail}` : tail;
+  const hint = devcontainerFailureHint(raw);
+  return hint !== undefined ? `${hint}\n\n${body}` : body;
+}
+
+export function redactSensitive(message: string, values: Array<string | undefined>): string {
+  let redacted = message;
+  for (const value of values) {
+    if (value !== undefined && value.length > 0) {
+      redacted = redacted.split(value).join('[redacted]');
+    }
+  }
+  redacted = redacted.replace(
+    /Authorization: Basic [A-Za-z0-9+/=._-]+/g,
+    'Authorization: Basic [redacted]',
+  );
+  redacted = redacted.replace(
+    /Authorization: Bearer [A-Za-z0-9._-]+/g,
+    'Authorization: Bearer [redacted]',
+  );
+  return redacted;
 }

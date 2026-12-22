@@ -1,3 +1,4 @@
+import { turnHasContent } from './turn-content.js';
 import { recoverOrphanTailPrompts } from './conductor-orphan-prompts.js';
 import { ConductorReplyDispatches } from './conductor-reply-dispatches.js';
 import { ConductorRecoveryOperations } from './conductor-recovery-operations.js';
@@ -475,12 +476,6 @@ export interface RestoredQueuedTurn {
   id: string;
   prompt: string;
   attachments?: AttachmentUpload[];
-}
-
-/** A turn is dispatchable when it has prompt text OR at least one attachment — a
- * bare screenshot with no caption is valid, an empty turn with neither is not. */
-function turnHasContent(prompt: string, opts: TurnOptions): boolean {
-  return prompt.trim().length > 0 || (opts.attachments?.length ?? 0) > 0;
 }
 
 export interface StartOptions extends PromptOrigin {
@@ -1445,6 +1440,10 @@ export class Conductor {
   /** True while a turn or maintenance holds the lock; `turnOnly` asks only for a turn. */
   isBusy(sessionId: string, { turnOnly = false }: { turnOnly?: boolean } = {}): boolean {
     return this.inFlight.has(sessionId) && !(turnOnly && this.maintenanceLocks.has(sessionId));
+  }
+
+  activeTurnIdentity(sessionId: string): string | undefined {
+    return this.turns.get(sessionId)?.terminationIdentity;
   }
 
   /** Available before backend initialization requests its first MCP catalog. */

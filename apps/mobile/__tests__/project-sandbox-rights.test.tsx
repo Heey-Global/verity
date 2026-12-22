@@ -138,3 +138,59 @@ it.each([
   expect(await screen.findByText('Instructions')).toBeOnTheScreen();
   expect(screen.queryAllByLabelText(label('Sandbox'))).toHaveLength(shown ? 1 : 0);
 });
+
+it('offers Pause and Rebuild during a switch without suggesting a repair', async () => {
+  const detail = project('failed', {
+    ...member({ manage: true, creator: true }),
+    isAdministrator: true,
+  });
+  detail.project.sandboxUpdate!.lifecycle = {
+    phase: 'switching',
+    attemptId: 'attempt',
+    revision: 2,
+    phaseSince: Date.now(),
+    targetVersion: '2.0.0',
+    blockers: [],
+    attention: { required: false },
+    confirmation: 'snapshot',
+  };
+  await renderSandbox(detail);
+  expect(await screen.findByLabelText(label('Pause project'))).toBeEnabled();
+  expect(await screen.findByLabelText(label('Rebuild project image'))).toBeEnabled();
+  expect(screen.queryByLabelText(label('Repair project'))).toBeNull();
+  expect(screen.queryByText(/Start failed/)).toBeNull();
+});
+
+it('keeps repair available for managers after a failed update', async () => {
+  const detail = project('failed', member({ manage: true }));
+  detail.project.sandboxUpdate!.lifecycle = {
+    phase: 'failed',
+    attemptId: 'attempt',
+    revision: 2,
+    phaseSince: Date.now(),
+    targetVersion: '2.0.0',
+    blockers: [],
+    attention: { required: false },
+    confirmation: 'snapshot',
+  };
+  await renderSandbox(detail);
+  expect(await screen.findByLabelText(label('Repair project'))).toBeEnabled();
+});
+
+it('lets administrators repair a failed base sandbox when the update points to services', async () => {
+  const detail = project('failed', { ...member({ manage: true }), isAdministrator: true });
+  detail.project.imageRef = 'verity:base';
+  detail.project.sandboxUpdate!.lifecycle = {
+    phase: 'failed',
+    attemptId: 'one',
+    revision: 3,
+    phaseSince: 100,
+    targetVersion: null,
+    blockers: [],
+    attention: { required: true },
+    primaryAction: 'services',
+    confirmation: 'snapshot',
+  };
+  await renderSandbox(detail);
+  expect(await screen.findByLabelText(label('Repair project'))).toBeEnabled();
+});

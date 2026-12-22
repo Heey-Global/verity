@@ -103,9 +103,8 @@ import {
   buildOutputTail,
   buildTimeoutMs,
   describeBuildTimeout,
-  keepFirst,
-  keepLast,
-  STACK_FRAME,
+  commandFailureMessage,
+  redactSensitive,
 } from './build-failure-summary.js';
 import { reserveBuildStorage } from './build-storage-admission.js';
 import type { BuildDiagnosticStore } from './build-diagnostics.js';
@@ -170,6 +169,7 @@ import {
  */
 import { Buffer } from 'node:buffer';
 import { execFile } from 'node:child_process';
+import { SandboxAttempts } from './sandbox-attempts.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -550,6 +550,7 @@ export type DevcontainerBuildSpawner = (args: {
 
 /** Options for explicit replacement and its container phase. */
 export interface RecreateContainerOptions {
+  checkActivity?: () => Promise<boolean>;
   confirmWarnings?: boolean;
   /** Explicit cacheless devcontainer rebuild; inert for base-image projects. */
   forceRebuild?: boolean;
@@ -1278,24 +1279,6 @@ export { projectNodeModulesVolumeName } from './sandbox-identity.js';
  *  project id and prefix so it is always valid and Verity-owned. */
 export { projectNetworkName } from './sandbox-identity.js';
 
-function redactSensitive(message: string, values: Array<string | undefined>): string {
-  let redacted = message;
-  for (const value of values) {
-    if (value !== undefined && value.length > 0) {
-      redacted = redacted.split(value).join('[redacted]');
-    }
-  }
-  redacted = redacted.replace(
-    /Authorization: Basic [A-Za-z0-9+/=._-]+/g,
-    'Authorization: Basic [redacted]',
-  );
-  redacted = redacted.replace(
-    /Authorization: Bearer [A-Za-z0-9._-]+/g,
-    'Authorization: Bearer [redacted]',
-  );
-  return redacted;
-}
-
 function failureMessage(error: unknown): string {
   if (error instanceof DockerError) {
     return `docker ${error.kind}: ${error.message}`;
@@ -1305,35 +1288,6 @@ function failureMessage(error: unknown): string {
     return error.message.split('\n')[0]?.slice(0, 200) ?? error.message.slice(0, 200);
   }
   return String(error).slice(0, 200);
-}
-
-const COMMAND_OUTPUT_TAIL_LINES = 12;
-const COMMAND_OUTPUT_MAX_CHARS = 1000;
-const COMMAND_OUTPUT_CAUSE_LINES = 3;
-const COMMAND_OUTPUT_CAUSE_CHARS = 500;
-const BUILD_FAILURE_LINE = /^(?:#\d+ )?ERROR\b|failed to solve|did not complete successfully/;
-
-/** Actionable hint for common devcontainer failures under Verity's sandbox
- *  hardening. The raw command output often BURIES the real cause (e.g. a long
- *  successful `pip install` log before the one fatal line), so we scan the whole
- *  output for a known signature and lead the surfaced message with a concrete
- *  fix. Returns undefined when nothing matches — the caller then just shows the
- *  output tail. */
-function devcontainerFailureHint(output: string): string | undefined {
-  // `sudo`/root elevation blocked by the no-new-privileges hardening (audit C1).
-  // The classic case: a postCreateCommand that installs tooling system-wide via
-  // sudo (into /usr/local/bin), which cannot elevate in a Verity sandbox.
-  if (
-    /no new privileges/i.test(output) ||
-    /\bsudo\b[^\n]*\b(privile|not allowed|unable to|setuid|askpass|no( |-)tty)/i.test(output)
-  ) {
-    return (
-      'This sandbox runs with no-new-privileges (security hardening), so `sudo` cannot elevate to ' +
-      'root. Change the devcontainer to install tools without sudo — e.g. into ~/.local/bin (already ' +
-      'on PATH) — or set VERITY_SANDBOX_ALLOW_PRIVILEGE_ESCALATION=1 to allow sudo in sandboxes.'
-    );
-  }
-  return undefined;
 }
 
 const SUPERVISOR_REACHABLE_TIMEOUT_MS = 10_000;
@@ -1370,37 +1324,6 @@ async function serverCanReachSupervisor(runtimePath: string): Promise<void> {
       'Unix sockets bound in the Runner volume to the host; gVisor needs --host-uds=create ' +
       '(the runsc-project runtime; re-run the Verity installer on the host to register it).',
   );
-}
-
-function commandFailureMessage(error: unknown): string {
-  const stdout = (error as { stdout?: unknown } | null)?.stdout;
-  const stderr = (error as { stderr?: unknown } | null)?.stderr;
-  const output = [stdout, stderr]
-    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-    .map((value) => value.trim())
-    .join('\n');
-  const raw = output.length > 0 ? output : error instanceof Error ? error.message : String(error);
-  // Surface the TAIL lines — where the real failure is — not an arbitrary
-  // char-slice that leads with earlier success noise (e.g. a long install log).
-  // A failing devcontainer CLI ends with its own Node stack trace, which alone
-  // fills the tail; its frames name the CLI, never the cause, so they are dropped.
-  const lines = raw
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .filter((line) => line.trim().length > 0 && !STACK_FRAME.test(line));
-  const tail = keepLast(
-    lines.slice(-COMMAND_OUTPUT_TAIL_LINES).join('\n'),
-    COMMAND_OUTPUT_MAX_CHARS,
-  );
-  // BuildKit names the failed step and its exit status once, mid-output; keep it
-  // even when later output pushes it out of the tail.
-  const causes = [...new Set(lines.filter((line) => BUILD_FAILURE_LINE.test(line)))]
-    .slice(-COMMAND_OUTPUT_CAUSE_LINES)
-    .map((line) => keepFirst(line, COMMAND_OUTPUT_CAUSE_CHARS))
-    .filter((line) => !tail.includes(line));
-  const body = causes.length > 0 ? `${causes.join('\n')}\n…\n${tail}` : tail;
-  const hint = devcontainerFailureHint(raw);
-  return hint !== undefined ? `${hint}\n\n${body}` : body;
 }
 
 /** Provisioning worker — drives the §19.3 transition for one project. Idempotent
@@ -1549,6 +1472,7 @@ export interface Provisioner {
     import('./sandbox-update-policy.js').SandboxUpdateState
   >;
   sandboxUpdateBlockers?(): ReadonlyMap<string, readonly ProjectActivityReason[]>;
+  overrideSandboxUpdate?(project: string, id: string): Promise<boolean>;
   sandboxUpdateProgress?(): ReadonlyMap<string, SandboxUpdateProgress>;
   /** Late-bind the per-project "in use?" probe so relay migration never
    * recreates a sandbox out from under a live session (server.ts owns it). */
@@ -2737,11 +2661,20 @@ export class ProvisionerImpl implements Provisioner {
   private readonly projectSandboxLastActivities = new Map<string, number>();
   private readonly projectWakeAttempts = new Map<string, Promise<ProjectRecord>>();
   private readonly turnWaiters = new SandboxTurnWaiters();
+  private readonly attempts = new SandboxAttempts();
+  overrideSandboxUpdate(project: string, id: string) {
+    return this.attempts.override(
+      project,
+      id,
+      this.updateProgress.get(project)?.phase,
+      this.inFlightProvisions.get(project),
+    );
+  }
   private readonly updateProgress = new SandboxUpdateProgressTracker();
 
   /** The phase of every sandbox change in flight, for the update status. */
   sandboxUpdateProgress(): ReadonlyMap<string, SandboxUpdateProgress> {
-    return this.updateProgress.snapshot();
+    return this.attempts.snapshot(this.updateProgress.snapshot(), this.opts.buildStorage);
   }
 
   attachProjectBusyProbe(probe: ProjectBusyProbe): void {
@@ -4441,8 +4374,10 @@ export class ProvisionerImpl implements Provisioner {
       try {
         await this.opts.imageReferences?.releaseProject(projectId);
       } finally {
-        if (this.inFlightProvisions.get(projectId) === owned)
+        if (this.inFlightProvisions.get(projectId) === owned) {
           this.inFlightProvisions.delete(projectId);
+          this.attempts.finish(projectId);
+        }
       }
     });
     this.inFlightProvisions.set(projectId, owned);
@@ -4619,6 +4554,8 @@ export class ProvisionerImpl implements Provisioner {
       }
       if (this.inFlightProvisions.has(projectId))
         throw new ProvisioningError(`project ${projectId} is already provisioning`);
+      this.attempts.begin(projectId, this.automaticRepairAttemptContext.getStore()?.attemptId);
+      this.updateProgress.set(projectId, 'queued');
       return this.observeSandboxRecreate(
         projectId,
         opts.initiator,
@@ -4718,6 +4655,15 @@ export class ProvisionerImpl implements Provisioner {
         });
       } catch (cause) {
         if (cause instanceof ProvisioningWarning) throw cause;
+        if (this.attempts.signal(projectId)?.aborted) {
+          await this.opts.store.updateProjectState(
+            project.id,
+            project.state,
+            project.provisionError,
+            project.provisionWarning,
+          );
+          throw new ProvisioningError('Update stopped by request.', cause);
+        }
         const detail = redactSensitive(commandFailureMessage(cause), [
           process.env.GITHUB_TOKEN,
           process.env.GH_TOKEN,
@@ -4750,6 +4696,10 @@ export class ProvisionerImpl implements Provisioner {
         if (!this.isManagedReleaseImage(ref) || !(await this.opts.docker.imageExists?.(ref))) {
           await this.opts.docker.pullImage(ref);
         }
+      }
+      if (this.attempts.signal(projectId)?.aborted) {
+        replacementImage.releaseSourceCheck?.();
+        throw new ProvisioningError('Update stopped by request.');
       }
     } catch (cause) {
       if (opts.forceRebuild === true) {
@@ -4823,6 +4773,10 @@ export class ProvisionerImpl implements Provisioner {
         }
       }
       const authorize = async () => {
+        if (opts.checkActivity && !(await opts.checkActivity()))
+          throw new ProvisioningError(
+            'Project activity changed. Review the sandbox and confirm again.',
+          );
         const activity = sourceStopped
           ? { busy: false, reasons: [] }
           : await this.probeProjectBusy(project.id);
@@ -4848,6 +4802,11 @@ export class ProvisionerImpl implements Provisioner {
             (this.opts.store as Partial<EventStore>).sandboxUpdateState,
             project.id,
             authorize,
+            {
+              id: this.attempts.id(project.id)!,
+              target: replacementImage.imageRef,
+              revision: Date.now(),
+            },
           )
         : await authorize();
       recoveryStarted = checkRecovery !== undefined;
@@ -7186,6 +7145,8 @@ export class ProvisionerImpl implements Provisioner {
         await probe?.dispose();
       }
     }
+    const signal = this.attempts.signal(project.id);
+    signal?.throwIfAborted();
     const storageLease = await this.opts.buildStorage?.admitInTurn(
       (ahead, holder) => {
         this.updateProgress.set(project.id, 'queued', ahead);
@@ -7197,6 +7158,7 @@ export class ProvisionerImpl implements Provisioner {
         );
       },
       { label: `${project.owner}/${project.repo}`, projectId: project.id },
+      signal,
     );
     let snapshot: Awaited<ReturnType<typeof createDevcontainerBuildSnapshot>> | undefined;
     let heldLease = false;
@@ -7299,9 +7261,12 @@ export class ProvisionerImpl implements Provisioner {
         configFingerprint: hash,
         features: [DEVCONTAINER_NODE_FEATURE_REF, feature.ref],
       });
+      signal?.throwIfAborted();
+      const started = Date.now();
       this.updateProgress.set(project.id, 'building');
       try {
         await build({
+          ...(signal ? { signal } : {}),
           ...(protectedBuild ? { projectId: project.id } : {}),
           ...(storageLease === undefined ? {} : { storageLease }),
           workspaceFolder: snapshot.workspaceFolder,
@@ -7311,7 +7276,12 @@ export class ProvisionerImpl implements Provisioner {
           ...(registryToken !== undefined ? { registryToken } : {}),
           ...(forceRebuild ? { noCache: true } : {}),
         });
+        this.attempts.completedBuild(project.id, Date.now() - started);
       } catch (cause) {
+        if (signal?.aborted) {
+          await audit?.failed().catch(() => undefined);
+          throw new ProvisioningError('Update stopped by request.', cause);
+        }
         // Best-effort: the build error, not an audit error, is what the caller reports.
         if (audit !== undefined) {
           await this.opts.buildDiagnostics
@@ -7368,7 +7338,10 @@ export class ProvisionerImpl implements Provisioner {
         if (!storageLease?.retainArtifacts) await snapshot?.dispose();
       } finally {
         if (!heldLease) storageLease?.dispose();
-        if (this.updateProgress.get(project.id)?.phase !== 'applying')
+        if (
+          !this.attempts.signal(project.id) &&
+          this.updateProgress.get(project.id)?.phase !== 'applying'
+        )
           this.updateProgress.clear(project.id);
       }
     }

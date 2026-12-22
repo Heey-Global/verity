@@ -27,6 +27,7 @@ export interface ProjectActivityObservation {
     | 'busy_probe'
     | 'dev_server_unverified';
   sessionId?: string;
+  turnIdentity?: string | undefined;
   shareId?: string;
 }
 export interface ProjectActivitySnapshot {
@@ -53,6 +54,7 @@ export async function observeProjectActivity(input: {
   projectId: string;
   exceptSessionIds?: ReadonlySet<string> | undefined;
   listSessions: () => Promise<readonly { projectId: string | null; sessionId: string }[]>;
+  activeTurnIdentity?: (id: string) => string | undefined;
   isTurnBusy: (sessionId: string) => boolean;
   hasRunningDevServers: () => boolean;
   hasUnverifiedDevServers?: () => boolean;
@@ -68,7 +70,12 @@ export async function observeProjectActivity(input: {
         !input.exceptSessionIds?.has(session.sessionId) &&
         input.isTurnBusy(session.sessionId)
       )
-        observations.push({ reason: 'turn', source: 'sessions', sessionId: session.sessionId });
+        observations.push({
+          reason: 'turn',
+          source: 'sessions',
+          sessionId: session.sessionId,
+          turnIdentity: input.activeTurnIdentity?.(session.sessionId),
+        });
     }
   } catch {
     observations.push({ reason: 'unknown', source: 'sessions' });

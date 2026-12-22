@@ -1,3 +1,4 @@
+import { activityToken, lifecycleFor } from './sandbox-lifecycle.js';
 import { describe, expect, it, vi } from 'vitest';
 import { buildServer } from './server.js';
 import {
@@ -240,4 +241,65 @@ it('drops stale blocker messages for sleeping sandboxes and preserves update fai
   } finally {
     await server.close();
   }
+});
+
+it('separates nightly schedules and hour-old actionable waits from live replacements', () => {
+  const owner = {};
+  const status: SandboxUpdateStatus = {
+    ...AVAILABLE_SANDBOX_UPDATE,
+    turnBlocked: true,
+    blockedBy: ['turn'],
+    selfRepair: 'stalled',
+  };
+  const saved = { since: 0, reportedAt: 0, reasons: ['turn'] };
+  const before = lifecycleFor(owner, 'a', status, undefined, saved, 3599999);
+  expect(before.attention.required).toBe(false);
+  const due = lifecycleFor(owner, 'a', status, undefined, saved, 3600000);
+  expect(due.attention.required).toBe(true);
+  expect(due.revision).toBeGreaterThan(before.revision);
+  expect(lifecycleFor(owner, 'a', status, undefined, saved, 3600100)).toEqual(due);
+  expect(
+    lifecycleFor(owner, 'a', { ...status, scheduledTonight: true }, undefined, saved, 4000000)
+      .attention.required,
+  ).toBe(false);
+  expect(
+    lifecycleFor(owner, 'a', status, { phase: 'applying', since: 20, ahead: null }, saved, 4000001),
+  ).toMatchObject({ phase: 'switching', attention: { required: false } });
+});
+it('rejects a stale confirmation before interrupting work', async () => {
+  const id = 'changed-activity';
+  await ctx.store.upsertProject({
+    id,
+    owner: 'test',
+    repo: id,
+    containerName: id,
+    state: 'active',
+  });
+  const recreateContainer = vi.fn();
+  const server = buildServer({
+    eventStore: ctx.store,
+    bus,
+    conductor,
+    provisioner: { provision: vi.fn(), recreateContainer },
+  });
+  try {
+    const response = await server.inject({
+      method: 'POST',
+      url: '/verity-control/projects/' + id + '/recreate-container',
+      payload: { confirmation: 'old', cancelTurns: true },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(recreateContainer).not.toHaveBeenCalled();
+  } finally {
+    await server.close();
+  }
+});
+
+it('binds confirmation to the active turn within a session', () => {
+  const token = (turnIdentity: string) =>
+    activityToken(
+      { observations: [{ reason: 'turn', source: 'sessions', sessionId: 'same', turnIdentity }] },
+      [],
+    );
+  expect(token('first')).not.toBe(token('next'));
 });

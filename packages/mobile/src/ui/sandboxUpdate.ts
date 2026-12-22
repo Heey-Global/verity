@@ -1,3 +1,4 @@
+import { updatePresentation } from './updatePresentation.js';
 import type { SandboxUpdate } from '../api.js';
 
 /**
@@ -33,6 +34,9 @@ import type { SandboxUpdate } from '../api.js';
 export function sandboxUpdateNeedsAttention(
   update: SandboxUpdate | undefined,
 ): update is SandboxUpdate {
+  if (update?.lifecycle) return update.lifecycle.attention.required;
+  if (update?.scheduledTonight && !update.overdue && update.recovery?.state !== 'failed')
+    return false;
   if (update?.recovery?.state === 'failed') return true;
   if (update === undefined || update.state === 'current') return false;
   // Narrows away `undefined` only. It used to also promise `selfRepair: 'stalled'`,
@@ -134,6 +138,7 @@ export function sandboxUpdateBlockedInboxMessage(update: SandboxUpdate): string 
  * - `stalled`     — behind, and Verity has given up retrying.
  */
 export function sandboxUpdateSummary(update: SandboxUpdate | undefined): string | null {
+  if (update?.lifecycle) return updatePresentation(update.lifecycle)?.title ?? null;
   if (update?.recovery?.state === 'failed')
     return `Update recovery failed — ${update.recovery.detail}`;
   if (update?.selfRepair === 'stalled' && update.state === 'unknown') {
@@ -199,6 +204,7 @@ export function sandboxUpdateLastFailure(
   update: SandboxUpdate | undefined,
   timeZone?: string,
 ): string | null {
+  if (update?.lifecycle && update.lifecycle.phase !== 'failed') return null;
   const failure = update?.lastRepairFailure;
   if (!failure || update.state === 'current') return null;
   const at = new Date(failure.at);
@@ -297,6 +303,12 @@ export function sandboxUpdateIndicator(
   update: SandboxUpdate | undefined,
 ): SandboxUpdateIndicator | undefined {
   if (!sandboxUpdateNeedsAttention(update)) return undefined;
+  if (update.lifecycle)
+    return {
+      label: updatePresentation(update.lifecycle)?.title ?? 'Sandbox update',
+      icon: update.lifecycle.phase === 'waiting' ? 'clock' : 'alert-triangle',
+      tone: 'attention',
+    };
   if (update.recovery?.state === 'failed')
     return { label: 'Update recovery failed', icon: 'alert-triangle', tone: 'attention' };
   const security = isSecuritySandboxUpdate(update);
@@ -321,6 +333,7 @@ export function sandboxUpdateIndicator(
 export function sandboxUpdateProgress(
   update: SandboxUpdate | undefined,
 ): { title: string; detail: string } | null {
+  if (update?.lifecycle) return updatePresentation(update.lifecycle);
   const progress = update?.progress;
   if (!progress || update.state === 'current') return null;
   const waiting = 'Turns for this project start automatically once the update is applied.';
