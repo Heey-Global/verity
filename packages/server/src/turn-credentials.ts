@@ -293,12 +293,6 @@ export function createTurnCredentials(options?: {
               sessionId: entry.sessionId,
               turnId: entry.turnId,
               userId: entry.userId,
-              ...(entry.controlProvider === undefined
-                ? {}
-                : {
-                    controlProvider: entry.controlProvider,
-                    openCodeDigest: entry.openCodeDigest,
-                  }),
               expiresAt: entry.expiresAt,
             });
           }
@@ -322,6 +316,12 @@ export function createTurnCredentials(options?: {
             sessionId: entry.sessionId,
             turnId: entry.turnId,
             userId: entry.userId,
+            ...(entry.controlProvider === undefined
+              ? {}
+              : {
+                  controlProvider: entry.controlProvider,
+                  openCodeDigest: entry.openCodeDigest,
+                }),
             expiresAt: entry.expiresAt,
           },
         ]);
@@ -386,7 +386,8 @@ export function createTurnCredentials(options?: {
     },
     async controlProviderUser({ digest, projectId, connectionId, provider }) {
       const turnDigest = openCodeDigests.get(digest);
-      const entry = turnDigest === undefined ? undefined : byDigest.get(turnDigest);
+      if (turnDigest === undefined) return undefined;
+      const entry = byDigest.get(turnDigest);
       if (
         entry === undefined ||
         entry.expiresAt <= now() ||
@@ -398,7 +399,7 @@ export function createTurnCredentials(options?: {
       if (
         entry.restored &&
         (!(await options?.restoredControlTurnIsLive?.(entry.turnId, entry.sessionId)) ||
-          byDigest.get(turnDigest!) !== entry ||
+          byDigest.get(turnDigest) !== entry ||
           entry.expiresAt <= now())
       )
         return undefined;
