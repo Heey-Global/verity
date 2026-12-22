@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { deriveOpenCodeTurnBadge } from '../packages/vault/src/opencode-turn-grants.js';
 import { CLAUDE_EGRESS_PLACEHOLDER } from '../packages/vault/src/claude-egress-policy.js';
 
 const review = fileURLToPath(new URL('../agent-seed/bin/verity-code-review', import.meta.url));
@@ -547,6 +548,24 @@ describe('verity-code-review session backend', () => {
         }),
       ).toBe(`${CLAUDE_EGRESS_PLACEHOLDER}.${account}`);
     });
+
+    it.each([undefined, '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e'])(
+      'retains the Control turn grant for the reviewer (account %s)',
+      async (account) => {
+        const base = await connector();
+        const capability = 'A'.repeat(43);
+        expect(
+          reviewerToken({
+            VERITY_CLAUDE_EGRESS: 'turn',
+            ANTHROPIC_BASE_URL: base,
+            VERITY_SESSION_ACCOUNT: account,
+            VERITY_TURN_CAPABILITY: capability,
+          }),
+        ).toBe(
+          `${CLAUDE_EGRESS_PLACEHOLDER}.${account ?? 'instance'}.${deriveOpenCodeTurnBadge(capability)}`,
+        );
+      },
+    );
 
     it('re-supplies it on a Sandbox image that predates the marker', async () => {
       const base = await connector();

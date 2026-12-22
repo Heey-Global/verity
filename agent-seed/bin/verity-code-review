@@ -87,7 +87,7 @@ claude_egress_placeholder_probe() {
   # Preferred signal: the spawn broker stamps this beside ANTHROPIC_BASE_URL
   # whenever it points an agent at the local egress connector. It is conclusive,
   # so the probe below — and its timeout — is skipped entirely.
-  if [ "${VERITY_CLAUDE_EGRESS:-}" = 1 ]; then return 0; fi
+  case "${VERITY_CLAUDE_EGRESS:-}" in 1|turn) return 0 ;; esac
   # A Sandbox whose image predates that marker: ask the base URL whether it is
   # in fact the Verity connector, instead of inferring it from the URL looking
   # local. Someone running an unrelated local Anthropic-compatible proxy has a
@@ -804,6 +804,27 @@ NODE
               exit 2
             fi
             egress_placeholder="$egress_placeholder.$VERITY_SESSION_ACCOUNT"
+          fi
+          if [ "${VERITY_CLAUDE_EGRESS:-}" = turn ]; then
+            if [[ ! "${VERITY_TURN_CAPABILITY:-}" =~ ^[A-Za-z0-9_-]{43}$ ]]; then
+              echo "verity-code-review: this Control turn has no readable model grant." >&2
+              exit 2
+            fi
+            # Mirrors providerTurnBadge in the spawn broker. The capability
+            # stays in the environment and is never passed in process arguments.
+            if ! review_turn_badge=$(node -e '
+              const { createHash } = require("node:crypto");
+              process.stdout.write(createHash("sha256")
+                .update("verity.opencode-turn.v1\0" + process.env.VERITY_TURN_CAPABILITY)
+                .digest("base64url"));
+            '); then
+              echo "verity-code-review: cannot prepare this Control turn’s model grant." >&2
+              exit 2
+            fi
+            if [ "$egress_placeholder" = verity-claude-egress-placeholder-v1 ]; then
+              egress_placeholder="$egress_placeholder.instance"
+            fi
+            egress_placeholder="$egress_placeholder.$review_turn_badge"
           fi
           CLAUDE_EGRESS_ENV=(CLAUDE_CODE_OAUTH_TOKEN="$egress_placeholder")
         elif [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then

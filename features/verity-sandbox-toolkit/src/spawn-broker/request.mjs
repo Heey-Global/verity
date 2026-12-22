@@ -997,7 +997,7 @@ export function childEnvironment(
           // has to re-supply it (`verity-code-review`'s isolated reviewer) would
           // otherwise have to guess from ANTHROPIC_BASE_URL looking loopback, which
           // is also true of an unrelated local Anthropic-compatible proxy.
-          VERITY_CLAUDE_EGRESS: '1',
+          VERITY_CLAUDE_EGRESS: source.VERITY_CONTROL_MEMORY_URL === undefined ? '1' : 'turn',
         }
       : {};
   return {
