@@ -98,6 +98,31 @@ describe('planImageRetention', () => {
       expect(planImageSweep({ ...base, ...current })).toEqual([]);
     });
 
+    it('keeps no rollback build beside the image of a stopped container', () => {
+      const stopped = {
+        inUseImageIds: new Set(['sha256:newest']),
+        runningImageIds: new Set<string>(),
+      };
+      expect(planImageSweep({ ...base, ...stopped })).toEqual([
+        { ref: 'verity-devc-acme-idle:b', imageId: 'sha256:older', size: 7 },
+      ]);
+    });
+
+    it('never removes the image a stopped container still holds', () => {
+      const stopped = {
+        inUseImageIds: new Set(['sha256:older']),
+        runningImageIds: new Set<string>(),
+      };
+      expect(planImageSweep({ ...base, ...stopped })).toEqual([]);
+    });
+
+    it('keeps the rollback slot while a running container uses the current build', () => {
+      const running = new Set(['sha256:newest']);
+      expect(planImageSweep({ ...base, inUseImageIds: running, runningImageIds: running })).toEqual(
+        [],
+      );
+    });
+
     it("changes nothing without the projects' selections", () => {
       expect(planImageSweep({ ...base, projectImages: undefined })).toEqual([]);
     });
@@ -231,5 +256,54 @@ describe('unselected generations under disk pressure', () => {
 
   it('keeps it without the projects’ selections', () => {
     expect(plan(built, [], true, false)).toEqual(['chosen']);
+  });
+});
+
+describe('runDockerGc with a stopped sandbox', () => {
+  it('removes the rollback build beside a stopped container and keeps its own image', async () => {
+    const hour = 60 * 60_000;
+    const now = 10 * 24 * hour;
+    const images = [
+      image({
+        id: 'sha256:parked',
+        repoTags: ['verity-devc-acme-nap:c'],
+        created: (now - 3 * hour) / 1000,
+      }),
+      image({
+        id: 'sha256:rollback',
+        repoTags: ['verity-devc-acme-nap:b'],
+        created: (now - 4 * hour) / 1000,
+      }),
+    ];
+    const containers: DockerContainerSummary[] = [
+      { id: 'sandbox', imageId: 'sha256:parked', state: 'exited' },
+    ];
+    const removed: string[] = [];
+    const docker = {
+      listImages: () => Promise.resolve(images),
+      listContainers: () => Promise.resolve(containers),
+      removeImage: (ref: string) => {
+        removed.push(ref);
+        return Promise.resolve();
+      },
+    } as unknown as DockerClient;
+    const report = await runDockerGc({
+      docker,
+      log: { info: () => undefined, warn: () => undefined },
+      imagesOnly: true,
+      imageReferences: new DerivedImageReferences(() =>
+        Promise.resolve({
+          refs: new Set<string>(),
+          repositories: new Set(['verity-devc-acme-nap']),
+        }),
+      ),
+      now: () => now,
+      freeBytes: () => Promise.resolve(500 * 1024 ** 3),
+    });
+    expect(report.errors).toEqual([]);
+    expect(removed).toEqual(['verity-devc-acme-nap:b']);
+    expect(report.keptImageReasons.map((kept) => [kept.imageId, kept.reason])).toEqual([
+      ['sha256:parked', 'stopped-container'],
+    ]);
   });
 });
