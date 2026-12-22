@@ -18,7 +18,7 @@ const decision = z
     requestId: z.string().uuid(),
     revision: z.number().int().nonnegative(),
     allow: z.boolean(),
-    duration: z.union([z.literal('always'), z.literal('for_now')]).optional(),
+    duration: z.union([z.literal('always'), z.literal('for_now'), z.literal('once')]).optional(),
     sessionId: z.string().min(1).max(128).optional(),
     /** The session the person decided from; an approval continues it when it is idle. */
     resumeSessionId: z.string().min(1).max(128).optional(),
@@ -97,11 +97,11 @@ export function registerProjectEgressRoutes(
       )
         throw new ProjectEgressError('invalid');
       const duration =
-        input.sessionId === undefined
-          ? input.duration === 'always'
-            ? 'always'
-            : undefined
-          : { sessionId: input.sessionId };
+        input.sessionId !== undefined
+          ? { sessionId: input.sessionId }
+          : input.duration === 'always' || input.duration === 'once'
+            ? input.duration
+            : undefined;
       if (input.allow) {
         // Requests stored before classification existed cannot be approved either.
         const policy = await store.read(params.parse(request.params).id, user(request));

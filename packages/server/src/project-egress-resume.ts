@@ -17,7 +17,9 @@ function formatEgressApprovedTurn(request: EgressRequest): string {
     `Network access approved: ${protocolLabel(request)}.`,
     request.temporary
       ? 'The approval lasts until this session ends or the sandbox restarts.'
-      : 'The approval is permanent for this project.',
+      : request.expiresAt !== null
+        ? 'The approval was given once and lasts five minutes; connect now.'
+        : 'The approval is permanent for this project.',
     'Retry the step that needed this destination and continue the task. If it still fails, check the network status tool before retrying again.',
   ].join(' ');
 }

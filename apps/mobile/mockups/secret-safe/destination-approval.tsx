@@ -44,14 +44,12 @@ export function ApprovalPreview({
   request,
   details,
   allowLabel = 'Allow once',
-  onceOnly = true,
   title,
 }: {
   title?: string;
   request: ApprovalRequest;
   details?: ReactNode;
   allowLabel?: string;
-  onceOnly?: boolean;
 }) {
   return (
     <View style={styles.page}>
@@ -65,7 +63,6 @@ export function ApprovalPreview({
           deny: ignore,
           deciding: false,
           disabled: false,
-          onceOnly,
           allowLabel,
         }}
       />

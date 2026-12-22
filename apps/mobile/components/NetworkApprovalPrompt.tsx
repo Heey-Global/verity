@@ -6,7 +6,15 @@ import { StyleSheet } from 'react-native-unistyles';
 import { useConnectionRecovered, useHidesConnectionError } from '../hooks/useServerConnection';
 import { portLabel } from '../lib/networkEgressTarget';
 import { FIREWALL_ICON, firewallLeading } from './network/firewallLeading';
-import { ApprovalCard, ApprovalFlow, ApprovalNote, Text, type ApprovalAction } from './ui';
+import {
+  ApprovalCard,
+  ApprovalFlow,
+  ApprovalNote,
+  Text,
+  type AccessChoice,
+  type AccessDecision,
+  type ApprovalAction,
+} from './ui';
 import { usePermissionHaptic } from './usePermissionHaptic';
 
 /** DNS is attributed to the project, so these cards deliberately describe project scope. */
@@ -28,6 +36,7 @@ export function NetworkApprovalPrompt({
   // bar's to report, so the card does not repeat it beside the bar.
   const [error, setError] = useState<{ text: string; loadFailure?: unknown }>();
   const [working, setWorking] = useState(false);
+  const [pendingChoice, setPendingChoice] = useState<AccessChoice>();
   const refresh = useRef<(() => Promise<void>) | undefined>(undefined);
   const busy = useRef(false);
   const generation = useRef(0);
@@ -42,6 +51,7 @@ export function NetworkApprovalPrompt({
     setSelectedTarget(undefined);
     setError(undefined);
     setWorking(false);
+    setPendingChoice(undefined);
     busy.current = false;
     const load = async (): Promise<void> => {
       if (stopped || fetching || busy.current || AppState.currentState === 'background') return;
@@ -100,9 +110,10 @@ export function NetworkApprovalPrompt({
   const request = pending.find((entry) => targetKey(entry.target) === selectedTarget) ?? pending[0];
   usePermissionHaptic(true, request?.id);
 
-  const decide = async (choice: 'always' | 'for_now' | 'deny' | 'review'): Promise<void> => {
+  const decide = async (choice: AccessChoice | 'review'): Promise<void> => {
     if (!request || !policy || busy.current) return;
-    if (choice === 'for_now' && (!sessionId || !request.sandboxGeneration)) return;
+    if (choice === 'session' && (!sessionId || !request.sandboxGeneration)) return;
+    if (choice !== 'review') setPendingChoice(choice);
     const current = generation.current;
     busy.current = true;
     policyVersion.current++;
@@ -123,8 +134,9 @@ export function NetworkApprovalPrompt({
             ? { allow: false }
             : {
                 allow: true,
-                duration: choice,
-                ...(choice === 'for_now' && sessionId ? { sessionId } : {}),
+                ...(choice === 'session' && sessionId
+                  ? { duration: 'for_now' as const, sessionId }
+                  : { duration: 'once' as const }),
                 ...(sessionId ? { resumeSessionId: sessionId } : {}),
               }),
         });
@@ -146,6 +158,7 @@ export function NetworkApprovalPrompt({
       if (generation.current === current) {
         busy.current = false;
         setWorking(false);
+        setPendingChoice(undefined);
         await refresh.current?.();
       }
     }
@@ -159,39 +172,24 @@ export function NetworkApprovalPrompt({
     icon: 'refresh-cw',
     onPress: () => void refresh.current?.(),
   };
-  const decisions: ApprovalAction[] =
-    request === undefined
-      ? []
-      : stale
-        ? [
-            {
-              label: 'Review current request',
-              variant: 'primary',
-              disabled: working,
-              onPress: () => void decide('review'),
-            },
-          ]
-        : [
-            { label: 'Deny', icon: 'x', disabled: working, onPress: () => void decide('deny') },
-            ...(sessionId && request.sandboxGeneration
-              ? [
-                  {
-                    label: 'Allow for now',
-                    accessibilityHint: 'Whole project, until this session ends',
-                    disabled: working,
-                    onPress: () => void decide('for_now'),
-                  },
-                ]
-              : []),
-            {
-              label: 'Always allow',
-              variant: 'primary' as const,
-              icon: 'check' as const,
-              disabled: working,
-              onPress: () => void decide('always'),
-            },
-          ];
-  const actions = error ? [refreshAction, ...decisions] : decisions;
+  const reviewAction: ApprovalAction = {
+    label: 'Review current request',
+    variant: 'primary',
+    disabled: working,
+    onPress: () => void decide('review'),
+  };
+  const sessionBound = sessionId !== undefined && request?.sandboxGeneration !== undefined;
+  const access: AccessDecision | undefined =
+    request === undefined || stale
+      ? undefined
+      : {
+          disabled: working && pendingChoice === undefined,
+          pending: pendingChoice,
+          sessionDisabled: !sessionBound,
+          sessionHint: 'Whole project, until this session ends',
+          onDecide: (choice) => void decide(choice),
+        };
+  const actions = [...(error ? [refreshAction] : []), ...(stale ? [reviewAction] : [])];
   return (
     <ApprovalCard
       // A new request opens unfolded, never inheriting the last one's fold.
@@ -203,6 +201,7 @@ export function NetworkApprovalPrompt({
       status={request ? undefined : { intent: 'unknown', label: 'Not loaded' }}
       alertLabel={request ? 'Network access needs your approval' : undefined}
       actions={actions}
+      access={access}
       footer={
         <>
           {stale ? (
@@ -249,8 +248,8 @@ export function NetworkApprovalPrompt({
           {sessionId ? (
             <ApprovalNote icon="rotate-cw">
               {request.sandboxGeneration
-                ? 'The agent retries automatically after approval. “Allow for now” covers the whole project until this session ends.'
-                : 'The agent retries automatically after approval.'}
+                ? 'Allow once opens this host and port for five minutes. Allow for this session opens it for the whole project until this session ends. The agent retries automatically.'
+                : 'Allow once opens this host and port for five minutes. The agent retries automatically.'}
             </ApprovalNote>
           ) : null}
           {pending.length > 1 ? (

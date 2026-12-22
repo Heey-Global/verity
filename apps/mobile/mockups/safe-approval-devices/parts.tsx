@@ -65,7 +65,6 @@ export function ApprovalCard({
             : {
                 actions: {
                   allowLabel: 'Allow once',
-                  onceOnly: true,
                   allow: ignore,
                   deny: ignore,
                   deciding: false,

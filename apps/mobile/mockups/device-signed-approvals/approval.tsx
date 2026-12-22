@@ -27,7 +27,6 @@ export default function ApprovalMockup() {
         }
         actions={{
           allowLabel: 'Approve with Face ID',
-          onceOnly: true,
           allow: ignore,
           deny: ignore,
           deciding: false,

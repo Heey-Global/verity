@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import { sql } from 'kysely';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { EventStore } from '@verity/store';
+import { EGRESS_ONCE_MS, EventStore } from '@verity/store';
 import { createTestDb } from '@verity/store/testing';
 import { evaluateProjectEgress } from './project-egress-policy.js';
 import { registerProjectEgressRoutes } from './project-egress-routes.js';
@@ -177,6 +177,39 @@ it('approves a pending request without an expiry when explicitly requested', asy
   expect((await store.read('a', admin)).grants).toContainEqual(
     expect.objectContaining({ target, expiresAt: null }),
   );
+});
+
+it('approves a pending request once for five minutes', async () => {
+  const store = new EventStore(ctx.db).projectEgress;
+  const target = { host: 'once.example.com', protocol: 'tcp' as const, port: 443 };
+  const request = await store.request('a', admin, target);
+  if ('covered' in request) throw new Error('unexpected coverage');
+  const before = Date.now();
+  const response = await app.inject({
+    method: 'POST',
+    url: '/projects/a/egress/decisions',
+    payload: { requestId: request.id, revision: request.revision, allow: true, duration: 'once' },
+  });
+  expect(response.statusCode).toBe(200);
+  const grant = (await store.read('a', admin)).grants.find((g) => g.target.host === target.host);
+  expect(grant?.expiresAt).toBeGreaterThanOrEqual(before + EGRESS_ONCE_MS);
+  expect(grant?.expiresAt).toBeLessThanOrEqual(Date.now() + EGRESS_ONCE_MS);
+  // A one-time answer is never bound to a session.
+  expect(
+    (
+      await app.inject({
+        method: 'POST',
+        url: '/projects/a/egress/decisions',
+        payload: {
+          requestId: request.id,
+          revision: request.revision,
+          allow: true,
+          duration: 'once',
+          sessionId: 's1',
+        },
+      })
+    ).statusCode,
+  ).toBe(400);
 });
 
 it('supports permanent grants created directly in settings and revocation', async () => {

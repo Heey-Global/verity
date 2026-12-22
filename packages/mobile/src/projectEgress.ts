@@ -66,7 +66,8 @@ export function createProjectEgressClient(request: Request) {
         requestId: string;
         revision: number;
         allow: boolean;
-        duration?: 'always' | 'for_now';
+        /** `once` admits the target for five minutes; `for_now` needs `sessionId`. */
+        duration?: 'always' | 'once' | 'for_now';
         sessionId?: string;
         /** Continue this idle session after an approval, as the deciding person. */
         resumeSessionId?: string;

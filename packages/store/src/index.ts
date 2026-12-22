@@ -17,6 +17,7 @@ export {
   canonicalEgressTarget,
   egressTargetKey,
   egressGrantCovers,
+  EGRESS_ONCE_MS,
   type EgressTarget,
   type EgressPolicy,
   type EgressRequest,

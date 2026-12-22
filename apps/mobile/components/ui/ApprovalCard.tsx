@@ -48,6 +48,8 @@ export interface AccessDecision {
   disabled?: boolean;
   /** Only Deny stays possible: the app cannot read what allowing would hand over. */
   allowDisabled?: boolean;
+  /** Nothing to bind a session grant to: "Allow for this session" stays visible but off. */
+  sessionDisabled?: boolean;
   /** The answer that is being sent; every button is locked meanwhile. */
   pending?: AccessChoice | undefined;
   /** Read after "Allow for this session": what the session grant covers. */
@@ -134,7 +136,8 @@ export function ApprovalCard({
   actions?: readonly ApprovalAction[];
   /** A second row for wider grants ("Allow this session"), under the main decisions. */
   moreActions?: readonly ApprovalAction[];
-  /** An access request: replaces `actions` and `moreActions` with the fixed three answers. */
+  /** An access request: the fixed three answers replace `moreActions`; `actions` stays
+   *  only for housekeeping such as a refresh and must never answer the request. */
   access?: AccessDecision | undefined;
   /** Kept outside the scrolling part and shown even when folded: a warning that
    *  belongs next to its button, or an error from the last decision. */
@@ -193,7 +196,11 @@ export function ApprovalCard({
       {body}
       {footer}
       {access ? (
-        <AccessActions decision={access} />
+        <>
+          {/* Housekeeping such as a refresh, never another answer to the request. */}
+          <ActionRow actions={actions} />
+          <AccessActions decision={access} />
+        </>
       ) : (
         <>
           <ActionRow actions={actions} />
@@ -241,14 +248,21 @@ function AccessActions({ decision }: { decision: AccessDecision }) {
     variant: choice === 'once' ? 'primary' : choice === 'session' ? 'answer' : 'secondary',
     disabled:
       (locked && decision.pending !== choice) ||
-      (choice !== 'deny' && decision.allowDisabled === true),
+      (choice !== 'deny' && decision.allowDisabled === true) ||
+      (choice === 'session' && decision.sessionDisabled === true),
     loading: decision.pending === choice,
     ...(choice === 'session' && decision.sessionHint
       ? { accessibilityHint: decision.sessionHint }
       : {}),
     ...(decision.onPressIn ? { onPressIn: decision.onPressIn } : {}),
     onPress: () => {
-      if (locked || sent.current || (choice !== 'deny' && decision.allowDisabled)) return;
+      if (
+        locked ||
+        sent.current ||
+        (choice !== 'deny' && decision.allowDisabled) ||
+        (choice === 'session' && decision.sessionDisabled)
+      )
+        return;
       sent.current = true;
       decision.onDecide(choice);
     },

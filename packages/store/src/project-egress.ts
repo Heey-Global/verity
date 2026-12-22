@@ -99,6 +99,9 @@ export function egressGrantCovers(
       egressTargetKey(g.target) === key,
   );
 }
+/** "Allow once": admission works on names and corridors, not single connections, so one
+ *  use is the time the waiting step needs to connect. */
+export const EGRESS_ONCE_MS = 5 * 60_000;
 const emptyPolicy = (): EgressPolicy => ({ revision: 0, requests: {}, grants: [] });
 
 /** Draft policy only: persistence does not enable network enforcement. */
@@ -318,11 +321,14 @@ export class ProjectEgressStore {
           old.requestedBy.push(requester);
         return old;
       }
-      // Existing decisions and policy-stale requests never become another automatic card.
+      // A one-time or session approval that no longer covers has ended and asks again; a
+      // pending card from another sandbox generation is policy-stale. Denials and every
+      // other existing decision keep their card until a manager reopens it.
       const replace =
-        sandboxGeneration !== undefined &&
-        ((old?.status === 'pending' && old.sandboxGeneration !== sandboxGeneration) ||
-          (old?.status === 'allowed' && old.temporary === true));
+        (old?.status === 'allowed' && old.expiresAt !== null) ||
+        (sandboxGeneration !== undefined &&
+          ((old?.status === 'pending' && old.sandboxGeneration !== sandboxGeneration) ||
+            (old?.status === 'allowed' && old.temporary === true)));
       if (old && !replace) {
         if (!old.requestedBy.includes(requester) && old.requestedBy.length < 100)
           old.requestedBy.push(requester);
@@ -350,7 +356,8 @@ export class ProjectEgressStore {
     requestId: string,
     revision: number,
     allow: boolean,
-    duration?: 'always' | { sessionId: string },
+    /** `once` admits the target briefly; a session lasts until that session or sandbox ends. */
+    duration?: 'always' | 'once' | { sessionId: string },
   ): Promise<EgressRequest> {
     const sessionId = typeof duration === 'object' ? duration.sessionId : undefined;
     return this.access(
@@ -380,13 +387,16 @@ export class ProjectEgressStore {
               ? { sessionId, sandboxGeneration }
               : undefined;
           if (lifetime) request.temporary = true;
+          const expiresAt = duration === 'once' ? now + EGRESS_ONCE_MS : now + 3_600_000;
+          // Marks a one-time answer, so the next lookup after it lapses asks again.
+          if (duration === 'once') request.expiresAt = expiresAt;
           state.grants.push({
             id: randomUUID(),
             target: request.target,
             approvedBy: userId,
             approvedAt: now,
             // Older admission hosts only understand absolute expiry and must fail closed.
-            expiresAt: lifetime ? 0 : duration === 'always' ? null : now + 3_600_000,
+            expiresAt: lifetime ? 0 : duration === 'always' ? null : expiresAt,
             ...(lifetime ? { lifetime } : {}),
           });
         }

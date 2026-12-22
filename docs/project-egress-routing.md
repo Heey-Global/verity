@@ -214,8 +214,12 @@ fallback as part of this feature.
 | Permanent network rule                    | Project `manage`, through explicit project settings                                            | Exact target until explicit revocation                                 |
 | Hard-blocked target/bypass                | No ordinary approver                                                                           | Denied; any architecture/system-policy change is a separate administrative operation                  |
 
-Project managers can choose Always allow, Allow for now, or Deny. A temporary
-approval applies project-wide within the identified sandbox generation and ends
+The session card offers the shared access answers: Deny, Allow once and Allow
+for this session. Allow once admits the exact target for five minutes, the time
+the waiting step needs to connect, because admission works on names and
+corridors rather than single connections; the next lookup after it lapses files a
+new request. Always allow is a permanent rule made in the project's network
+settings. Allow for this session is a temporary approval; it applies project-wide within the identified sandbox generation and ends
 when the selected project session is deleted or moved, or that generation is
 retired. The request names the sandbox but carries no originating session
 identity, so the session card binds the approval to the session where the manager
@@ -282,9 +286,10 @@ existing operation definitions before enabling that path.
 > Allow this project to connect to `downloads.example.invalid` over TCP port 443?
 >
 > This allows sessions and background processes in this project to send data to
-> this destination. Allow for now ends when this session or sandbox generation ends.
+> this destination. Allow once opens it for five minutes. Allow for this session
+> opens it for the whole project until this session or sandbox generation ends.
 >
-> Always allow · Allow for now · Deny
+> Deny · Allow once · Allow for this session
 
 For an executing user without `manage`, show “Waiting for someone with permission
 to manage this project.” Do not offer an effective approval button. Do not display
