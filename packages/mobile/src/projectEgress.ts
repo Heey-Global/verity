@@ -22,6 +22,8 @@ export const projectEgressPolicySchema = z.object({
   protection: z.enum(['on', 'off', 'unavailable']).optional(),
   sandboxProtection: z.enum(['protected', 'open', 'stopped', 'unknown']).optional(),
   revision: z.number().int().nonnegative(),
+  /** Absent from servers that predate "Allow once"; they accept only always and for_now. */
+  allowOnce: z.literal(true).optional(),
   requests: z.record(z.string(), projectEgressRequestSchema),
   blockedHosts: z
     .record(z.string(), z.object({ blockedBy: z.string(), blockedAt: z.number() }))

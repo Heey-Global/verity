@@ -35,6 +35,8 @@ afterAll(async () => {
 it('includes the server switch and running generation status on request', async () => {
   const ordinary = await app.inject({ method: 'GET', url: '/projects/a/egress' });
   expect(ordinary.json().policy).not.toHaveProperty('protection');
+  // Newer apps offer "Allow once" only to a server that says it accepts it.
+  expect(ordinary.json().policy.allowOnce).toBe(true);
   const settings = await app.inject({ method: 'GET', url: '/projects/a/egress?status=1' });
   expect(settings.json().policy).toMatchObject({
     protection: 'off',

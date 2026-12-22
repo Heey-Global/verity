@@ -12,7 +12,7 @@ const request = {
   expiresAt: null,
   status: 'pending' as const,
 };
-const policy = { revision: 1, requests: { target: request }, grants: [] };
+const policy = { revision: 1, allowOnce: true as const, requests: { target: request }, grants: [] };
 const clientMock = () => ({
   getProjectEgress: jest.fn().mockResolvedValue(policy),
   decideProjectEgress: jest.fn().mockResolvedValue(undefined),
@@ -242,4 +242,44 @@ it('still reports a refresh failure the connection bar does not show', async () 
   await act(async () => jest.advanceTimersByTime(5000));
   expect(screen.getByText('example.com')).toBeTruthy();
   expect(screen.queryByText('Could not refresh network requests. Try again.')).toBeNull();
+});
+
+// An app updated over the air can meet a server without "Allow once", which rejects it.
+it('keeps the answers an older server understands', async () => {
+  const client = clientMock();
+  const { allowOnce: _unsupported, ...older } = policy;
+  client.getProjectEgress.mockResolvedValue({
+    ...older,
+    requests: { target: { ...request, sandboxGeneration: 'generation-a' } },
+  });
+  await render(
+    <NetworkApprovalPrompt
+      client={client as unknown as VerityClient}
+      projectId="p1"
+      sessionId="session-a"
+    />,
+  );
+  await screen.findByText('Always allow');
+  expect(screen.queryByText('Allow once')).toBeNull();
+  await fireEvent.press(screen.getByText('Allow for now'));
+  expect(client.decideProjectEgress).toHaveBeenCalledWith('p1', {
+    requestId: request.id,
+    revision: 1,
+    allow: true,
+    duration: 'for_now',
+    sessionId: 'session-a',
+    resumeSessionId: 'session-a',
+  });
+  client.decideProjectEgress.mockClear();
+  await waitFor(() => expect(screen.getByText('Always allow')).toBeEnabled());
+  await fireEvent.press(screen.getByText('Always allow'));
+  await waitFor(() =>
+    expect(client.decideProjectEgress).toHaveBeenCalledWith('p1', {
+      requestId: request.id,
+      revision: 1,
+      allow: true,
+      duration: 'always',
+      resumeSessionId: 'session-a',
+    }),
+  );
 });

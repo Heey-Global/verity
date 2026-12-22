@@ -110,10 +110,10 @@ export function NetworkApprovalPrompt({
   const request = pending.find((entry) => targetKey(entry.target) === selectedTarget) ?? pending[0];
   usePermissionHaptic(true, request?.id);
 
-  const decide = async (choice: AccessChoice | 'review'): Promise<void> => {
+  const decide = async (choice: AccessChoice | 'always' | 'review'): Promise<void> => {
     if (!request || !policy || busy.current) return;
     if (choice === 'session' && (!sessionId || !request.sandboxGeneration)) return;
-    if (choice !== 'review') setPendingChoice(choice);
+    if (choice !== 'review' && choice !== 'always') setPendingChoice(choice);
     const current = generation.current;
     busy.current = true;
     policyVersion.current++;
@@ -136,7 +136,7 @@ export function NetworkApprovalPrompt({
                 allow: true,
                 ...(choice === 'session' && sessionId
                   ? { duration: 'for_now' as const, sessionId }
-                  : { duration: 'once' as const }),
+                  : { duration: choice === 'always' ? ('always' as const) : ('once' as const) }),
                 ...(sessionId ? { resumeSessionId: sessionId } : {}),
               }),
         });
@@ -179,8 +179,33 @@ export function NetworkApprovalPrompt({
     onPress: () => void decide('review'),
   };
   const sessionBound = sessionId !== undefined && request?.sandboxGeneration !== undefined;
+  // A server without "Allow once" rejects it; that card keeps the answers it understands.
+  const legacy = policy?.allowOnce !== true;
+  const legacyDecisions: ApprovalAction[] =
+    request === undefined || stale || !legacy
+      ? []
+      : [
+          { label: 'Deny', icon: 'x', disabled: working, onPress: () => void decide('deny') },
+          ...(sessionBound
+            ? [
+                {
+                  label: 'Allow for now',
+                  accessibilityHint: 'Whole project, until this session ends',
+                  disabled: working,
+                  onPress: () => void decide('session'),
+                },
+              ]
+            : []),
+          {
+            label: 'Always allow',
+            variant: 'primary' as const,
+            icon: 'check' as const,
+            disabled: working,
+            onPress: () => void decide('always'),
+          },
+        ];
   const access: AccessDecision | undefined =
-    request === undefined || stale
+    request === undefined || stale || legacy
       ? undefined
       : {
           disabled: working && pendingChoice === undefined,
@@ -189,7 +214,11 @@ export function NetworkApprovalPrompt({
           sessionHint: 'Whole project, until this session ends',
           onDecide: (choice) => void decide(choice),
         };
-  const actions = [...(error ? [refreshAction] : []), ...(stale ? [reviewAction] : [])];
+  const actions = [
+    ...(error ? [refreshAction] : []),
+    ...(stale ? [reviewAction] : []),
+    ...legacyDecisions,
+  ];
   return (
     <ApprovalCard
       // A new request opens unfolded, never inheriting the last one's fold.
