@@ -41,8 +41,9 @@ export function HandoffCard({
   const decision = useApprovalDecision(approval);
   const destination = summary?.destination;
   const existingSession = summary?.targetKind === 'session' || item.sessionId !== undefined;
+  const destinationUnavailable = existingSession && item.sessionName === undefined;
   let project = item.project;
-  if (existingSession && item.sessionName === undefined) project = null;
+  if (destinationUnavailable && item.approvalId !== undefined) project = null;
   if (!existingSession && destination?.project != null && destination.project !== item.projectRef)
     project = destination.project;
   const session =
@@ -95,7 +96,7 @@ export function HandoffCard({
               <Button
                 label="Hand over"
                 size="compact"
-                disabled={decision.deciding !== null}
+                disabled={destinationUnavailable || decision.deciding !== null}
                 loading={decision.deciding === 'allow'}
                 onPress={() => decision.decide(true)}
               />

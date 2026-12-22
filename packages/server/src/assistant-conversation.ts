@@ -75,7 +75,12 @@ export function projectAssistantConversation(
   const closeReply = () => {
     if (reply === undefined) return;
     const text = parseChoicesBlock(reply.text).text.trim();
-    if (text.length > 0) items.push({ kind: 'reply', id: reply.id, at: reply.at, text });
+    // Only omit a standalone acknowledgement. A mixed request can still
+    // have a substantive answer after the successful handoff.
+    const deliveryConfirmation =
+      afterHandoff && /^(?:handed over|i handed the work over|übergeben)[.!]?$/iu.test(text);
+    if (text.length > 0 && !deliveryConfirmation)
+      items.push({ kind: 'reply', id: reply.id, at: reply.at, text });
     reply = undefined;
   };
 
@@ -118,15 +123,13 @@ export function projectAssistantConversation(
       case 'text':
         if (event.parentToolId !== undefined) break;
         reacted(ts);
-        // Delivery is already visible on the card. An independent action or the
-        // next user message resumes normal chat replies.
-        if (afterHandoff) break;
         reply ??= { id: `r-${String(seq)}`, at: ts, text: '' };
         reply.text += event.delta;
         break;
       case 'tool_call': {
         if (event.parentToolId !== undefined) break;
         reacted(ts);
+        if (afterHandoff) closeReply();
         afterHandoff = false;
         const item = toolItem(event.name, event.input, `t-${String(seq)}`, ts);
         if (item === undefined) break;
@@ -139,6 +142,7 @@ export function projectAssistantConversation(
       }
       case 'tool_result': {
         if (event.parentToolId !== undefined) break;
+        if (afterHandoff) closeReply();
         afterHandoff = false;
         const index = tools.get(event.id);
         const item = index === undefined ? undefined : items[index];
@@ -160,14 +164,17 @@ export function projectAssistantConversation(
         break;
       }
       case 'permission':
+        if (afterHandoff) closeReply();
         afterHandoff = false;
         requested.set(event.id, { input: event.input, tool: event.tool, turn, ts });
         break;
       case 'choices':
+        if (afterHandoff) closeReply();
         afterHandoff = false;
         choices = { seq, event };
         break;
       case 'result':
+        if (afterHandoff) closeReply();
         afterHandoff = false;
         if (timed !== undefined)
           timed.timing = { ...timed.timing, doneMs: Math.max(0, ts - timed.at) };

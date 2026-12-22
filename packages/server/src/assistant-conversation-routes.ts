@@ -122,7 +122,8 @@ export function registerAssistantConversationRoutes(
             const project = projectsById.get(target.projectId);
             if (project === undefined || project.hiddenAt !== null || project.archived) return;
             item.project = project.name?.trim() || `${project.owner}/${project.repo}`;
-            item.sessionName = target.name?.trim() || 'Unnamed session';
+            const name = target.name?.trim();
+            if (name) item.sessionName = name;
             return;
           }
           if (item.project === null) return;

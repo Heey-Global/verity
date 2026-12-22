@@ -1114,6 +1114,21 @@ describe('assistant handoff approvals in the conversation', () => {
     ]);
   });
 
+  it('keeps a substantive answer when the handoff is the last action', () => {
+    const projection = projectAssistantConversation(
+      sequenced([
+        ...waiting(handoff('T')),
+        { t: 'tool_result', id: 'call-1', isError: false, output: { sessionId: 'target' } },
+        { t: 'text', delta: 'Handed over.' },
+        { t: 'text', delta: ' The release branch has two required checks.' },
+      ]),
+      idle,
+    );
+    expect(projection.items.filter((item) => item.kind === 'reply')).toEqual([
+      expect.objectContaining({ text: 'Handed over. The release branch has two required checks.' }),
+    ]);
+  });
+
   it('tells a handoff declined on its card from one that failed', () => {
     const result = (text: string): AgentEvent => ({
       t: 'tool_result',

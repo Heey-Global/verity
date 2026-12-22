@@ -221,7 +221,7 @@ it('keeps the installation-specific decision intact inside the panel', async () 
 });
 
 // Older servers can associate a request with a card belonging to a different project.
-it('names only the destination the request itself names', async () => {
+it('blocks handoff when the destination session cannot be named', async () => {
   const bare = { target: { sessionId: 's-9' }, title: input.title, briefing: BRIEFING };
   const screen = await show({
     state: 'needs_you',
@@ -232,7 +232,7 @@ it('names only the destination the request itself names', async () => {
     'From Verity to Project, Session name unavailable',
   );
   expect(screen.queryByText(/elsewhere|s-9/)).toBeNull();
-  expect(screen.getByText('Hand over')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Hand over' })).toBeDisabled();
 });
 
 it('accepts a display name only for the project reference in the approval', async () => {
