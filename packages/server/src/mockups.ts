@@ -339,7 +339,7 @@ function endedImplement(current: SessionMockups, revision: number): MockupAction
 }
 
 /** What the agent hears after ending the review, or after skipping a plan's mockups. */
-export function completedMockupsNote(review: SessionMockups): string {
+function completedMockupsNote(review: SessionMockups): string {
   return review.screens.length === 0
     ? "The plan's mockups are skipped. Continue implementing the plan as the user asked."
     : 'The mockup review has ended. Continue implementing as the user asked, keeping the approved screens and leaving out discarded ones.';
