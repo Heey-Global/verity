@@ -56,3 +56,13 @@ it.each(['queued', 'building', 'applying'] as const)(
     expect(await stopped).toBe(true);
   },
 );
+
+it('retains ordinary build progress without inventing an override attempt', () => {
+  const tracker = new SandboxUpdateProgressTracker(() => 100);
+  tracker.set('ordinary', 'building');
+  expect(new SandboxAttempts().snapshot(tracker.snapshot()).get('ordinary')).toEqual({
+    phase: 'building',
+    since: 100,
+    ahead: null,
+  });
+});

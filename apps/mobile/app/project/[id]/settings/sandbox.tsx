@@ -676,10 +676,7 @@ function SandboxSection({
   const cancelsTurn = interruptionSupported && update?.blockedBy.includes('turn') === true;
 
   const actions: SandboxCardAction[] = [];
-  if (
-    primary.allowed &&
-    !(access.administrator && flow?.phase === 'failed' && primary.label === 'Repair')
-  )
+  if (primary.allowed)
     actions.push({
       label: primary.label,
       icon: primary.label === 'Pause' ? 'pause' : primary.label === 'Repair' ? 'tool' : 'play',

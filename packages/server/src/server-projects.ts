@@ -1100,26 +1100,22 @@ export function installProjects(
         return { error: `project ${id} is already provisioning` };
       }
       let snapshot = await projectActivity(id);
-      if (
-        body?.confirmation &&
-        activityToken(snapshot, await serviceNames(id, snapshot)) !== body.confirmation
-      )
+      let names = body?.confirmation ? await serviceNames(id, snapshot) : [];
+      if (body?.confirmation && activityToken(snapshot, names) !== body.confirmation)
         return changed();
       if (body?.overrideAttempt) {
         if (!(await provisioner.overrideSandboxUpdate?.(id, body.overrideAttempt)))
           return changed();
         snapshot = await projectActivity(id);
-        if (
-          body.confirmation &&
-          activityToken(snapshot, await serviceNames(id, snapshot)) !== body.confirmation
-        )
+        names = await serviceNames(id, snapshot);
+        if (body.confirmation && activityToken(snapshot, names) !== body.confirmation)
           return changed();
       }
       if (activeUpdate(id)) return changed();
       const confirmedServices = body?.confirmation
         ? activityToken(
             { observations: snapshot.observations.filter((o) => o.reason !== 'turn') },
-            await serviceNames(id, snapshot),
+            names,
           )
         : undefined;
       if (body?.cancelTurns === true) {

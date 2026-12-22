@@ -176,3 +176,21 @@ it('keeps repair available for managers after a failed update', async () => {
   await renderSandbox(detail);
   expect(await screen.findByLabelText(label('Repair project'))).toBeEnabled();
 });
+
+it('lets administrators repair a failed base sandbox when the update points to services', async () => {
+  const detail = project('failed', { ...member({ manage: true }), isAdministrator: true });
+  detail.project.imageRef = 'verity:base';
+  detail.project.sandboxUpdate!.lifecycle = {
+    phase: 'failed',
+    attemptId: 'one',
+    revision: 3,
+    phaseSince: 100,
+    targetVersion: null,
+    blockers: [],
+    attention: { required: true },
+    primaryAction: 'services',
+    confirmation: 'snapshot',
+  };
+  await renderSandbox(detail);
+  expect(await screen.findByLabelText(label('Repair project'))).toBeEnabled();
+});

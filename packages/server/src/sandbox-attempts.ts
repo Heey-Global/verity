@@ -40,7 +40,7 @@ export class SandboxAttempts {
     return true;
   }
   snapshot(progress: ReadonlyMap<string, SandboxUpdateProgress>, storage?: BuildStorage) {
-    const result = new Map<string, SandboxUpdateProgress>();
+    const result = new Map(progress);
     for (const [project, attempt] of this.running) {
       const current = progress.get(project);
       if (!current) continue;
