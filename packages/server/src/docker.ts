@@ -1,4 +1,5 @@
 import { readImageDiskUsage } from './docker-image-disk-usage.js';
+import { dockerNetworkCreation, type DockerNetworkCreation } from './docker-networks.js';
 import { dockerNetworkSchema, type DockerNetwork } from './project-network-cleanup.js';
 import { normalizeSecurityOptions } from './docker-security-options.js';
 /**
@@ -61,7 +62,7 @@ export interface DockerImageIdentity {
 
 /** The subset of the Docker Engine REST API Verity calls. §17 socket-proxy
  * scope: only those endpoints the proxy explicitly allows. */
-export interface DockerClient {
+export interface DockerClient extends DockerNetworkCreation {
   /** Create a container without starting it (Engine `/containers/create`). The
    *  `{ Id }` of the new container is returned, NOT the running state. Rejects
    *  with `{ kind: 'image_not_found', image }` when the Engine doesn't have
@@ -175,12 +176,6 @@ export interface DockerClient {
   listNetworks?(): Promise<DockerNetwork[]>;
   /** Exact immutable ID only; never force-disconnect endpoints. */
   removeNetwork?(id: string): Promise<void>;
-  /** Create-only generation bridge. Conflicts must never adopt an existing network. */
-  createEgressNetwork?(
-    name: string,
-    bridge: string,
-    labels?: Record<string, string>,
-  ): Promise<{ id: string }>;
   /** Create a named local volume if absent (Engine `POST /volumes/create`) and
    *  resolve its daemon-side `Mountpoint`. Idempotent: the local driver answers a
    *  create for an existing name with that volume, labels untouched. Optional so
@@ -2480,26 +2475,10 @@ export function createDockerClient(opts: DockerClientOptions): DockerClient {
       const res = await callDocker(doFetch, `${base}/networks/${id}`, 'DELETE', timeoutMs);
       if (!res.ok && res.status !== 404) throw await toDockerError(res);
     },
-    createEgressNetwork: async (name, bridge, labels) => {
-      if (!/^verity-egress-[a-f0-9]{32}$/u.test(name) || !/^vep[a-f0-9]{12}$/u.test(bridge))
-        throw new Error('Invalid generation network');
-      const digest = name.slice('verity-egress-'.length);
-      const subnet = `fd${digest.slice(0, 2)}:${digest.slice(2, 6)}:${digest.slice(6, 10)}:${digest.slice(10, 14)}::/64`;
-      const res = await callDocker(doFetch, `${base}/networks/create`, 'POST', timeoutMs, {
-        Name: name,
-        Driver: 'bridge',
-        CheckDuplicate: true,
-        EnableIPv6: true,
-        ...(labels ? { Labels: labels } : {}),
-        IPAM: { Config: [{ Subnet: subnet }] },
-        Options: { 'com.docker.network.bridge.name': bridge },
-      });
-      if (!res.ok) throw await toDockerError(res);
-      const json = (await res.json()) as { Id?: unknown };
-      if (typeof json.Id !== 'string' || !/^[a-f0-9]{64}$/u.test(json.Id))
-        throw new Error('Invalid generation network identity');
-      return { id: json.Id };
-    },
+    ...dockerNetworkCreation({
+      post: (body) => callDocker(doFetch, `${base}/networks/create`, 'POST', timeoutMs, body),
+      error: (response) => toDockerError(response),
+    }),
     ensureVolume: async (name, opts) => {
       const res = await callDocker(doFetch, `${base}/volumes/create`, 'POST', timeoutMs, {
         Name: name,

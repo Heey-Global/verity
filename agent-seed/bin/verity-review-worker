@@ -19,15 +19,24 @@
 #       diff is forced to text; and git runs with settings forced through its
 #       environment, which repository config cannot override.
 #
+#   verity-review-worker forward
+#       The review's relay, in a container of its own run like the project
+#       relay (its runtime and identity), with only the egress gateway's
+#       sockets under /run/verity-egress: forwards the relay's ports to those
+#       sockets on the review's internal network. It reads no project files
+#       and holds no key; its ports only carry TLS the gateway authenticates.
+#       It prints nothing but the errno name of a failed connect to a socket,
+#       and `VERITY_REVIEW_RELAY <token>` when it stops.
+#
 #   verity-review-worker review
-#       In a container without network, with /out mounted read-only at /review,
-#       the project's Wiki read-only at /knowledge, and the egress gateway's
-#       sockets under /run/verity-egress: starts a forwarder from the relay's
-#       ports on loopback to those sockets (the relay's name resolves to
-#       loopback here), the egress connector as the Runner identity, then the
-#       reviewer CLI of the session's backend as the agent identity, which can
-#       neither read the connector's key nor open the sockets; the forwarder's
-#       port only carries TLS the gateway authenticates with that key.
+#       In a container whose only network is the review's internal one, with
+#       /out mounted read-only at /review and the project's Wiki read-only at
+#       /knowledge: waits for the review's relay (the project relay's name
+#       resolves to it here), starts the egress connector as the Runner
+#       identity, then the reviewer CLI of the session's backend as the agent
+#       identity, which cannot read the connector's key. Under gVisor this
+#       container may not open a host socket, which is why the relay is a
+#       container of its own, as it is for the sandbox.
 #
 # Each step ends by printing its result as JSON in numbered base64 parts,
 # `VERITY_REVIEW_RESULT <n>/<total> <part>`; the Server reads nothing else from
@@ -450,8 +459,8 @@ run_reviewer() {
   esac
 }
 
-# Stands in for the project relay: a plain byte pipe from a loopback port to a
-# gateway socket, as the relay does it. TLS runs end to end through it.
+# Stands in for the project relay: a plain byte pipe from a port on the review's
+# network to a gateway socket, as the relay does it. TLS runs end to end through it.
 FORWARD='
 import errno, socket, sys, threading
 
@@ -471,18 +480,27 @@ def pipe(source, target):
             except OSError:
                 pass
 
-def serve(port, path):
+def listen(port):
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind(("127.0.0.1", port))
-    listener.listen(64)
+    try:
+        listener.bind(("0.0.0.0", port))
+        listener.listen(64)
+    except OSError as error:
+        # A relay that cannot listen ends, and says so as a fixed token.
+        sys.stderr.write("VERITY_REVIEW_RELAY listen-" + errno.errorcode.get(error.errno, "OSError") + "\n")
+        sys.stderr.flush()
+        sys.exit(1)
+    return listener
+
+def serve(listener, path):
     while True:
         client, _ = listener.accept()
         upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             upstream.connect(path)
         except OSError as error:
-            # Only the errno name: the worker quotes it when the reviewer fails.
+            # Only the errno name: the Server quotes it when the reviewer fails.
             sys.stderr.write(errno.errorcode.get(error.errno, "OSError") + "\n")
             sys.stderr.flush()
             upstream.close()
@@ -491,9 +509,10 @@ def serve(port, path):
         threading.Thread(target=pipe, args=(client, upstream), daemon=True).start()
         threading.Thread(target=pipe, args=(upstream, client), daemon=True).start()
 
-for spec in sys.argv[1:]:
-    port, path = spec.split(":", 1)
-    threading.Thread(target=serve, args=(int(port), path), daemon=True).start()
+routes = [spec.split(":", 1) for spec in sys.argv[1:]]
+listeners = [(listen(int(port)), path) for port, path in routes]
+for listener, path in listeners:
+    threading.Thread(target=serve, args=(listener, path), daemon=True).start()
 threading.Event().wait()
 '
 
@@ -502,40 +521,63 @@ url_port() {
   python3 -I -c 'import sys, urllib.parse; print(urllib.parse.urlsplit(sys.argv[1]).port or 443)' "$1"
 }
 
-start_forwarder() {
-  local runner="$1" errors="$2" gid="${VERITY_REVIEW_GATEWAY_GID:-}" routes=() kind url port
-  [[ "$gid" =~ ^[1-9][0-9]*$ ]] || fail 'no socket group for the egress gateway'
-  # Socket directories are 0710. Root without DAC_OVERRIDE cannot traverse
-  # them. Probe with exactly the identity that connects to the gateway.
-  local as_forwarder=(setpriv --reuid="$runner" --regid="$runner" --groups="$gid" --inh-caps=-all)
+# The egress port of each gateway socket the Server named, as `<port>:<kind>`.
+gateway_routes() {
+  local kind url port
   IFS=',' read -r -a kinds <<<"${VERITY_REVIEW_GATEWAY_SOCKETS:-}"
   for kind in "${kinds[@]}"; do
     case "$kind" in
       claude) url="${VERITY_CLAUDE_EGRESS_URL:-}" ;;
       codex) url="${VERITY_CODEX_EGRESS_URL:-}" ;;
-      *) fail 'unknown egress gateway socket' ;;
+      *) return 1 ;;
     esac
-    [ -n "$url" ] || fail "no egress address for $kind"
-    port="$(url_port "$url")" || fail "invalid egress address for $kind"
-    "${as_forwarder[@]}" test -S "/run/verity-egress/$kind/$kind.sock" ||
-      fail "the $kind gateway socket is missing or inaccessible"
-    routes+=("$port:/run/verity-egress/$kind/$kind.sock")
+    [ -n "$url" ] || return 1
+    port="$(url_port "$url")" || return 1
+    printf '%s:%s\n' "$port" "$kind"
   done
-  [ "${#routes[@]}" -gt 0 ] || fail 'no egress gateway socket'
-  # The socket group only here: neither the connector nor the reviewer has it.
-  # Its errors go to a file this script opened: the forwarder may append only.
-  "${as_forwarder[@]}" python3 -I -c "$FORWARD" "${routes[@]}" </dev/null >/dev/null 2>>"$errors" &
-  local route attempt
-  for route in "${routes[@]}"; do
-    for attempt in $(seq 1 50); do
-      (exec 3<>"/dev/tcp/127.0.0.1/${route%%:*}") 2>/dev/null && break
-      [ "$attempt" -lt 50 ] || fail 'the egress forwarder did not start'
+}
+
+# Why the review's relay stopped, as a fixed token the Server quotes.
+relay_fail() {
+  printf 'VERITY_REVIEW_RELAY %s\n' "$1" >&2
+  exit 1
+}
+
+# The review's relay. It runs as the project relay's identity: only its group
+# may open the gateway sockets, and it has no capability to become another.
+forward_step() {
+  [ "$(id -u)" -ne 0 ] || relay_fail root
+  local routes=() route kind
+  local listed
+  listed="$(gateway_routes)" || relay_fail no-address
+  while IFS= read -r route; do
+    [ -n "$route" ] || continue
+    kind="${route#*:}"
+    [ -S "/run/verity-egress/$kind/$kind.sock" ] || relay_fail "no-$kind-socket"
+    routes+=("${route%%:*}:/run/verity-egress/$kind/$kind.sock")
+  done <<<"$listed"
+  [ "${#routes[@]}" -gt 0 ] || relay_fail no-socket
+  exec python3 -I -c "$FORWARD" "${routes[@]}" </dev/null
+}
+
+# Waits until the review's relay answers on every port the reviewer will use.
+await_relay() {
+  local listed route url host attempt
+  listed="$(gateway_routes)" || fail 'no egress address for a gateway socket'
+  [ -n "$listed" ] || fail 'no egress gateway socket'
+  while IFS= read -r route; do
+    case "${route#*:}" in
+      claude) url="$VERITY_CLAUDE_EGRESS_URL" ;;
+      *) url="$VERITY_CODEX_EGRESS_URL" ;;
+    esac
+    host="$(python3 -I -c 'import sys, urllib.parse; print(urllib.parse.urlsplit(sys.argv[1]).hostname or "")' "$url")"
+    [ -n "$host" ] || fail 'invalid egress address'
+    for attempt in $(seq 1 100); do
+      (exec 3<>"/dev/tcp/$host/${route%%:*}") 2>/dev/null && break
+      [ "$attempt" -lt 100 ] || fail "the review's relay did not answer"
       sleep 0.1
     done
-  done
-  # Only errors from the review onwards say why the reviewer failed. The
-  # forwarder appends, so truncating leaves its stream intact.
-  : >"$errors"
+  done <<<"$listed"
 }
 
 # The reviewer's answer, read leniently: a model is loose with shapes, so keep
@@ -588,18 +630,15 @@ reviewer_failure() {
   printf 'the reviewer did not finish (exit %s%s)%s' "$status" "${egress:+; $egress}" "${detail:+: $detail}"
 }
 
-# Why the reviewer's model requests did not reach the gateway: the last error of
-# the forwarder's connect to the gateway socket and the last request the egress
-# connector rejected. Both are classifications (an errno name, an error class
-# and code), never upstream text; they come first, so a cut message keeps them.
+# Why the reviewer's model requests did not reach the gateway, as far as this
+# container sees it: the last request the egress connector rejected. It is a
+# classification (an error class and code), never upstream text, and comes
+# first, so a cut message keeps it. The Server adds the review relay's errno.
 egress_detail() {
-  local forwarder connector detail=''
-  # Only the errno lines: a Python traceback in the same stream is no classification.
-  forwarder="$(grep -E '^E[A-Z0-9]{1,30}$' "$1" 2>/dev/null | tail -n 1)"
-  connector="$(printf '%s\n' "${2:-}" | jq -Rr 'fromjson? | select(type == "object" and .event == "egress-connector" and .outcome == "rejected") | .reason | strings' 2>/dev/null |
+  local connector detail=''
+  connector="$(printf '%s\n' "${1:-}" | jq -Rr 'fromjson? | select(type == "object" and .event == "egress-connector" and .outcome == "rejected") | .reason | strings' 2>/dev/null |
     tail -n 1 | tr -cd 'A-Za-z0-9_/.<>-' | head -c 60)"
-  [ -z "$forwarder" ] || detail="gateway socket $forwarder"
-  [ -z "$connector" ] || detail="${detail:+$detail, }connector $connector"
+  [ -z "$connector" ] || detail="connector $connector"
   printf '%s' "${detail:+egress: $detail}"
 }
 
@@ -609,9 +648,7 @@ review_step() {
   [[ "$runner" =~ ^[1-9][0-9]*$ ]] || fail 'no Runner identity for the egress connector'
   # The key stays the connector's only while the two identities differ.
   [ "$runner" != "$AGENT_UID" ] || fail 'the reviewer would share the connector identity'
-  local forward_errors
-  forward_errors="$(mktemp)"
-  start_forwarder "$runner" "$forward_errors"
+  await_relay
   setpriv --reuid="$runner" --regid="$runner" --clear-groups --inh-caps=-all \
     "$CONNECTOR_START" --standalone >/dev/null 2>&1 ||
     fail 'the egress connector did not start'
@@ -634,7 +671,7 @@ review_step() {
     local connector_log
     connector_log="$(setpriv --reuid="$runner" --regid="$runner" --clear-groups --inh-caps=-all \
       tail -n 200 "/tmp/verity-egress-$runner/egress-connector.log" 2>/dev/null || true)"
-    fail "$(reviewer_failure "$finished" "$out" "$(egress_detail "$forward_errors" "$connector_log")")"
+    fail "$(reviewer_failure "$finished" "$out" "$(egress_detail "$connector_log")")"
   fi
   # Through a file, not an argument: one argument holds at most 128 KiB.
   local findings
@@ -652,6 +689,7 @@ case "${1:-}" in
     [ "$#" -eq 5 ] || fail 'usage: export <worktree> <base> <head> <policy>'
     export_step "$2" "$3" "$4" "$5"
     ;;
+  forward) forward_step ;;
   review) review_step ;;
-  *) fail 'usage: verity-review-worker export|review' ;;
+  *) fail 'usage: verity-review-worker export|forward|review' ;;
 esac

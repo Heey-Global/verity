@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 import type { ContainerSpec, DockerClient } from '../docker.js';
 import { normalizeSecurityOptions } from '../docker-security-options.js';
@@ -5,9 +6,26 @@ import { normalizeSecurityOptions } from '../docker-security-options.js';
 /** The Docker calls a review needs; all optional ones are required here. */
 export type ReviewDocker = Pick<
   DockerClient,
-  'createContainer' | 'startContainer' | 'removeContainer'
+  'createContainer' | 'startContainer' | 'removeContainer' | 'inspectContainer'
 > &
-  Required<Pick<DockerClient, 'waitContainer' | 'containerLogs' | 'ensureVolume' | 'removeVolume'>>;
+  Required<
+    Pick<
+      DockerClient,
+      | 'waitContainer'
+      | 'containerLogs'
+      | 'ensureVolume'
+      | 'removeVolume'
+      | 'createReviewNetwork'
+      | 'inspectNetwork'
+      | 'removeNetwork'
+    >
+  >;
+
+/** What removes a review's resources needs of Docker. */
+export type ReviewCleanupDocker = Pick<
+  ReviewDocker,
+  'removeContainer' | 'removeVolume' | 'inspectNetwork' | 'removeNetwork'
+>;
 
 /** A directory on the host, or below a named volume. */
 export type ReviewMountSource =
@@ -47,15 +65,17 @@ export interface ReviewContainersInput {
    *  scan takes its allowlist from there, never from a ref in the clone. */
   policySha: string;
   /**
-   * The egress gateway of the person's sandbox generation, reached without any
-   * network: the directories of its Claude and Codex sockets — the ones the
-   * project relay forwards to — mounted read-only, and the relay's name, which
-   * resolves to the reviewer's own loopback where a forwarder stands in for
-   * the relay. Only the socket group may connect; the reviewer CLI is not in it.
+   * The egress gateway of the person's sandbox generation, reached the way the
+   * sandbox reaches it: through a relay. The review's own relay is a forwarder
+   * in a container of its own, run like the project relay (its runtime and its
+   * identity, which holds the socket group) with the directories of the Claude
+   * and Codex sockets mounted read-only. The reviewer reaches it over a
+   * network that only the two of them share, under the project relay's name.
    */
   gateway: {
     relayHost: string;
-    gid: number;
+    /** The project relay's OCI runtime and `uid:gid`, copied from its container. */
+    relay: { runtime?: string | undefined; user: string };
     sockets: Array<{ kind: 'claude' | 'codex'; source: ReviewMountSource }>;
   };
   /** The egress material and connector settings of the person's sandbox. */
@@ -166,11 +186,19 @@ function reviewResourceNames(reviewId: string) {
     /** The export's private copy of the checked objects; never the reviewer's. */
     scratch: `verity-review-scratch-${id}`,
     exporter: `verity-review-export-${id}`,
+    /** The review's relay: the forwarder to the gateway sockets. */
+    forwarder: `verity-review-relay-${id}`,
     reviewer: `verity-review-${id}`,
+    /** Internal: no gateway, no route out. Only the forwarder and the reviewer. */
+    network: `verity-review-net-${id}`,
   };
 }
 
 const RELAY_HOST = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/u;
+/** A numeric identity that is not root: the forwarder never runs as uid 0. */
+const RELAY_USER = /^[1-9][0-9]{0,9}:[1-9][0-9]{0,9}$/u;
+/** The egress addresses the forwarder takes its listening ports from. */
+const FORWARDER_ENV = /^VERITY_(CLAUDE|CODEX)_EGRESS_URL=/u;
 
 /** The export: the tree, the diff and the secret scan, without any network. */
 export function exportSpec(input: ReviewContainersInput): ContainerSpec {
@@ -214,59 +242,101 @@ export function exportSpec(input: ReviewContainersInput): ContainerSpec {
   };
 }
 
+function mountsOf(mounts: Array<{ source: ReviewMountSource; target: string }>) {
+  return {
+    volumeMounts: mounts.flatMap(({ target, source }) =>
+      source.kind === 'volume'
+        ? [{ volume: source.volume, subpath: source.subpath, target, readOnly: true }]
+        : [],
+    ),
+    binds: mounts.flatMap(({ target, source }) =>
+      source.kind === 'bind' ? [`${source.hostDir}:${target}:ro`] : [],
+    ),
+  };
+}
+
+/**
+ * The review's relay, built like the project relay: its runtime and its
+ * identity, which holds the socket group, and nothing else of the sandbox.
+ * It runs a fixed forwarder from the Server's seed with the gateway sockets
+ * read-only — no project files, no knowledge, no egress key, no capability.
+ * It exists because the reviewer runs under the sandbox's gVisor runtime,
+ * which may create host sockets but never open one; the project relay is
+ * the sandbox's way out for the same reason.
+ */
+export function forwarderSpec(input: ReviewContainersInput): ContainerSpec {
+  const names = reviewResourceNames(input.reviewId);
+  const { relay, sockets } = input.gateway;
+  if (!RELAY_USER.test(relay.user)) throw new Error('Invalid relay identity');
+  if (relay.runtime !== undefined && !RELAY_HOST.test(relay.runtime))
+    throw new Error('Invalid relay runtime');
+  const mounts = mountsOf(
+    sockets.map(({ kind, source }) => ({ source, target: `/run/verity-egress/${kind}` })),
+  );
+  return {
+    image: input.base.image,
+    name: names.forwarder,
+    labels: labels(input),
+    ...(relay.runtime ? { runtime: relay.runtime } : {}),
+    user: relay.user,
+    network: names.network,
+    capDrop: ['ALL'],
+    securityOpt: ['no-new-privileges=true'],
+    readOnlyRootfs: true,
+    tmpfs: { '/tmp': 'rw,noexec,nosuid,nodev,size=1m' },
+    // As the project relay states it: the relay's ports, whatever they are,
+    // need no capability to bind.
+    sysctls: { 'net.ipv4.ip_unprivileged_port_start': '53' },
+    memoryBytes: 128 * 1024 * 1024,
+    pidsLimit: 64,
+    volumeMounts: mounts.volumeMounts,
+    binds: [seedBind(input), ...mounts.binds],
+    env: [
+      ...input.egress.env.filter((entry) => FORWARDER_ENV.test(entry)),
+      `VERITY_REVIEW_GATEWAY_SOCKETS=${sockets.map(({ kind }) => kind).join(',')}`,
+    ],
+    entrypoint: [WORKER],
+    command: ['forward'],
+  };
+}
+
 /**
  * The reviewer: the exported tree and the project's Wiki read-only, no clone,
- * no secrets, no Docker and no network at all — the egress gateway's sockets
- * are its only way out. It starts as root with just enough capability to drop
- * to three identities — the forwarder's, the connector's and the reviewer's —
- * and keeps none of it afterwards.
+ * no secrets, no Docker, no gateway socket and no network but the review's
+ * own, on which only its relay answers. It starts as root with just enough
+ * capability to drop to two identities — the connector's and the
+ * reviewer's — and keeps none of it afterwards.
  */
-export function reviewerSpec(input: ReviewContainersInput): ContainerSpec {
+export function reviewerSpec(input: ReviewContainersInput, relayAddress: string): ContainerSpec {
   const names = reviewResourceNames(input.reviewId);
   const { gateway } = input;
   if (!RELAY_HOST.test(gateway.relayHost)) throw new Error('Invalid relay host name');
-  if (!Number.isInteger(gateway.gid) || gateway.gid < 1) throw new Error('Invalid socket group');
+  if (!isIP(relayAddress)) throw new Error('Invalid relay address');
   // Everything the reviewer reads from outside its own export, all read-only.
-  const mounts = [
-    ...input.egress.mounts,
-    ...(input.knowledge ?? []),
-    ...gateway.sockets.map(({ kind, source }) => ({
-      source,
-      target: `/run/verity-egress/${kind}`,
-    })),
-  ];
+  const mounts = mountsOf([...input.egress.mounts, ...(input.knowledge ?? [])]);
   return {
     ...isolation(input.base),
     image: input.base.image,
     name: names.reviewer,
     labels: labels(input),
     user: '0:0',
-    network: 'none',
-    // The relay's name points at the forwarder on loopback: address and TLS
-    // name stay exactly what the sandbox's connector uses.
-    extraHosts: [`${gateway.relayHost}:127.0.0.1`],
+    network: names.network,
+    // The relay's name points at the review's relay, as a hosts entry: gVisor
+    // cannot use Docker's resolver. Address and TLS name stay exactly what
+    // the sandbox's connector uses.
+    extraHosts: [`${gateway.relayHost}:${relayAddress}`],
     capDrop: ['ALL'],
     // Enough to hand files to and drop into the identities; root cannot read
     // the connector's key (no DAC_OVERRIDE).
     capAdd: ['SETUID', 'SETGID', 'CHOWN'],
     volumeMounts: [
       { volume: names.volume, target: '/review', readOnly: true },
-      ...mounts.flatMap(({ target, source }) =>
-        source.kind === 'volume'
-          ? [{ volume: source.volume, subpath: source.subpath, target, readOnly: true }]
-          : [],
-      ),
+      ...mounts.volumeMounts,
     ],
-    binds: [
-      seedBind(input),
-      ...mounts.flatMap(({ target, source }) =>
-        source.kind === 'bind' ? [`${source.hostDir}:${target}:ro`] : [],
-      ),
-    ],
+    binds: [seedBind(input), ...mounts.binds],
     env: [
       ...input.egress.env,
       ...input.reviewerEnv,
-      `VERITY_REVIEW_GATEWAY_GID=${String(gateway.gid)}`,
       `VERITY_REVIEW_GATEWAY_SOCKETS=${gateway.sockets.map(({ kind }) => kind).join(',')}`,
     ],
     entrypoint: [WORKER],
@@ -308,10 +378,81 @@ async function runToResult<T>(
   );
 }
 
+/** The forwarder's last failed connect to a gateway socket, as an errno name. */
+const ERRNO_LINE = /^(?:\S+ )?(E[A-Z0-9]{1,30})\s*$/u;
+/** Why the review's relay stopped, as one of the worker's fixed tokens. */
+const RELAY_LINE = /^(?:\S+ )?VERITY_REVIEW_RELAY ([a-z][a-zA-Z0-9-]{0,40})\s*$/u;
+
+function lastMatch(logs: string, pattern: RegExp): string | undefined {
+  return logs
+    .split('\n')
+    .flatMap((line) => pattern.exec(line)?.[1] ?? [])
+    .at(-1);
+}
+
+/** What the review's relay saw of the egress path: classifications only, never text. */
+function relayDetail(logs: string): string | undefined {
+  const stopped = lastMatch(logs, RELAY_LINE);
+  const errno = lastMatch(logs, ERRNO_LINE);
+  const parts = [
+    ...(stopped === undefined ? [] : [`relay ${stopped}`]),
+    ...(errno === undefined ? [] : [`gateway socket ${errno}`]),
+  ];
+  return parts.length === 0 ? undefined : parts.join(', ');
+}
+
 /**
- * Runs a review's two containers and removes everything it created, whatever
- * happens. Returns the export's result, and the reviewer's when the export
- * found nothing that stops the review.
+ * Adds what the review's relay saw to the reviewer's failure, where the
+ * reviewer names what it saw of the egress path itself: `(exit 1; egress:
+ * gateway socket ECONNREFUSED, connector …)`. Only the worker's own prefix is
+ * matched; what follows it is the reviewer CLI's output.
+ */
+export function withGatewayDetail(error: string, logs: string): string {
+  const detail = relayDetail(logs);
+  if (detail === undefined) return error;
+  const head =
+    /^the reviewer (?:did not finish \(exit \d+(?:; egress: )?|timed out(?: \(egress: )?)/u.exec(
+      error,
+    )?.[0];
+  const rest = head === undefined ? error : error.slice(head.length);
+  const detailed =
+    head === undefined
+      ? `egress: ${detail}; ${error}`
+      : head.endsWith('egress: ')
+        ? `${head}${detail}, ${rest}`
+        : head.startsWith('the reviewer timed out')
+          ? `${head} (egress: ${detail})${rest}`
+          : `${head}; egress: ${detail}${rest}`;
+  return detailed.slice(0, 2000);
+}
+
+/** Starts the review's relay on the review's network and answers its address there. */
+async function startForwarder(docker: ReviewDocker, input: ReviewContainersInput) {
+  const names = reviewResourceNames(input.reviewId);
+  const spec = forwarderSpec(input);
+  await docker.createReviewNetwork(names.network, labels(input));
+  await docker.createContainer(spec);
+  await docker.startContainer(spec.name);
+  const inspect = await docker.inspectContainer(spec.name);
+  const address = inspect.networks?.[names.network]?.ipAddress;
+  if (inspect.running && address && isIP(address)) return address;
+  const stopped = lastMatch(await relayLogs(docker, input.reviewId), RELAY_LINE);
+  throw new Error(`The review's relay did not start${stopped ? ` (${stopped})` : ''}`);
+}
+
+/** The end of the review relay's output; empty when there is none to read. */
+function relayLogs(docker: ReviewDocker, reviewId: string): Promise<string> {
+  return docker
+    .containerLogs(reviewResourceNames(reviewId).forwarder, 200)
+    .catch(() => '')
+    .then((logs) => logs.slice(-16_384));
+}
+
+/**
+ * Runs a review's containers — the export, then the review's relay and the
+ * reviewer — and removes everything it created, whatever happens. Returns the
+ * export's result, and the reviewer's when the export found nothing that
+ * stops the review.
  */
 export async function runReviewContainers(
   docker: ReviewDocker,
@@ -331,21 +472,52 @@ export async function runReviewContainers(
     await docker.removeContainer(names.exporter).catch(() => undefined);
     await docker.removeVolume(names.scratch).catch(() => undefined);
     if (!exported.ok || exported.scan !== 0) return { exported };
-    const reviewed = await runToResult(docker, reviewerSpec(input), reviewResult, remaining());
-    return { exported, reviewed };
+    // A network left by an earlier attempt of this review would be adopted.
+    await removeReviewNetwork(docker, input.reviewId);
+    const relayAddress = await startForwarder(docker, input);
+    const reviewed = await runToResult(
+      docker,
+      reviewerSpec(input, relayAddress),
+      reviewResult,
+      remaining(),
+    );
+    if (reviewed.ok) return { exported, reviewed };
+    const logs = await relayLogs(docker, input.reviewId);
+    return {
+      exported,
+      reviewed: { ...reviewed, error: withGatewayDetail(reviewed.error, logs) },
+    };
   } finally {
     await removeReviewResources(docker, input.reviewId);
   }
 }
 
-/** Removes a review's containers and volumes, whichever of them exist. */
+/**
+ * Removes the review's network when it is this review's: Docker removes a
+ * network only by its id, and only one carrying this review's label.
+ */
+async function removeReviewNetwork(docker: ReviewCleanupDocker, reviewId: string) {
+  const network = await docker.inspectNetwork(reviewResourceNames(reviewId).network);
+  if (network === undefined) return;
+  if (
+    network.Labels?.['verity.component'] !== 'code-review' ||
+    network.Labels['verity.code-review'] !== reviewId
+  )
+    throw new Error("The review network is not this review's");
+  await docker.removeNetwork(network.Id);
+}
+
+/** Removes a review's containers, network and volumes, whichever of them exist. */
 export async function removeReviewResources(
-  docker: Pick<ReviewDocker, 'removeContainer' | 'removeVolume'>,
+  docker: ReviewCleanupDocker,
   reviewId: string,
 ): Promise<void> {
   const names = reviewResourceNames(reviewId);
   await docker.removeContainer(names.exporter).catch(() => undefined);
   await docker.removeContainer(names.reviewer).catch(() => undefined);
+  await docker.removeContainer(names.forwarder).catch(() => undefined);
+  // After the containers: Docker keeps a network that still has an endpoint.
+  await removeReviewNetwork(docker, reviewId).catch(() => undefined);
   await docker.removeVolume(names.volume).catch(() => undefined);
   await docker.removeVolume(names.scratch).catch(() => undefined);
 }

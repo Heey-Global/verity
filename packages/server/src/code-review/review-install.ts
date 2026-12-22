@@ -20,13 +20,21 @@ const COMPONENT = 'code-review';
 
 /**
  * After a restart: ends every review started before this process as failed —
- * a process that is going away cannot finish it — and removes the containers
- * and volumes of every review that is no longer running. Only reviews started
- * after this process booted keep theirs.
+ * a process that is going away cannot finish it — and removes the containers,
+ * networks and volumes of every review that is no longer running. Only reviews
+ * started after this process booted keep theirs.
  */
 export async function sweepCodeReviews(
   store: Pick<CodeReviewStore, 'failRunning' | 'get'>,
-  docker: Pick<DockerClient, 'listContainers' | 'listVolumes' | 'removeContainer' | 'removeVolume'>,
+  docker: Pick<
+    DockerClient,
+    | 'listContainers'
+    | 'listVolumes'
+    | 'listNetworks'
+    | 'removeContainer'
+    | 'removeVolume'
+    | 'removeNetwork'
+  >,
   bootedAt: Date,
 ): Promise<void> {
   await store.failRunning('The server restarted during the review.', bootedAt);
@@ -45,6 +53,10 @@ export async function sweepCodeReviews(
   for (const container of (await docker.listContainers?.()) ?? [])
     if (await finished(container.labels))
       await docker.removeContainer(container.id).catch(() => undefined);
+  // After the containers: Docker keeps a network that still has an endpoint.
+  for (const network of (await docker.listNetworks?.()) ?? [])
+    if (await finished(network.Labels ?? undefined))
+      await docker.removeNetwork?.(network.Id).catch(() => undefined);
   for (const volume of (await docker.listVolumes?.()) ?? [])
     if (await finished(volume.labels))
       await docker.removeVolume?.(volume.name).catch(() => undefined);
@@ -63,6 +75,9 @@ export function installCodeReview(app: FastifyInstance, ctx: ServerContext): voi
     docker.containerLogs &&
     docker.ensureVolume &&
     docker.removeVolume &&
+    docker.createReviewNetwork &&
+    docker.inspectNetwork &&
+    docker.removeNetwork &&
     deps.projectRepository
       ? new CodeReviewService({
           store: deps.eventStore,
@@ -75,6 +90,9 @@ export function installCodeReview(app: FastifyInstance, ctx: ServerContext): voi
             containerLogs: docker.containerLogs.bind(docker),
             ensureVolume: docker.ensureVolume.bind(docker),
             removeVolume: docker.removeVolume.bind(docker),
+            createReviewNetwork: docker.createReviewNetwork.bind(docker),
+            inspectNetwork: docker.inspectNetwork.bind(docker),
+            removeNetwork: docker.removeNetwork.bind(docker),
           },
           context: createReviewContext({
             ...runtime,

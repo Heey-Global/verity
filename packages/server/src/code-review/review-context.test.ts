@@ -14,6 +14,7 @@ function setup(
     worktree?: string;
     running?: boolean;
     kind?: string;
+    relay?: { running: boolean; user?: string; runtime?: string } | undefined;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'review-context-'));
@@ -48,13 +49,19 @@ function setup(
       projectTeam: async () => undefined,
     },
     docker: {
-      inspectContainer: async () => ({
-        running: over.running ?? true,
-        image: 'sandbox@sha256:1',
-        runtime: 'runsc',
-        memoryBytes: 1024,
-        env: ['VERITY_CLAUDE_CONNECTOR_PORT=7443'],
-      }),
+      inspectContainer: async (name: string) => {
+        if (name !== 'verity-p') {
+          if (over.relay === undefined && 'relay' in over) throw new Error('no such container');
+          return over.relay ?? { running: true, user: '65532:65532', runtime: 'runsc-relay' };
+        }
+        return {
+          running: over.running ?? true,
+          image: 'sandbox@sha256:1',
+          runtime: 'runsc',
+          memoryBytes: 1024,
+          env: ['VERITY_CLAUDE_CONNECTOR_PORT=7443'],
+        };
+      },
     },
     repositoryFor: async () => ({
       hostName: 'GitHub',
@@ -81,7 +88,8 @@ describe('createReviewContext', () => {
       backend: 'claude',
       sandboxContainer: 'verity-p',
       repositoryId: 'default:p',
-      gateway: { gid: 65532 },
+      // The review's relay runs like the project relay, never like the sandbox.
+      gateway: { relay: { user: '65532:65532', runtime: 'runsc-relay' } },
     });
     expect(context.gateway?.sockets.map(({ kind }) => kind)).toEqual(['claude', 'codex']);
     expect(context.reviewerEnv[0]).toMatch(/^VERITY_REVIEW_CLAUDE_TOKEN=/u);
@@ -101,6 +109,33 @@ describe('createReviewContext', () => {
   it('has no gateway while this process does not hold the generation’s relay', async () => {
     const context = await setup({ relayActive: false })('s', caller);
     expect('refusal' in context ? 'refused' : context.gateway).toBeUndefined();
+  });
+
+  it('runs the review relay with the default runtime where the project relay has none', async () => {
+    const context = await setup({ relay: { running: true, user: '65532:65532' } })('s', caller);
+    if ('refusal' in context) throw new Error(context.refusal);
+    expect(context.gateway?.relay).toEqual({ user: '65532:65532' });
+  });
+
+  it('refuses a running project relay outside the socket group', async () => {
+    for (const relay of [{ running: true, user: '65532:1000' }, { running: true }]) {
+      const context = await setup({ relay })('s', caller);
+      if ('refusal' in context) throw new Error(context.refusal);
+      expect(context.gateway).toBeUndefined();
+      expect(context.unavailable).toBe(
+        'This server has no gateway for the reviewer in this sandbox.',
+      );
+    }
+  });
+
+  it('waits while the project relay is not running', async () => {
+    for (const relay of [undefined, { running: false, user: '65532:65532' }]) {
+      const context = await setup({ relay })('s', caller);
+      if ('refusal' in context) throw new Error(context.refusal);
+      expect(context.gateway).toBeUndefined();
+      // A relay that is down comes back: no permanent refusal.
+      expect(context.unavailable).toBeUndefined();
+    }
   });
 
   it('refuses a worktree outside the clone and a stopped sandbox', async () => {
