@@ -27,7 +27,7 @@ describe('createReviewNetwork', () => {
   const name = 'verity-review-net-0f8e3c1a';
   const labels = { 'verity.component': 'code-review', 'verity.code-review': 'r1' };
 
-  it('creates the network internal: Docker gives it no gateway, so nothing on it routes out', async () => {
+  it('creates the network internal and without a host address on it', async () => {
     const id = 'c'.repeat(64);
     const { docker, requests } = client(201, { Id: id });
     expect(await docker.createReviewNetwork!(name, labels)).toEqual({ id });
@@ -40,6 +40,9 @@ describe('createReviewNetwork', () => {
           Driver: 'bridge',
           CheckDuplicate: true,
           Internal: true,
+          // Without it the host keeps the bridge's gateway address, and the
+          // reviewer reaches every host service listening on all addresses.
+          Options: { 'com.docker.network.bridge.gateway_mode_ipv4': 'isolated' },
           Labels: labels,
         },
       },

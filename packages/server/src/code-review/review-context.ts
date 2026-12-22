@@ -189,9 +189,10 @@ export function createReviewContext(deps: ReviewContextDeps) {
         : undefined;
     // A running relay without the reviewer's gateway will not grow one; a relay
     // that is down will come back.
+    // A running relay outside the socket group could not reach the gateway either.
     const missing =
       unavailable ??
-      (relay && gateway === undefined
+      ((relay && gateway === undefined) || (relayContainer?.running && !relay)
         ? 'This server has no gateway for the reviewer in this sandbox.'
         : undefined);
 

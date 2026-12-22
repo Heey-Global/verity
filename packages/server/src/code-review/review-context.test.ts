@@ -117,13 +117,19 @@ describe('createReviewContext', () => {
     expect(context.gateway?.relay).toEqual({ user: '65532:65532' });
   });
 
-  it('waits while the project relay is not running, or not in the socket group', async () => {
-    for (const relay of [
-      undefined,
-      { running: false, user: '65532:65532' },
-      { running: true, user: '65532:1000' },
-      { running: true },
-    ]) {
+  it('refuses a running project relay outside the socket group', async () => {
+    for (const relay of [{ running: true, user: '65532:1000' }, { running: true }]) {
+      const context = await setup({ relay })('s', caller);
+      if ('refusal' in context) throw new Error(context.refusal);
+      expect(context.gateway).toBeUndefined();
+      expect(context.unavailable).toBe(
+        'This server has no gateway for the reviewer in this sandbox.',
+      );
+    }
+  });
+
+  it('waits while the project relay is not running', async () => {
+    for (const relay of [undefined, { running: false, user: '65532:65532' }]) {
       const context = await setup({ relay })('s', caller);
       if ('refusal' in context) throw new Error(context.refusal);
       expect(context.gateway).toBeUndefined();

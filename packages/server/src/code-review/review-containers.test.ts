@@ -208,6 +208,8 @@ describe('review container specs', () => {
     expect(spec.capAdd).toBeUndefined();
     expect(spec.securityOpt).toEqual(['no-new-privileges=true']);
     expect(spec.readOnlyRootfs).toBe(true);
+    // Without a capability, a relay port below 1024 binds only with this.
+    expect(spec.sysctls).toEqual({ 'net.ipv4.ip_unprivileged_port_start': '53' });
     expect(spec.command).toEqual(['forward']);
     expect(spec.volumeMounts).toEqual([
       {
@@ -286,6 +288,25 @@ describe('withGatewayDetail', () => {
     ['no egress connector port', 'egress: gateway socket ENOENT; no egress connector port'],
   ])('puts the last errno into %s', (error, expected) => {
     expect(withGatewayDetail(error, logs)).toBe(expected);
+  });
+
+  it('names why the relay stopped, before its last socket error', () => {
+    expect(
+      withGatewayDetail(
+        'the reviewer did not finish (exit 1)',
+        "ECONNREFUSED\nVERITY_REVIEW_RELAY listen-EACCES\nVERITY_REVIEW_RELAY see 'x'\n",
+      ),
+    ).toBe(
+      'the reviewer did not finish (exit 1; egress: relay listen-EACCES, gateway socket ECONNREFUSED)',
+    );
+  });
+
+  it("matches only the worker's own prefix, never the reviewer's output", () => {
+    expect(
+      withGatewayDetail('the reviewer did not finish (exit 1): proxy said egress: denied', logs),
+    ).toBe(
+      'the reviewer did not finish (exit 1; egress: gateway socket ENOENT): proxy said egress: denied',
+    );
   });
 
   it('takes nothing but errno names from the relay', () => {
@@ -412,10 +433,15 @@ describe('runReviewContainers', () => {
     expect(calls.some((call) => call.startsWith('remove-volume '))).toBe(true);
   });
 
-  it("starts no reviewer when the review's relay has no address", async () => {
-    const { docker, created, calls } = fakeDocker({ exporter: clean });
+  it("starts no reviewer when the review's relay has no address, and says why", async () => {
+    const { docker, created, calls } = fakeDocker({
+      exporter: clean,
+      relayLogs: '2026-12-22T15:14:03Z VERITY_REVIEW_RELAY no-claude-socket\n',
+    });
     docker.inspectContainer = async (id) => ({ id, running: false });
-    await expect(runReviewContainers(docker, input)).rejects.toThrow('relay did not start');
+    await expect(runReviewContainers(docker, input)).rejects.toThrow(
+      "The review's relay did not start (no-claude-socket)",
+    );
     expect(created.map((spec) => spec.command?.[0])).toEqual(['export', 'forward']);
     expect(calls).toContain(`remove-network ${NETWORK_ID}`);
   });

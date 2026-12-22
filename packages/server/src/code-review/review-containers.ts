@@ -284,6 +284,9 @@ export function forwarderSpec(input: ReviewContainersInput): ContainerSpec {
     securityOpt: ['no-new-privileges=true'],
     readOnlyRootfs: true,
     tmpfs: { '/tmp': 'rw,noexec,nosuid,nodev,size=1m' },
+    // As the project relay states it: the relay's ports, whatever they are,
+    // need no capability to bind.
+    sysctls: { 'net.ipv4.ip_unprivileged_port_start': '53' },
     memoryBytes: 128 * 1024 * 1024,
     pidsLimit: 64,
     volumeMounts: mounts.volumeMounts,
@@ -377,29 +380,49 @@ async function runToResult<T>(
 
 /** The forwarder's last failed connect to a gateway socket, as an errno name. */
 const ERRNO_LINE = /^(?:\S+ )?(E[A-Z0-9]{1,30})\s*$/u;
+/** Why the review's relay stopped, as one of the worker's fixed tokens. */
+const RELAY_LINE = /^(?:\S+ )?VERITY_REVIEW_RELAY ([a-z][a-zA-Z0-9-]{0,40})\s*$/u;
+
+function lastMatch(logs: string, pattern: RegExp): string | undefined {
+  return logs
+    .split('\n')
+    .flatMap((line) => pattern.exec(line)?.[1] ?? [])
+    .at(-1);
+}
+
+/** What the review's relay saw of the egress path: classifications only, never text. */
+function relayDetail(logs: string): string | undefined {
+  const stopped = lastMatch(logs, RELAY_LINE);
+  const errno = lastMatch(logs, ERRNO_LINE);
+  const parts = [
+    ...(stopped === undefined ? [] : [`relay ${stopped}`]),
+    ...(errno === undefined ? [] : [`gateway socket ${errno}`]),
+  ];
+  return parts.length === 0 ? undefined : parts.join(', ');
+}
 
 /**
- * Adds the forwarder's errno to the reviewer's failure, where the reviewer
- * names what it saw of the egress path itself: `(exit 1; egress: gateway
- * socket ECONNREFUSED, connector …)`. Only an errno name ever comes from the
- * forwarder's output, never text.
+ * Adds what the review's relay saw to the reviewer's failure, where the
+ * reviewer names what it saw of the egress path itself: `(exit 1; egress:
+ * gateway socket ECONNREFUSED, connector …)`. Only the worker's own prefix is
+ * matched; what follows it is the reviewer CLI's output.
  */
 export function withGatewayDetail(error: string, logs: string): string {
-  const errno = logs
-    .split('\n')
-    .flatMap((line) => ERRNO_LINE.exec(line)?.[1] ?? [])
-    .at(-1);
-  if (errno === undefined) return error;
-  const part = `gateway socket ${errno}`;
-  const exit = /^the reviewer did not finish \(exit \d+/u.exec(error);
-  const timedOut = /^the reviewer timed out/u.exec(error);
-  const detailed = error.includes('egress: ')
-    ? error.replace('egress: ', `egress: ${part}, `)
-    : exit
-      ? `${exit[0]}; egress: ${part}${error.slice(exit[0].length)}`
-      : timedOut
-        ? `${timedOut[0]} (egress: ${part})${error.slice(timedOut[0].length)}`
-        : `egress: ${part}; ${error}`;
+  const detail = relayDetail(logs);
+  if (detail === undefined) return error;
+  const head =
+    /^the reviewer (?:did not finish \(exit \d+(?:; egress: )?|timed out(?: \(egress: )?)/u.exec(
+      error,
+    )?.[0];
+  const rest = head === undefined ? error : error.slice(head.length);
+  const detailed =
+    head === undefined
+      ? `egress: ${detail}; ${error}`
+      : head.endsWith('egress: ')
+        ? `${head}${detail}, ${rest}`
+        : head.startsWith('the reviewer timed out')
+          ? `${head} (egress: ${detail})${rest}`
+          : `${head}; egress: ${detail}${rest}`;
   return detailed.slice(0, 2000);
 }
 
@@ -412,9 +435,17 @@ async function startForwarder(docker: ReviewDocker, input: ReviewContainersInput
   await docker.startContainer(spec.name);
   const inspect = await docker.inspectContainer(spec.name);
   const address = inspect.networks?.[names.network]?.ipAddress;
-  if (!inspect.running || !address || !isIP(address))
-    throw new Error("The review's relay did not start");
-  return address;
+  if (inspect.running && address && isIP(address)) return address;
+  const stopped = lastMatch(await relayLogs(docker, input.reviewId), RELAY_LINE);
+  throw new Error(`The review's relay did not start${stopped ? ` (${stopped})` : ''}`);
+}
+
+/** The end of the review relay's output; empty when there is none to read. */
+function relayLogs(docker: ReviewDocker, reviewId: string): Promise<string> {
+  return docker
+    .containerLogs(reviewResourceNames(reviewId).forwarder, 200)
+    .catch(() => '')
+    .then((logs) => logs.slice(-16_384));
 }
 
 /**
@@ -451,13 +482,10 @@ export async function runReviewContainers(
       remaining(),
     );
     if (reviewed.ok) return { exported, reviewed };
-    const relayLogs = await docker
-      .containerLogs(names.forwarder, 200)
-      .catch(() => '')
-      .then((logs) => logs.slice(-16_384));
+    const logs = await relayLogs(docker, input.reviewId);
     return {
       exported,
-      reviewed: { ...reviewed, error: withGatewayDetail(reviewed.error, relayLogs) },
+      reviewed: { ...reviewed, error: withGatewayDetail(reviewed.error, logs) },
     };
   } finally {
     await removeReviewResources(docker, input.reviewId);

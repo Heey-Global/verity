@@ -8,8 +8,9 @@ export interface NetworkCreateTransport {
 
 /** The create-only network verbs of the Docker client. Neither adopts an existing network. */
 export interface DockerNetworkCreation {
-  /** Create-only internal bridge of one code review: no gateway, so no route out of it.
-   *  A conflict is an error; an existing network is never adopted. */
+  /** Create-only internal bridge of one code review: no route out of it, and no
+   *  address of the host on it. A conflict is an error; an existing network is
+   *  never adopted. */
   createReviewNetwork?(name: string, labels: Record<string, string>): Promise<{ id: string }>;
   /** Create-only generation bridge. Conflicts must never adopt an existing network. */
   createEgressNetwork?(
@@ -41,7 +42,19 @@ export function dockerNetworkCreation(
         throw new Error('Invalid review network');
       return createdId(
         transport,
-        { Name: name, Driver: 'bridge', CheckDuplicate: true, Internal: true, Labels: labels },
+        {
+          Name: name,
+          Driver: 'bridge',
+          CheckDuplicate: true,
+          // Internal drops forwarding off the bridge, but the host would keep the
+          // bridge's gateway address, and traffic to it is input, not forwarding:
+          // every host service listening on all addresses would answer. Isolated
+          // leaves the host no address on the bridge (Docker 28+, which network
+          // protection requires anyway).
+          Internal: true,
+          Options: { 'com.docker.network.bridge.gateway_mode_ipv4': 'isolated' },
+          Labels: labels,
+        },
         'review',
       );
     },

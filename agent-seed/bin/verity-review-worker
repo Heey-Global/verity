@@ -25,7 +25,8 @@
 #       sockets under /run/verity-egress: forwards the relay's ports to those
 #       sockets on the review's internal network. It reads no project files
 #       and holds no key; its ports only carry TLS the gateway authenticates.
-#       It prints nothing but the errno name of a failed connect to a socket.
+#       It prints nothing but the errno name of a failed connect to a socket,
+#       and `VERITY_REVIEW_RELAY <token>` when it stops.
 #
 #   verity-review-worker review
 #       In a container whose only network is the review's internal one, with
@@ -479,11 +480,20 @@ def pipe(source, target):
             except OSError:
                 pass
 
-def serve(port, path):
+def listen(port):
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind(("0.0.0.0", port))
-    listener.listen(64)
+    try:
+        listener.bind(("0.0.0.0", port))
+        listener.listen(64)
+    except OSError as error:
+        # A relay that cannot listen ends, and says so as a fixed token.
+        sys.stderr.write("VERITY_REVIEW_RELAY listen-" + errno.errorcode.get(error.errno, "OSError") + "\n")
+        sys.stderr.flush()
+        sys.exit(1)
+    return listener
+
+def serve(listener, path):
     while True:
         client, _ = listener.accept()
         upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -499,9 +509,10 @@ def serve(port, path):
         threading.Thread(target=pipe, args=(client, upstream), daemon=True).start()
         threading.Thread(target=pipe, args=(upstream, client), daemon=True).start()
 
-for spec in sys.argv[1:]:
-    port, path = spec.split(":", 1)
-    threading.Thread(target=serve, args=(int(port), path), daemon=True).start()
+routes = [spec.split(":", 1) for spec in sys.argv[1:]]
+listeners = [(listen(int(port)), path) for port, path in routes]
+for listener, path in listeners:
+    threading.Thread(target=serve, args=(listener, path), daemon=True).start()
 threading.Event().wait()
 '
 
@@ -526,21 +537,26 @@ gateway_routes() {
   done
 }
 
+# Why the review's relay stopped, as a fixed token the Server quotes.
+relay_fail() {
+  printf 'VERITY_REVIEW_RELAY %s\n' "$1" >&2
+  exit 1
+}
+
 # The review's relay. It runs as the project relay's identity: only its group
 # may open the gateway sockets, and it has no capability to become another.
 forward_step() {
-  [ "$(id -u)" -ne 0 ] || { echo 'the review relay does not run as root' >&2; exit 1; }
+  [ "$(id -u)" -ne 0 ] || relay_fail root
   local routes=() route kind
   local listed
-  listed="$(gateway_routes)" || { echo 'no egress address for a gateway socket' >&2; exit 1; }
+  listed="$(gateway_routes)" || relay_fail no-address
   while IFS= read -r route; do
     [ -n "$route" ] || continue
     kind="${route#*:}"
-    [ -S "/run/verity-egress/$kind/$kind.sock" ] ||
-      { echo "the $kind gateway socket is missing or inaccessible" >&2; exit 1; }
+    [ -S "/run/verity-egress/$kind/$kind.sock" ] || relay_fail "no-$kind-socket"
     routes+=("${route%%:*}:/run/verity-egress/$kind/$kind.sock")
   done <<<"$listed"
-  [ "${#routes[@]}" -gt 0 ] || { echo 'no egress gateway socket' >&2; exit 1; }
+  [ "${#routes[@]}" -gt 0 ] || relay_fail no-socket
   exec python3 -I -c "$FORWARD" "${routes[@]}" </dev/null
 }
 

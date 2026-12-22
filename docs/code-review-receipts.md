@@ -111,12 +111,17 @@ Server's current steps.
      group. It has the directories of the gateway's Claude and Codex sockets
      for the person's sandbox generation mounted read-only, and nothing else:
      no project files, no knowledge, no key and no capability. It runs a fixed
-     forwarder from the Server's seed.
+     forwarder from the Server's seed. When it stops, it names why as a fixed token
+     (`VERITY_REVIEW_RELAY no-claude-socket`, `listen-EACCES`, …).
    - The **reviewer** runs with the sandbox's runtime and sees the exported
      tree and the project knowledge the person's sandbox sees, all read-only,
      and no clone, secret, gateway socket or Docker socket. Its only network
-     is the review's own: an internal Docker network, which has no gateway
-     and so no route out, with the review's relay as the only other member.
+     is the review's own: an internal Docker network, which forwards nothing
+     off the bridge and leaves the host no address on it
+     (`gateway_mode_ipv4=isolated`, Docker 28 or newer), with the review's
+     relay as the only other member. On an older Docker without network
+     protection the host keeps that address, as it does on the sandbox's own
+     network.
      The project relay's name resolves to the review's relay there, so
      address and TLS name stay what the sandbox's connector uses.
    - Both containers are created on that network; none joins a network later

@@ -405,7 +405,7 @@ describe('verity-review-worker forward', () => {
       mkdirSync(join(root, kind));
       writeFileSync(join(root, kind, `${kind}.sock`), '');
     }
-    const fns = ['gateway_routes', 'forward_step'].map((name) => {
+    const fns = ['relay_fail', 'gateway_routes', 'forward_step'].map((name) => {
       const fn = fnOf(name);
       expect(fn).toBeDefined();
       return fn!;
@@ -447,12 +447,35 @@ describe('verity-review-worker forward', () => {
     );
   });
 
-  it('refuses a missing socket, an unknown kind and root', () => {
-    expect(forward('claude', []).stderr).toContain('the claude gateway socket is missing');
-    expect(forward('docker', ['claude']).stderr).toContain('no egress address');
-    expect(forward('claude', ['claude'], '0').stderr).toContain('does not run as root');
-    for (const result of [forward('claude', []), forward('claude', ['claude'], '0')])
+  // The Server quotes these tokens; a sentence would be dropped as untrusted text.
+  it('stops on a missing socket, an unknown kind and root, naming a fixed token', () => {
+    const cases: Array<[ReturnType<typeof forward>, string]> = [
+      [forward('claude', []), 'no-claude-socket'],
+      [forward('docker', ['claude']), 'no-address'],
+      [forward('claude', ['claude'], '0'), 'root'],
+    ];
+    for (const [result, token] of cases) {
+      expect(result.stderr).toBe(`VERITY_REVIEW_RELAY ${token}\n`);
       expect(result.status).toBe(1);
+    }
+  });
+
+  it('stops when it cannot listen, instead of running without a port', async () => {
+    const code = /^FORWARD='\n([\s\S]*?)\n'$/mu.exec(readFileSync(worker, 'utf8'))?.[1];
+    const taken = createServer();
+    const port = await new Promise<number>((resolve) =>
+      taken.listen(0, '0.0.0.0', () => resolve((taken.address() as AddressInfo).port)),
+    );
+    try {
+      const result = spawnSync('python3', ['-I', '-c', code!, `${String(port)}:/nowhere.sock`], {
+        encoding: 'utf8',
+        timeout: 10_000,
+      });
+      expect(result.stderr).toBe('VERITY_REVIEW_RELAY listen-EADDRINUSE\n');
+      expect(result.status).toBe(1);
+    } finally {
+      taken.close();
+    }
   });
 });
 
