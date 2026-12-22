@@ -205,3 +205,10 @@ it.each([
   expect(notice.summary).not.toContain(message);
   expect(sandboxNoticeSubtitle(notice)).not.toContain(message);
 });
+
+it('matches busy only after session on the same line', () => {
+  const summary = (message: string) => sandboxNotice('action', message).summary;
+  expect(summary('SESSION x is BUSY')).toContain('A session is still running');
+  expect(summary('session x\nbusy')).not.toContain('A session is still running');
+  expect(summary('busy ' + 'session '.repeat(5000))).not.toContain('A session is still running');
+});

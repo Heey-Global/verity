@@ -162,6 +162,17 @@ export function sandboxWarningKind(message: string): SandboxNoticeKind {
     : 'warning';
 }
 
+function mentionsBusySession(message: string): boolean {
+  return message.split(/[\r\n\u2028\u2029]/u).some((line) => {
+    const text = line.toLowerCase();
+    const start = text.indexOf('session ');
+    return (
+      text.includes('turn is still running') ||
+      (start >= 0 && text.includes('busy', start + 'session '.length))
+    );
+  });
+}
+
 /**
  * Describes one sandbox problem. `running` is whether the sandbox is usable
  * right now: a refused rebuild or update leaves it as it was, and saying so is
@@ -177,7 +188,7 @@ export function sandboxNotice(
     ? 'The sandbox service is temporarily unavailable.'
     : /internal error/i.test(message)
       ? 'Verity couldn’t complete the sandbox operation.'
-      : /session .*busy|turn is still running/i.test(message)
+      : mentionsBusySession(message)
         ? 'A session is still running. Wait for it to finish or stop it first.'
         : /running dev server/i.test(message)
           ? 'A dev server is still running. Stop it before changing the sandbox.'
