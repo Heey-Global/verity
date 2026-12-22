@@ -719,3 +719,11 @@ row lock through target acceptance. The card decision is passed to that
 reservation, so a concurrent send cannot convert an exhausted automatic call
 into an unapproved renewal. Link creation, revocation, provenance, and the
 cross-project information-flow decision are recorded in ADR 0024.
+
+## Amendment 6 (2026-12-22) — request cards grant at most the session
+
+A request card no longer offers "Allow in project for 30 days". Every access
+request is answered with Deny, Allow once or Allow for this session, and the
+decision route refuses a `project` or `forever` scope with `scope_unavailable`,
+so an older app cannot create one either. Project grants that already exist
+keep their scope and expiry until they end or are revoked.

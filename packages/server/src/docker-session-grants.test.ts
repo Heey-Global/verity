@@ -13,7 +13,7 @@ describe('docker session grants', () => {
   it('covers only the answering person, in the session they answered in', () => {
     const grants = createDockerSessionGrants();
     expect(grants.covers('s1', 'ada', read)).toBe(false);
-    grants.grant('s1', 'ada');
+    grants.grant('s1', 'ada', 'reads');
     expect(grants.covers('s1', 'ada', read)).toBe(true);
     // Another person's turn, a turn without a person, or another session needs its own card.
     expect(grants.covers('s1', 'bob', read)).toBe(false);
@@ -21,28 +21,44 @@ describe('docker session grants', () => {
     expect(grants.covers('s2', 'ada', read)).toBe(false);
   });
 
-  it('never covers a change or a request it cannot read', () => {
+  // A session answer on a change card is consent to that change, not to Docker writes;
+  // keyed loosely, restarting one container would allow stopping every other.
+  it('covers a change only when the same change was allowed, never a malformed request', () => {
     const grants = createDockerSessionGrants();
-    grants.grant('s1', 'ada');
-    expect(grants.covers('s1', 'ada', { operation: 'exec', container: 'c', command: ['id'] })).toBe(
+    const restart = { operation: 'restart_container', container: 'web' };
+    grants.offer('s1', 'call-1', 'verity_docker', restart);
+    const allowance = grants.offered('s1', 'call-1')!;
+    grants.grant('s1', 'ada', 'reads');
+    expect(grants.covers('s1', 'ada', restart)).toBe(false);
+    grants.grant('s1', 'ada', allowance);
+    expect(grants.covers('s1', 'ada', { container: 'web', operation: 'restart_container' })).toBe(
+      true,
+    );
+    expect(grants.covers('s1', 'ada', { operation: 'restart_container', container: 'db' })).toBe(
       false,
     );
-    expect(grants.covers('s1', 'ada', { operation: 'restart_container', container: 'c' })).toBe(
+    expect(grants.covers('s1', 'ada', { operation: 'stop_container', container: 'web' })).toBe(
       false,
     );
     expect(grants.covers('s1', 'ada', { operation: 'list_images', extra: true })).toBe(false);
+    // A change allowance never stands in for reads either.
+    const other = createDockerSessionGrants();
+    other.grant('s1', 'ada', allowance);
+    expect(other.covers('s1', 'ada', read)).toBe(false);
   });
 
-  it('notes only pending read cards, until they are withdrawn', () => {
+  it('notes pending Docker cards with what their session answer allows, until withdrawn', () => {
     const grants = createDockerSessionGrants();
     const withdraw = grants.offer('s1', 'call-1', 'verity_docker', read);
     grants.offer('s1', 'call-2', 'verity_docker', { operation: 'stop_container', container: 'c' });
     grants.offer('s1', 'call-3', 'verity_gmail', read);
-    expect(grants.offered('s1', 'call-1')).toBe(true);
-    expect(grants.offered('s1', 'call-2')).toBe(false);
-    expect(grants.offered('s1', 'call-3')).toBe(false);
+    grants.offer('s1', 'call-4', 'verity_docker', { operation: 'unknown' });
+    expect(grants.offered('s1', 'call-1')).toBe('reads');
+    expect(grants.offered('s1', 'call-2')).toMatch(/^change:/);
+    expect(grants.offered('s1', 'call-3')).toBeUndefined();
+    expect(grants.offered('s1', 'call-4')).toBeUndefined();
     withdraw();
-    expect(grants.offered('s1', 'call-1')).toBe(false);
+    expect(grants.offered('s1', 'call-1')).toBeUndefined();
   });
 
   // The read list is what a grant covers. An operation in neither list would be served under

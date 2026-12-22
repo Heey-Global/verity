@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 
 import { brokeredDopplerSnapshot } from './brokered-doppler-binding.js';
+import { createDockerSessionGrants } from './docker-session-grants.js';
 import { BUILTIN_SOURCE_PREFIX } from './doppler-secret-reference.js';
 import {
   registerSessionControlRoutes,
@@ -251,6 +252,33 @@ describe('Session control routes', () => {
       expect(response.json()).toMatchObject({ code: 'scope_unavailable' });
     }
     expect(deps.conductor.decidePermission).not.toHaveBeenCalled();
+  });
+
+  // The route reads what the card allows before the decision withdraws its note; read
+  // after, a session answer on a Docker change would silently save nothing.
+  it('saves a Docker session answer as exactly the change on the card', async () => {
+    const grants = createDockerSessionGrants();
+    const docker = Fastify();
+    docker.decorateRequest('localUserId', null);
+    docker.addHook('onRequest', async (request) => {
+      request.localUserId = 'ada';
+    });
+    registerSessionControlRoutes(docker, { ...deps, dockerSessionGrants: grants });
+    const restart = { operation: 'restart_container', container: 'web' };
+    const withdraw = grants.offer('s1', 'tool-1', 'verity_docker', restart);
+    vi.mocked(deps.conductor.decidePermission).mockImplementationOnce(async () => {
+      withdraw();
+      return true;
+    });
+    const response = await docker.inject({
+      method: 'POST',
+      url: '/sessions/s1/permissions/tool-1',
+      payload: { behavior: 'allow', scope: 'session' },
+    });
+    expect(response.json()).toMatchObject({ decided: true, scopeSaved: true });
+    expect(grants.covers('s1', 'ada', restart)).toBe(true);
+    expect(grants.covers('s1', 'ada', { ...restart, container: 'db' })).toBe(false);
+    await docker.close();
   });
 
   it('decides a card without plaintext as before', async () => {

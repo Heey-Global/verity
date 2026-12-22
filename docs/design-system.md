@@ -562,10 +562,19 @@ named `…ApprovalCard`, `…ApprovalPrompt`, `PinnedPlan` or `…InquiryCards`.
   does or leaves alone, and `Show all details` for every field behind a
   summary. Never JSON, not even as a fallback.
 - **Decisions:** one row, right-aligned, the main action last and primary
-  (`Allow once`, `Always allow`, `Share`, `Implement`); `Deny` first with an
-  `x`. A wider grant (`Allow this session`) goes in a second row below. A
-  warning that belongs next to its button, or the error of the last decision,
-  goes in the footer, which stays outside the scrolling part.
+  (`Allow once`, `Share`, `Implement`); `Deny` first with an `x`. A warning
+  that belongs next to its button, or the error of the last decision, goes in
+  the footer, which stays outside the scrolling part.
+- **Access requests** (secrets, Docker and every other request that lets the
+  agent use something) pass `access` instead of their own buttons, and the
+  card draws the same three answers everywhere: `Deny` (x) and `Allow once`
+  (check, primary) in the first row, `Allow for this session` (check-circle,
+  accent outline) alone in the second. Deny answers this request only; Allow
+  once covers one use; Allow for this session covers the same access for the
+  requesting session until it ends. Standing project rules ("Always allow",
+  "30 days") are never offered on a request card; they live in the project's
+  settings. The history shows `Denied`, `Allowed once` or `Allowed this
+  session` (`ACCESS_OUTCOMES`).
 - **Pinned above the composer:** at most 60 % of the session column (the plan
   card measures the window above the keyboard instead); the content scrolls
   inside, head and decisions stay in view. A tap on the head folds the card to

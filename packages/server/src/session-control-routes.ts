@@ -196,11 +196,10 @@ export function registerSessionControlRoutes(
     let scopeSaved: boolean | undefined;
     let actionContinued: boolean | undefined;
     // Read before the decision: settling the card withdraws its note.
-    const dockerReads =
-      body.behavior === 'allow' &&
-      body.scope === 'session' &&
-      body.updatedInput === undefined &&
-      deps.dockerSessionGrants?.offered(id, toolUseId) === true;
+    const dockerAllowance =
+      body.behavior === 'allow' && body.scope === 'session' && body.updatedInput === undefined
+        ? deps.dockerSessionGrants?.offered(id, toolUseId)
+        : undefined;
     // Held before deciding: the run can start as soon as the card is allowed.
     const held =
       deviceApproval === undefined
@@ -266,9 +265,9 @@ export function registerSessionControlRoutes(
       reply.code(404);
       return { error: `no pending permission ${toolUseId} for session ${id}` };
     }
-    if (dockerReads) {
+    if (dockerAllowance !== undefined) {
       // Only the person answering consents; the gateway applies it to their turns alone.
-      deps.dockerSessionGrants?.grant(id, viewerId(request));
+      deps.dockerSessionGrants?.grant(id, viewerId(request), dockerAllowance);
       scopeSaved = true;
       actionContinued = true;
     }

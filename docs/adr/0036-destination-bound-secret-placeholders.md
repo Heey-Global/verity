@@ -194,6 +194,19 @@ among its placeholders was delivered in plaintext.
   attacker may control on shared platforms. Exact hosts are preferred, and the
   catalog suggests wildcards only where a provider requires them.
 
+## Amendment 1 (2026-12-22) — plaintext for the session
+
+A plaintext approval is no longer limited to one use. The card offers the same
+three answers as every access request: Deny, Allow once and Allow for this
+session. The session answer covers later calls of the same person in the same
+session only when they name exactly the same secrets for plaintext: the grant
+stores the sorted plaintext references, and a grant without them never covers
+a call that reads a value. The warning and the app's acknowledgement stay
+required for both answers, and a project-wide or permanent scope is refused.
+Values the program read may remain after the session ends; the card says so
+before the decision. Protected secrets (ADR 0038) are unchanged by this
+amendment.
+
 ## Rollout
 
 Delivered in separate pull requests: this ADR and the contracts; destinations

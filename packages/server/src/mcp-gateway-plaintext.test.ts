@@ -16,11 +16,12 @@ const run = {
   secrets: [{ secretAlias: 'DB_PASSWORD', env: 'PGPASSWORD' }],
 };
 
-// A reusable grant was given without a plaintext warning, so a command that receives a
-// value in plaintext always raises its own card (ADR 0036).
+// The gateway leaves plaintext to the grant store, which covers it only from a session
+// grant for exactly the same plaintext set (ADR 0036 Amendment 1). A blanket refusal here
+// would make "Allow for this session" on a plaintext card save a grant nothing uses.
 describe('reusable grants and plaintext', () => {
   it.each([
-    ['asks for a card when the command receives plaintext', ['DB_PASSWORD'], 1],
+    ['uses a covering grant when the command receives plaintext', ['DB_PASSWORD'], 0],
     ['keeps using the grant for a command with placeholders only', [], 0],
   ])('%s', async (_, plaintext, cards) => {
     const { gateway, requestApproval, invokeTool } = harness({
