@@ -141,6 +141,16 @@ describe('pullRequestMergeButton', () => {
         idle,
       ),
     ).toMatchObject({ reason: 'ci_failed' });
+    // Running CI and a draft come first: only a head the code host would merge is held.
+    expect(
+      pullRequestMergeButton(
+        pr({ ...ready, pipeline: 'running', mergeable: null, reviewHead: 'missing' }),
+        idle,
+      ),
+    ).toMatchObject({ kind: 'waiting' });
+    expect(
+      pullRequestMergeButton(pr({ ...ready, mergeState: 'draft', reviewHead: 'missing' }), idle),
+    ).toMatchObject({ reason: 'blocked' });
   });
 
   it('offers refresh after a transient preflight while a ready snapshot remains cached', () => {

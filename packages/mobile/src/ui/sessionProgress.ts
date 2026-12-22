@@ -170,12 +170,8 @@ function blockedReason(pr: ProgressPullRequest): 'conflict' | 'ci_failed' | unde
 /** Verity's review lock holds the head of an otherwise mergeable pull request: no
  *  conflict or failed CI comes first, those are the agent's to fix. */
 function reviewMissing(pr: ProgressPullRequest): boolean {
-  return (
-    pr.phase === 'open' &&
-    pr.reviewHead === 'missing' &&
-    !isPullRequestConflicted(pr) &&
-    pr.pipeline !== 'failure'
-  );
+  const verdict = pullRequestMergeButton({ ...pr, viewerCanMerge: true }, MERGE_INPUT);
+  return verdict.kind === 'blocked' && verdict.reason === 'review_missing';
 }
 
 function mergeReady(pr: ProgressPullRequest): boolean {

@@ -119,9 +119,6 @@ export function pullRequestMergeButton(
   if (isPullRequestConflicted(pr)) return blocked('conflict');
   // The app only offers Merge once reported checks pass, including optional checks.
   if (pr.pipeline === 'failure') return blocked('ci_failed');
-  // Verity's review lock refuses this head (docs/code-review-receipts.md): no Merge
-  // the Server would refuse, whatever the code host says.
-  if (pr.reviewHead === 'missing') return blocked('review_missing');
   if (pr.pipeline === 'pending' || pr.pipeline === 'running') {
     // The count already sits in the status line beside the button, so the button
     // only names the phase instead of repeating it.
@@ -139,6 +136,9 @@ export function pullRequestMergeButton(
     return blocked('blocked');
   }
   if (pr.mergeable === true) {
+    // The code host would merge it, but Verity's review lock refuses this head
+    // (docs/code-review-receipts.md): no Merge the Server would refuse.
+    if (pr.reviewHead === 'missing') return blocked('review_missing');
     if (pr.viewerCanMerge === false) return blocked('permission');
     return { kind: 'merge', label: 'Merge' };
   }
