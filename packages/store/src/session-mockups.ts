@@ -79,6 +79,8 @@ export interface SessionMockupReview {
   screens: MockupScreenRecord[];
   /** The round belongs to the accepted plan: its review starts the rest of it. */
   plan?: true;
+  /** "Implement plan" ended this round and started the work. */
+  implemented?: true;
 }
 
 /** The review as stored; `state` null before the first presentation. */
@@ -89,6 +91,11 @@ export interface SessionMockups {
   /** See {@link SessionMockupReview.plan}. Derived on read; on write, only
    *  reopening an ended round of the plan may set it, to open the plan's half again. */
   plan?: true;
+  /** The plan's mockup half is open, whatever state the current round is in. Read only. */
+  planOpen?: true;
+  /** See {@link SessionMockupReview.implemented}. On write, `true` records that
+   *  "Implement plan" ended this round and `false` forgets it; absent keeps it. */
+  implemented?: boolean;
 }
 
 /** What decides whether the current round belongs to the accepted plan. */
@@ -125,6 +132,7 @@ export function mockupReview(
   revision: number,
   screens: unknown,
   plan = false,
+  implemented: number | null = null,
 ): { mockupReview?: SessionMockupReview } {
   const state = storedMockupState(rawState);
   if (state === null) return {};
@@ -134,6 +142,7 @@ export function mockupReview(
       revision,
       screens: storedMockupScreens(screens),
       ...(plan && state !== 'approved' ? { plan: true as const } : {}),
+      ...(state === 'approved' && implemented === revision ? { implemented: true as const } : {}),
     },
   };
 }

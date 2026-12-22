@@ -1000,3 +1000,14 @@ migrations['0280_session_mockup_plan_done'] = {
     await sql`alter table sessions drop column mockup_plan_done`.execute(db);
   },
 };
+
+// The mockup round "Implement plan" ended, so a late tap on a round that was
+// ended without building is refused instead of answered as if the work started.
+migrations['0281_session_mockup_implemented'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table sessions add column mockup_implemented integer`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table sessions drop column mockup_implemented`.execute(db);
+  },
+};

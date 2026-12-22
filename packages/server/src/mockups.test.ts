@@ -601,6 +601,52 @@ describe('"Implement plan" in the review', () => {
     expect(dispatchTurn.mock.calls[1]![1]).toContain('Approved plan');
   });
 
+  it('refuses a late tap on a round that ended without building', async () => {
+    await acceptPlan();
+    await present();
+    // Another device ended the review with "End review without building".
+    expect((await mockups.complete('s1', 1)).ok).toBe(true);
+    const response = await post({ action: 'implement', revision: 1 });
+    // A 200 here would close the sheet as if the build had started.
+    expect(response.statusCode).toBe(409);
+    expect(response.json().code).toBe('ended');
+    expect(dispatchTurn).not.toHaveBeenCalled();
+  });
+
+  it('answers about the round before asking for a model', async () => {
+    const noModel = createSessionMockups({
+      eventStore: store,
+      dispatchTurn,
+      modelForApprover: async () => null,
+    });
+    await present();
+    await present();
+    // A stale or repeated tap from someone without a model is about the round.
+    expect(await noModel.implement('s1', 1, { userId: 'u1' })).toEqual({
+      ok: false,
+      code: 'stale',
+    });
+    expect(await mockups.implement('s1', 2)).toMatchObject({ ok: true });
+    expect(await noModel.implement('s1', 2, { userId: 'u1' })).toMatchObject({ ok: true });
+    expect(dispatchTurn).toHaveBeenCalledTimes(1);
+    await present();
+    await expect(noModel.implement('s1', 3, { userId: 'u1' })).rejects.toThrow(/model/);
+    expect((await store.getSession('s1'))?.mockupReview?.state).toBe('pending');
+  });
+
+  it("lets the agent skip a plan's mockups before presenting any", async () => {
+    // Without a plan there is nothing to skip, and nothing to end.
+    expect((await mockups.complete('s1')).ok).toBe(false);
+    await acceptPlan();
+    const skipped = await mockups.complete('s1');
+    expect(skipped).toMatchObject({ ok: true, review: { state: 'approved', screens: [] } });
+    // The ended round moves the progress bar on to Code; a later round is not the plan's.
+    expect((await store.getSession('s1'))?.mockupReview?.state).toBe('approved');
+    await present();
+    expect((await store.getSession('s1'))?.mockupReview?.plan).toBeUndefined();
+    if (skipped.ok) expect(mockups.completedNote(skipped.review)).toMatch(/skipped/);
+  });
+
   it('refuses a stale round without starting anything', async () => {
     await present();
     const next = await present();

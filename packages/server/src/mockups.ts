@@ -139,7 +139,10 @@ export type MockupDecision = { verdict: MockupVerdict };
 
 export type MockupActionResult =
   | { ok: true; review: SessionMockups }
-  | { ok: false; code: 'notFound' | 'stale' | 'notPending' | 'unknownScreen' | 'notStarted' };
+  | {
+      ok: false;
+      code: 'notFound' | 'stale' | 'notPending' | 'unknownScreen' | 'notStarted' | 'ended';
+    };
 
 export interface MockupDeps {
   eventStore: Pick<EventStore, 'getSession' | 'updateSessionMockups' | 'putAttachment'>;
@@ -152,6 +155,8 @@ export function createSessionMockups(deps: MockupDeps) {
   const store = deps.eventStore;
 
   return {
+    completedNote: completedMockupsNote,
+
     /** Snapshot the files and open a new round. Answers the stored round. */
     async present(sessionId: string, request: PresentMockupsRequest): Promise<SessionMockups> {
       const session = await store.getSession(sessionId);
@@ -222,6 +227,11 @@ export function createSessionMockups(deps: MockupDeps) {
         // Retrying the same device request is safe, but the agent's existing
         // no-revision call still reports that there was nothing left to close.
         if (revision !== undefined && current.state === 'approved') return current;
+        // The agent skips a plan's mockups before presenting any (the user said so
+        // in the chat): an ended round without screens closes the plan's half, so
+        // the progress bar moves on to Code.
+        if (revision === undefined && current.planOpen && current.state !== 'pending')
+          return { state: 'approved', revision: current.revision + 1, screens: [] };
         if (current.state !== 'pending' && current.state !== 'revising') {
           failure = { ok: false, code: 'notPending' };
           return undefined;
@@ -247,7 +257,11 @@ export function createSessionMockups(deps: MockupDeps) {
       const dispatchTurn = deps.dispatchTurn;
       if (!dispatchTurn) throw new Error('mockup review cannot start work without a dispatcher');
       const session = await store.getSession(sessionId);
-      if (!session) return { ok: false, code: 'notFound' };
+      if (!session?.mockupReview) return { ok: false, code: 'notFound' };
+      // Answer a stale or ended round before asking for a model, so a late tap gets
+      // the answer about the round and not one about the person's model choice.
+      const early = endedImplement(session.mockupReview, revision);
+      if (early) return early;
       // Before the round ends: a missing model must leave the review in place.
       const { model, turnUser } = await approverTurn(
         deps,
@@ -260,21 +274,27 @@ export function createSessionMockups(deps: MockupDeps) {
       let ended = false;
       let ofPlan = false;
       const stored = await store.updateSessionMockups(sessionId, (current) => {
-        if (current.revision !== revision) failure = { ok: false, code: 'stale' };
-        else if (current.state === 'approved') return current;
+        const early = endedImplement(current, revision);
+        if (early?.ok) return current;
+        if (early) failure = early;
         else if (current.state !== 'pending' && current.state !== 'revising')
           failure = { ok: false, code: 'notPending' };
         if (failure) return undefined;
         ended = true;
         ofPlan = current.plan === true;
-        return { ...current, state: 'approved' };
+        return { ...current, state: 'approved', implemented: true };
       });
       if (!stored) return failure ?? { ok: false, code: 'notFound' };
       if (!ended) return { ok: true, review: stored };
       const reopen = () =>
         store.updateSessionMockups(sessionId, (current) =>
           current.revision === revision && current.state === 'approved'
-            ? { ...current, state: 'pending', ...(ofPlan ? { plan: true as const } : {}) }
+            ? {
+                ...current,
+                state: 'pending',
+                implemented: false,
+                ...(ofPlan ? { plan: true as const } : {}),
+              }
             : undefined,
         );
       // Only the plan's own round carries it: a later round in the session would
@@ -309,6 +329,21 @@ export function createSessionMockups(deps: MockupDeps) {
   };
 }
 
+/** What "Implement plan" answers without starting anything: a round that moved on,
+ *  its own retry (the round it already ended), or a round ended without building. */
+function endedImplement(current: SessionMockups, revision: number): MockupActionResult | undefined {
+  if (current.revision !== revision) return { ok: false, code: 'stale' };
+  if (current.state !== 'approved') return undefined;
+  return current.implemented ? { ok: true, review: current } : { ok: false, code: 'ended' };
+}
+
+/** What the agent hears after ending the review, or after skipping a plan's mockups. */
+export function completedMockupsNote(review: SessionMockups): string {
+  return review.screens.length === 0
+    ? "The plan's mockups are skipped. Continue implementing the plan as the user asked."
+    : 'The mockup review has ended. Continue implementing as the user asked, keeping the approved screens and leaving out discarded ones.';
+}
+
 export type SessionMockupActions = ReturnType<typeof createSessionMockups>;
 
 const sessionParams = z.object({ id: z.string().min(1) });
@@ -341,6 +376,10 @@ const ERRORS: Record<Exclude<MockupActionResult, { ok: true }>['code'], [number,
   notPending: [409, 'These mockups are not waiting for review.'],
   unknownScreen: [409, 'This screen is not part of the current mockups.'],
   notStarted: [409, 'The implementation could not start. Please try again.'],
+  ended: [
+    409,
+    'This review already ended without building. Ask the agent in the chat to implement.',
+  ],
 };
 
 /** `POST /sessions/:id/mockups` — mark a screen, end the current review, or
