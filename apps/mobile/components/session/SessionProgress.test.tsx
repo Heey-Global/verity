@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { sessionProgress, type SessionProgressInput } from '@verity/mobile';
+import { useUnistyles } from 'react-native-unistyles';
 import type { BranchPullRequest } from '../../hooks/useBranches';
 import { SessionProgress, type SessionProgressActions } from './SessionProgress';
 
@@ -50,6 +51,46 @@ function actions(over: Partial<SessionProgressActions> = {}): SessionProgressAct
     ...over,
   };
 }
+
+it.each([
+  { pipeline: 'running', mergeable: null, label: 'CI', colorRole: 'signature' },
+  { pipeline: 'success', mergeable: true, label: 'Merge', colorRole: 'textMuted' },
+  { pipeline: 'failure', mergeable: false, label: 'CI', colorRole: 'attention' },
+] as const)('uses $colorRole for $label when the pipeline is $pipeline', async (entry) => {
+  const { pipeline, mergeable, label, colorRole } = entry;
+  const pr = pull('app', 43, { pipeline, mergeable });
+  let color: string | undefined;
+
+  function Progress() {
+    color = useUnistyles().theme.colors[colorRole];
+    return <SessionProgress view={view({ pullRequests: [pr] })} {...actions()} />;
+  }
+
+  await render(<Progress />);
+
+  const bar = screen.getByRole('button', { name: /Show pull requests/ });
+  expect(within(bar).getByText(label)).toHaveStyle({ color });
+});
+
+it('distinguishes a completed CI step from a merge that still needs to happen', async () => {
+  let colors: ReturnType<typeof useUnistyles>['theme']['colors'] | undefined;
+
+  function Progress() {
+    colors = useUnistyles().theme.colors;
+    return <SessionProgress view={view({ pullRequests: [pull('app', 43)] })} {...actions()} />;
+  }
+
+  await render(<Progress />);
+
+  const bar = within(screen.getByRole('button', { name: /Show pull requests/ }));
+  expect(bar.getByTestId('progress-segment-ci')).toHaveStyle({ backgroundColor: colors?.action });
+  expect(bar.getByTestId('progress-segment-merge')).toHaveStyle({
+    backgroundColor: colors?.border,
+  });
+  expect(bar.getByTestId('progress-segment-release')).toHaveStyle({
+    backgroundColor: colors?.border,
+  });
+});
 
 it('merges from the line above the lane, never from the lane itself', async () => {
   const ready = pull('app', 42, { headSha: 'abc123' });
