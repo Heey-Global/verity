@@ -371,13 +371,15 @@ export async function packageCacheLeafMain() {
   return true;
 }
 
-/** Only the broker can exclude actual child starts; a server activity snapshot cannot. */
 /** Entries and time one pass spends measuring unowned homes, after reclamation. */
 const HOME_USAGE_ENTRIES = 100_000;
 const HOME_USAGE_MS = 5_000;
 /** A home unchanged this long counts as idle in the usage report. */
 const HOME_IDLE_MS = 30 * 24 * 60 * 60_000;
-/** Where the next pass starts measuring, per session homes directory. */
+/** Homes one runtime reports; more are counted but not measured. */
+const HOME_USAGE_MAX_NAMES = 10_000;
+/** Where the next pass starts measuring, per session homes directory. A fresh
+ *  process, such as the offline helper, starts at a random home instead. */
 const homeUsageOffsets = new Map();
 
 /** Allocated bytes and newest modification of one home, never following links.
@@ -411,19 +413,22 @@ async function measureHome(home, budget) {
 }
 
 /**
- * Read-only size and age of session homes no requested session owns. Nothing
- * here removes or changes a home: the report only shows what such homes hold.
- * The walk is bounded and starts where the previous pass stopped, so a runtime
- * with many homes is covered across passes.
+ * Read-only size and age of the named homes, from `start` on, wrapping around.
+ * Nothing here removes or changes a home. Returns where the next pass starts.
  */
-async function measureUnownedHomes(directory, names, markers, ends, now = Date.now()) {
+async function measureHomes(
+  directory,
+  names,
+  start,
+  deadline,
+  entries = HOME_USAGE_ENTRIES,
+  now = Date.now(),
+) {
   const usage = {
-    homes: names.length,
     measured: 0,
+    oversized: 0,
     bytes: 0,
     cacheBytes: 0,
-    withDeletedMarker: names.filter((name) => markers.has(name)).length,
-    deletedMarkers: markers.size,
     idleHomes: 0,
     idleBytes: 0,
     oldestChange: null,
@@ -431,11 +436,7 @@ async function measureUnownedHomes(directory, names, markers, ends, now = Date.n
     complete: true,
   };
   const sorted = [...names].sort();
-  const budget = {
-    entries: HOME_USAGE_ENTRIES,
-    deadline: Math.min(Date.now() + HOME_USAGE_MS, ends),
-  };
-  const start = sorted.length === 0 ? 0 : (homeUsageOffsets.get(directory) ?? 0) % sorted.length;
+  const budget = { entries, deadline };
   let next = start;
   for (let index = 0; index < sorted.length; index++) {
     const position = (start + index) % sorted.length;
@@ -450,7 +451,12 @@ async function measureUnownedHomes(directory, names, markers, ends, now = Date.n
     }
     if (home === undefined) {
       usage.complete = false;
-      next = position;
+      // The first home had the whole pass: one that does not fit is skipped,
+      // never retried first forever.
+      if (index === 0) {
+        usage.oversized++;
+        next = (position + 1) % sorted.length;
+      } else next = position;
       break;
     }
     usage.measured++;
@@ -465,10 +471,130 @@ async function measureUnownedHomes(directory, names, markers, ends, now = Date.n
     if (usage.newestChange === null || changed > usage.newestChange) usage.newestChange = changed;
     next = (position + 1) % sorted.length;
   }
-  homeUsageOffsets.set(directory, next);
-  return usage;
+  return { usage, next };
 }
 
+/** Runs {@link measureHomes} as the agent identity that owns the homes' contents. */
+async function measureHomesAsOwner(directory, names, start, deadline, options) {
+  const { uid, gid } = validateIdentity(options);
+  if (uid === process.getuid() && gid === process.getgid())
+    return await measureHomes(directory, names, start, deadline);
+  const durationMs = Math.max(1, deadline - Date.now());
+  return await new Promise((resolveResult, rejectResult) => {
+    const child = spawn(
+      options.setprivPath ?? '/usr/bin/setpriv',
+      [
+        `--reuid=${uid}`,
+        `--regid=${gid}`,
+        '--clear-groups',
+        process.execPath,
+        fileURLToPath(import.meta.url),
+        '--home-usage-leaf',
+      ],
+      { stdio: ['pipe', 'pipe', 'ignore'], env: { PATH: '/usr/local/bin:/usr/bin:/bin' } },
+    );
+    let output = '';
+    const timer = setTimeout(() => child.kill('SIGKILL'), durationMs + 1_000);
+    child.stdout.on('data', (chunk) => {
+      output += chunk.toString();
+      if (output.length > 4096) child.kill('SIGKILL');
+    });
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      rejectResult(error);
+    });
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0 || output.length > 4096)
+        return rejectResult(new Error('session home usage could not be measured'));
+      try {
+        resolveResult(JSON.parse(output));
+      } catch {
+        rejectResult(new Error('invalid session home usage result'));
+      }
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify({ directory, names, start, durationMs }));
+  });
+}
+
+export async function homeUsageLeafMain() {
+  let input = '';
+  for await (const chunk of process.stdin) {
+    input += chunk.toString();
+    if (input.length > 1_000_000) throw new Error('invalid session home usage request');
+  }
+  const value = JSON.parse(input);
+  if (
+    typeof value.directory !== 'string' ||
+    !isAbsolute(value.directory) ||
+    !Array.isArray(value.names) ||
+    value.names.length > HOME_USAGE_MAX_NAMES ||
+    !value.names.every((name) => typeof name === 'string' && /^[a-f0-9]{64}$/u.test(name)) ||
+    !Number.isSafeInteger(value.start) ||
+    value.start < 0 ||
+    (value.names.length > 0 && value.start >= value.names.length) ||
+    !Number.isSafeInteger(value.durationMs) ||
+    value.durationMs < 1 ||
+    value.durationMs > HOME_USAGE_MS ||
+    (value.entries !== undefined &&
+      (!Number.isSafeInteger(value.entries) ||
+        value.entries < 1 ||
+        value.entries > HOME_USAGE_ENTRIES))
+  )
+    throw new Error('invalid session home usage request');
+  const result = await measureHomes(
+    value.directory,
+    value.names,
+    value.start,
+    Date.now() + value.durationMs,
+    value.entries,
+  );
+  process.stdout.write(JSON.stringify(result));
+  return true;
+}
+
+/**
+ * Read-only size and age of session homes no requested session owns. The walk
+ * is bounded and starts where the previous pass stopped, so a runtime with many
+ * homes is covered across passes.
+ */
+async function measureUnownedHomes(directory, names, markers, ends, options) {
+  const measured = names.slice(0, HOME_USAGE_MAX_NAMES);
+  const stored = homeUsageOffsets.get(directory);
+  const start =
+    measured.length === 0
+      ? 0
+      : stored === undefined
+        ? Math.floor(Math.random() * measured.length)
+        : stored % measured.length;
+  const deadline = Math.min(Date.now() + HOME_USAGE_MS, ends);
+  const { usage, next } = await measureHomesAsOwner(directory, measured, start, deadline, options);
+  if (
+    !usage ||
+    !Number.isSafeInteger(next) ||
+    ![
+      usage.measured,
+      usage.oversized,
+      usage.bytes,
+      usage.cacheBytes,
+      usage.idleHomes,
+      usage.idleBytes,
+    ].every((value) => Number.isSafeInteger(value) && value >= 0) ||
+    typeof usage.complete !== 'boolean'
+  )
+    throw new Error('invalid session home usage result');
+  homeUsageOffsets.set(directory, next);
+  return {
+    homes: names.length,
+    ...usage,
+    complete: usage.complete && measured.length === names.length,
+    withDeletedMarker: names.filter((name) => markers.has(name)).length,
+    deletedMarkers: markers.size,
+  };
+}
+
+/** Only the broker can exclude actual child starts; a server activity snapshot cannot. */
 export async function reclaimPackageCaches(request, options) {
   if (
     !Array.isArray(request.sessionIds) ||
@@ -599,6 +725,7 @@ export async function reclaimPackageCaches(request, options) {
         // Ends within the reclamation budget plus its own, however long reclamation took:
         // the offline helper stops the broker after 25 s.
         budget.deadline + HOME_USAGE_MS,
+        options,
       ).catch(() => null)
     : null;
   return report;

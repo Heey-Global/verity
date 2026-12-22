@@ -36,6 +36,7 @@ export function reclaimPackageCaches(
   unownedHomeUsage?: {
     homes: number;
     measured: number;
+    oversized: number;
     bytes: number;
     cacheBytes: number;
     withDeletedMarker: number;

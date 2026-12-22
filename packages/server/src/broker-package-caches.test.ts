@@ -15,7 +15,8 @@ import {
 } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   acquirePackageCacheLease,
@@ -452,6 +453,52 @@ describe('broker package caches', () => {
     expect(await readFile(join(idle.home, 'state', 'transcript'), 'utf8')).toBe('agent transcript');
     // The requested home's idle cache is reclaimed as before.
     await expect(lstat(owned.path)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('skips a home that exceeds a whole pass and resumes after it in the owner helper', async () => {
+    const names: string[] = [];
+    for (const id of ['first', 'second', 'third']) {
+      const { home } = await legacy(id);
+      names.push(basename(home));
+    }
+    names.sort();
+    const big = join(root, 'session-homes', names[0]!, 'state');
+    for (let index = 0; index < 60; index++) await writeFile(join(big, `file-${index}`), 'x');
+    const leaf = (start: number) => {
+      const result = spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL(
+              '../../../features/verity-sandbox-toolkit/bin/verity-agent-spawn-broker.mjs',
+              import.meta.url,
+            ),
+          ),
+          '--home-usage-leaf',
+        ],
+        {
+          input: JSON.stringify({
+            directory: join(root, 'session-homes'),
+            names,
+            start,
+            durationMs: 5_000,
+            entries: 40,
+          }),
+        },
+      );
+      expect(result.status).toBe(0);
+      return JSON.parse(result.stdout.toString()) as {
+        usage: { measured: number; oversized: number; complete: boolean };
+        next: number;
+      };
+    };
+    // The oversized home is first: it is counted and the next pass starts after it.
+    const first = leaf(0);
+    expect(first.usage).toMatchObject({ measured: 0, oversized: 1, complete: false });
+    expect(first.next).toBe(1);
+    const second = leaf(first.next);
+    expect(second.usage).toMatchObject({ measured: 2, oversized: 0 });
+    expect(second.next).toBe(0);
   });
 
   it('reports no unowned home usage when every home belongs to a requested session', async () => {

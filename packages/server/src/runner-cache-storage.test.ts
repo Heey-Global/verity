@@ -465,6 +465,7 @@ describe('unowned session home usage', () => {
     const usage = {
       homes: 3,
       measured: 2,
+      oversized: 0,
       bytes: 5_000,
       cacheBytes: 3_000,
       withDeletedMarker: 1,

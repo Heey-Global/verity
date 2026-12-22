@@ -2,7 +2,11 @@ export { capacityLeaseRequest, ensureCapacityLeaseRoot } from './capacity-leases
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_CONTROL_DIR, DEFAULT_RUNTIME_DIR, SHARED_SESSION_ROOT } from './request.mjs';
-import { packageCacheLeafMain, packageCacheMaintenanceMain } from './session-home.mjs';
+import {
+  homeUsageLeafMain,
+  packageCacheLeafMain,
+  packageCacheMaintenanceMain,
+} from './session-home.mjs';
 import { probeAgentSpawnBroker, runAgentSpawnBroker } from './process.mjs';
 
 // The spawn broker's entry: the public API it has always exported, and the
@@ -87,26 +91,28 @@ if (invokedPath === fileURLToPath(import.meta.url)) {
       ? packageCacheMaintenanceMain(runtimeDir)
       : process.argv[2] === '--package-cache-leaf'
         ? packageCacheLeafMain()
-        : process.argv[2] === '--probe'
-          ? probeAgentSpawnBroker(controlDir)
-          : runAgentSpawnBroker({
-              runtimeDir,
-              controlDir,
-              ...(sharedSessionRoot === undefined ? {} : { sharedSessionRoot }),
-              agentUid: Number(process.env.VERITY_AGENT_UID ?? 1000),
-              agentGid: Number(process.env.VERITY_AGENT_GID ?? 1000),
-              runnerUid: Number(process.env.VERITY_RUNNER_RUNTIME_UID ?? 1101),
-              runnerGid: Number(process.env.VERITY_RUNNER_RUNTIME_GID ?? 1101),
-              // Thread the broker's own (container-provided) environment into the
-              // Claude child through the `childEnvironment` allowlist. The container
-              // sets CLAUDE_CONFIG_DIR=/run/verity-runner/claude on the
-              // runner-supervisor path; without this the allowlisted copy() has no
-              // source and Claude never sees the config dir, so its transcript would
-              // land off the shared mount. The allowlist bounds exposure to the
-              // vetted keys only — inherited OAuth/API/egress secrets never cross
-              // (see the "passes only the local Claude connector coordinates" test).
-              env: process.env,
-            });
+        : process.argv[2] === '--home-usage-leaf'
+          ? homeUsageLeafMain()
+          : process.argv[2] === '--probe'
+            ? probeAgentSpawnBroker(controlDir)
+            : runAgentSpawnBroker({
+                runtimeDir,
+                controlDir,
+                ...(sharedSessionRoot === undefined ? {} : { sharedSessionRoot }),
+                agentUid: Number(process.env.VERITY_AGENT_UID ?? 1000),
+                agentGid: Number(process.env.VERITY_AGENT_GID ?? 1000),
+                runnerUid: Number(process.env.VERITY_RUNNER_RUNTIME_UID ?? 1101),
+                runnerGid: Number(process.env.VERITY_RUNNER_RUNTIME_GID ?? 1101),
+                // Thread the broker's own (container-provided) environment into the
+                // Claude child through the `childEnvironment` allowlist. The container
+                // sets CLAUDE_CONFIG_DIR=/run/verity-runner/claude on the
+                // runner-supervisor path; without this the allowlisted copy() has no
+                // source and Claude never sees the config dir, so its transcript would
+                // land off the shared mount. The allowlist bounds exposure to the
+                // vetted keys only — inherited OAuth/API/egress secrets never cross
+                // (see the "passes only the local Claude connector coordinates" test).
+                env: process.env,
+              });
   launch
     .then((broker) => {
       if (typeof broker === 'boolean') {

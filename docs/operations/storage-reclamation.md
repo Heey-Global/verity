@@ -282,9 +282,12 @@ retained and reported once per pass, with their count
 its own bounded budget (`unownedHomeUsage`, per runtime in the runner samples):
 measured homes, allocated bytes and the share under `cache/`, homes unchanged
 for 30 days and their bytes, the oldest and newest change, and how many have a
-`<session-hash>.deleted` marker. Each pass continues where the previous one
-stopped; `complete` is false until one pass covers every home. The Server cannot
-read runner runtimes itself, so the volume breakdown shows them as unreadable.
+`<session-hash>.deleted` marker. It walks the homes as the agent identity that
+owns their contents. Each pass continues where the previous one stopped, or at a
+random home in a fresh process such as the offline helper; a home too large for
+a whole pass is counted as `oversized` and skipped. `complete` is false until
+one pass covers every home. The Server cannot read runner runtimes itself, so
+the volume breakdown shows them as unreadable.
 
 A sleeping project with no supervisor listener can use a short-lived trusted
 sandbox helper without waking its project. This fallback requires the project

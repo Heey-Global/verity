@@ -6,6 +6,8 @@ const timestamp = z.iso.datetime({ offset: true });
 export const runnerHomeUsage = z.object({
   homes: bytes,
   measured: bytes,
+  /** Homes skipped because one alone exceeded a pass's budget. */
+  oversized: bytes,
   bytes,
   cacheBytes: bytes,
   withDeletedMarker: bytes,
