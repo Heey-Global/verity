@@ -216,10 +216,25 @@ function SandboxSection({
   const affected = flow?.names?.length ? 'Affected activity: ' + flow.names.join(', ') + '. ' : '';
   const canOverride =
     !!live && (working === undefined || working === 'update' || working === 'rebuild');
+  // Broadcast progress cannot carry a viewer's activity confirmation.
+  const needsConfirmation =
+    !!flow &&
+    !flow.confirmation &&
+    (access.administrator || (access.remove && !!live)) &&
+    ['waiting', 'scheduled', 'queued', 'building', 'switching', 'failed'].includes(flow.phase);
+  const reviewActivity = useCallback(() => {
+    if (!needsConfirmation) return true;
+    onReload();
+    Alert.alert('Checking project activity', 'Review the refreshed sandbox before confirming.');
+    return false;
+  }, [needsConfirmation, onReload]);
   const reloadRef = useRef(onReload);
   useEffect(() => {
     reloadRef.current = onReload;
   }, [onReload]);
+  useEffect(() => {
+    if (needsConfirmation) reloadRef.current();
+  }, [needsConfirmation, flow?.revision]);
   useEffect(() => {
     if (
       !live &&
@@ -287,7 +302,7 @@ function SandboxSection({
 
   // Pause: stop and remove the sandbox but keep the local clone for next start.
   const pause = useCallback(() => {
-    if (working !== undefined && !canOverride) return;
+    if ((working !== undefined && !canOverride) || !reviewActivity()) return;
     confirm({
       title: live ? 'Pause sandbox?' : 'Pause project?',
       message:
@@ -316,7 +331,18 @@ function SandboxSection({
           .finally(() => setWorking(undefined));
       },
     });
-  }, [affected, interrupt, live, canOverride, client, confirm, onUpdated, project.id, working]);
+  }, [
+    reviewActivity,
+    affected,
+    interrupt,
+    live,
+    canOverride,
+    client,
+    confirm,
+    onUpdated,
+    project.id,
+    working,
+  ]);
 
   // Both container-replacing actions run the same request and differ only in
   // whether the image is rebuilt, so they share one driver — including the
@@ -469,7 +495,12 @@ function SandboxSection({
       );
       return;
     }
-    const cancelTurns = update?.blockedBy.includes('turn') === true;
+    if (!reviewActivity()) return;
+    const cancelTurns = (flow?.blockers ?? update?.blockedBy)?.includes('turn') === true;
+    if (flow && cancelTurns && !flow.confirmation) {
+      onReload();
+      return;
+    }
     confirm({
       title:
         flow && cancelTurns
@@ -495,6 +526,7 @@ function SandboxSection({
         void recreate(false, 'Could not update project', interruptionSupported, cancelTurns),
     });
   }, [
+    reviewActivity,
     affected,
     client,
     flow,
@@ -515,7 +547,7 @@ function SandboxSection({
   // hash, and therefore the cached image, exactly as it was. Update and Repair
   // both reuse it; this discards it.
   const rebuild = useCallback(() => {
-    if (working !== undefined && !canOverride) return;
+    if ((working !== undefined && !canOverride) || !reviewActivity()) return;
     confirm({
       title: live ? 'Start a fresh build?' : 'Rebuild image?',
       message:
@@ -529,10 +561,11 @@ function SandboxSection({
           true,
           'Could not rebuild project image',
           !!flow && interruptionSupported,
-          !!flow && interruptionSupported && flow.blockers.includes('turn'),
+          !!flow?.confirmation && interruptionSupported && flow.blockers.includes('turn'),
         ),
     });
   }, [
+    reviewActivity,
     affected,
     interrupt,
     flow,
