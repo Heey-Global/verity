@@ -1,6 +1,7 @@
 import { it, expect, vi } from 'vitest';
 import { storageEvidence, evidenceSchema } from './storage-evidence.js';
 import { RunnerCacheStorage } from './runner-cache-storage.js';
+import { withoutRetentionDate } from './unproven-dependencies.js';
 const observedAt = '2026-12-17T01:00:00.000Z';
 it('separates exclusive layers, estimates and concurrent net writes while bounding retained images', () => {
   const data = storageEvidence(
@@ -233,4 +234,79 @@ it('preserves repeated reports from checkpointed paths', () => {
     },
   });
   expect(summary.blockers).toMatchObject([{ reports: 3, objects: 1 }]);
+});
+it('reports the earliest retention end of copies held without a provable original', () => {
+  const held = (path: string, until: string) => ({
+    path,
+    reason: `Central installation for preserved dependencies is unavailable and no other reference matches; retention ends ${until} (last-change)`,
+  });
+  const data = storageEvidence(
+    {
+      worktrees: {
+        observedAt,
+        dryRun: false,
+        dependenciesRemoved: 0,
+        worktreesRetired: 0,
+        usageComplete: true,
+        blockers: [
+          held('/a', '2027-01-09T00:00:00.000Z'),
+          held('/b', '2027-01-04T12:00:00.000Z'),
+          held('/c', '2027-01-06T00:00:00.000Z'),
+        ],
+      },
+    },
+    observedAt,
+  );
+  expect(evidenceSchema.parse(data)).toBeTruthy();
+  expect(data.blockers).toHaveLength(1);
+  expect(data.blockers[0]).toMatchObject({
+    reports: 3,
+    objects: 3,
+    eligibleAt: '2027-01-04T12:00:00.000Z',
+  });
+});
+it('reports no retention end for a row that also holds objects without one', () => {
+  const held = {
+    path: '/a',
+    reason:
+      'Central installation for preserved dependencies is unavailable and no other reference matches; retention ends 2027-01-04T12:00:00.000Z (last-change)',
+  };
+  const worktrees = (
+    blockers: Array<{ path: string; reason: string }>,
+    groups: Array<{ reason: string; count: number }> = [],
+  ) =>
+    storageEvidence(
+      {
+        worktrees: {
+          observedAt,
+          dryRun: false,
+          dependenciesRemoved: 0,
+          worktreesRetired: 0,
+          usageComplete: true,
+          blockers,
+          blockerUsage: {
+            truncated: false,
+            groups: groups.map((g) => ({ ...g, measured: 0, sampledBytes: 0, linkedBytes: 0 })),
+          },
+        },
+      },
+      observedAt,
+    ).blockers;
+  // Same category, but held by a missing removal log: it has no date to reach.
+  const mixed = worktrees([
+    held,
+    {
+      path: '/b',
+      reason:
+        'Central installation for preserved dependencies is unavailable and no other reference matches; removal log unavailable, retained',
+    },
+  ]);
+  expect(mixed).toHaveLength(1);
+  expect(mixed[0]?.eligibleAt).toBeNull();
+  // An earlier pass recorded more objects for the reason than this pass dated.
+  const earlier = worktrees([held], [{ reason: withoutRetentionDate(held.reason), count: 2 }]);
+  expect(earlier[0]?.eligibleAt).toBeNull();
+  // The same group with only this pass's object keeps its date.
+  const current = worktrees([held], [{ reason: withoutRetentionDate(held.reason), count: 1 }]);
+  expect(current[0]?.eligibleAt).toBe('2027-01-04T12:00:00.000Z');
 });

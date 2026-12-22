@@ -805,8 +805,8 @@ describe('safe session storage reclamation', () => {
     await f.service.runOnce();
     expect(f.service.lastReport?.blockers.map((b) => b.reason)).toEqual(
       expect.arrayContaining([
-        'Central installation for preserved dependencies is unavailable and no other reference matches',
-        'Preserved dependencies have no installation receipt and match no reference',
+        'Central installation for preserved dependencies is unavailable and no other reference matches; removal log unavailable, retained',
+        'Preserved dependencies have no installation receipt and match no reference; removal log unavailable, retained',
       ]),
     );
     f.active(2);

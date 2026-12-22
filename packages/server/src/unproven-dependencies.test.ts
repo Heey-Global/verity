@@ -6,9 +6,13 @@ import { afterEach, expect, it } from 'vitest';
 import { reclaimPreservedDependencies } from './preserved-dependencies.js';
 import {
   UNPROVEN_RETENTION_MS,
+  describeHold,
   removalLog,
   removeUnproven,
+  retentionEnd,
+  withoutRetentionDate,
   writeRemovalLog,
+  type UnprovenHold,
 } from './unproven-dependencies.js';
 
 const roots: string[] = [];
@@ -56,6 +60,37 @@ it('keeps a tree until both its first sighting and its last change pass the rete
   expect(await removeUnproven(f.root, undefined, f.removal, later, signal, false)).toBe(undefined);
   expect(existsSync(f.tree)).toBe(true);
   expect(existsSync(f.logs)).toBe(false);
+});
+
+it('names the clock that holds a tree and when its retention ends', async () => {
+  const f = await trees();
+  const holds: UnprovenHold[] = [];
+  const now = Date.now();
+  const note = (hold: UnprovenHold) => holds.push(hold);
+  await removeUnproven(f.root, f.logs, f.removal, now, signal, false, undefined, note);
+  const recent = { ...f.removal, since: now - UNPROVEN_RETENTION_MS - DAY };
+  await removeUnproven(f.root, f.logs, recent, now, signal, false, undefined, note);
+  await removeUnproven(f.root, undefined, f.removal, now, signal, false, undefined, note);
+  expect(holds[0]).toEqual({ clock: 'first-seen', until: f.removal.since + UNPROVEN_RETENTION_MS });
+  // Written moments ago: the last change, not the sighting, holds it now.
+  expect(holds[1]).toMatchObject({ clock: 'last-change' });
+  const change = (holds[1] as { until: number }).until - UNPROVEN_RETENTION_MS;
+  expect(change).toBeGreaterThan(now - 60_000);
+  expect(change).toBeLessThanOrEqual(now + 1000);
+  expect(holds[2]).toEqual({ clock: 'no-log' });
+  expect(existsSync(f.tree)).toBe(true);
+});
+
+it('reads a retention end back and groups texts without it', () => {
+  const until = Date.parse('2027-01-05T10:00:00.000Z');
+  const a = 'Original gone' + describeHold({ clock: 'last-change', until });
+  const b = 'Original gone' + describeHold({ clock: 'last-change', until: until + DAY });
+  expect(a).toBe('Original gone; retention ends 2027-01-05T10:00:00.000Z (last-change)');
+  expect(retentionEnd(a)).toBe('2027-01-05T10:00:00.000Z');
+  expect(withoutRetentionDate(a)).toBe(withoutRetentionDate(b));
+  expect(withoutRetentionDate(a)).toBe('Original gone; retention pending (last-change)');
+  expect(retentionEnd('Original gone; removal log unavailable, retained')).toBeUndefined();
+  expect(describeHold(undefined)).toBe('');
 });
 
 it('logs every difference from the nearest inventory before it removes the tree', async () => {

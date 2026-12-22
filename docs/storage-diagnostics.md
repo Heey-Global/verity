@@ -35,6 +35,11 @@ Earlier releases may omit entire sections. Missing evidence is unknown.
 5. Check `evidence.blockers` and the recommended next check for each group.
    Reports can repeat for the same object. Only complete, unambiguous groups
    carry measured totals. A retry threshold is the earliest opportunity.
+   A copy without a provable original names its hold: `retention ends <time>
+   (first-seen)` or `(last-change)`, or `removal log unavailable`. The blocker's
+   `eligibleAt` is the earliest such end, and `null` when any object in the row
+   has no dated hold in the current pass. `last-change` counts status changes
+   as well as writes, so a date that keeps moving shows the tree is still touched.
    Unknown age, missing references and stopped containers never establish safety.
 6. Compare `evidence.cycles` with the hourly history. Check the cursor, pending
    work, interruptions, simulation flags and identity before comparing removals.

@@ -17,7 +17,12 @@ import { digest } from './dependency-sharing.js';
 import { readBoundedJson } from './dependency-recovery.js';
 import type { WorkspaceDependencyLinks } from './dependency-workspace-links.js';
 import type { SessionStorageReport } from './session-storage.js';
-import { recordUnproven, removeUnproven } from './unproven-dependencies.js';
+import {
+  describeHold,
+  recordUnproven,
+  removeUnproven,
+  type UnprovenHold,
+} from './unproven-dependencies.js';
 
 async function optionalStat(path: string) {
   try {
@@ -503,6 +508,7 @@ export async function reclaimPreservedDependencies(
         // one that differs from its existing original keeps a real edit.
         if (bytes === undefined) {
           const reason = unmatched ?? UNAVAILABLE;
+          let hold: UnprovenHold | undefined;
           const removed =
             unmatched === undefined
               ? undefined
@@ -530,8 +536,9 @@ export async function reclaimPreservedDependencies(
                     }
                     if (changed) throw new Error('Dependency entry changed during comparison');
                   },
+                  (pending) => (hold = pending),
                 );
-          if (!removed) throw new Error(reason);
+          if (!removed) throw new Error(reason + describeHold(hold));
           recordUnproven(report, removed);
           report.comparedDependencyBytes += removed.bytes;
           report.dependenciesRemoved.push(copy);
