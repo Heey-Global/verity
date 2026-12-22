@@ -41,6 +41,68 @@ const input = {
 };
 
 describe('planImageRetention', () => {
+  describe('idle repositories', () => {
+    const hour = 60 * 60_000;
+    const now = 10 * 24 * hour;
+    const seconds = (ageMs: number) => (now - ageMs) / 1000;
+    const idle = [
+      image({
+        id: 'sha256:newest',
+        repoTags: ['verity-devc-acme-idle:c'],
+        created: seconds(3 * hour),
+        size: 5,
+      }),
+      image({
+        id: 'sha256:older',
+        repoTags: ['verity-devc-acme-idle:b'],
+        created: seconds(4 * hour),
+        size: 7,
+      }),
+    ];
+    const base = {
+      images: idle,
+      inUseImageIds: new Set<string>(),
+      keepPerRepo: 2,
+      projectImages: { refs: new Set<string>(), repositories: new Set(['verity-devc-acme-idle']) },
+      now,
+    };
+
+    it('keeps only the newest image when no project selects or runs any build', () => {
+      const { plan, retained } = planImageRetention(base);
+      expect(plan).toEqual([{ ref: 'verity-devc-acme-idle:b', imageId: 'sha256:older', size: 7 }]);
+      expect(retained.map((entry) => [entry.imageId, entry.reason])).toEqual([
+        ['sha256:newest', 'generation'],
+      ]);
+    });
+
+    it('keeps a second image younger than an hour: it may be on its way to a project', () => {
+      const young = [
+        { ...idle[0]!, created: seconds(10 * 60_000) },
+        { ...idle[1]!, created: seconds(30 * 60_000) },
+      ];
+      expect(planImageSweep({ ...base, images: young })).toEqual([]);
+    });
+
+    it.each([
+      ['a container uses', { inUseImageIds: new Set(['sha256:newest']) }],
+      [
+        'a project selects',
+        {
+          projectImages: {
+            refs: new Set(['verity-devc-acme-idle:c']),
+            repositories: new Set(['verity-devc-acme-idle']),
+          },
+        },
+      ],
+    ])('keeps the rollback slot while %s the current build', (_, current) => {
+      expect(planImageSweep({ ...base, ...current })).toEqual([]);
+    });
+
+    it("changes nothing without the projects' selections", () => {
+      expect(planImageSweep({ ...base, projectImages: undefined })).toEqual([]);
+    });
+  });
+
   it('names why each unused managed image survived the sweep', () => {
     const { plan, retained } = planImageRetention(input);
     expect(plan).toEqual([]);

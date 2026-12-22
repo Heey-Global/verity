@@ -3,6 +3,7 @@ import { isLocalProject, type EventStore, type ProjectRecord } from '@verity/sto
 import type { DockerClient } from '../docker.js';
 import type { EmbeddedServerConfig } from '../embedded-types.js';
 import { projectClonePath } from '../provisioner.js';
+import type { ProjectPullRequestBackend } from '../project-pull-requests.js';
 
 /** A path below the data volume as a subpath of it, or nothing when it escapes. */
 export function volumeSubpath(root: string, path: string): string | undefined {
@@ -52,6 +53,21 @@ export async function unreviewedHeads(
     open,
   );
   return open.filter((head) => !cleared.has(head));
+}
+
+/**
+ * Whether a head the lock holds back may merge anyway because only listed
+ * dependency automation ever moved its branch (code-review/automation-merge).
+ * Any failure to tell keeps the lock.
+ */
+export async function automationClearsHead(
+  backend: Pick<ProjectPullRequestBackend, 'automationOnlyHead'> | undefined,
+  project: ProjectRecord,
+  branch: string,
+  head: string,
+): Promise<boolean> {
+  if (backend?.automationOnlyHead === undefined) return false;
+  return backend.automationOnlyHead(project, branch, head).catch(() => false);
 }
 
 /** How long an exemption lasts, and how many the Server keeps at most. */

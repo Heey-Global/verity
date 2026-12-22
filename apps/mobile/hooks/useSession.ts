@@ -50,8 +50,8 @@ export interface UseSession extends SessionModelState {
     screen: string,
     decision: { verdict: 'approved' | 'discarded' | 'open' },
   ) => Promise<boolean>;
-  /** End the displayed review without starting implementation. */
-  completeMockups: (revision: number) => Promise<boolean>;
+  /** End the displayed review; with `implement` ("Implement plan") it also starts the build. */
+  completeMockups: (revision: number, implement?: boolean) => Promise<boolean>;
   /** Switch the session's engine/model from its next turn onward; the choice is
    * persisted, so the header chip + subsequent turns reflect it. */
   /** `account`: which of the person's AI accounts runs the model; absent keeps theirs. */
@@ -245,7 +245,7 @@ export function useSession(client: VerityClient, sessionId: string, baseUrl: str
     [model],
   );
   const completeMockups = useCallback(
-    (revision: number) => model.completeMockups(revision),
+    (revision: number, implement?: boolean) => model.completeMockups(revision, implement),
     [model],
   );
 

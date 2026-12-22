@@ -434,7 +434,21 @@ export function planImageRetention(input: ImageSweepInput): {
       image.repoTags.filter((ref) => repositoryOf(ref) === repository);
     const selected = ordered.some(protectedImage);
     const youngSeconds = ((input.now ?? Date.now()) - UNSELECTED_GENERATION_MIN_AGE_MS) / 1000;
-    for (const image of ordered.slice(0, keep)) {
+    for (const [index, image] of ordered.slice(0, keep).entries()) {
+      // A rollback slot only means something next to a current image. When no
+      // project selects, reserves or runs any build of this repository, only
+      // the newest is kept so a project can wake without a rebuild. Observed:
+      // five idle builds, 25 GB, kept as generations without any container.
+      if (
+        index > 0 &&
+        // Without the projects' selections, nothing proves the repository idle.
+        input.projectImages !== undefined &&
+        !selected &&
+        image.created < youngSeconds
+      ) {
+        for (const ref of refsIn(image)) plan.push({ ref, imageId: image.id, size: image.size });
+        continue;
+      }
       // Observed: under pressure the newest build of a repository stayed as a
       // "generation" although the project ran, and kept selecting, another one.
       if (

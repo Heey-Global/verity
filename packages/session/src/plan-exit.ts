@@ -1,4 +1,8 @@
-import { IMPLEMENT_PLAN_DISPLAY, IMPLEMENT_PLAN_PROMPT } from '@verity/events';
+import {
+  BUILD_MOCKUPS_DISPLAY,
+  IMPLEMENT_PLAN_DISPLAY,
+  IMPLEMENT_PLAN_PROMPT,
+} from '@verity/events';
 import type { PermissionDecision, PermissionRequest } from '@verity/adapter-claude';
 
 // Only the turn preceding a committed implementation may have a redundant native
@@ -23,7 +27,9 @@ export class PlanExit {
     if (!turn || this.superseded.has(turn)) return;
     const row = queue?.find(
       (item) =>
-        item.displayPrompt === IMPLEMENT_PLAN_DISPLAY &&
+        // A plan with mockups is accepted as "Build mockups"; that turn ends planning too.
+        (item.displayPrompt === IMPLEMENT_PLAN_DISPLAY ||
+          item.displayPrompt === BUILD_MOCKUPS_DISPLAY) &&
         item.prompt.startsWith(IMPLEMENT_PLAN_PROMPT),
     );
     if (row?.id) this.queued(sessionId, turn, row.id, requests);

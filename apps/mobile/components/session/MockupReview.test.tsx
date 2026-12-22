@@ -32,8 +32,18 @@ const props = {
   error: undefined,
   onDecide: jest.fn(async () => true),
   onComplete: jest.fn(async () => undefined),
+  onImplement: jest.fn(async () => undefined),
   onClose: jest.fn(),
 };
+
+/** The More menu opens at its button; the test renderer has no layout to measure. */
+function measuredMenus() {
+  return jest
+    .spyOn(require('react-native').View.prototype, 'measureInWindow')
+    .mockImplementation(function (this: unknown, callback: unknown) {
+      (callback as (x: number, y: number, w: number, h: number) => void)(300, 700, 40, 40);
+    });
+}
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -69,18 +79,60 @@ it('locks both marks while one is being saved', async () => {
   await render(<MockupReviewSheet {...props} deciding />);
   await fireEvent.press(screen.getByRole('button', { name: 'Approve' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Discard' }));
-  await fireEvent.press(screen.getByRole('button', { name: 'End review' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Implement plan' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'More review actions' }));
   expect(props.onDecide).not.toHaveBeenCalled();
-  expect(props.onComplete).not.toHaveBeenCalled();
+  expect(props.onImplement).not.toHaveBeenCalled();
+  expect(screen.queryByText('End review without building')).toBeNull();
 });
 
-it('ends the review separately from marking screens or closing the viewer', async () => {
+it('starts the build from "Implement plan", apart from marks and closing', async () => {
+  // The review is where the code begins: the plan card only had the mockups built.
   await render(<MockupReviewSheet {...props} />);
-  expect(screen.getByText(/This does not start implementation/)).toBeTruthy();
-  await act(async () => await fireEvent.press(screen.getByRole('button', { name: 'End review' })));
-  expect(props.onComplete).toHaveBeenCalledTimes(1);
+  await act(
+    async () => await fireEvent.press(screen.getByRole('button', { name: 'Implement plan' })),
+  );
+  expect(props.onImplement).toHaveBeenCalledTimes(1);
+  expect(props.onComplete).not.toHaveBeenCalled();
   expect(props.onDecide).not.toHaveBeenCalled();
   expect(props.onClose).not.toHaveBeenCalled();
+});
+
+it('ends a review without building only from the More menu', async () => {
+  const measure = measuredMenus();
+  await render(<MockupReviewSheet {...props} />);
+  // Next to "Implement plan", a second visible ending would invite the wrong tap.
+  expect(screen.queryByText('End review without building')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'More review actions' }));
+  await act(
+    async () => await fireEvent.press(await screen.findByText('End review without building')),
+  );
+  expect(props.onComplete).toHaveBeenCalledTimes(1);
+  expect(props.onImplement).not.toHaveBeenCalled();
+  expect(props.onClose).not.toHaveBeenCalled();
+  measure.mockRestore();
+});
+
+it('offers only "End review" for a round that belongs to no plan', async () => {
+  await render(<MockupReviewSheet {...props} onImplement={undefined} />);
+  // A later round in the session must not invite starting a plan that already ran.
+  expect(screen.queryByRole('button', { name: 'Implement plan' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'More review actions' })).toBeNull();
+  await act(async () => await fireEvent.press(screen.getByRole('button', { name: 'End review' })));
+  expect(props.onComplete).toHaveBeenCalledTimes(1);
+});
+
+it("shows the round's tally beside the page dots", async () => {
+  await render(
+    <MockupReviewSheet
+      {...props}
+      screens={[
+        { ...home, verdict: 'approved' },
+        { ...home, name: 'Spec', attachment: 'b'.repeat(64), verdict: 'discarded' },
+      ]}
+    />,
+  );
+  expect(screen.getByText('1 approved · 1 discarded')).toBeTruthy();
 });
 
 const spec: MockupReviewScreen = { ...home, name: 'Spec', attachment: 'b'.repeat(64) };

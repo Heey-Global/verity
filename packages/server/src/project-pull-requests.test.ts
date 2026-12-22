@@ -100,6 +100,9 @@ function setup(options: {
       vi.fn().mockResolvedValue({ webUrl: 'https://github.com/team/site', pulls: [] }),
     status: options.backend?.status ?? vi.fn().mockResolvedValue(null),
     merge: options.backend?.merge ?? vi.fn().mockResolvedValue(true),
+    ...(options.backend?.automationOnlyHead
+      ? { automationOnlyHead: options.backend.automationOnlyHead }
+      : {}),
   };
   registerProjectPullRequestRoutes(instance, {
     store: {
@@ -421,6 +424,38 @@ describe('POST merge', () => {
     });
     expect((await merge(cleared.app)).statusCode).toBe(200);
     expect(cleared.backend.merge).toHaveBeenCalledWith(expect.anything(), 5, 'abc50000');
+  });
+
+  // Renovate and Dependabot push straight to the code host, so their pull
+  // requests never get a receipt; what they alone moved merges without one.
+  it('under the review lock, merges a head only dependency automation moved', async () => {
+    const reviewLock = { applies: () => true, exempt: vi.fn(), exempted: () => false };
+    const automation = (answer: () => Promise<boolean>) =>
+      setup({
+        reviewLock,
+        backend: {
+          status: vi.fn().mockResolvedValue(status(5)),
+          automationOnlyHead: vi.fn(answer),
+        },
+      });
+    const clear = automation(async () => true);
+    expect((await merge(clear.app)).statusCode).toBe(200);
+    expect(clear.backend.automationOnlyHead).toHaveBeenCalledWith(
+      expect.objectContaining({ repo: 'site' }),
+      'branch-5',
+      'abc50000',
+    );
+    expect(clear.backend.merge).toHaveBeenCalledWith(expect.anything(), 5, 'abc50000');
+    await clear.app.close();
+
+    for (const answer of [async () => false, async () => Promise.reject(new Error('unreadable'))]) {
+      const held = automation(answer);
+      const response = await merge(held.app);
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toMatchObject({ code: 'merge_review_missing' });
+      expect(held.backend.merge).not.toHaveBeenCalled();
+      await held.app.close();
+    }
   });
 
   // The list hides a removed repository; an old screen must not act on it.

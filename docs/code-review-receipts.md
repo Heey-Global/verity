@@ -52,9 +52,11 @@ the record of who passed what. Deleting the project removes its receipts.
 
 ## How a review runs
 
-The Server runs a review in
-two short-lived containers from the project's sandbox image, with the sandbox's runtime and limits. Neither runs in, or can be
-reached from, the agent's sandbox (`packages/server/src/code-review/`).
+The Server runs a review in short-lived containers from the project's sandbox
+image: the export and the reviewer with the sandbox's runtime and limits, and
+the review's relay between the reviewer and the egress gateway. None of them
+runs in, or can be reached from, the agent's sandbox
+(`packages/server/src/code-review/`).
 
 The image supplies only the tools (git, Python, `setpriv`, gitleaks and the
 reviewer CLIs). The steps themselves — `verity-review-worker`, the secret scan
@@ -99,28 +101,47 @@ Server's current steps.
    the default branch tolerates by fingerprint reappears under the merge that
    brings it in. Only rule, file, line and commit of a
    match leave the container. A match ends the review before any model call.
-3. **Review** (`verity-review-worker review`). The reviewer sees the exported
-   tree and the project knowledge the person's sandbox sees, all read-only, and no clone, secret or
-   Docker socket, and has no network at all. Its only way out is the egress
-   gateway: the directories of the gateway's Claude and Codex sockets for the
-   person's sandbox generation — the sockets the project relay forwards to —
-   are mounted read-only, and a forwarder on loopback stands in for the relay,
-   whose name resolves to loopback in this container. No container joins a
-   network for a review (ADR 0008 keeps the Docker client without such a
-   verb). The forwarder alone holds the socket group; it runs as the Runner
-   identity, which then starts the egress connector, and the session backend's
-   CLI runs as the agent identity, which can neither read the connector's key
-   nor open the sockets. It can reach the forwarder's loopback port, but that
-   only carries TLS the gateway authenticates with the connector's key. The reviewer reports
+3. **Review** (`verity-review-worker forward`, then `review`). The reviewer
+   reaches the egress gateway the way the sandbox does: through a relay. Under
+   gVisor a container may create a host Unix socket but not open one, so
+   neither the sandbox nor the reviewer opens the gateway's sockets itself.
+   - The **review's relay** is a container of its own, run like the project
+     relay: with its runtime (`runsc-relay` where network protection is on,
+     Docker's default otherwise) and its identity, which holds the socket
+     group. It has the directories of the gateway's Claude and Codex sockets
+     for the person's sandbox generation mounted read-only, and nothing else:
+     no project files, no knowledge, no key and no capability. It runs a fixed
+     forwarder from the Server's seed. When it stops, it names why as a fixed token
+     (`VERITY_REVIEW_RELAY no-claude-socket`, `listen-EACCES`, …).
+   - The **reviewer** runs with the sandbox's runtime and sees the exported
+     tree and the project knowledge the person's sandbox sees, all read-only,
+     and no clone, secret, gateway socket or Docker socket. Its only network
+     is the review's own: an internal Docker network, which forwards nothing
+     off the bridge and leaves the host no address on it
+     (`gateway_mode_ipv4=isolated`, Docker 28 or newer), with the review's
+     relay as the only other member. On an older Docker without network
+     protection the host keeps that address, as it does on the sandbox's own
+     network.
+     The project relay's name resolves to the review's relay there, so
+     address and TLS name stay what the sandbox's connector uses.
+   - Both containers are created on that network; none joins a network later
+     (ADR 0008 keeps the Docker client without such a verb). In the reviewer
+     the Runner identity starts the egress connector, and the session
+     backend's CLI runs as the agent identity, which cannot read the
+     connector's key. It can reach the relay's ports, but those only carry
+     TLS the gateway authenticates with that key.
+   - When the reviewer fails, its message names where the model requests
+     stopped: the connector's last rejection and the relay's last failed
+     connect to a gateway socket, both as classifications. The reviewer reports
    its findings as JSON. The reviewer ignores the reviewed tree's own Claude
    settings, hooks and MCP servers, and treats everything it reads, the
    agent's triage included, as data rather than instructions.
 
-Volumes and containers are removed when the review ends, whatever its
-outcome, and a review never adopts a volume left from before. After a restart
-the Server ends the reviews its previous process left `running` as `failed`
-and removes the containers and volumes of every review that is no longer
-running.
+Volumes, containers and the review's network are removed when the review
+ends, whatever its outcome, and a review never adopts a volume or network left
+from before. After a restart the Server ends the reviews its previous process
+left `running` as `failed` and removes the containers, networks and volumes of
+every review that is no longer running.
 
 4. **Outcome** (`review-rules.ts`). A secret-scan match is `secrets_found`; an
    export or reviewer that could not finish is `failed`. Otherwise a review
@@ -247,6 +268,33 @@ relay — falls back to the sandbox as before, and the lock lets exactly the
 head that review was asked for pass. The Server keeps these exemptions in
 memory for a day; after a restart the next `verity review run` records them
 again.
+
+### Dependency automation
+
+Renovate and Dependabot push to the code host directly, so their pull requests
+never get a receipt. A merge lets such a head pass without one when only
+dependency automation ever moved its branch
+(`packages/server/src/code-review/automation-merge.ts`):
+
+- **Who moved the branch, not who wrote the commits.** Any app that may write
+  contents can create a commit through the code host's API that names another
+  author, and the host signs it alike, so commit authors and signatures prove
+  nothing. The code host records the account that authenticated each ref
+  update; on GitHub that is the repository's activity log, read with the
+  project's own installation token (metadata access suffices).
+- **The whole branch, since its latest creation.** Every update from that
+  creation to the merged head must come from a listed account, each continuing
+  the one before. A push by an agent, a workflow or a person's "Update branch"
+  puts the head back under the lock; a pushed fix then needs its receipt as
+  usual. A record that is unreadable, has a gap, or does not reach the creation
+  within five pages keeps the lock.
+- **A fixed list, compared by account id:** `renovate[bot]` (29139614) and
+  `dependabot[bot]` (49699333) on github.com. Their keys sit with the hosted
+  services, out of reach of any repository. Accounts whose key a repository
+  secret holds — a release app, `github-actions[bot]` — stay off the list: a
+  workflow an agent pushes could act as them. Self-hosted Renovate under its
+  own account and Forgejo projects, which keep no such record, stay under the
+  lock.
 
 Out of reach of the lock, by design: changes made through the code host's API
 (the forge proxy still allows contents and pull request writes), pushes that

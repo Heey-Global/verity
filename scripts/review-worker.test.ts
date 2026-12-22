@@ -9,7 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { connect, createServer } from 'node:net';
+import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { deflateSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
@@ -391,32 +391,132 @@ describe('verity-review-worker export', () => {
   });
 });
 
-describe('verity-review-worker forwarder', () => {
-  it.each(['claude', 'codex'])('probes the %s socket as the forwarder', (kind) => {
-    const start = /^start_forwarder\(\) \{[\s\S]*?^\}/mu.exec(readFileSync(worker, 'utf8'))?.[0];
-    expect(start).toBeDefined();
-    // Stop at the probe, before starting any background listener.
-    const probe = spawnSync(
+const fnOf = (name: string) =>
+  new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}`, 'mu').exec(readFileSync(worker, 'utf8'))?.[0];
+
+// The reviewer runs under the sandbox's gVisor runtime, which may not open a
+// host socket: a forwarder there fails every connect with ECONNREFUSED. The
+// sockets belong to the review's relay alone, a container of its own.
+describe('verity-review-worker forward', () => {
+  const forward = (kinds: string, sockets: string[], uid = '65532') => {
+    const root = mkdtempSync(join(tmpdir(), 'verity-review-relay-'));
+    tempRoots.push(root);
+    for (const kind of sockets) {
+      mkdirSync(join(root, kind));
+      writeFileSync(join(root, kind, `${kind}.sock`), '');
+    }
+    const fns = ['relay_fail', 'gateway_routes', 'forward_step'].map((name) => {
+      const fn = fnOf(name);
+      expect(fn).toBeDefined();
+      return fn!;
+    });
+    return spawnSync(
       'bash',
       [
         '-c',
         `
-      fail() { exit 1; }
-      url_port() { echo 8443; }
-      setpriv() { echo "$*"; exit 42; }
-      ${start}
-      VERITY_REVIEW_GATEWAY_GID=65532 VERITY_REVIEW_GATEWAY_SOCKETS=${kind} \\
-        VERITY_CLAUDE_EGRESS_URL=https://relay:8443 VERITY_CODEX_EGRESS_URL=https://relay:8443 start_forwarder 1234
+      set -euo pipefail
+      FORWARD=forwarder
+      id() { echo ${uid}; }
+      url_port() { echo "\${1##*:}"; }
+      # Stands in for the socket check and the forwarder: what they are given.
+      test_socket() { [ -e "$1" ]; }
+      python3() { shift 3; echo "$*"; exit 42; }
+      ${fns
+        .join('\n')
+        .replace(
+          '[ -S "/run/verity-egress/$kind/$kind.sock" ]',
+          'test_socket "/run/verity-egress/$kind/$kind.sock"',
+        )
+        .replaceAll('exec python3', 'python3')
+        .replaceAll('/run/verity-egress', root)}
+      VERITY_REVIEW_GATEWAY_SOCKETS=${kinds} \\
+        VERITY_CLAUDE_EGRESS_URL=https://relay:8443 VERITY_CODEX_EGRESS_URL=https://relay:8444 forward_step
     `,
       ],
       { encoding: 'utf8' },
     );
-    expect(probe.status).toBe(42);
-    expect(probe.stdout.trim()).toBe(
-      `--reuid=1234 --regid=1234 --groups=65532 --inh-caps=-all test -S /run/verity-egress/${kind}/${kind}.sock`,
+  };
+
+  it('forwards each named port to its socket', () => {
+    const both = forward('claude,codex', ['claude', 'codex']);
+    expect(both.stderr).toBe('');
+    expect(both.status).toBe(42);
+    expect(both.stdout.trim()).toMatch(
+      /^8443:\S+\/claude\/claude\.sock 8444:\S+\/codex\/codex\.sock$/u,
     );
   });
 
+  // The Server quotes these tokens; a sentence would be dropped as untrusted text.
+  it('stops on a missing socket, an unknown kind and root, naming a fixed token', () => {
+    const cases: Array<[ReturnType<typeof forward>, string]> = [
+      [forward('claude', []), 'no-claude-socket'],
+      [forward('docker', ['claude']), 'no-address'],
+      [forward('claude', ['claude'], '0'), 'root'],
+    ];
+    for (const [result, token] of cases) {
+      expect(result.stderr).toBe(`VERITY_REVIEW_RELAY ${token}\n`);
+      expect(result.status).toBe(1);
+    }
+  });
+
+  it('stops when it cannot listen, instead of running without a port', async () => {
+    const code = /^FORWARD='\n([\s\S]*?)\n'$/mu.exec(readFileSync(worker, 'utf8'))?.[1];
+    const taken = createServer();
+    const port = await new Promise<number>((resolve) =>
+      taken.listen(0, '0.0.0.0', () => resolve((taken.address() as AddressInfo).port)),
+    );
+    try {
+      const result = spawnSync('python3', ['-I', '-c', code!, `${String(port)}:/nowhere.sock`], {
+        encoding: 'utf8',
+        timeout: 10_000,
+      });
+      expect(result.stderr).toBe('VERITY_REVIEW_RELAY listen-EADDRINUSE\n');
+      expect(result.status).toBe(1);
+    } finally {
+      taken.close();
+    }
+  });
+});
+
+describe('verity-review-worker await relay', () => {
+  it('reaches the relay under the name the egress address carries', async () => {
+    const listener = createServer((connection) => connection.end());
+    const port = await new Promise<number>((resolve) =>
+      listener.listen(0, '127.0.0.1', () => resolve((listener.address() as AddressInfo).port)),
+    );
+    const fns = ['url_port', 'gateway_routes', 'await_relay'].map((name) => fnOf(name)!);
+    const run = (kinds: string) =>
+      new Promise<{ status: number | null; stdout: string }>((resolve) => {
+        const child = spawn(
+          'bash',
+          ['-c', `fail() { echo "fail: $1"; exit 3; }\n${fns.join('\n')}\nawait_relay`],
+          {
+            env: {
+              ...process.env,
+              VERITY_REVIEW_GATEWAY_SOCKETS: kinds,
+              VERITY_CLAUDE_EGRESS_URL: `https://127.0.0.1:${String(port)}`,
+            },
+          },
+        );
+        let stdout = '';
+        child.stdout.on('data', (data: Buffer) => (stdout += data.toString()));
+        child.on('close', (status) => resolve({ status, stdout }));
+      });
+    try {
+      expect(await run('claude')).toEqual({ status: 0, stdout: '' });
+      // A kind the Server never names has no address to wait for.
+      expect(await run('docker')).toEqual({
+        status: 3,
+        stdout: 'fail: no egress address for a gateway socket\n',
+      });
+    } finally {
+      listener.close();
+    }
+  });
+});
+
+describe('verity-review-worker forwarder', () => {
   it('pipes a loopback port to a gateway socket, both ways, unchanged', async () => {
     const root = mkdtempSync(join(tmpdir(), 'verity-review-forward-'));
     tempRoots.push(root);
@@ -450,5 +550,129 @@ describe('verity-review-worker forwarder', () => {
       forwarder.kill();
       gateway.close();
     }
+  });
+});
+
+describe('verity-review-worker reviewer failure', () => {
+  const failure = (status: number, err: string, out: string) => {
+    const fn = /^reviewer_failure\(\) \{[\s\S]*?^\}/mu.exec(readFileSync(worker, 'utf8'))?.[0];
+    expect(fn).toBeDefined();
+    const root = mkdtempSync(join(tmpdir(), 'verity-review-failure-'));
+    tempRoots.push(root);
+    const file = join(root, 'out');
+    writeFileSync(file, out);
+    writeFileSync(`${file}.err`, err);
+    return spawnSync(
+      'bash',
+      ['-c', `${fn!}\nreviewer_failure "$1" "$2"`, 'bash', String(status), file],
+      {
+        encoding: 'utf8',
+      },
+    ).stdout;
+  };
+
+  it('names the exit code and the end of the error stream, without control characters', () => {
+    expect(
+      failure(1, `${'x'.repeat(3000)}\n\u001b[31mAPI Error: 401\u001b[0m\n`, 'ignored'),
+    ).toMatch(/^the reviewer did not finish \(exit 1\): x+ \[31mAPI Error: 401 \[0m$/u);
+    expect(failure(1, `${'x'.repeat(3000)}`, '').length).toBeLessThan(460);
+  });
+
+  it('falls back to the output when the error stream is empty, and names a timeout', () => {
+    // Printable ASCII only: the middle dot goes.
+    expect(failure(1, '', 'Not logged in · Please run /login\n')).toBe(
+      'the reviewer did not finish (exit 1): Not logged in Please run /login',
+    );
+    expect(failure(2, '', '')).toBe('the reviewer did not finish (exit 2)');
+    expect(failure(124, 'late', 'late')).toBe('the reviewer timed out');
+  });
+});
+
+// The reviewer's model requests that never reached the gateway leave no trace
+// there: the connector's rejection says where, and the Server adds the review
+// relay's connect error (withGatewayDetail in review-containers.ts).
+describe('verity-review-worker egress detail', () => {
+  const source = () => readFileSync(worker, 'utf8');
+  const fn = (name: string) =>
+    new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}`, 'mu').exec(source())?.[0];
+  const detail = (connector: string, status = 1) => {
+    const root = mkdtempSync(join(tmpdir(), 'verity-review-egress-'));
+    tempRoots.push(root);
+    const out = join(root, 'out');
+    writeFileSync(out, 'API Error: 502 Claude connector upstream unavailable');
+    writeFileSync(`${out}.err`, '');
+    return spawnSync(
+      'bash',
+      [
+        '-c',
+        `${fn('reviewer_failure')!}\n${fn('egress_detail')!}\nreviewer_failure "$1" "$2" "$(egress_detail "$3")"`,
+        'bash',
+        String(status),
+        out,
+        connector,
+      ],
+      { encoding: 'utf8' },
+    ).stdout;
+  };
+  const rejected = (reason: string) =>
+    JSON.stringify({ event: 'egress-connector', outcome: 'rejected', reason, leg: 'claude' });
+
+  it('names the last rejection before the reviewer output', () => {
+    const log = [
+      rejected('Error/ECONNREFUSED'),
+      'not json',
+      JSON.stringify({ event: 'egress-connector', outcome: 'completed', reason: 'ok' }),
+      rejected('Error/ECONNRESET'),
+    ].join('\n');
+    expect(detail(log)).toBe(
+      'the reviewer did not finish (exit 1; egress: connector Error/ECONNRESET): ' +
+        'API Error: 502 Claude connector upstream unavailable',
+    );
+    expect(detail('', 124)).toBe('the reviewer timed out');
+    expect(detail(rejected('<other>'), 124)).toBe(
+      'the reviewer timed out (egress: connector <other>)',
+    );
+  });
+
+  it('adds nothing without an error, and only classification characters', () => {
+    expect(detail('')).toBe(
+      'the reviewer did not finish (exit 1): API Error: 502 Claude connector upstream unavailable',
+    );
+    expect(detail(rejected('a b"c\u0007d'))).toBe(
+      'the reviewer did not finish (exit 1; egress: connector abcd): ' +
+        'API Error: 502 Claude connector upstream unavailable',
+    );
+  });
+
+  it('reports why the forwarder could not reach the gateway socket', async () => {
+    const forward = /^FORWARD='\n([\s\S]*?)^'$/mu.exec(source())?.[1];
+    expect(forward).toBeDefined();
+    const root = mkdtempSync(join(tmpdir(), 'verity-review-forward-'));
+    tempRoots.push(root);
+    const script = join(root, 'forward.py');
+    writeFileSync(
+      script,
+      `${forward!.replace('threading.Event().wait()', '')}\nimport time\n` +
+        `port = int(sys.argv[1].split(":", 1)[0])\n` +
+        `for _ in range(50):\n    try:\n        c = socket.create_connection(("127.0.0.1", port))\n        break\n` +
+        `    except OSError:\n        time.sleep(0.05)\n` +
+        `c.recv(1)\n`,
+    );
+    // A port the system just handed out, not a guess that may be taken.
+    const port = await new Promise<number>((resolve) => {
+      const probe = createServer().listen(0, '127.0.0.1', () => {
+        const { port: free } = probe.address() as AddressInfo;
+        probe.close(() => resolve(free));
+      });
+    });
+    const result = spawnSync(
+      'python3',
+      ['-I', script, `${String(port)}:${join(root, 'missing.sock')}`],
+      {
+        encoding: 'utf8',
+        timeout: 10_000,
+      },
+    );
+    expect(result.stderr.trim()).toBe('ENOENT');
   });
 });

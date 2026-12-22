@@ -170,15 +170,29 @@ export function createReviewContext(deps: ReviewContextDeps) {
       return source ? [{ kind, source }] : [];
     });
     const relayActive = deps.relayActive(caller);
+    const relayHost = projectRelayContainerName(caller);
+    // The review's relay runs the way the project relay does: with its runtime,
+    // which may open the gateway sockets, and its identity, which holds their group.
+    const relayContainer = relayActive
+      ? await deps.docker.inspectContainer(relayHost).catch(() => undefined)
+      : undefined;
+    const relay =
+      relayContainer?.running && relayContainer.user?.endsWith(`:${String(deps.relayGid)}`)
+        ? {
+            user: relayContainer.user,
+            ...(relayContainer.runtime ? { runtime: relayContainer.runtime } : {}),
+          }
+        : undefined;
     const gateway =
-      relayActive && sockets.some(({ kind }) => kind === backend)
-        ? { relayHost: projectRelayContainerName(caller), gid: deps.relayGid, sockets }
+      relay && sockets.some(({ kind }) => kind === backend)
+        ? { relayHost, relay, sockets }
         : undefined;
     // A running relay without the reviewer's gateway will not grow one; a relay
     // that is down will come back.
+    // A running relay outside the socket group could not reach the gateway either.
     const missing =
       unavailable ??
-      (relayActive && gateway === undefined
+      ((relay && gateway === undefined) || (relayContainer?.running && !relay)
         ? 'This server has no gateway for the reviewer in this sandbox.'
         : undefined);
 

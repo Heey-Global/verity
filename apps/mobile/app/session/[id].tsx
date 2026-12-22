@@ -3253,6 +3253,12 @@ export const SessionChat = guardAssistantSession(function SessionChat({
     return count > 1;
   }, [session.messages]);
   const [mockupSheet, setMockupSheet] = useState<{ screen?: string } | null>(null);
+  // "End review" closes the round; "Implement plan" also starts the build.
+  const endMockups = async (implement: boolean) => {
+    const revision = mockupReview?.revision;
+    if (revision !== undefined && (await completeMockups(revision, implement)))
+      setMockupSheet(null);
+  };
   const openMockups = useCallback(
     (screen?: string) => setMockupSheet(screen === undefined ? {} : { screen }),
     [],
@@ -4381,14 +4387,8 @@ export const SessionChat = guardAssistantSession(function SessionChat({
         deciding={decidingMockup}
         error={mockupError}
         onDecide={readOnly ? undefined : decideMockup}
-        onComplete={
-          readOnly
-            ? undefined
-            : async () => {
-                if (mockupReview !== undefined && (await completeMockups(mockupReview.revision)))
-                  setMockupSheet(null);
-              }
-        }
+        onComplete={readOnly ? undefined : () => endMockups(false)}
+        onImplement={readOnly || !mockupReview?.plan ? undefined : () => endMockups(true)}
         onClose={() => setMockupSheet(null)}
       />
       {client ? <QAApprovalCard client={client} sessionId={sessionId} /> : null}

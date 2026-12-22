@@ -110,6 +110,8 @@ export interface SessionProgressInput<P extends ProgressPullRequest> {
   planning: 'active' | 'implemented' | 'discarded' | undefined;
   planWaiting: boolean;
   mockups: MockupReview | undefined;
+  /** How many screens the session's plan lists under Mockups; 0 or absent without. */
+  planMockups?: number | undefined;
   /** The agent's latest task list (its last `TodoWrite`), for "Task 3 of 5". */
   todo: PlanView | null;
   /** The open pull request of the branch the session works on, by number. */
@@ -241,9 +243,23 @@ function mockupsWaiting(review: MockupReview | undefined): boolean {
   );
 }
 
+/**
+ * The mockups of an accepted plan belong to the plan: from "Build mockups" until
+ * their review ends, the lane stays in Plan and Code waits. A pull request ends it
+ * too, so a session whose round never reached the review does not hang in Plan.
+ */
+function mockupsBuilding(input: SessionProgressInput<ProgressPullRequest>): boolean {
+  return (
+    input.planning === 'implemented' &&
+    (input.planMockups ?? 0) > 0 &&
+    input.mockups?.state !== 'approved' &&
+    input.pullRequests.length === 0
+  );
+}
+
 function planPhase(input: SessionProgressInput<ProgressPullRequest>): ProgressPhaseState {
   if (input.planWaiting || mockupsWaiting(input.mockups)) return 'waiting';
-  if (input.planning === 'active') return 'active';
+  if (input.planning === 'active' || mockupsBuilding(input)) return 'active';
   if (input.planning === 'implemented' || input.mockups?.state === 'approved') return 'done';
   return 'skipped';
 }
@@ -593,6 +609,11 @@ export function sessionProgress<P extends ProgressPullRequest>(
     } else if (input.planWaiting) {
       title = 'Plan ready';
       meta = 'Waiting for you';
+    } else if (mockupsBuilding(input)) {
+      const screens = input.planMockups ?? 0;
+      title = input.working ? 'Building mockups' : 'Mockups planned';
+      meta = `${String(screens)} ${screens === 1 ? 'screen' : 'screens'}`;
+      if (!input.working) tone = 'muted';
     } else {
       title = 'Planning';
       meta = '';

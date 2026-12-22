@@ -1,9 +1,11 @@
 // Design module: the agent presents rendered mockups and the user marks each screen
 // as approved or discarded, then discusses them in the chat. Marks only record the
-// user's opinion and never start a turn: the user tells the agent in the chat to
-// implement, and the agent ends the review before it goes on. Files are copied
-// into the attachment store when presented, so a round in the chat keeps showing
-// what was reviewed after the files change.
+// user's opinion and never start a turn. The review's "Implement plan" ends it and
+// starts the rest of the plan in one step; a user who says so in the chat instead
+// has the agent end the review before it goes on. Files are copied into the
+// attachment store when presented, so a round in the chat keeps showing what was
+// reviewed after the files change.
+import { IMPLEMENT_PLAN_DISPLAY, implementAfterMockupsPrompt } from '@verity/events';
 import {
   MOCKUP_HTML_ATTACHMENT,
   type EventStore,
@@ -14,6 +16,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { MAX_HTML_MOCKUP_BYTES, mockupPreviewLosses } from './mockup-preview.js';
+import { approverTurn, type PlanningDeps } from './planning.js';
 import { readWorktreeFile } from './worktree-file.js';
 
 const MAX_MOCKUP_SCREENS = 12;
@@ -136,10 +139,13 @@ export type MockupDecision = { verdict: MockupVerdict };
 
 export type MockupActionResult =
   | { ok: true; review: SessionMockups }
-  | { ok: false; code: 'notFound' | 'stale' | 'notPending' | 'unknownScreen' };
+  | { ok: false; code: 'notFound' | 'stale' | 'notPending' | 'unknownScreen' | 'notStarted' };
 
 export interface MockupDeps {
   eventStore: Pick<EventStore, 'getSession' | 'updateSessionMockups' | 'putAttachment'>;
+  /** Starts the turn the review's "Implement plan" asks for. */
+  dispatchTurn?: PlanningDeps['dispatchTurn'];
+  modelForApprover?: PlanningDeps['modelForApprover'];
 }
 
 export function createSessionMockups(deps: MockupDeps) {
@@ -225,6 +231,81 @@ export function createSessionMockups(deps: MockupDeps) {
       if (!stored) return failure ?? { ok: false, code: 'notFound' };
       return { ok: true, review: stored };
     },
+
+    /**
+     * "Implement plan" in the review: end the round and start the rest of the plan
+     * as one step. Only the request that ends the round starts a turn, so a retry
+     * or a second device answers with the ended round and starts nothing. When the
+     * turn cannot start, the round opens again, so the button is not lost.
+     */
+    async implement(
+      sessionId: string,
+      revision: number,
+      initiatedBy?: { userId: string },
+      useInstanceOwner?: boolean,
+    ): Promise<MockupActionResult> {
+      const dispatchTurn = deps.dispatchTurn;
+      if (!dispatchTurn) throw new Error('mockup review cannot start work without a dispatcher');
+      const session = await store.getSession(sessionId);
+      if (!session) return { ok: false, code: 'notFound' };
+      // Before the round ends: a missing model must leave the review in place.
+      const { model, turnUser } = await approverTurn(
+        deps,
+        session,
+        initiatedBy,
+        useInstanceOwner,
+        'Choose an available model before implementing this plan.',
+      );
+      let failure: MockupActionResult | undefined;
+      let ended = false;
+      let ofPlan = false;
+      const stored = await store.updateSessionMockups(sessionId, (current) => {
+        if (current.revision !== revision) failure = { ok: false, code: 'stale' };
+        else if (current.state === 'approved') return current;
+        else if (current.state !== 'pending' && current.state !== 'revising')
+          failure = { ok: false, code: 'notPending' };
+        if (failure) return undefined;
+        ended = true;
+        ofPlan = current.plan === true;
+        return { ...current, state: 'approved' };
+      });
+      if (!stored) return failure ?? { ok: false, code: 'notFound' };
+      if (!ended) return { ok: true, review: stored };
+      const reopen = () =>
+        store.updateSessionMockups(sessionId, (current) =>
+          current.revision === revision && current.state === 'approved'
+            ? { ...current, state: 'pending', ...(ofPlan ? { plan: true as const } : {}) }
+            : undefined,
+        );
+      // Only the plan's own round carries it: a later round in the session would
+      // otherwise start a plan that was already carried out or discarded.
+      const plan =
+        ofPlan && session.planningPlan != null && session.planningRevision !== undefined
+          ? { revision: session.planningRevision, markdown: session.planningPlan }
+          : undefined;
+      let accepted: boolean;
+      try {
+        const result = await dispatchTurn(
+          sessionId,
+          implementAfterMockupsPrompt(stored.screens, plan),
+          model === undefined ? {} : { model },
+          {
+            displayPrompt: IMPLEMENT_PLAN_DISPLAY,
+            queueBehindActiveTurn: true,
+            ...(turnUser === undefined ? {} : { initiatedBy: { userId: turnUser } }),
+          },
+        );
+        accepted = result.accepted !== false;
+      } catch (error) {
+        await reopen();
+        throw error;
+      }
+      if (!accepted) {
+        await reopen();
+        return { ok: false, code: 'notStarted' };
+      }
+      return { ok: true, review: stored };
+    },
   };
 }
 
@@ -246,6 +327,12 @@ const decideBody = z.discriminatedUnion('action', [
       revision: z.number().int().nonnegative(),
     })
     .strict(),
+  z
+    .object({
+      action: z.literal('implement'),
+      revision: z.number().int().nonnegative(),
+    })
+    .strict(),
 ]);
 
 const ERRORS: Record<Exclude<MockupActionResult, { ok: true }>['code'], [number, string]> = {
@@ -253,13 +340,15 @@ const ERRORS: Record<Exclude<MockupActionResult, { ok: true }>['code'], [number,
   stale: [409, 'The mockups were updated. Please review the current ones.'],
   notPending: [409, 'These mockups are not waiting for review.'],
   unknownScreen: [409, 'This screen is not part of the current mockups.'],
+  notStarted: [409, 'The implementation could not start. Please try again.'],
 };
 
-/** `POST /sessions/:id/mockups` — mark a screen or explicitly end the current
- * review. Neither action grants approval to implement or queues a turn. */
+/** `POST /sessions/:id/mockups` — mark a screen, end the current review, or
+ * end it with "Implement plan". Only `implement` starts work: marks and `complete`
+ * never queue a turn. */
 export function registerMockupRoutes(
   app: FastifyInstance,
-  deps: { mockups: SessionMockupActions },
+  deps: { mockups: SessionMockupActions; authEnabled?: (() => boolean) | undefined },
 ): void {
   app.post('/sessions/:id/mockups', async (request, reply) => {
     const { id } = sessionParams.parse(request.params);
@@ -267,16 +356,22 @@ export function registerMockupRoutes(
     if (!body.success) {
       reply.code(400);
       return {
-        error: 'Mark a screen or end the current review with its revision.',
+        error: 'Mark a screen, or end or implement the current review, with its revision.',
         code: 'invalid',
       };
     }
+    const { data } = body;
     const result =
-      body.data.action === 'complete'
-        ? await deps.mockups.complete(id, body.data.revision)
-        : await deps.mockups.decide(id, body.data.revision, body.data.screen, {
-            verdict: body.data.verdict,
-          });
+      data.action === 'implement'
+        ? await deps.mockups.implement(
+            id,
+            data.revision,
+            request.localUserId ? { userId: request.localUserId } : undefined,
+            deps.authEnabled?.() === false,
+          )
+        : data.action === 'complete'
+          ? await deps.mockups.complete(id, data.revision)
+          : await deps.mockups.decide(id, data.revision, data.screen, { verdict: data.verdict });
     if (!result.ok) {
       const [status, error] = ERRORS[result.code];
       reply.code(status);

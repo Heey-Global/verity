@@ -35,6 +35,7 @@ import { networkSharesSpec } from './network-shares';
 import { openCodeUnifiedSpec } from './opencode-unified';
 import { meetingRecoverySpec } from './meeting-recovery';
 import { planCardSpec } from './plan-card';
+import { planMockupsFlowSpec } from './plan-mockups-flow';
 import { projectDeleteSpec } from './project-delete';
 import { projectInquiryApprovalSpec } from './project-inquiry-approval';
 import { projectNamesSpec } from './project-names';
@@ -100,6 +101,7 @@ export const MOCKUP_SPECS: readonly MockupSpec[] = [
   fileExplorerSpec,
   mcpOAuthDetectionSpec,
   planCardSpec,
+  planMockupsFlowSpec,
   projectInquiryApprovalSpec,
   projectNamesSpec,
   projectQASpec,

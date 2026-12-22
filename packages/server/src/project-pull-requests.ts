@@ -10,6 +10,7 @@ import type { ForgeStatusReadOptions } from './forge-status-cache.js';
 import { isSafeRefName } from './branches.js';
 import {
   REVIEW_LOCK_MERGE_REFUSAL,
+  automationClearsHead,
   unreviewedHeads,
   type ReviewLock,
 } from './code-review/review-lock.js';
@@ -52,6 +53,9 @@ export interface ProjectPullRequestBackend {
   openBranches?(project: ProjectRecord): Promise<ReadonlySet<string> | null>;
   hasOpenPullRequest?(project: ProjectRecord, branch: string): Promise<boolean>;
   invalidate?(project: ProjectRecord): Promise<void>;
+  /** Whether only listed dependency automation ever moved `branch`, up to `head`
+   *  (code-review/automation-merge). Absent where the code host keeps no record. */
+  automationOnlyHead?(project: ProjectRecord, branch: string, head: string): Promise<boolean>;
   /** Merges at `expectedHeadSha`; permission refusals throw ForgeMergePermissionError. */
   merge(project: ProjectRecord, number: number, expectedHeadSha: string): Promise<boolean>;
 }
@@ -533,7 +537,13 @@ export function registerProjectPullRequestRoutes(
         await unreviewedHeads(deps.reviewLock, deps.store, target.project, [
           parsed.data.expectedHeadSha,
         ])
-      ).length > 0
+      ).length > 0 &&
+      !(await automationClearsHead(
+        deps.backend,
+        target.project,
+        parsed.data.branch,
+        parsed.data.expectedHeadSha,
+      ))
     )
       return reply
         .code(409)

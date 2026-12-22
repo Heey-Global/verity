@@ -110,7 +110,7 @@ function context(over: Partial<ReviewProjectContext> = {}): ReviewProjectContext
     sandboxContainer: 'verity-p',
     gateway: {
       relayHost: 'verity-relay-p',
-      gid: 65532,
+      relay: { user: '65532:65532' },
       sockets: [
         { kind: 'claude', source: { kind: 'volume', volume: 'data', subpath: 'relay/claude/x' } },
       ],
@@ -148,8 +148,14 @@ function service(
         result(id.includes('export') ? outputs.exporter : outputs.reviewer),
       ensureVolume: async () => ({ mountpoint: undefined }),
       removeVolume: async () => undefined,
-      inspectContainer: async () =>
-        ({
+      createReviewNetwork: async () => ({ id: 'e'.repeat(64) }),
+      inspectNetwork: async () => undefined,
+      removeNetwork: async () => undefined,
+      inspectContainer: async (id) => {
+        const relay = created.find((spec) => spec.name === id && spec.command?.[0] === 'forward');
+        if (relay)
+          return { id, running: true, networks: { [relay.network!]: { ipAddress: '172.30.0.2' } } };
+        return {
           env: [
             'VERITY_CLAUDE_EGRESS_URL=https://verity-relay-p:8443',
             'VERITY_RUNNER_RUNTIME_UID=1101',
@@ -162,7 +168,8 @@ function service(
               destination: '/run/verity/claude-egress/ca.crt',
             },
           ],
-        }) as never,
+        } as never;
+      },
     },
     context: async (sessionId) =>
       sessionId === 'other' ? { refusal: 'not your session' } : context(over),
@@ -502,9 +509,27 @@ describe('sweepCodeReviews', () => {
         removeVolume: async (name) => {
           removed.push(name);
         },
+        // The review's relay network outlives a restart like its containers.
+        listNetworks: async () =>
+          [
+            ['a', { 'verity.component': 'code-review', 'verity.code-review': 'old' }],
+            ['b', { 'verity.component': 'code-review', 'verity.code-review': 'live' }],
+            ['c', { 'verity.component': 'project-network', 'verity.project-id': 'p' }],
+          ].map(([digit, labels]) => ({
+            Id: (digit as string).repeat(64),
+            Name: `n-${digit as string}`,
+            Driver: 'bridge' as const,
+            Labels: labels as Record<string, string>,
+            Options: null,
+            Containers: {},
+          })),
+        removeNetwork: async (id) => {
+          removed.push(`network ${id.slice(0, 1)}`);
+        },
       },
       new Date(),
     );
-    expect(removed).toEqual(['c-old', 'v-gone']);
+    // Containers before their network: Docker keeps a network with an endpoint.
+    expect(removed).toEqual(['c-old', 'network a', 'v-gone']);
   });
 });

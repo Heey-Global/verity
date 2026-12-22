@@ -24,6 +24,7 @@ import type { createSessionRepositoryPullRequests } from './session-repository-p
 import { sessionParams } from './session-route-schemas.js';
 import {
   REVIEW_LOCK_MERGE_REFUSAL,
+  automationClearsHead,
   unreviewedHeads,
   type ReviewLock,
 } from './code-review/review-lock.js';
@@ -370,7 +371,17 @@ export function registerSessionMergeRoutes(
           }
           if (
             (await unreviewedHeads(deps.reviewLock, deps.eventStore, project, [reviewedHead]))
-              .length > 0
+              .length > 0 &&
+            // Only a pull request this route resolved names its head branch.
+            !(
+              target?.head !== undefined &&
+              (await automationClearsHead(
+                deps.projectPullRequests,
+                target.project,
+                target.head,
+                reviewedHead,
+              ))
+            )
           ) {
             reply.code(409);
             return { error: REVIEW_LOCK_MERGE_REFUSAL, code: 'merge_review_missing' };

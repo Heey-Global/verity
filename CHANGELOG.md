@@ -6,6 +6,34 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.136.2](https://github.com/Heey-Global/verity/compare/v4.136.1...v4.136.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** update dependency minimatch to v11.0.19 ([#3608](https://github.com/Heey-Global/verity/issues/3608)) ([9058fe2](https://github.com/Heey-Global/verity/commit/9058fe227d20bdf5eec8eb29f6dfcca398905df6))
+* **sandbox:** give the server reviewer its own relay to the egress gateway ([#3646](https://github.com/Heey-Global/verity/issues/3646)) ([010dc45](https://github.com/Heey-Global/verity/commit/010dc45c512b0d1943867df5293a8d86ce35a24e))
+
+## [4.136.1](https://github.com/Heey-Global/verity/compare/v4.136.0...v4.136.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **sandbox:** name where the server reviewer's model requests stopped ([#3641](https://github.com/Heey-Global/verity/issues/3641)) ([56e2b74](https://github.com/Heey-Global/verity/commit/56e2b74f6e497cac31fd9e1129b8f81aa33afc61))
+
+## [4.136.0](https://github.com/Heey-Global/verity/compare/v4.135.2...v4.136.0) (2026-12-22)
+
+
+### Features
+
+* **server:** merge dependency-automation pull requests without a review receipt ([#3637](https://github.com/Heey-Global/verity/issues/3637)) ([1438f44](https://github.com/Heey-Global/verity/commit/1438f44360062e2ba5dfbf512e21289a3f1bee8c))
+
+
+### Bug Fixes
+
+* **docker:** keep only the newest build of an idle devcontainer repository ([#3636](https://github.com/Heey-Global/verity/issues/3636)) ([512159b](https://github.com/Heey-Global/verity/commit/512159b327e96c810e9efb68e9cfcd3e8745a49d))
+* **sandbox:** name why the server reviewer CLI stopped ([#3639](https://github.com/Heey-Global/verity/issues/3639)) ([9f8cf16](https://github.com/Heey-Global/verity/commit/9f8cf163000cea414e58254fd51ad51c5f55f86b))
+
 ## [4.135.2](https://github.com/Heey-Global/verity/compare/v4.135.1...v4.135.2) (2026-12-21)
 
 

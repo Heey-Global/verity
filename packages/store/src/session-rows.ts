@@ -1,6 +1,6 @@
 import type { Selectable } from 'kysely';
 import type { SessionsTable } from './schema.js';
-import { mockupReview } from './session-mockups.js';
+import { mockupReview, planMockupsOpen } from './session-mockups.js';
 import type { SessionMockupReview } from './session-mockups.js';
 import type { SessionPlanning } from './session-planning.js';
 
@@ -46,6 +46,7 @@ export const SESSION_COLUMNS = [
   'mockup_review',
   'mockup_revision',
   'mockup_screens',
+  'mockup_plan_done',
   'favorite',
 ] as const;
 
@@ -63,7 +64,12 @@ export function sessionFromRow(row: SessionRow): SessionRecord {
     planningRevision: row.planning_revision,
     planningPlan: row.planning_plan,
     ...(row.planning_model == null ? {} : { planningModel: row.planning_model }),
-    ...mockupReview(row.mockup_review, row.mockup_revision, row.mockup_screens),
+    ...mockupReview(
+      row.mockup_review,
+      row.mockup_revision,
+      row.mockup_screens,
+      planMockupsOpen(row),
+    ),
     ...(row.favorite ? { favorite: true } : {}),
   };
 }

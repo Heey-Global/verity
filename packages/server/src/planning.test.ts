@@ -1,4 +1,9 @@
-import { IMPLEMENT_PLAN_DISPLAY, IMPLEMENT_PLAN_PROMPT } from '@verity/events';
+import {
+  BUILD_MOCKUPS_DISPLAY,
+  IMPLEMENT_PLAN_DISPLAY,
+  IMPLEMENT_PLAN_PROMPT,
+  MOCKUPS_FIRST_PROMPT,
+} from '@verity/events';
 import { EventStore } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -99,6 +104,21 @@ describe('planning routes', () => {
     );
   });
 
+  it('accepts a plan with mockups as "Build mockups", not as its implementation', async () => {
+    // The transcript line must not promise code while only the mockups are built;
+    // "Implement plan" belongs to the mockup review (packages/server/src/mockups.ts).
+    const plan = '## Mockups\n- **Home** — The start screen.\n## Steps\n1. Do it';
+    await store.setSessionPlanning('s1', 'active');
+    await store.presentSessionPlan('s1', plan);
+    expect((await decide('implement')).json()).toEqual({ planning: 'implemented' });
+    expect(dispatchTurn).toHaveBeenCalledWith(
+      's1',
+      `${IMPLEMENT_PLAN_PROMPT}\n\n${MOCKUPS_FIRST_PROMPT}\n\nApproved plan (revision 1):\n${plan}`,
+      {},
+      { displayPrompt: BUILD_MOCKUPS_DISPLAY, queueBehindActiveTurn: true, planningRevision: 1 },
+    );
+  });
+
   it('runs the implementation for the authenticated user who approved it', async () => {
     // The server's auth gate stamps the caller; the route must carry it onto the turn, or an
     // authenticated server refuses every tool call of the approved plan.
@@ -166,6 +186,24 @@ describe('planning routes', () => {
       }
     },
   );
+
+  it('runs an approved Control plan on the instance owner’s Codex account', async () => {
+    await store.createSession({
+      sessionId: 'control-plan',
+      worktree: '/wt/control-plan',
+      model: 'codex/default',
+    });
+    await store.renameSession('control-plan', 'Verity Control');
+    const planning = createSessionPlanning({ eventStore: store, dispatchTurn });
+    await planning.start('control-plan');
+    const revision = await planning.present('control-plan', 'Approved work');
+    if (revision === undefined) throw new Error('Control plan was not presented');
+
+    await expect(
+      planning.implement('control-plan', revision, undefined, undefined, true),
+    ).resolves.toBe(true);
+    expect(dispatchTurn.mock.calls[0]?.[3].initiatedBy).toEqual({ userId: legacyAdministratorId });
+  });
 
   it('keeps the qualified OpenCode model with the plan revision', async () => {
     const model = 'verity-00000000-0000-4000-8000-000000000002/test-model';
