@@ -1072,6 +1072,9 @@ export function childEnvironment(
       ? {
           ...copy('XDG_CONFIG_HOME'),
           ...copy('OPENCODE_CONFIG'),
+          ...(source.VERITY_CONTROL_MEMORY_URL === undefined
+            ? {}
+            : { VERITY_OPENCODE_CONTROL_REVIEW: '1' }),
           // Repository config is executable policy: it can redefine the plan
           // agent, replace providers/MCP servers and load local tools. These
           // flags must be fixed here, never inherited from the container or turn.

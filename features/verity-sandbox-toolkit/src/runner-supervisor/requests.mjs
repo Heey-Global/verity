@@ -229,8 +229,6 @@ export async function handleSupervisorRequest(
   if (!isObject(request) || !supportedRequestVersion(request.protocolVersion)) {
     throw new Error('unsupported supervisor protocol');
   }
-  const skillsManifestHash =
-    request.kind === 'status' ? await installedSkillsManifestHash() : undefined;
   switch (request.kind) {
     case 'capacity-lease':
       validateCapacityLeaseRequest(request);
@@ -245,7 +243,11 @@ export async function handleSupervisorRequest(
       return await brokerStorageRequest({ protocolVersion: 1, kind: 'stack-health' });
     case 'egress-readiness':
       return await brokerStorageRequest({ protocolVersion: 1, kind: 'egress-readiness' });
-    case 'status':
+    case 'status': {
+      const [skillsManifestHash, broker] = await Promise.all([
+        installedSkillsManifestHash(),
+        brokerStorageRequest({ protocolVersion: 1, kind: 'status' }, 500).catch(() => undefined),
+      ]);
       return {
         ok: true,
         protocolVersion: SUPERVISOR_PROTOCOL_VERSION,
@@ -259,7 +261,7 @@ export async function handleSupervisorRequest(
         cacheMaintenanceVersion: 2,
         capacityLeaseVersion: 1,
         turnOwnershipVersion: 1,
-        controlProviderAccounts: true,
+        controlProviderAccounts: broker?.controlProviderAccounts === true,
         planningIsolation: capabilities.scriptIsolation,
         knowledgeIsolation: capabilities.scriptIsolation,
         scriptIsolation: capabilities.scriptIsolation,
@@ -273,6 +275,7 @@ export async function handleSupervisorRequest(
           ? { turnRetention: turnRetentionReports.get(runtimeDir) }
           : {}),
       };
+    }
     case 'prepare-session-home':
       return await sessionHomeRequest('prepare-session-home', request.sessionId, request);
     case 'delete-session-home': {

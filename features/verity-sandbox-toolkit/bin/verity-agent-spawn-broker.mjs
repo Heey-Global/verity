@@ -702,6 +702,7 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
             ok: true,
             protocolVersion: AGENT_SPAWN_PROTOCOL_VERSION,
             managedAgentConfig: true,
+            controlProviderAccounts: true,
             gatewayToolsOnlyVersion: 1,
             persistentSessionHomes: true,
             cacheMaintenanceVersion: 2,
@@ -3723,6 +3724,7 @@ function childEnvironment(command, source = process.env, sessionEnv = void 0, tu
     ...command === "opencode-acp" ? {
       ...copy("XDG_CONFIG_HOME"),
       ...copy("OPENCODE_CONFIG"),
+      ...source.VERITY_CONTROL_MEMORY_URL === void 0 ? {} : { VERITY_OPENCODE_CONTROL_REVIEW: "1" },
       // Repository config is executable policy: it can redefine the plan
       // agent, replace providers/MCP servers and load local tools. These
       // flags must be fixed here, never inherited from the container or turn.
