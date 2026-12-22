@@ -39,23 +39,22 @@ export function HandoffCard({
   const summary = approval === undefined ? null : sessionHandoffSummary(request.input);
   const [expanded, setExpanded] = useState(false);
   const decision = useApprovalDecision(approval);
-  const destination = summary?.destination.project ?? null;
-  const project =
-    summary === null || (destination !== null && destination === item.projectRef)
-      ? item.project
-      : destination;
+  const destination = summary?.destination;
+  const existingSession = summary?.targetKind === 'session' || item.sessionId !== undefined;
+  let project = item.project;
+  if (existingSession && item.sessionName === undefined) project = null;
+  if (!existingSession && destination?.project != null && destination.project !== item.projectRef)
+    project = destination.project;
+  const session =
+    item.sessionName ??
+    (existingSession ? 'Session name unavailable' : (destination?.session ?? null));
   return (
     <View testID="handoff-card">
       <Card stacked muted={item.declined === true}>
-        <Route project={project} session={summary?.destination.session ?? null} />
-        {destination !== null && destination !== project ? (
+        <Route project={project} session={session} />
+        {!existingSession && destination?.project != null && destination.project !== project ? (
           <Text variant="footnote" tone="muted" selectable>
-            {destination}
-          </Text>
-        ) : null}
-        {summary?.targetKind === 'session' ? (
-          <Text variant="footnote" tone="muted">
-            {summary.target}
+            {destination.project}
           </Text>
         ) : null}
         <Text variant="row">{summary?.title ?? item.title}</Text>
@@ -315,12 +314,14 @@ function useApprovalDecision(approval: AssistantApproval | undefined) {
 /** From Verity to the project: the part of a handoff that cannot be undone, drawn first. */
 function Route({ project, session }: { project: string | null; session: string | null }) {
   const { theme } = useUnistyles();
-  const name = project === null ? null : spellOutBidiControls(project.replace(/\s+/gu, ' ').trim());
+  const projectName = project === null ? null : routeName(project);
+  const sessionName = session === null ? null : routeName(session);
+  const name = projectName || 'Project';
   return (
     <View
       style={styles.route}
       testID="handoff-route"
-      accessibilityLabel={`From Verity to ${name ?? session ?? 'Project'}${name !== null && session !== null ? `, ${session}` : ''}`}
+      accessibilityLabel={`From Verity to ${name}${sessionName ? `, ${sessionName}` : ''}`}
     >
       <View style={styles.node}>
         <VerityMark size={28} glow={false} />
@@ -331,11 +332,15 @@ function Route({ project, session }: { project: string | null; session: string |
         <Icon name="arrow-right" size={16} color={theme.colors.action} />
       </View>
       <View style={styles.shrink}>
-        <Text variant="row">{name ?? session ?? 'Project'}</Text>
-        {name !== null && session !== null ? <Text variant="footnote">{session}</Text> : null}
+        <Text variant="row">{name}</Text>
+        {sessionName ? <Text variant="footnote">{sessionName}</Text> : null}
       </View>
     </View>
   );
+}
+
+function routeName(value: string): string {
+  return spellOutBidiControls(value.replace(/\s+/gu, ' ').trim());
 }
 
 function Briefing({ summary }: { summary: SessionHandoffSummary }) {
@@ -422,7 +427,7 @@ function briefingSize(summary: SessionHandoffSummary): string {
 
 const styles = StyleSheet.create((theme) => ({
   flex: { flex: 1 },
-  shrink: { flexShrink: 1, minWidth: 0 },
+  shrink: { flexShrink: 1, minWidth: 0, maxWidth: '62%' },
   route: {
     flexDirection: 'row',
     alignItems: 'center',

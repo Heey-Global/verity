@@ -99,26 +99,49 @@ export function registerAssistantConversationRoutes(
       await deps.facts(sessionId),
     );
     const handoffs = projected.items.filter((item) => item.kind === 'assignment');
-    if (handoffs.some((item) => item.project !== null)) {
+    if (handoffs.length > 0) {
       const [grants, projects] = await Promise.all([deps.projects(userId), store.listProjects()]);
-      const allowed = new Set(grants.map((project) => project.projectId));
-      for (const item of handoffs) {
-        if (item.project === null) continue;
-        let project;
-        try {
-          project = resolveProjectReference(
-            projects,
-            item.project,
-            (message) => new Error(message),
-          );
-        } catch {
-          continue;
-        }
-        if (allowed.has(project.id) && project.name) {
-          item.projectRef = item.project;
-          item.project = project.name;
-        }
-      }
+      const allowed = new Set(
+        grants.filter((grant) => grant.mode === 'delegate').map((grant) => grant.projectId),
+      );
+      const projectsById = new Map(projects.map((project) => [project.id, project]));
+      const sessions = new Map<string, ReturnType<EventStore['getSession']>>();
+      await Promise.all(
+        handoffs.map(async (item) => {
+          const targetId = item.sessionId ?? item.requestedSessionId;
+          delete item.requestedSessionId;
+          if (targetId !== undefined) {
+            item.project = null;
+            let load = sessions.get(targetId);
+            if (load === undefined) {
+              load = store.getSession(targetId);
+              sessions.set(targetId, load);
+            }
+            const target = await load;
+            if (target?.projectId == null || !allowed.has(target.projectId)) return;
+            const project = projectsById.get(target.projectId);
+            if (project === undefined || project.hiddenAt !== null || project.archived) return;
+            item.project = project.name?.trim() || `${project.owner}/${project.repo}`;
+            item.sessionName = target.name?.trim() || 'Unnamed session';
+            return;
+          }
+          if (item.project === null) return;
+          let project;
+          try {
+            project = resolveProjectReference(
+              projects,
+              item.project,
+              (message) => new Error(message),
+            );
+          } catch {
+            return;
+          }
+          if (allowed.has(project.id) && project.name) {
+            item.projectRef = item.project;
+            item.project = project.name;
+          }
+        }),
+      );
     }
     const targets = handoffTargets(projected.items);
     attachHandoffResults(

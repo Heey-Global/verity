@@ -33,7 +33,12 @@ export interface AssistantSessionFacts {
   approvals: readonly { toolUseId: string; tool: string }[];
 }
 
-type Projection = Omit<AssistantConversation, 'availability' | 'sessionId'>;
+type Assignment = Extract<AssistantConversationItem, { kind: 'assignment' }>;
+type ProjectionItem =
+  Exclude<AssistantConversationItem, Assignment> | (Assignment & { requestedSessionId?: string });
+type Projection = Omit<AssistantConversation, 'availability' | 'sessionId' | 'items'> & {
+  items: ProjectionItem[];
+};
 
 /**
  * The conversation projection of the assistant session's newest events.
@@ -48,17 +53,18 @@ export function projectAssistantConversation(
   facts: AssistantSessionFacts,
   maxItems = ASSISTANT_CONVERSATION_ITEMS,
 ): Projection {
-  const items: AssistantConversationItem[] = [];
+  const items: ProjectionItem[] = [];
   const tools = new Map<string, number>();
   let reply: { id: string; at: number; text: string } | undefined;
   let choices: { seq: number; event: Extract<AgentEvent, { t: 'choices' }> } | undefined;
   /** Each approval's request, from its `permission` event, by approval id. */
   const requested = new Map<string, { input: unknown; tool: string; turn: number; ts: number }>();
   /** Where each handoff card's tool call sits in the log. */
-  const handoffInputs = new Map<AssistantConversationItem, { input: unknown; turn: number }>();
+  const handoffInputs = new Map<ProjectionItem, { input: unknown; turn: number }>();
   const briefingReceipts = new Map<AssistantConversationItem, string>();
   let turn = 0;
   let failed = false;
+  let afterHandoff = false;
   /** The user's latest message, timed until the turn it started ends. */
   let timed: Extract<AssistantConversationItem, { kind: 'message' }> | undefined;
   const reacted = (ts: number) => {
@@ -80,6 +86,7 @@ export function projectAssistantConversation(
         if (event.peer !== undefined) break;
         if (!event.steered) turn = seq;
         closeReply();
+        afterHandoff = false;
         failed = false;
         const text = assistantMessageText(event.text).trim();
         // Only stored refs: an inline legacy attachment would put its bytes in every read.
@@ -111,12 +118,16 @@ export function projectAssistantConversation(
       case 'text':
         if (event.parentToolId !== undefined) break;
         reacted(ts);
+        // Delivery is already visible on the card. An independent action or the
+        // next user message resumes normal chat replies.
+        if (afterHandoff) break;
         reply ??= { id: `r-${String(seq)}`, at: ts, text: '' };
         reply.text += event.delta;
         break;
       case 'tool_call': {
         if (event.parentToolId !== undefined) break;
         reacted(ts);
+        afterHandoff = false;
         const item = toolItem(event.name, event.input, `t-${String(seq)}`, ts);
         if (item === undefined) break;
         closeReply();
@@ -127,6 +138,8 @@ export function projectAssistantConversation(
         break;
       }
       case 'tool_result': {
+        if (event.parentToolId !== undefined) break;
+        afterHandoff = false;
         const index = tools.get(event.id);
         const item = index === undefined ? undefined : items[index];
         if (item?.kind === 'task') item.state = event.isError ? 'failed' : 'saved';
@@ -134,6 +147,8 @@ export function projectAssistantConversation(
           item.state = event.isError ? 'failed' : 'sent';
           const target = event.isError ? undefined : handoffTarget(event.output);
           if (target !== undefined) {
+            closeReply();
+            afterHandoff = true;
             item.sessionId = target.sessionId;
             if (target.queued) item.queued = true;
             if (target.briefingReceipt !== undefined)
@@ -145,12 +160,15 @@ export function projectAssistantConversation(
         break;
       }
       case 'permission':
+        afterHandoff = false;
         requested.set(event.id, { input: event.input, tool: event.tool, turn, ts });
         break;
       case 'choices':
+        afterHandoff = false;
         choices = { seq, event };
         break;
       case 'result':
+        afterHandoff = false;
         if (timed !== undefined)
           timed.timing = { ...timed.timing, doneMs: Math.max(0, ts - timed.at) };
         timed = undefined;
@@ -258,10 +276,10 @@ export function attachHandoffResults(
 /** Associates a gateway request with the corresponding tool call, regardless of
  * which event was recorded first. The full request disambiguates equal titles. */
 function linkHandoffApprovals(
-  items: AssistantConversationItem[],
+  items: ProjectionItem[],
   approvals: readonly AssistantApproval[],
   requested: ReadonlyMap<string, { input: unknown; tool: string; turn: number; ts: number }>,
-  handoffInputs: ReadonlyMap<AssistantConversationItem, { input: unknown; turn: number }>,
+  handoffInputs: ReadonlyMap<ProjectionItem, { input: unknown; turn: number }>,
   briefingReceipts: ReadonlyMap<AssistantConversationItem, string>,
 ): void {
   const active = new Set(
@@ -309,6 +327,8 @@ function linkHandoffApprovals(
       (only?.[0].kind === 'assignment' && only[0].title === '' ? only : undefined))?.[0];
     if (card?.kind === 'assignment') {
       associated.add(card);
+      delete card.requestedSessionId;
+      if (item.requestedSessionId !== undefined) card.requestedSessionId = item.requestedSessionId;
       card.id = item.id;
       card.project = item.project;
       card.title = item.title;
@@ -426,7 +446,7 @@ function toolItem(
   input: unknown,
   id: string,
   at: number,
-): AssistantConversationItem | undefined {
+): ProjectionItem | undefined {
   const record =
     typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
   if (isTool(name, ASSISTANT_TOOL) && record.action === 'add_task') {
@@ -459,13 +479,20 @@ function toolItem(
   if (isTool(name, 'verity_session_handoff')) {
     const target = record.target as Record<string, unknown> | undefined;
     const fresh = target?.newSession as Record<string, unknown> | undefined;
-    const project = target?.project ?? fresh?.project ?? target?.sessionProject;
+    const request = sessionHandoffRequestSchema.safeParse(input);
+    const requestedTarget = request.success ? request.data.target : undefined;
+    const requestedSessionId =
+      requestedTarget !== undefined && 'sessionId' in requestedTarget
+        ? requestedTarget.sessionId
+        : undefined;
+    const project = target?.project ?? fresh?.project;
     return {
       kind: 'assignment',
       id,
       at,
       title: typeof record.title === 'string' ? record.title : '',
       project: typeof project === 'string' ? project : null,
+      ...(requestedSessionId === undefined ? {} : { requestedSessionId }),
       state: 'pending',
     };
   }

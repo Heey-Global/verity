@@ -142,18 +142,22 @@ it('fetches the request when retrying an unreadable inline briefing', async () =
   expect(readVerityApprovalInput).toHaveBeenCalledWith('gw-1');
 });
 
-it('shows last activity for a named target session', async () => {
-  const target = {
-    sessionId: 's-1',
-    sessionName: 'Release',
-    sessionProject: 'acme/site',
-    sessionLastActivityAt: Date.parse('2026-12-19T13:00:00.000Z'),
-  };
-  const screen = await show({
-    items: [card({ approvalId: 'gw-1' })],
+it('shows the same verified destination before and after the handoff', async () => {
+  const target = { sessionId: 's-1' };
+  const names = { project: 'Heey OCR', sessionName: 'Resolve conflict in PR #826' };
+  const waiting = await show({
+    items: [card({ approvalId: 'gw-1', ...names })],
     approvals: [{ id: 'gw-1', tool: 'verity_session_handoff', input: { ...input, target } }],
   });
-  expect(screen.getByText(/last active 2026-12-19T13:00:00/)).toBeTruthy();
+  const label = 'From Verity to Heey OCR, Resolve conflict in PR #826';
+  expect(waiting.getByTestId('handoff-route').props.accessibilityLabel).toBe(label);
+  expect(waiting.queryByText(/s-1/)).toBeNull();
+  await waiting.unmount();
+
+  const sent = await show({ items: [card({ state: 'sent', sessionId: 's-1', ...names })] });
+  expect(sent.getByTestId('handoff-route').props.accessibilityLabel).toBe(label);
+  expect(sent.getByText('The session is working')).toBeTruthy();
+  expect(sent.getByText('Open session')).toBeTruthy();
 });
 
 it('keeps the card after the decision: handed over, then the result, or not handed over', async () => {
@@ -225,9 +229,9 @@ it('names only the destination the request itself names', async () => {
     approvals: [{ id: 'gw-1', tool: 'verity_session_handoff', input: bare }],
   });
   expect(screen.getByTestId('handoff-route').props.accessibilityLabel).toBe(
-    'From Verity to Session s-9',
+    'From Verity to Project, Session name unavailable',
   );
-  expect(screen.queryByText(/elsewhere/)).toBeNull();
+  expect(screen.queryByText(/elsewhere|s-9/)).toBeNull();
   expect(screen.getByText('Hand over')).toBeTruthy();
 });
 
