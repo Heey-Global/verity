@@ -317,6 +317,10 @@ export interface ImageSweepInput {
   images: readonly DockerImageSummary[];
   /** Image content ids referenced by any container, running or stopped. */
   inUseImageIds: ReadonlySet<string>;
+  /** Image content ids referenced by running containers. When given, a stopped
+   *  container still keeps its own image, but no longer makes its repository
+   *  active: such a repository keeps no rollback build beside its newest. */
+  runningImageIds?: ReadonlySet<string> | undefined;
   keepPerRepo: number;
   projectImages?: DerivedImageSnapshot | undefined;
   keepReleaseImagesPerRepo?: number;
@@ -432,18 +436,26 @@ export function planImageRetention(input: ImageSweepInput): {
         : Math.max(0, input.keepPerRepo);
     const refsIn = (image: DockerImageSummary) =>
       image.repoTags.filter((ref) => repositoryOf(ref) === repository);
-    const selected = ordered.some(protectedImage);
+    // A stopped sandbox does not make its repository active: its project
+    // resolves the newest build when it wakes. Observed: nine rollback builds,
+    // 55 GB, kept beside the images of stopped containers.
+    const selected = ordered.some(
+      (image) =>
+        (input.runningImageIds ?? input.inUseImageIds).has(image.id) || isProjectReference(image),
+    );
     const youngSeconds = ((input.now ?? Date.now()) - UNSELECTED_GENERATION_MIN_AGE_MS) / 1000;
     for (const [index, image] of ordered.slice(0, keep).entries()) {
       // A rollback slot only means something next to a current image. When no
-      // project selects, reserves or runs any build of this repository, only
-      // the newest is kept so a project can wake without a rebuild. Observed:
+      // project selects or reserves, and no running container uses, any build of
+      // this repository, only the newest is kept so a project can wake without a rebuild. Observed:
       // five idle builds, 25 GB, kept as generations without any container.
       if (
         index > 0 &&
         // Without the projects' selections, nothing proves the repository idle.
         input.projectImages !== undefined &&
         !selected &&
+        // A stopped container still holds its own image.
+        !protectedImage(image) &&
         image.created < youngSeconds
       ) {
         for (const ref of refsIn(image)) plan.push({ ref, imageId: image.id, size: image.size });
@@ -835,10 +847,14 @@ export async function runDockerGc(
               policy.lowDiskKeepReleaseImagesPerRepo ?? policy.keepReleaseImagesPerRepo,
             )
           : policy.keepReleaseImagesPerRepo;
+        const running = new Set(
+          containers.filter((c) => !stopped.includes(c)).map((c) => c.imageId),
+        );
         const { plan, retained } = planImageRetention({
           projectImages,
           images,
           inUseImageIds,
+          runningImageIds: running,
           keepPerRepo,
           keepReleaseImagesPerRepo: retentionPerReleaseRepo,
           untaggedReleaseImageMinAgeMs: policy.untaggedReleaseImageMinAgeMs,
@@ -846,13 +862,11 @@ export async function runDockerGc(
           now: now(),
         });
         if (pinned.length > 0) {
-          const running = new Set(
-            containers.filter((c) => !stopped.includes(c)).map((c) => c.imageId),
-          );
           const unpinned = planImageRetention({
             projectImages,
             images,
             inUseImageIds: running,
+            runningImageIds: running,
             keepPerRepo,
             keepReleaseImagesPerRepo: retentionPerReleaseRepo,
             untaggedReleaseImageMinAgeMs: policy.untaggedReleaseImageMinAgeMs,
