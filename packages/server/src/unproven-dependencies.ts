@@ -186,12 +186,6 @@ export interface UnprovenRemoval {
   reference: string | undefined;
 }
 
-/**
- * Removes a tree without a provable original once it and its first sighting
- * are older than the retention. Returns the freed bytes, or undefined when the
- * tree must stay for now. `confirm` runs right before removal and throws when
- * the caller's exclusion or the tree's owner changed.
- */
 /** Why a tree without a provable original is still kept. `last-change` counts
  *  status changes (ctime) as well as content writes. */
 export type UnprovenHold =
@@ -211,6 +205,12 @@ export function retentionEnd(reason: string): string | undefined {
   return / retention ends (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z) /u.exec(reason)?.[1];
 }
 
+/**
+ * Removes a tree without a provable original once it and its first sighting
+ * are older than the retention. Returns the freed bytes, or undefined when the
+ * tree must stay for now. `confirm` runs right before removal and throws when
+ * the caller's exclusion or the tree's owner changed.
+ */
 export async function removeUnproven(
   root: string,
   logs: string | undefined,

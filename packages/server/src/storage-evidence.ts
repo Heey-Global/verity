@@ -355,6 +355,8 @@ export function storageEvidence(
     const occurrences = new Map<string, number>();
     const counts = new Map<string, Set<string>>();
     const byReason = new Map<Reason, Set<string>>();
+    // A row's eligibleAt holds only when every object in it waits on a known date.
+    const undated = new Set<{ eligibleAt: string | null }>();
     for (const b of w.blockers) {
       // Keyed as blockerUsage groups them: without a retention date.
       const text = withoutRetentionDate(b.reason);
@@ -366,8 +368,8 @@ export function storageEvidence(
       const row = record('worktrees', w.observedAt, reason, b.path);
       // The earliest end of a retention that holds a tree without a provable original.
       const ends = retentionEnd(b.reason);
-      if (ends !== undefined && (row.eligibleAt === null || ends < row.eligibleAt))
-        row.eligibleAt = ends;
+      if (ends === undefined) undated.add(row);
+      else if (row.eligibleAt === null || ends < row.eligibleAt) row.eligibleAt = ends;
       const keys = byReason.get(reason) ?? new Set<string>();
       keys.add(text);
       byReason.set(reason, keys);
@@ -383,6 +385,8 @@ export function storageEvidence(
     for (const g of w.blockerUsage?.groups ?? []) {
       const reason = reasonFor(g.reason);
       const b = record('worktrees', w.observedAt, reason, undefined, undefined, 0);
+      // Earlier passes' objects carry no date this pass can read.
+      if ((counts.get(g.reason)?.size ?? 0) < g.count) undated.add(b);
       b.reports += Math.max(
         0,
         g.reports === undefined
@@ -402,6 +406,7 @@ export function storageEvidence(
         b.linkedBytes = g.linkedBytes;
       }
     }
+    for (const row of undated) row.eligibleAt = null;
   }
   if (r) {
     const c = r.coverage;
