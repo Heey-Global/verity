@@ -1073,6 +1073,9 @@ describe('POST /verity-control/projects/:id/recreate-container', () => {
 
 describe('POST /verity-control/session', () => {
   it('creates a reusable control-plane Verity Control session', async () => {
+    await ctx.store.updateVeritySettings({
+      claudeCodeOauthCredentialsJson: '{"claudeAiOauth":{"accessToken":"claude-fixture"}}',
+    });
     const res = await app.inject({ method: 'POST', url: '/verity-control/session' });
 
     expect(res.statusCode).toBe(201);
@@ -1125,6 +1128,9 @@ describe('POST /verity-control/session', () => {
   });
 
   it('does not reuse project-bound sessions named Concierge', async () => {
+    await ctx.store.updateVeritySettings({
+      claudeCodeOauthCredentialsJson: '{"claudeAiOauth":{"accessToken":"claude-fixture"}}',
+    });
     await ctx.store.upsertProject({
       id: 'p-concierge',
       owner: 'heey-global',
