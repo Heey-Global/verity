@@ -4,6 +4,7 @@ import {
   assistantMessagePrompt,
   assistantMessageRequestSchema,
   formatChoiceAnswer,
+  handoffRouteNameKey,
   type AssistantContextProject,
   type AssistantConversation,
 } from '@verity/events';
@@ -99,26 +100,88 @@ export function registerAssistantConversationRoutes(
       await deps.facts(sessionId),
     );
     const handoffs = projected.items.filter((item) => item.kind === 'assignment');
-    if (handoffs.some((item) => item.project !== null)) {
+    if (handoffs.length > 0) {
       const [grants, projects] = await Promise.all([deps.projects(userId), store.listProjects()]);
-      const allowed = new Set(grants.map((project) => project.projectId));
-      for (const item of handoffs) {
-        if (item.project === null) continue;
-        let project;
-        try {
-          project = resolveProjectReference(
-            projects,
-            item.project,
-            (message) => new Error(message),
-          );
-        } catch {
-          continue;
-        }
-        if (allowed.has(project.id) && project.name) {
-          item.projectRef = item.project;
-          item.project = project.name;
-        }
-      }
+      const allowed = new Set(
+        grants.filter((grant) => grant.mode === 'delegate').map((grant) => grant.projectId),
+      );
+      const projectsById = new Map(projects.map((project) => [project.id, project]));
+      const sessions = new Map<string, ReturnType<EventStore['getSession']>>();
+      let allSessions: ReturnType<EventStore['listSessions']> | undefined;
+      await Promise.all(
+        handoffs.map(async (item) => {
+          const targetId = item.sessionId ?? item.requestedSessionId;
+          delete item.requestedSessionId;
+          if (targetId !== undefined) {
+            item.project = null;
+            let load = sessions.get(targetId);
+            if (load === undefined) {
+              load = store.getSession(targetId);
+              sessions.set(targetId, load);
+            }
+            const target = await load;
+            if (target?.projectId == null || !allowed.has(target.projectId)) return;
+            const project = projectsById.get(target.projectId);
+            if (project === undefined || project.hiddenAt !== null || project.archived) return;
+            const projectRef = `${project.owner}/${project.repo}`;
+            const projectName = project.name?.trim() ?? '';
+            item.project = handoffRouteNameKey(projectName) ? projectName : projectRef;
+            const displayProject = handoffRouteNameKey(item.project);
+            const sameDisplayProjects = projects.filter(
+              (peer) =>
+                peer.hiddenAt === null &&
+                !peer.archived &&
+                (handoffRouteNameKey(peer.name ?? '') ||
+                  handoffRouteNameKey(`${peer.owner}/${peer.repo}`)) === displayProject,
+            );
+            if (sameDisplayProjects.length > 1) item.projectRef = projectRef;
+            const name = target.name?.trim();
+            if (name && handoffRouteNameKey(name)) {
+              item.sessionName = name;
+              if (item.approvalId !== undefined) {
+                const displayName = handoffRouteNameKey(name);
+                const sameRouteProjects = new Set(
+                  sameDisplayProjects
+                    .filter(
+                      (peer) =>
+                        handoffRouteNameKey(`${peer.owner}/${peer.repo}`) ===
+                        handoffRouteNameKey(projectRef),
+                    )
+                    .map((peer) => peer.id),
+                );
+                allSessions ??= store.listSessions();
+                if (
+                  (await allSessions).some(
+                    (peer) =>
+                      peer.sessionId !== targetId &&
+                      peer.projectId !== null &&
+                      sameRouteProjects.has(peer.projectId) &&
+                      handoffRouteNameKey(peer.name ?? '') === displayName,
+                  )
+                ) {
+                  item.sessionNameAmbiguous = true;
+                }
+              }
+            }
+            return;
+          }
+          if (item.project === null) return;
+          let project;
+          try {
+            project = resolveProjectReference(
+              projects,
+              item.project,
+              (message) => new Error(message),
+            );
+          } catch {
+            return;
+          }
+          if (allowed.has(project.id) && project.name) {
+            item.projectRef = item.project;
+            item.project = project.name;
+          }
+        }),
+      );
     }
     const targets = handoffTargets(projected.items);
     attachHandoffResults(

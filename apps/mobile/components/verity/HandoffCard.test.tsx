@@ -142,18 +142,27 @@ it('fetches the request when retrying an unreadable inline briefing', async () =
   expect(readVerityApprovalInput).toHaveBeenCalledWith('gw-1');
 });
 
-it('shows last activity for a named target session', async () => {
-  const target = {
-    sessionId: 's-1',
-    sessionName: 'Release',
-    sessionProject: 'acme/site',
-    sessionLastActivityAt: Date.parse('2026-12-19T13:00:00.000Z'),
+it('shows the same verified destination before and after the handoff', async () => {
+  const target = { sessionId: 's-1' };
+  const names = {
+    project: 'Heey OCR',
+    projectRef: 'team/site',
+    sessionName: 'Resolve conflict in PR #826',
   };
-  const screen = await show({
-    items: [card({ approvalId: 'gw-1' })],
+  const waiting = await show({
+    items: [card({ approvalId: 'gw-1', ...names })],
     approvals: [{ id: 'gw-1', tool: 'verity_session_handoff', input: { ...input, target } }],
   });
-  expect(screen.getByText(/last active 2026-12-19T13:00:00/)).toBeTruthy();
+  const label = 'From Verity to Heey OCR, Resolve conflict in PR #826';
+  expect(waiting.getByTestId('handoff-route').props.accessibilityLabel).toBe(label);
+  expect(waiting.getByText('team/site')).toBeTruthy();
+  expect(waiting.queryByText(/s-1/)).toBeNull();
+  await waiting.unmount();
+
+  const sent = await show({ items: [card({ state: 'sent', sessionId: 's-1', ...names })] });
+  expect(sent.getByTestId('handoff-route').props.accessibilityLabel).toBe(label);
+  expect(sent.getByText('The session is working')).toBeTruthy();
+  expect(sent.getByText('Open session')).toBeTruthy();
 });
 
 it('keeps the card after the decision: handed over, then the result, or not handed over', async () => {
@@ -217,7 +226,7 @@ it('keeps the installation-specific decision intact inside the panel', async () 
 });
 
 // Older servers can associate a request with a card belonging to a different project.
-it('names only the destination the request itself names', async () => {
+it('blocks handoff when the destination session cannot be named', async () => {
   const bare = { target: { sessionId: 's-9' }, title: input.title, briefing: BRIEFING };
   const screen = await show({
     state: 'needs_you',
@@ -225,10 +234,43 @@ it('names only the destination the request itself names', async () => {
     approvals: [{ id: 'gw-1', tool: 'verity_session_handoff', input: bare }],
   });
   expect(screen.getByTestId('handoff-route').props.accessibilityLabel).toBe(
-    'From Verity to Session s-9',
+    'From Verity to Project, Session name unavailable',
   );
-  expect(screen.queryByText(/elsewhere/)).toBeNull();
-  expect(screen.getByText('Hand over')).toBeTruthy();
+  expect(screen.queryByText(/elsewhere|s-9/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Hand over' })).toBeDisabled();
+});
+
+it.each(['New session', 'Its one open session'])(
+  'identifies an existing session titled %s',
+  async (sessionName) => {
+    const screen = await show({
+      items: [card({ project: 'Heey OCR', sessionId: 's-1', sessionName, state: 'sent' })],
+    });
+    expect(screen.getByText('Existing session')).toBeTruthy();
+    expect(screen.getByText(sessionName)).toBeTruthy();
+  },
+);
+
+it('blocks handoff when multiple sessions share the displayed title', async () => {
+  const screen = await show({
+    items: [
+      card({
+        approvalId: 'gw-1',
+        project: 'Heey OCR',
+        sessionName: 'Release',
+        sessionNameAmbiguous: true,
+      }),
+    ],
+    approvals: [
+      {
+        id: 'gw-1',
+        tool: 'verity_session_handoff',
+        input: { ...input, target: { sessionId: 's-1' } },
+      },
+    ],
+  });
+  expect(screen.getByText('Multiple sessions match this destination.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Hand over' })).toBeDisabled();
 });
 
 it('accepts a display name only for the project reference in the approval', async () => {

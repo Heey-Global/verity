@@ -47,6 +47,7 @@ export const SESSION_COLUMNS = [
   'mockup_revision',
   'mockup_screens',
   'mockup_plan_done',
+  'mockup_implemented',
   'favorite',
 ] as const;
 
@@ -69,6 +70,7 @@ export function sessionFromRow(row: SessionRow): SessionRecord {
       row.mockup_revision,
       row.mockup_screens,
       planMockupsOpen(row),
+      row.mockup_implemented,
     ),
     ...(row.favorite ? { favorite: true } : {}),
   };

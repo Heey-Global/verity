@@ -1485,7 +1485,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
             };
           return {
             completed: true,
-            note: 'The mockup review has ended. Continue implementing as the user asked, keeping the approved screens and leaving out discarded ones.',
+            note: sessionMockups.completedNote(result.review),
           };
         }
         if (input.toolName === PRESENT_PLAN_TOOL) {

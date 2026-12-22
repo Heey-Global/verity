@@ -108,6 +108,7 @@ export class SessionPlanningStore {
           'mockup_revision',
           'mockup_screens',
           'mockup_plan_done',
+          'mockup_implemented',
           'planning',
           'planning_plan',
           'planning_revision',
@@ -129,13 +130,19 @@ export class SessionPlanningStore {
         revision: row.mockup_revision,
         screens: storedMockupScreens(row.mockup_screens),
         ...(open && state !== null && state !== 'approved' ? { plan: true as const } : {}),
+        ...(open ? { planOpen: true as const } : {}),
+        ...(state === 'approved' && row.mockup_implemented === row.mockup_revision
+          ? { implemented: true }
+          : {}),
       });
       if (next === undefined) return undefined;
       // Ending a round of the plan ends the plan's mockup half. Only the caller knows
       // whether a round it reopens (its turn could not start) was the plan's, so the
       // half opens again only when it says so with `plan`.
       let done = row.mockup_plan_done;
-      if (open && state !== 'approved' && next.state === 'approved') done = row.planning_revision;
+      // A new ended round with no screens is the agent skipping the plan's mockups.
+      const ends = state !== 'approved' || next.revision !== row.mockup_revision;
+      if (open && ends && next.state === 'approved') done = row.planning_revision;
       else if (
         next.plan === true &&
         done === row.planning_revision &&
@@ -151,6 +158,9 @@ export class SessionPlanningStore {
           mockup_revision: next.revision,
           mockup_screens: JSON.stringify(next.screens),
           mockup_plan_done: done,
+          ...(next.implemented === undefined
+            ? {}
+            : { mockup_implemented: next.implemented ? next.revision : null }),
         })
         .where('session_id', '=', sessionId)
         .execute();
@@ -160,6 +170,12 @@ export class SessionPlanningStore {
         revision: next.revision,
         screens: next.screens,
         ...(stillOpen && next.state !== 'approved' ? { plan: true as const } : {}),
+        ...(stillOpen ? { planOpen: true as const } : {}),
+        ...(next.state === 'approved' &&
+        (next.implemented ??
+          (next.revision === row.mockup_revision && row.mockup_implemented === next.revision))
+          ? { implemented: true }
+          : {}),
       };
     });
   }

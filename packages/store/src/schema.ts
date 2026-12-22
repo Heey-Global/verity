@@ -44,6 +44,7 @@ interface SessionEventStatsTable {
   revision: ColumnType<string, string | number, string | number>;
 }
 
+type PlanningColumn = 'active' | 'implemented' | 'discarded' | null;
 type MockupReviewColumn = 'pending' | 'revising' | 'approved' | null;
 export interface SessionsTable {
   /** The Claude Code session id — also the `--resume` handle. */
@@ -73,11 +74,7 @@ export interface SessionsTable {
    * Planning mode (see {@link SessionPlanning}). NULL = the session never planned.
    * While `active`, every turn runs without permission to change files.
    */
-  planning: ColumnType<
-    'active' | 'implemented' | 'discarded' | null,
-    'active' | 'implemented' | 'discarded' | null | undefined,
-    'active' | 'implemented' | 'discarded' | null
-  >;
+  planning: ColumnType<PlanningColumn, PlanningColumn | undefined, PlanningColumn>;
   planning_revision: ColumnType<number, number | undefined, number>;
   planning_plan: ColumnType<string | null, string | null | undefined, string | null>;
   planning_model: ColumnType<string | null, string | null | undefined, string | null>;
@@ -87,6 +84,8 @@ export interface SessionsTable {
   mockup_screens: ColumnType<unknown, string | null | undefined, string | null>;
   /** The planning revision whose mockups were reviewed to the end; null before. */
   mockup_plan_done: ColumnType<number | null, number | null | undefined, number | null>;
+  /** The mockup revision that "Implement plan" ended; null before. */
+  mockup_implemented: ColumnType<number | null, number | null | undefined, number | null>;
   /** Operator-marked favorite; highlighted in the session list. */
   favorite: ColumnType<boolean, boolean | undefined, boolean>;
   created_at: ColumnType<Date, string | undefined, never>;

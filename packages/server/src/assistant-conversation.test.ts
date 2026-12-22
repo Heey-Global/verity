@@ -762,6 +762,136 @@ describe('assistant handoff cards', () => {
     expect(items[0]).not.toHaveProperty('result');
   });
 
+  it('resolves an approved session ID on the same card before and after delivery', async () => {
+    await enable();
+    await ctx.store.upsertProject({
+      id: 'site',
+      owner: 'team',
+      repo: 'site',
+      containerName: 'site',
+      state: 'active',
+    });
+    await ctx.store.renameProject('site', 'Heey OCR');
+    await ctx.store.upsertProject({
+      id: 'outside',
+      owner: 'team',
+      repo: 'outside',
+      containerName: 'outside',
+      state: 'active',
+    });
+    await ctx.store.renameProject('outside', 'Heey OCR');
+    await ctx.store.createSession({
+      sessionId: 'private-release',
+      worktree: '/private-release',
+      model: 'm',
+      projectId: 'outside',
+      name: 'Private release',
+    });
+    await ctx.store.createSession({
+      sessionId: 'release',
+      worktree: '/release',
+      model: 'm',
+      projectId: 'site',
+      name: 'Resolve conflict in PR #826',
+    });
+    const input = {
+      target: { sessionId: 'release' },
+      title: 'Handle release conflicts',
+      briefing: 'Check the release PRs.',
+    };
+    const tool = 'verity_session_handoff';
+    const { app, emit, setFacts } = server();
+    try {
+      emit({ t: 'tool_call', id: 'call', name: tool, input });
+      emit({ t: 'permission', id: 'approval', tool, input, riskClass: 'ask' });
+      emit({
+        t: 'permission',
+        id: 'other-approval',
+        tool,
+        input: { ...input, target: { sessionId: 'private-release' } },
+        riskClass: 'ask',
+      });
+      setFacts({
+        ...idle,
+        approvals: [
+          { toolUseId: 'approval', tool },
+          { toolUseId: 'other-approval', tool },
+        ],
+      });
+      const read = async () =>
+        (await app.inject({ url: '/assistant/conversation' })).json<AssistantConversation>();
+      const names = {
+        project: 'Heey OCR',
+        projectRef: 'team/site',
+        sessionName: 'Resolve conflict in PR #826',
+      };
+      const pending = (await read()).items;
+      expect(pending[0]).toMatchObject({
+        id: 'handoff-approval',
+        approvalId: 'approval',
+        ...names,
+      });
+      expect(pending[0]).not.toHaveProperty('requestedSessionId');
+      expect(pending[1]).toMatchObject({ approvalId: 'other-approval', project: null });
+      expect(pending[1]).not.toHaveProperty('sessionName');
+
+      const projectRows = await ctx.store.listProjects();
+      const listProjects = vi
+        .spyOn(ctx.store, 'listProjects')
+        .mockResolvedValue(
+          projectRows.map((project) =>
+            project.id === 'outside'
+              ? { ...project, repo: 'site', forgeConnectionId: 'second-forge' }
+              : project,
+          ),
+        );
+      await ctx.store.renameSession('private-release', names.sessionName);
+      expect((await read()).items[0]).toMatchObject({ ...names, sessionNameAmbiguous: true });
+      listProjects.mockRestore();
+
+      await ctx.store.createSession({
+        sessionId: 'other-release',
+        worktree: '/other-release',
+        model: 'm',
+        projectId: 'site',
+        name: 'Resolve  conflict in PR #826',
+      });
+      expect((await read()).items[0]).toMatchObject({ ...names, sessionNameAmbiguous: true });
+
+      await ctx.store.renameSession('release', 'Release <U+202E> plan');
+      await ctx.store.renameSession('other-release', 'Release \u202e plan');
+      expect((await read()).items[0]).toMatchObject({ sessionNameAmbiguous: true });
+      await ctx.store.renameSession('release', '\u200b');
+      expect((await read()).items[0]).not.toHaveProperty('sessionName');
+      await ctx.store.renameSession('release', 'Release <U+202E> plan');
+      await ctx.store.renameSession('other-release', 'Release \u202e pl\u200ban');
+      expect((await read()).items[0]).toMatchObject({ sessionNameAmbiguous: true });
+      await ctx.store.renameSession('release', 'Caf\u00e9 release');
+      await ctx.store.renameSession('other-release', 'Cafe\u0301 release');
+      expect((await read()).items[0]).toMatchObject({ sessionNameAmbiguous: true });
+      await ctx.store.renameSession('release', names.sessionName);
+
+      emit({
+        t: 'tool_result',
+        id: 'call',
+        output: '{"sessionId":"release","queued":true}',
+        isError: false,
+      });
+      emit({ t: 'text', delta: 'I handed the work over.' });
+      setFacts(idle);
+      expect((await read()).items).toEqual([
+        expect.objectContaining({ id: 'handoff-approval', state: 'sent', queued: true, ...names }),
+      ]);
+
+      // A legacy delivery may have only the result's session ID.
+      emit(handoff('legacy', 'Old handoff'));
+      emit({ t: 'tool_result', id: 'legacy', output: '{"sessionId":"release"}', isError: false });
+      expect((await read()).items.at(-1)).toMatchObject({ state: 'sent', ...names });
+    } finally {
+      await app.close();
+    }
+  });
+
   it('serves the recorded result on the card, and nothing for a failed handoff', async () => {
     await enable();
     await ctx.store.upsertProject({
@@ -1005,6 +1135,38 @@ describe('assistant handoff approvals in the conversation', () => {
     expect(projection.approvals.map((approval) => [approval.id, 'input' in approval])).toEqual([
       ['mail', false],
       ['gw-1', true],
+    ]);
+  });
+
+  it('keeps a later independent reply after omitting the handoff confirmation', () => {
+    const projection = projectAssistantConversation(
+      sequenced([
+        ...waiting(handoff('T')),
+        { t: 'tool_result', id: 'call-1', isError: false, output: { sessionId: 'target' } },
+        { t: 'text', delta: 'Handed over.' },
+        { t: 'tool_call', id: 'lookup', name: 'verity_assistant', input: { action: 'projects' } },
+        { t: 'tool_result', id: 'lookup', isError: false, output: {} },
+        { t: 'text', delta: 'The other project is available.' },
+      ]),
+      idle,
+    );
+    expect(projection.items.filter((item) => item.kind === 'reply')).toEqual([
+      expect.objectContaining({ text: 'The other project is available.' }),
+    ]);
+  });
+
+  it('keeps a substantive answer when the handoff is the last action', () => {
+    const projection = projectAssistantConversation(
+      sequenced([
+        ...waiting(handoff('T')),
+        { t: 'tool_result', id: 'call-1', isError: false, output: { sessionId: 'target' } },
+        { t: 'text', delta: 'Handed over.' },
+        { t: 'text', delta: ' The release branch has two required checks.' },
+      ]),
+      idle,
+    );
+    expect(projection.items.filter((item) => item.kind === 'reply')).toEqual([
+      expect.objectContaining({ text: 'Handed over. The release branch has two required checks.' }),
     ]);
   });
 
