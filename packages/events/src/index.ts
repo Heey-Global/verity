@@ -345,4 +345,4 @@ export {
   type ProjectInquiryAnswerTurn,
 } from './project-inquiry-answer.js';
 
-export { handoffRouteName, spellOutBidiControls } from './bidi.js';
+export { handoffRouteName, handoffRouteNameKey, spellOutBidiControls } from './bidi.js';

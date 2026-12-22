@@ -1,4 +1,4 @@
-import { handoffRouteName } from '@verity/events';
+import { handoffRouteName, handoffRouteNameKey } from '@verity/events';
 import {
   permissionOverview,
   sessionHandoffSummary,
@@ -50,10 +50,14 @@ export function HandoffCard({
   const session =
     item.sessionName ??
     (existingSession ? 'Session name unavailable' : (destination?.session ?? null));
+  const sessionLabel = handoffRouteNameKey(session ?? '').toLowerCase();
+  const showSessionKind =
+    existingSession && (sessionLabel === 'new session' || sessionLabel === 'its one open session');
   return (
     <View testID="handoff-card">
       <Card stacked muted={item.declined === true}>
         <Route project={project} session={session} />
+        {showSessionKind ? <Text variant="footnote">Existing session</Text> : null}
         {projectReference != null && (existingSession || projectReference !== project) ? (
           <Text variant="footnote" tone="muted" selectable>
             {handoffRouteName(projectReference)}

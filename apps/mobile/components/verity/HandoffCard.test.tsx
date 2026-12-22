@@ -240,6 +240,17 @@ it('blocks handoff when the destination session cannot be named', async () => {
   expect(screen.getByRole('button', { name: 'Hand over' })).toBeDisabled();
 });
 
+it.each(['New session', 'Its one open session'])(
+  'identifies an existing session titled %s',
+  async (sessionName) => {
+    const screen = await show({
+      items: [card({ project: 'Heey OCR', sessionId: 's-1', sessionName, state: 'sent' })],
+    });
+    expect(screen.getByText('Existing session')).toBeTruthy();
+    expect(screen.getByText(sessionName)).toBeTruthy();
+  },
+);
+
 it('blocks handoff when multiple sessions share the displayed title', async () => {
   const screen = await show({
     items: [

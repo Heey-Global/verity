@@ -34,3 +34,11 @@ export function spellOutBidiControls(text: string): string {
 export function handoffRouteName(text: string): string {
   return spellOutBidiControls(text.replace(/\s+/gu, ' ').trim());
 }
+
+/** Compare rendered labels conservatively without changing how names are displayed. */
+export function handoffRouteNameKey(text: string): string {
+  return handoffRouteName(text)
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}

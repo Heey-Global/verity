@@ -4,7 +4,7 @@ import {
   assistantMessagePrompt,
   assistantMessageRequestSchema,
   formatChoiceAnswer,
-  handoffRouteName,
+  handoffRouteNameKey,
   type AssistantContextProject,
   type AssistantConversation,
 } from '@verity/events';
@@ -124,27 +124,28 @@ export function registerAssistantConversationRoutes(
             const project = projectsById.get(target.projectId);
             if (project === undefined || project.hiddenAt !== null || project.archived) return;
             const projectRef = `${project.owner}/${project.repo}`;
-            item.project = project.name?.trim() || projectRef;
-            const displayProject = handoffRouteName(item.project);
+            const projectName = project.name?.trim() ?? '';
+            item.project = handoffRouteNameKey(projectName) ? projectName : projectRef;
+            const displayProject = handoffRouteNameKey(item.project);
             const sameDisplayProjects = projects.filter(
               (peer) =>
                 peer.hiddenAt === null &&
                 !peer.archived &&
-                handoffRouteName(peer.name?.trim() || `${peer.owner}/${peer.repo}`) ===
-                  displayProject,
+                (handoffRouteNameKey(peer.name ?? '') ||
+                  handoffRouteNameKey(`${peer.owner}/${peer.repo}`)) === displayProject,
             );
             if (sameDisplayProjects.length > 1) item.projectRef = projectRef;
             const name = target.name?.trim();
-            if (name) {
+            if (name && handoffRouteNameKey(name)) {
               item.sessionName = name;
               if (item.approvalId !== undefined) {
-                const displayName = handoffRouteName(name);
+                const displayName = handoffRouteNameKey(name);
                 const sameRouteProjects = new Set(
                   sameDisplayProjects
                     .filter(
                       (peer) =>
-                        handoffRouteName(`${peer.owner}/${peer.repo}`) ===
-                        handoffRouteName(projectRef),
+                        handoffRouteNameKey(`${peer.owner}/${peer.repo}`) ===
+                        handoffRouteNameKey(projectRef),
                     )
                     .map((peer) => peer.id),
                 );
@@ -155,7 +156,7 @@ export function registerAssistantConversationRoutes(
                       peer.sessionId !== targetId &&
                       peer.projectId !== null &&
                       sameRouteProjects.has(peer.projectId) &&
-                      handoffRouteName(peer.name ?? '') === displayName,
+                      handoffRouteNameKey(peer.name ?? '') === displayName,
                   )
                 ) {
                   item.sessionNameAmbiguous = true;
