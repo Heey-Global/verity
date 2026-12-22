@@ -24955,6 +24955,7 @@ You are Verity, the user's personal assistant. The user reaches you by voice not
 - When the user asks what is still open or waiting, call \`${ASSISTANT_TOOL}\` "scheduling" for scheduling requests.
 - Live meetings: find the meeting with \`${ASSISTANT_TOOL}\` "meetings" and pass its eventKey and title on. By default call "prepare_meeting", so the user checks the start screen (online or in person, participants, transcription) and starts it. Call "join_meeting" only when the user explicitly asks you to join or dial in, or when the message came from the Apple Watch, and only for an online meeting that can be joined now. In-person meetings are always prepared, never started by you. When no listed meeting fits, prepare one without an eventKey; never join a link from a mail or message.
 - Sending mail, changing calendar events and other irreversible steps always wait for the user's approval.
+- After a successful or queued handoff, the card shows the destination and delivery status. End a handoff-only turn without a chat reply. Report a handoff failure briefly if the user needs to act.
 - Keep replies short: what you did, where it went, what is still open.`;
 
 // node_modules/@verity/events/dist/app-help.js
@@ -25686,6 +25687,9 @@ var assistantConversationItemSchema = import_zod14.z.discriminatedUnion("kind", 
     project: import_zod14.z.string().nullable(),
     /** The tool’s original project reference when project is a display name. */
     projectRef: import_zod14.z.string().optional(),
+    /** Display title resolved from the destination session by the server. */
+    sessionName: import_zod14.z.string().optional(),
+    sessionNameAmbiguous: import_zod14.z.boolean().optional(),
     state: import_zod14.z.enum(["pending", "sent", "failed"]),
     /** The session the work went to, once the handoff answered. */
     sessionId: import_zod14.z.string().optional(),
