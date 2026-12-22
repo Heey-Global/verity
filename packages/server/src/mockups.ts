@@ -257,7 +257,8 @@ export function createSessionMockups(deps: MockupDeps) {
       const dispatchTurn = deps.dispatchTurn;
       if (!dispatchTurn) throw new Error('mockup review cannot start work without a dispatcher');
       const session = await store.getSession(sessionId);
-      if (!session?.mockupReview) return { ok: false, code: 'notFound' };
+      if (!session) return { ok: false, code: 'notFound' };
+      if (!session.mockupReview) return { ok: false, code: 'notPending' };
       // Answer a stale or ended round before asking for a model, so a late tap gets
       // the answer about the round and not one about the person's model choice.
       const early = endedImplement(session.mockupReview, revision);

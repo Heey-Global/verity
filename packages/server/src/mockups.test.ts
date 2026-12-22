@@ -634,6 +634,10 @@ describe('"Implement plan" in the review', () => {
     expect((await store.getSession('s1'))?.mockupReview?.state).toBe('pending');
   });
 
+  it('answers a session without a review as not pending, not as missing', async () => {
+    expect(await mockups.implement('s1', 1)).toEqual({ ok: false, code: 'notPending' });
+  });
+
   it("lets the agent skip a plan's mockups before presenting any", async () => {
     // Without a plan there is nothing to skip, and nothing to end.
     expect((await mockups.complete('s1')).ok).toBe(false);
