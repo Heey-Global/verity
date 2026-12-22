@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import type { BranchMove } from './code-review/automation-merge.js';
 import type { ProjectRecord } from '@verity/store';
 
 /**
@@ -250,6 +251,11 @@ export interface ForgeProvider {
    *  between them can shift another past a page boundary, leaving it out
    *  until the next listing. */
   openPullHeads?(ref: ForgeRepoRef): Promise<ReadonlySet<string> | null>;
+  /** Updates of `branch` as the code host recorded them, newest first, back to
+   *  and including its latest creation; `null` when the record is unreadable or
+   *  does not reach back that far. Who moved a branch, unlike who authored a
+   *  commit, cannot be named by the writer (see code-review/automation-merge). */
+  branchMoves?(ref: ForgeRepoRef, branch: string): Promise<BranchMove[] | null>;
   /** Opaque scope changes with credentials and explicit status invalidation. */
   repositoryPrService?(ref: ForgeRepoRef, observationScope?: object): ForgePrService;
   /** True while background polling of this account should yield its API quota. */

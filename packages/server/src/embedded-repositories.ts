@@ -9,6 +9,7 @@ import { createForgejoQAMetricsSource } from './forgejo-qa-metrics-source.js';
 import { withGitHubReader } from './github-rate-budget.js';
 import { createProjectForgeStatusReader } from './project-forge-status.js';
 import type { ProjectPullRequestBackend } from './project-pull-requests.js';
+import { onlyAutomationMoved } from './code-review/automation-merge.js';
 
 export function createEmbeddedRepositoryAccess(eventStore: EventStore) {
   const forgeRepositoryAccess = async (target: {
@@ -210,6 +211,12 @@ export function createEmbeddedRepositoryPullRequests(
       forgetOpenBranches(project.id);
       const provider = await projectForgeProvider(eventStore, githubForge, project);
       if (provider) invalidateStatus(await statusIdentity(project, provider));
+    },
+    automationOnlyHead: async (project, branch, head) => {
+      if (project.kind !== 'github') return false;
+      const provider = await projectForgeProvider(eventStore, githubForge, project);
+      const moves = await provider?.branchMoves?.(project, branch);
+      return moves !== null && moves !== undefined && onlyAutomationMoved(moves, head);
     },
     merge: async (project, number, expectedHeadSha) => {
       const provider = await projectForgeProvider(eventStore, githubForge, project);

@@ -470,3 +470,62 @@ describe('discovery revalidation', () => {
     expect(calls.map((call) => call.status)).toEqual([200, 304]);
   });
 });
+
+// A merge without review rests on who moved the branch; a record read only in
+// part must not pass for the whole.
+describe('branch moves', () => {
+  const move = (type: string, id: number, before: string, after: string) => ({
+    activity_type: type,
+    actor: { login: 'renovate[bot]', id },
+    before,
+    after,
+    ref: 'refs/heads/renovate/x',
+  });
+  const reading = (pages: unknown[][], ok = true) => {
+    const urls: string[] = [];
+    const fetch: HttpFetch = async (url) => {
+      urls.push(url);
+      const index = urls.length - 1;
+      const next =
+        index + 1 < pages.length
+          ? `<https://api.github.com/repositories/1/activity?after=c${index}>; rel="next"`
+          : null;
+      return ok
+        ? {
+            ...json(pages[index] ?? []),
+            headers: { get: (name: string) => (name === 'link' ? next : null) },
+          }
+        : { ok: false, status: 404, json: async () => ({}) };
+    };
+    return { forge: provider(fetch), urls };
+  };
+
+  it('reads newest first back to the latest creation, across pages', async () => {
+    const { forge, urls } = reading([
+      [move('force_push', 1, 'b', 'c')],
+      [move('push', 1, 'a', 'b'), move('branch_creation', 1, '0', 'a'), move('push', 9, 'z', 'y')],
+    ]);
+    expect(await forge.branchMoves!(project, 'renovate/x')).toEqual([
+      { type: 'force_push', actorId: 1, before: 'b', after: 'c' },
+      { type: 'push', actorId: 1, before: 'a', after: 'b' },
+      { type: 'branch_creation', actorId: 1, before: '0', after: 'a' },
+    ]);
+    const first = new URL(urls[0]!);
+    expect(first.pathname).toBe('/repos/acme/app/activity');
+    expect(first.searchParams.get('ref')).toBe('refs/heads/renovate/x');
+    expect(urls[1]).toBe('https://api.github.com/repositories/1/activity?after=c0');
+  });
+
+  it('calls a record without its creation, an unreadable one or a malformed one unknown', async () => {
+    const long = reading(Array.from({ length: 6 }, () => [move('push', 1, 'a', 'b')]));
+    expect(await long.forge.branchMoves!(project, 'renovate/x')).toBeNull();
+    expect(long.urls).toHaveLength(5);
+    expect(
+      await reading([[move('push', 1, 'a', 'b')]]).forge.branchMoves!(project, 'x'),
+    ).toBeNull();
+    expect(await reading([[]], false).forge.branchMoves!(project, 'x')).toBeNull();
+    expect(
+      await reading([[{ activity_type: 'push' }]]).forge.branchMoves!(project, 'x'),
+    ).toBeNull();
+  });
+});

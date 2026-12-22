@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { ForgeObservationError, observationFailure } from './forge-observation-error.js';
 import type { ProjectRecord } from '@verity/store';
 import type { GitOutput } from './branches.js';
+import type { BranchMove } from './code-review/automation-merge.js';
 import type { ForgePrService, ForgeProvider, ForgeRepoRef } from './forge-provider.js';
 import type { GitHubProjectTokenMint } from './github-app-token.js';
 import {
@@ -65,6 +66,9 @@ function discoveryLimit(response: HttpResponse): { limited: boolean; until: numb
 /** Open pull requests per discovery page. Discovery returns every row of the
  * page, so a shorter page is the last (`openPullHeads` relies on it). */
 const GITHUB_DISCOVERY_PAGE_SIZE = 30;
+/** Pages of a branch's activity read before its record counts as too long. */
+const GITHUB_BRANCH_MOVE_PAGES = 5;
+
 /** Workflow runs per discovery page, paged alongside the pull requests. */
 const GITHUB_RUNS_PAGE_SIZE = 30;
 /** Pages of open pull requests `openPullHeads` reads before calling the list
@@ -86,6 +90,30 @@ function runsSince(now: number): string {
 type Json = Record<string, unknown> | null | undefined;
 const field = (value: unknown): Json =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
+
+/** The `rel="next"` target of a Link header, only on the API host. */
+function nextPage(link: string | null | undefined): string | undefined {
+  const match = /<(https:\/\/api\.github\.com\/[^>]+)>;\s*rel="next"/u.exec(link ?? '');
+  return match?.[1];
+}
+
+/** One activity entry, or nothing when it does not have the expected shape. */
+function branchMove(value: unknown): BranchMove | undefined {
+  const row = field(value);
+  const actor = row?.actor === null ? null : field(row?.actor);
+  if (
+    typeof row?.activity_type !== 'string' ||
+    typeof row.before !== 'string' ||
+    typeof row.after !== 'string'
+  )
+    return undefined;
+  return {
+    type: row.activity_type,
+    actorId: typeof actor?.id === 'number' && Number.isSafeInteger(actor.id) ? actor.id : null,
+    before: row.before,
+    after: row.after,
+  };
+}
 
 /**
  * The fields discovery reads of each page. A validator keeps its answer for
@@ -250,6 +278,31 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
   >();
   let nextObservationScope = 0;
   return {
+    // Read only to decide a merge, never polled: no validators and no cooldown.
+    async branchMoves(ref, branch) {
+      const token = await opts.projectTokenMint(ref);
+      if (!token) return null;
+      const moves: BranchMove[] = [];
+      let url: string | undefined =
+        `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/activity?ref=${encodeURIComponent(`refs/heads/${branch}`)}&direction=desc&per_page=100`;
+      for (let page = 0; page < GITHUB_BRANCH_MOVE_PAGES && url !== undefined; page += 1) {
+        const response: HttpResponse = await (fetchOpt.fetch ?? baseFetch)(url, {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!response.ok) return null;
+        const rows = await response.json();
+        if (!Array.isArray(rows)) return null;
+        for (const row of rows) {
+          const move = branchMove(row);
+          if (move === undefined) return null;
+          moves.push(move);
+          if (move.type === 'branch_creation') return moves;
+        }
+        url = nextPage(response.headers?.get('link'));
+      }
+      return null;
+    },
     // The sweep's listing of open pull request branches: one request per page,
     // where a discovery page also reads the repository and its workflow runs.
     async openPullHeads(ref) {
