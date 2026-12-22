@@ -453,6 +453,7 @@ describe('inboxItems', () => {
     ]);
     expect(held[0]?.actions[0]).toMatchObject({ sessionId: 'pr', number: 2031 });
     expect((held[0]?.actions[0] as { prompt: string }).prompt).toContain('verity review run');
+    expect(inboxSummary(held)).toBe('1 review missing');
     expect(ready[0]?.actions[0]).toEqual({
       kind: 'merge',
       label: 'Merge',

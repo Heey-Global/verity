@@ -242,9 +242,9 @@ async function readProjectPullRequests(input: {
               ready.map((pull) => ({
                 branch: pull.branch,
                 head: pull.headSha,
-                // The merge route asks about every head; a session's branch is the
-                // agent's, so only the others can be dependency automation's.
-                automation: pull.origin.kind !== 'session',
+                // Like the merge route, every head is asked: a Renovate branch can be
+                // linked to a session that has not pushed to it.
+                automation: true,
               })),
             ),
           );

@@ -41,7 +41,8 @@ const PR_TILES: Record<
   merge_conflict: { tone: 'problem', result: 'conflict' },
   ci_failed: { tone: 'problem', result: 'failed' },
   merge_blocked: { tone: 'problem', result: 'conflict' },
-  // Held by Verity's review lock: the person acts, nothing failed.
+  // Held by Verity's review lock: no verdict mark, since nothing failed; the tile's
+  // only tone for "you need to act" is the problem tone.
   review_missing: { tone: 'problem' },
   merge_ready: { tone: 'ready', result: 'passed' },
   merge_checking: { tone: 'quiet', result: 'checking' },

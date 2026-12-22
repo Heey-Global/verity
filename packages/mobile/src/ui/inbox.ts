@@ -207,6 +207,7 @@ export function inboxSummary(items: readonly InboxItem[]): string {
   add('crashed', 'crashed session', 'crashed sessions');
   add('code_review', 'code review', 'code reviews');
   add('merge_ready', 'pull request ready', 'pull requests ready');
+  add('review_missing', 'review missing', 'reviews missing');
   add('project_health', 'project needs care', 'projects need care');
   return parts.join(' · ');
 }

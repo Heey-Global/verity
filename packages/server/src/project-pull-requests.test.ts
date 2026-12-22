@@ -279,12 +279,12 @@ describe('GET /projects/:id/pull-requests', () => {
       9: 'failing', // failing CI is told first; the lock only holds a mergeable head
       10: 'ready', // another repository is not locked
       11: 'ready', // only Dependabot ever moved its branch, as the merge route checks
-      12: 'unreviewed', // a session's branch is the agent's: never asked
+      12: 'unreviewed', // a session's branch nobody but automation moved is rare, but asked
     });
-    // Every head no receipt cleared is asked, like the merge route does, except a
-    // session's own.
+    // Every head no receipt cleared is asked, like the merge route does.
     expect(automationOnlyHead.mock.calls.map((call) => call[1]).sort()).toEqual([
       'branch-11',
+      'branch-12',
       'branch-6',
       'branch-7',
       'branch-8',
