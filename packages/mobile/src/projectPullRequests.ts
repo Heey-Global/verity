@@ -14,6 +14,8 @@ export const PULL_REQUEST_STATES = [
   'failing',
   'running',
   'ready',
+  /** Ready on the code host, but its head has no passed Verity review. */
+  'unreviewed',
   'blocked',
   'unknown',
 ] as const;

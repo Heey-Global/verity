@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+/** Verity's review lock on the head (docs/code-review-receipts.md): `missing` means
+ * Verity refuses to merge it. Absent from an older server or an unlocked repository;
+ * a value a newer server adds reads as absent. */
+const reviewHeadSchema = z.enum(['cleared', 'missing']).optional().catch(undefined);
+
 const mergeStateSchema = z
   .enum(['clean', 'dirty', 'blocked', 'behind', 'unstable', 'draft', 'unknown'])
   .optional()
@@ -14,6 +19,7 @@ export const pullRequestSchema = z
     updatedAt: z.string().optional(),
     completedAt: z.string().optional(),
     headSha: z.string().optional(),
+    reviewHead: reviewHeadSchema,
     pipeline: z.enum(['pending', 'running', 'success', 'failure', 'unknown']),
     checks: z.object({
       completed: z.number().int().nonnegative(),
@@ -52,6 +58,7 @@ export const sessionPrSchema = z.object({
   // as blocked even though `pipeline` is `unknown`. ABSENT = older server, or the
   // server didn't query mergeability for this PR.
   mergeState: mergeStateSchema,
+  reviewHead: reviewHeadSchema,
 });
 export type SessionPr = z.infer<typeof sessionPrSchema>;
 

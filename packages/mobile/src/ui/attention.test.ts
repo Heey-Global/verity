@@ -151,6 +151,21 @@ describe('sessionAttention', () => {
     expect(flags[0]).toMatchObject({ tone: 'danger', blocking: true });
   });
 
+  it('marks a mergeable PR whose head has no Verity review as review_missing, not merge_ready', () => {
+    const flags = sessionAttention({
+      status: 'idle',
+      pr: openPr({ mergeable: true, pipeline: 'success', reviewHead: 'missing' }),
+    });
+    expect(flags.map((f) => f.kind)).toEqual(['review_missing']);
+    expect(flags[0]).toMatchObject({ label: 'Review missing', blocking: true });
+    expect(
+      sessionAttention({
+        status: 'idle',
+        pr: openPr({ mergeable: true, pipeline: 'success', reviewHead: 'cleared' }),
+      }).map((f) => f.kind),
+    ).toEqual(['merge_ready']);
+  });
+
   it('marks a conflicted PR as merge_conflict even though it has no pipeline at all', () => {
     // The conflict trap: GitHub builds no merge ref for a dirty PR, so no
     // `pull_request` checks run and the pipeline stays `unknown` — which used to

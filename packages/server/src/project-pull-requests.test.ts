@@ -226,6 +226,92 @@ describe('GET /projects/:id/pull-requests', () => {
     ).toEqual({ kind: 'session', sessionId: 'fix', name: 'Fix PR #4' });
   });
 
+  it('under the review lock, lists a ready head without a receipt as unreviewed', async () => {
+    const reviewLock = { applies: () => true, exempt: vi.fn(), exempted: () => false };
+    const automationOnlyHead = vi.fn(async (_p: unknown, branch: string) => branch === 'branch-7');
+    const list = (repo: string) =>
+      vi.fn(async (remote: { repo: string }) => ({
+        webUrl: `https://github.com/team/${repo}`,
+        pulls:
+          remote.repo === 'site'
+            ? [
+                pull(5),
+                pull(6),
+                pull(7, { author: 'renovate[bot]' }),
+                pull(8, { author: 'renovate[bot]' }),
+                pull(9, { status: status(9, { pipeline: 'failure', mergeable: false }) }),
+              ]
+            : [pull(10)],
+      }));
+    const states = async (options: Parameters<typeof setup>[0]) => {
+      const { app: instance, backend } = setup(options);
+      const response = await instance.inject({ method: 'GET', url: '/projects/p/pull-requests' });
+      const body = response.json<{
+        repositories: { id: string; pullRequests: { number: number; state: string }[] }[];
+      }>();
+      await instance.close();
+      return {
+        backend,
+        states: Object.fromEntries(
+          body.repositories.flatMap((repo) =>
+            repo.pullRequests.map((row) => [row.number, row.state]),
+          ),
+        ),
+      };
+    };
+
+    const locked = await states({
+      repositories: [SITE, DOCS],
+      reviewLock,
+      clearedHeads: ['abc50000'],
+      backend: { list: list('site'), automationOnlyHead },
+    });
+    expect(locked.states).toEqual({
+      5: 'ready', // a passed receipt names this head
+      6: 'unreviewed', // nothing does
+      7: 'ready', // only Renovate ever moved its branch
+      8: 'unreviewed', // someone else pushed to Renovate's branch
+      9: 'failing', // failing CI is told first; the lock only holds a mergeable head
+      10: 'ready', // another repository is not locked
+    });
+    // Only Renovate's pull requests are asked, and only when no receipt cleared them.
+    expect(automationOnlyHead.mock.calls.map((call) => call[1]).sort()).toEqual([
+      'branch-7',
+      'branch-8',
+    ]);
+
+    // Without the lock (or where it does not apply) nothing is held.
+    for (const lock of [undefined, { ...reviewLock, applies: () => false }]) {
+      const open = await states({
+        repositories: [SITE],
+        ...(lock ? { reviewLock: lock } : {}),
+        backend: { list: list('site'), automationOnlyHead },
+      });
+      expect(open.states[6]).toBe('ready');
+    }
+  });
+
+  it('lists an exempted head as ready, like the merge route', async () => {
+    const reviewLock = {
+      applies: () => true,
+      exempt: vi.fn(),
+      exempted: (_p: string, head: string) => head === 'abc60000',
+    };
+    const { app: instance } = setup({
+      reviewLock,
+      backend: {
+        list: vi
+          .fn()
+          .mockResolvedValue({ webUrl: 'https://github.com/team/site', pulls: [pull(6)] }),
+      },
+    });
+    const response = await instance.inject({ method: 'GET', url: '/projects/p/pull-requests' });
+    expect(
+      response.json<{ repositories: { pullRequests: { state: string }[] }[] }>().repositories[0]!
+        .pullRequests[0]!.state,
+    ).toBe('ready');
+  });
+
   it('serves a recent list from memory and asks the host again on refresh', async () => {
     let clock = 0;
     const { app, backend } = setup({ now: () => clock });

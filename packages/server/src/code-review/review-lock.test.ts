@@ -1,6 +1,12 @@
 import type { ProjectRecord } from '@verity/store';
 import { describe, expect, it, vi } from 'vitest';
-import { createServerReviewLock, unreviewedHeads } from './review-lock.js';
+import {
+  automationVerdictCache,
+  createServerReviewLock,
+  headsWithoutReceipt,
+  unreviewedHeads,
+  withReviewHeads,
+} from './review-lock.js';
 
 const docker = {
   waitContainer: vi.fn(),
@@ -50,5 +56,87 @@ describe('createServerReviewLock', () => {
     now = 24 * 60 * 60_000 + 1;
     expect(lock.exempted('p', 'b')).toBe(false);
     expect(await unreviewedHeads(undefined, receipts, project, ['b'])).toEqual([]);
+  });
+});
+
+describe('withReviewHeads', () => {
+  const lock = {
+    applies: () => true,
+    exempt: vi.fn(),
+    exempted: (_: string, h: string) => h === 'e',
+  };
+  const status = (headSha: string | undefined, over: Record<string, unknown> = {}) => ({
+    phase: 'open',
+    headSha,
+    ...over,
+  });
+
+  it("marks open heads of the own repository by the merge route's check", async () => {
+    const result = await withReviewHeads(lock, store(['c']), project, [
+      status('c'),
+      status('m'),
+      status('e'), // exempted: the sandbox's review stands for it
+      status('m', { phase: 'merged' }),
+      status('m', { repository: { isDefault: false } }),
+      status(undefined),
+    ]);
+    expect(result.map((row) => (row as { reviewHead?: string }).reviewHead)).toEqual([
+      'cleared',
+      'missing',
+      'cleared',
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('adds nothing where the lock does not apply or the receipts cannot be read', async () => {
+    const rows = [status('m')];
+    expect(await withReviewHeads(undefined, store([]), project, rows)).toEqual(rows);
+    expect(
+      await withReviewHeads({ ...lock, applies: () => false }, store([]), project, rows),
+    ).toEqual(rows);
+    expect(await withReviewHeads(lock, store([]), undefined, rows)).toEqual(rows);
+    const broken = {
+      codeReviews: { clearedHeads: vi.fn().mockRejectedValue(new Error('db down')) },
+    };
+    expect(await withReviewHeads(lock, broken, project, rows)).toEqual(rows);
+  });
+});
+
+describe('headsWithoutReceipt', () => {
+  const lock = { applies: () => true, exempt: vi.fn(), exempted: () => false };
+
+  it('asks the code host once per automation head, and again later about a "no"', async () => {
+    let clock = 0;
+    const verdicts = automationVerdictCache(() => clock);
+    const automationOnlyHead = vi.fn(async (_p: unknown, branch: string) => branch === 'bot-yes');
+    const heads = [
+      { branch: 'bot-yes', head: 'y', automation: true },
+      { branch: 'bot-no', head: 'n', automation: true },
+      { branch: 'agent', head: 'a', automation: false },
+    ];
+    const missing = await headsWithoutReceipt(
+      lock,
+      store([]),
+      { automationOnlyHead },
+      project,
+      heads,
+      verdicts,
+    );
+    expect([...missing!].sort()).toEqual(['a', 'n']);
+    await headsWithoutReceipt(lock, store([]), { automationOnlyHead }, project, heads, verdicts);
+    expect(automationOnlyHead).toHaveBeenCalledTimes(2);
+    clock = 11 * 60_000;
+    await headsWithoutReceipt(lock, store([]), { automationOnlyHead }, project, heads, verdicts);
+    // A "yes" stays; a "no" may have been a failed read and is asked again.
+    expect(automationOnlyHead.mock.calls.map((call) => call[1])).toEqual([
+      'bot-yes',
+      'bot-no',
+      'bot-no',
+    ]);
+    expect(
+      await headsWithoutReceipt(undefined, store([]), undefined, project, heads, verdicts),
+    ).toBeUndefined();
   });
 });

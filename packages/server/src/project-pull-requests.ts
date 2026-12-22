@@ -11,7 +11,10 @@ import { isSafeRefName } from './branches.js';
 import {
   REVIEW_LOCK_MERGE_REFUSAL,
   automationClearsHead,
+  automationVerdictCache,
+  headsWithoutReceipt,
   unreviewedHeads,
+  type DisplayedHead,
   type ReviewLock,
 } from './code-review/review-lock.js';
 import {
@@ -69,7 +72,9 @@ export interface SessionPullRequestLink {
   name: string | null;
 }
 
-export type PullRequestState = 'conflict' | 'failing' | 'running' | 'ready' | 'blocked' | 'unknown';
+/** `unreviewed`: the code host would merge it, but Verity's review lock holds its head. */
+export type PullRequestState =
+  'conflict' | 'failing' | 'running' | 'ready' | 'unreviewed' | 'blocked' | 'unknown';
 
 type PullRequestOrigin =
   | { kind: 'session'; sessionId: string; name: string | null }
@@ -152,10 +157,11 @@ function originFor(
 const STATE_ORDER: Record<PullRequestState, number> = {
   conflict: 0,
   failing: 1,
-  blocked: 2,
-  running: 3,
-  unknown: 4,
-  ready: 5,
+  unreviewed: 2,
+  blocked: 3,
+  running: 4,
+  unknown: 5,
+  ready: 6,
 };
 
 /** Each repository answers on its own: one slow or failing host marks only itself. */
@@ -174,6 +180,9 @@ async function readProjectPullRequests(input: {
   links: readonly SessionPullRequestLink[];
   measure: <T>(stage: string, read: () => Promise<T>) => Promise<T>;
   timeoutMs: number;
+  /** The ready heads of the project's own repository Verity would not merge; see
+   *  `headsWithoutReceipt`. Absent where no review lock applies. */
+  withoutReceipt?: (heads: readonly DisplayedHead[]) => Promise<ReadonlySet<string> | undefined>;
 }): Promise<ProjectRepositoryPullRequests[]> {
   const { project, list, links, measure } = input;
   const [rows, repairOrigins] = await measure('database', async () => {
@@ -209,25 +218,40 @@ async function readProjectPullRequests(input: {
           listing = list(projectForRepository(project, repository), repository.id);
           return listing.read;
         });
-        const pullRequests = listed.pulls
-          .map((pull): ProjectPullRequest => ({
-            number: pull.number,
-            title: pull.status?.title ?? pull.title ?? `#${String(pull.number)}`,
-            url: pull.status?.url ?? pull.url ?? null,
-            author: pull.author ?? null,
-            branch: pull.branch,
-            headSha: pull.status?.headSha ?? pull.sha,
-            baseRef: pull.status?.baseRef ?? null,
-            fork: pull.fork,
-            state: pullRequestState(pull.status),
-            checks: pull.status?.checks ?? null,
-            viewerCanMerge: pull.status?.viewerCanMerge ?? null,
-            origin: originFor(repository, pull, links, origins, names),
-          }))
-          .sort(
-            (left, right) =>
-              STATE_ORDER[left.state] - STATE_ORDER[right.state] || right.number - left.number,
+        const pullRequests = listed.pulls.map((pull): ProjectPullRequest => ({
+          number: pull.number,
+          title: pull.status?.title ?? pull.title ?? `#${String(pull.number)}`,
+          url: pull.status?.url ?? pull.url ?? null,
+          author: pull.author ?? null,
+          branch: pull.branch,
+          headSha: pull.status?.headSha ?? pull.sha,
+          baseRef: pull.status?.baseRef ?? null,
+          fork: pull.fork,
+          state: pullRequestState(pull.status),
+          checks: pull.status?.checks ?? null,
+          viewerCanMerge: pull.status?.viewerCanMerge ?? null,
+          origin: originFor(repository, pull, links, origins, names),
+        }));
+        // Verity merges only reviewed heads of the project's own repository, so a
+        // ready pull request whose head the lock holds offers no Merge.
+        const ready = pullRequests.filter((pull) => pull.state === 'ready');
+        const { withoutReceipt } = input;
+        if (repository.isDefault && ready.length > 0 && withoutReceipt) {
+          const missing = await measure('review-receipts', () =>
+            withoutReceipt(
+              ready.map((pull) => ({
+                branch: pull.branch,
+                head: pull.headSha,
+                automation: pull.origin.kind === 'renovate',
+              })),
+            ),
           );
+          for (const pull of ready) if (missing?.has(pull.headSha)) pull.state = 'unreviewed';
+        }
+        pullRequests.sort(
+          (left, right) =>
+            STATE_ORDER[left.state] - STATE_ORDER[right.state] || right.number - left.number,
+        );
         return { ...identity, status: 'ok', webUrl: listed.webUrl, pullRequests };
       };
       let timer: NodeJS.Timeout | undefined;
@@ -368,6 +392,7 @@ export function registerProjectPullRequestRoutes(
   deps: ProjectPullRequestRouteDeps,
 ): void {
   const now = deps.now ?? Date.now;
+  const automationVerdicts = automationVerdictCache(now);
   const cacheMs = deps.cacheMs ?? 20_000;
   const listTimeoutMs = deps.listTimeoutMs ?? 20_000;
   const cache = new Map<
@@ -488,6 +513,15 @@ export function registerProjectPullRequestRoutes(
         links,
         measure,
         timeoutMs: listTimeoutMs,
+        withoutReceipt: (heads) =>
+          headsWithoutReceipt(
+            deps.reviewLock,
+            deps.store,
+            deps.backend,
+            project,
+            heads,
+            automationVerdicts,
+          ),
       }),
     );
     let timer: ReturnType<typeof setTimeout> | undefined;

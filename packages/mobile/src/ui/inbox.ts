@@ -8,6 +8,7 @@ import { projectDisplayName } from './projectName.js';
 import { QA_DECISION_LABELS, qaIssueTitle, qaStopReason } from './qaRole.js';
 import type { QAIssueDecision } from '../project-qa-api.js';
 import { pullRequestMergeButton } from './pullRequest.js';
+import { reviewPrompt } from './sessionProgress.js';
 import {
   isSecuritySandboxUpdate,
   sandboxUpdateBlockedInboxMessage,
@@ -45,6 +46,7 @@ export type InboxItemKind =
   | 'mockup_review'
   | 'crashed'
   | 'merge_ready'
+  | 'review_missing'
   | 'code_review'
   | 'project_health'
   | 'qa_stop';
@@ -55,6 +57,8 @@ export type InboxAction =
   | { kind: 'deny'; label: string; sessionId: string; toolUseId: string }
   | { kind: 'answer'; label: string; sessionId: string; answer: string }
   | { kind: 'merge'; label: string; sessionId: string; number: number }
+  /** Asks the session's agent to review a pull request head that has no receipt. */
+  | { kind: 'request_review'; label: string; sessionId: string; number: number; prompt: string }
   | { kind: 'resume'; label: string; sessionId: string }
   | { kind: 'join_meeting'; label: string; eventKey: string }
   | { kind: 'skip_meeting'; label: string; eventKey: string }
@@ -129,6 +133,7 @@ const RANK: Record<InboxItemKind, number> = {
   crashed: 3,
   code_review: 2,
   merge_ready: 2,
+  review_missing: 2,
   project_health: 1,
 };
 
@@ -462,6 +467,29 @@ function sessionItems(
               open(),
             ]
           : [open()],
+    });
+  }
+  // A head Verity's review lock holds: the agent reviews it, one tap asks it to.
+  if (flags.includes('review_missing') && pr) {
+    items.push({
+      ...base,
+      key: `review:${session.sessionId}:${pr.number}:${pr.headSha ?? ''}`,
+      kind: 'review_missing',
+      tag: 'Review missing',
+      tone: 'attention',
+      title: pr.title,
+      context: `${project ? projectDisplayName(project) : label} · PR #${pr.number}`,
+      message: 'Newest commit has no Verity review.',
+      actions: [
+        {
+          kind: 'request_review',
+          label: 'Request review',
+          sessionId: session.sessionId,
+          number: pr.number,
+          prompt: reviewPrompt(pr),
+        },
+        open(),
+      ],
     });
   }
   return items;

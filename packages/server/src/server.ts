@@ -326,6 +326,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     invalidatePrSummaryAction,
     invalidateBranchCache,
     resolvePullRequests,
+    withSessionReviewHeads,
   } = createServerSessionOverview({
     conductor,
     deps,
@@ -373,7 +374,19 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     availableModels: () => availableModels(),
   });
   installRepositoryTools(app, ctx, branchesForSession);
-  installCodeReview(app, ctx);
+  installCodeReview(app, ctx, {
+    // A passed or overridden review clears the head: Merge comes back without a restart.
+    receiptChanged: (sessionId) => {
+      void deps.eventStore
+        .getSession(sessionId)
+        .then((session) => {
+          if (session === undefined || !invalidatePrSummaryAction(session, true)) return;
+          ctx.resources.invalidate(`/sessions/${encodeURIComponent(sessionId)}/branches`);
+          return sessionPrCache.get(session, { fresh: true });
+        })
+        .catch(() => undefined);
+    },
+  });
   installUserContext(app, ctx);
   installPeople(ctx, { agentLogin, persistPersonal, administratorAccounts, managedAccounts });
   if (deps.safeSecrets !== undefined) {
@@ -627,6 +640,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       invalidatePrSummaryAction,
       invalidateBranchCache,
       resolvePullRequests,
+      withSessionReviewHeads,
     },
     beginProjectSpawn,
     pushFirePoints,

@@ -65,6 +65,7 @@ export interface ProgressPullRequest extends PullRequestStatusView {
   number: number;
   title: string;
   url: string;
+  headSha?: string | undefined;
   updatedAt?: string | undefined;
   completedAt?: string | undefined;
   repository?: { id?: string; name: string; isDefault: boolean } | undefined;
@@ -81,7 +82,10 @@ export type ProgressNeed<P extends ProgressPullRequest = ProgressPullRequest> =
   | { kind: 'merge'; pullRequest: P }
   /** An open pull request the agent is not working on is blocked; until the
    *  Server queues such repairs itself, the person hands it to the agent. */
-  | { kind: 'fix'; pullRequest: P; reason: 'conflict' | 'ci_failed' };
+  | { kind: 'fix'; pullRequest: P; reason: 'conflict' | 'ci_failed' }
+  /** The pull request's newest commit has no passed Verity review, so Verity
+   *  will not merge it; the person asks the agent to review it. */
+  | { kind: 'review'; pullRequest: P };
 
 export type ProgressGroupId = 'for-you' | 'needs-fixing' | 'running' | 'done';
 
@@ -131,7 +135,9 @@ export interface ProgressReview {
 }
 
 /** "verity #3583", or "#3583" for the project's own repository. */
-export function progressPullRequestLabel(pr: ProgressPullRequest): string {
+export function progressPullRequestLabel(
+  pr: Pick<ProgressPullRequest, 'number' | 'repository'>,
+): string {
   return pr.repository && !pr.repository.isDefault
     ? `${pr.repository.name} #${String(pr.number)}`
     : `#${String(pr.number)}`;
@@ -161,6 +167,17 @@ function blockedReason(pr: ProgressPullRequest): 'conflict' | 'ci_failed' | unde
   return undefined;
 }
 
+/** Verity's review lock holds the head of an otherwise mergeable pull request: no
+ *  conflict or failed CI comes first, those are the agent's to fix. */
+function reviewMissing(pr: ProgressPullRequest): boolean {
+  return (
+    pr.phase === 'open' &&
+    pr.reviewHead === 'missing' &&
+    !isPullRequestConflicted(pr) &&
+    pr.pipeline !== 'failure'
+  );
+}
+
 function mergeReady(pr: ProgressPullRequest): boolean {
   return pr.phase === 'open' && pullRequestMergeButton(pr, MERGE_INPUT).kind === 'merge';
 }
@@ -178,6 +195,8 @@ function mergeHold(pr: ProgressPullRequest): MergeHold | undefined {
   const verdict = pullRequestMergeButton(pr, MERGE_INPUT);
   if (verdict.kind === 'refresh') return 'refresh';
   if (verdict.kind !== 'blocked') return undefined;
+  // A missing review is its own need: one tap asks the agent, no merge control.
+  if (verdict.reason === 'review_missing') return undefined;
   return verdict.reason === 'permission' ? 'permission' : 'blocked';
 }
 
@@ -310,6 +329,11 @@ function needsOf<P extends ProgressPullRequest>(input: SessionProgressInput<P>):
   for (const pr of input.pullRequests)
     // Not while the agent works on it again: that head is about to be replaced.
     if (mergeOffered(pr) && !reworking(pr, input)) needs.push({ kind: 'merge', pullRequest: pr });
+  // While the Server reviews, the bar says so; asking again would add nothing.
+  const reviewing = input.review?.state === 'running';
+  for (const pr of input.pullRequests)
+    if (reviewMissing(pr) && !reworking(pr, input) && !reviewing)
+      needs.push({ kind: 'review', pullRequest: pr });
   for (const pr of input.pullRequests) {
     const reason = blockedReason(pr);
     // The agent already works on the pull request of its branch.
@@ -328,7 +352,7 @@ function groupsOf<P extends ProgressPullRequest>(pullRequests: readonly P[]): Pr
   const into = (id: ProgressGroupId, pr: P) =>
     groups.find((group) => group.id === id)!.pullRequests.push(pr);
   for (const pr of [...pullRequests].sort((a, b) => b.number - a.number)) {
-    if (releaseFailed(pr) || mergeOffered(pr)) into('for-you', pr);
+    if (releaseFailed(pr) || mergeOffered(pr) || reviewMissing(pr)) into('for-you', pr);
     else if (blockedReason(pr)) into('needs-fixing', pr);
     else if (pr.phase === 'open' || (pr.phase === 'merged' && ciRunning(pr))) into('running', pr);
     else into('done', pr);
@@ -572,6 +596,14 @@ export function sessionProgress<P extends ProgressPullRequest>(
       tone = 'attention';
       title = 'CI failed';
       meta = `${label} · ${String(checks.failed)} failed`;
+    } else if (reviewMissing(current)) {
+      state.review = 'waiting';
+      glyph = 'review';
+      tone = 'attention';
+      title = 'Review missing';
+      meta = current.headSha
+        ? `${label} · ${current.headSha.slice(0, 7)} has no Verity review`
+        : `${label} · no Verity review`;
     } else if (state.merge === 'ready') {
       glyph = 'merge';
       tone = 'success';
@@ -588,7 +620,9 @@ export function sessionProgress<P extends ProgressPullRequest>(
   // The Server's review of the branch, until its pull request is merged or closed.
   if (input.review && !(current && (current.phase === 'merged' || current.phase === 'closed'))) {
     const status = reviewStatus(input.review, input.working, input.todo);
-    state.review = status.phase;
+    // A cleared receipt of an earlier head does not clear the one the PR shows now.
+    state.review =
+      !status.line && current !== undefined && reviewMissing(current) ? 'waiting' : status.phase;
     if (status.line) {
       state.code = status.reworking ? 'active' : 'done';
       ({ glyph, tone, title, meta } = status.line);
@@ -666,6 +700,15 @@ export function pullRequestProgressStatus(pr: ProgressPullRequest): {
 }
 
 /** The message that hands a blocked pull request to the agent. */
+/** The fixed message "Request review" sends the agent for a head without a receipt. */
+export function reviewPrompt(
+  pr: Pick<ProgressPullRequest, 'number' | 'url' | 'repository' | 'headSha'>,
+): string {
+  const label = progressPullRequestLabel(pr);
+  const head = pr.headSha ? ` ${pr.headSha.slice(0, 9)}` : '';
+  return `The newest commit${head} of pull request ${label} (${pr.url}) has no passed Verity review, so Verity will not merge it. Check out its branch, run \`verity review run\` and handle the findings.`;
+}
+
 export function fixPrompt(pr: ProgressPullRequest, reason: 'conflict' | 'ci_failed'): string {
   const label = progressPullRequestLabel(pr);
   return reason === 'conflict'

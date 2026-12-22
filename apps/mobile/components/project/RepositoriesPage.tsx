@@ -174,7 +174,8 @@ export function RepositoriesPage({
   );
 }
 
-function RepositorySection({
+/** Exported for mockups; the page is its only caller in the app. */
+export function RepositorySection({
   repository,
   fixing,
   canCode,
@@ -264,7 +265,8 @@ function RepositorySection({
   );
 }
 
-function PullRequestSheet({
+/** Exported for mockups; the page is its only caller in the app. */
+export function PullRequestSheet({
   repository,
   pull,
   fixing,
@@ -284,7 +286,8 @@ function PullRequestSheet({
   const tag = pullRequestTag(pull.state);
   // Without Code the sheet only shows where the pull request stands.
   const action = canCode ? pullRequestAction(pull) : undefined;
-  const failing = pull.state === 'failing' || pull.state === 'conflict';
+  const failing =
+    pull.state === 'failing' || pull.state === 'conflict' || pull.state === 'unreviewed';
   const origin = pull.origin;
   return (
     <Sheet
@@ -333,6 +336,13 @@ function PullRequestSheet({
           />
         ) : null}
       </Group>
+      {pull.state === 'unreviewed' ? (
+        <Text variant="footnote" tone="muted">
+          {pull.origin.kind === 'session'
+            ? `Its newest commit ${pull.headSha.slice(0, 7)} has no Verity review, so Verity does not merge it. Open the session and tap Request review.`
+            : `Its newest commit ${pull.headSha.slice(0, 7)} has no Verity review, so Verity does not merge it.`}
+        </Text>
+      ) : null}
       {action === 'fix' ? (
         <Text variant="footnote" tone="muted">
           {`A new session starts on ${pull.branch} with the ${pull.state === 'conflict' ? 'conflict' : 'failed checks'} as its first task. The pull request then shows that session.`}

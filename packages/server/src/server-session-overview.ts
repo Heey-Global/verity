@@ -1,3 +1,4 @@
+import { withReviewHeads } from './code-review/review-lock.js';
 import { createSessionRepositoryPullRequests } from './session-repository-pull-requests.js';
 import { aggregateUsage, type AgentEvent, type RateLimitState } from '@verity/events';
 import { worktreeExists } from '@verity/session';
@@ -146,6 +147,11 @@ export interface ServerSessionOverview {
     branches?: readonly string[],
   ) => boolean;
   invalidateBranchCache: (worktree: string) => void;
+  /** The statuses with the review lock's verdict on their heads (`withReviewHeads`). */
+  withSessionReviewHeads: <S extends PullRequestStatus>(
+    session: SessionRecord,
+    statuses: readonly S[],
+  ) => Promise<S[]>;
 }
 
 export function createServerSessionOverview({
@@ -214,6 +220,7 @@ export function createServerSessionOverview({
           mergeable: s.mergeable,
           ...(s.viewerCanMerge === undefined ? {} : { viewerCanMerge: s.viewerCanMerge }),
           ...(s.mergeState === undefined ? {} : { mergeState: s.mergeState }),
+          ...(s.reviewHead === undefined ? {} : { reviewHead: s.reviewHead }),
         };
   // Resolve the PR that represents a session. A session may span several branches
   // (a multi-phase run that pushed differently-named branches than its worktree
@@ -539,7 +546,26 @@ export function createServerSessionOverview({
     if (project === undefined || !isLocalProject(project)) return undefined;
     return { basePath: projectClonePath(deps.projectCloneRoot, project), project };
   };
+  /** The statuses with the review lock's verdict on their heads (`withReviewHeads`). */
+  const withSessionReviewHeads = async <S extends PullRequestStatus>(
+    session: SessionRecord,
+    statuses: readonly S[],
+  ): Promise<S[]> => {
+    const lock = deps.codeReview?.reviewLock;
+    if (lock === undefined || session.projectId === null || statuses.length === 0)
+      return [...statuses];
+    const project = await deps.eventStore.getProject(session.projectId).catch(() => undefined);
+    return withReviewHeads(lock, deps.eventStore, project, statuses);
+  };
   const sessionPrStatus = async (
+    session: SessionRecord,
+    current?: string,
+  ): Promise<PullRequestStatus | null> => {
+    const status = await readSessionPrStatus(session, current);
+    if (status === null) return null;
+    return (await withSessionReviewHeads(session, [status]))[0] ?? status;
+  };
+  const readSessionPrStatus = async (
     session: SessionRecord,
     current?: string,
   ): Promise<PullRequestStatus | null> => {
@@ -1417,6 +1443,7 @@ export function createServerSessionOverview({
     withPrVisibility,
     invalidatePrSummaryAction,
     invalidateBranchCache,
+    withSessionReviewHeads,
   };
 }
 

@@ -76,7 +76,7 @@ export function pullRequestStatusText(pr: PullRequestStatusView): string {
 }
 
 export type PullRequestBlockReason =
-  'permission' | 'rejected' | 'conflict' | 'ci_failed' | 'blocked';
+  'permission' | 'rejected' | 'conflict' | 'ci_failed' | 'review_missing' | 'blocked';
 
 /**
  * What the merge button shows. `waiting` covers every state that resolves on its
@@ -98,6 +98,7 @@ const BLOCK_LABELS: Record<PullRequestBlockReason, string> = {
   rejected: 'Blocked',
   conflict: 'Conflict',
   ci_failed: 'CI failed',
+  review_missing: 'Review missing',
   blocked: 'Blocked',
 };
 
@@ -118,6 +119,9 @@ export function pullRequestMergeButton(
   if (isPullRequestConflicted(pr)) return blocked('conflict');
   // The app only offers Merge once reported checks pass, including optional checks.
   if (pr.pipeline === 'failure') return blocked('ci_failed');
+  // Verity's review lock refuses this head (docs/code-review-receipts.md): no Merge
+  // the Server would refuse, whatever the code host says.
+  if (pr.reviewHead === 'missing') return blocked('review_missing');
   if (pr.pipeline === 'pending' || pr.pipeline === 'running') {
     // The count already sits in the status line beside the button, so the button
     // only names the phase instead of repeating it.
