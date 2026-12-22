@@ -144,13 +144,18 @@ it('fetches the request when retrying an unreadable inline briefing', async () =
 
 it('shows the same verified destination before and after the handoff', async () => {
   const target = { sessionId: 's-1' };
-  const names = { project: 'Heey OCR', sessionName: 'Resolve conflict in PR #826' };
+  const names = {
+    project: 'Heey OCR',
+    projectRef: 'team/site',
+    sessionName: 'Resolve conflict in PR #826',
+  };
   const waiting = await show({
     items: [card({ approvalId: 'gw-1', ...names })],
     approvals: [{ id: 'gw-1', tool: 'verity_session_handoff', input: { ...input, target } }],
   });
   const label = 'From Verity to Heey OCR, Resolve conflict in PR #826';
   expect(waiting.getByTestId('handoff-route').props.accessibilityLabel).toBe(label);
+  expect(waiting.getByText('team/site')).toBeTruthy();
   expect(waiting.queryByText(/s-1/)).toBeNull();
   await waiting.unmount();
 

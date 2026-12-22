@@ -46,6 +46,7 @@ export function HandoffCard({
   if (destinationUnavailable && item.approvalId !== undefined) project = null;
   if (!existingSession && destination?.project != null && destination.project !== item.projectRef)
     project = destination.project;
+  const projectReference = existingSession ? item.projectRef : destination?.project;
   const session =
     item.sessionName ??
     (existingSession ? 'Session name unavailable' : (destination?.session ?? null));
@@ -53,9 +54,9 @@ export function HandoffCard({
     <View testID="handoff-card">
       <Card stacked muted={item.declined === true}>
         <Route project={project} session={session} />
-        {!existingSession && destination?.project != null && destination.project !== project ? (
+        {projectReference != null && (existingSession || projectReference !== project) ? (
           <Text variant="footnote" tone="muted" selectable>
-            {destination.project}
+            {handoffRouteName(projectReference)}
           </Text>
         ) : null}
         {approval !== undefined && item.sessionNameAmbiguous === true ? (

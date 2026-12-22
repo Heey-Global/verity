@@ -123,7 +123,21 @@ export function registerAssistantConversationRoutes(
             if (target?.projectId == null || !allowed.has(target.projectId)) return;
             const project = projectsById.get(target.projectId);
             if (project === undefined || project.hiddenAt !== null || project.archived) return;
-            item.project = project.name?.trim() || `${project.owner}/${project.repo}`;
+            const projectRef = `${project.owner}/${project.repo}`;
+            item.project = project.name?.trim() || projectRef;
+            const displayProject = handoffRouteName(item.project);
+            if (
+              projects.some(
+                (peer) =>
+                  peer.id !== project.id &&
+                  peer.hiddenAt === null &&
+                  !peer.archived &&
+                  handoffRouteName(peer.name?.trim() || `${peer.owner}/${peer.repo}`) ===
+                    displayProject,
+              )
+            ) {
+              item.projectRef = projectRef;
+            }
             const name = target.name?.trim();
             if (name) {
               item.sessionName = name;

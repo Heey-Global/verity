@@ -779,6 +779,7 @@ describe('assistant handoff cards', () => {
       containerName: 'outside',
       state: 'active',
     });
+    await ctx.store.renameProject('outside', 'Heey OCR');
     await ctx.store.createSession({
       sessionId: 'private-release',
       worktree: '/private-release',
@@ -819,7 +820,11 @@ describe('assistant handoff cards', () => {
       });
       const read = async () =>
         (await app.inject({ url: '/assistant/conversation' })).json<AssistantConversation>();
-      const names = { project: 'Heey OCR', sessionName: 'Resolve conflict in PR #826' };
+      const names = {
+        project: 'Heey OCR',
+        projectRef: 'team/site',
+        sessionName: 'Resolve conflict in PR #826',
+      };
       const pending = (await read()).items;
       expect(pending[0]).toMatchObject({
         id: 'handoff-approval',
