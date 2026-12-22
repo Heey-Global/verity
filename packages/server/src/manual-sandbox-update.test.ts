@@ -1,4 +1,4 @@
-import { lifecycleFor } from './sandbox-lifecycle.js';
+import { activityToken, lifecycleFor } from './sandbox-lifecycle.js';
 import { describe, expect, it, vi } from 'vitest';
 import { buildServer } from './server.js';
 import {
@@ -293,4 +293,13 @@ it('rejects a stale confirmation before interrupting work', async () => {
   } finally {
     await server.close();
   }
+});
+
+it('binds confirmation to the active turn within a session', () => {
+  const token = (turnIdentity: string) =>
+    activityToken(
+      { observations: [{ reason: 'turn', source: 'sessions', sessionId: 'same', turnIdentity }] },
+      [],
+    );
+  expect(token('first')).not.toBe(token('next'));
 });

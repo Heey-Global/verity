@@ -160,3 +160,19 @@ it('offers Pause and Rebuild during a switch without suggesting a repair', async
   expect(screen.queryByLabelText(label('Repair project'))).toBeNull();
   expect(screen.queryByText(/Start failed/)).toBeNull();
 });
+
+it('keeps repair available for managers after a failed update', async () => {
+  const detail = project('failed', member({ manage: true }));
+  detail.project.sandboxUpdate!.lifecycle = {
+    phase: 'failed',
+    attemptId: 'attempt',
+    revision: 2,
+    phaseSince: Date.now(),
+    targetVersion: '2.0.0',
+    blockers: [],
+    attention: { required: false },
+    confirmation: 'snapshot',
+  };
+  await renderSandbox(detail);
+  expect(await screen.findByLabelText(label('Repair project'))).toBeEnabled();
+});

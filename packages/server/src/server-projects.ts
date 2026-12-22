@@ -1125,11 +1125,14 @@ export function installProjects(
       if (body?.cancelTurns === true) {
         const cancelled = new Set<string>();
         for (const observation of snapshot.observations) {
+          if (observation.reason !== 'turn' || !observation.sessionId) continue;
           if (
-            observation.reason === 'turn' &&
-            observation.sessionId &&
-            (await conductor.cancelTurn(observation.sessionId))
+            body.confirmation &&
+            (!observation.turnIdentity ||
+              conductor.activeTurnIdentity(observation.sessionId) !== observation.turnIdentity)
           )
+            return changed();
+          if (await conductor.cancelTurn(observation.sessionId))
             cancelled.add(observation.sessionId);
         }
         // Cancellation acknowledges the request before the runner releases its fence.

@@ -34,7 +34,7 @@ export function activityToken(snapshot: ProjectActivitySnapshot, names: string[]
     .update(
       JSON.stringify([
         snapshot.observations
-          .map((o) => [o.reason, o.source, o.sessionId, o.shareId].join('/'))
+          .map((o) => [o.reason, o.source, o.sessionId, o.turnIdentity, o.shareId].join('/'))
           .sort(),
         [...names].sort(),
       ]),

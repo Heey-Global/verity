@@ -96,7 +96,7 @@ export function installProjectEvents(
       source.imageRef === project.imageRef &&
       source.imageOverrideRef === project.imageOverrideRef);
   const lastProject = new Map<string, ProjectRecord>();
-  const publishedUpdate = new Map<string, string>();
+  const publishedUpdate = new Map<string, { fingerprint: string; live: boolean }>();
   // Cached process-wide on success. A failed lookup is a fault of this server,
   // not news about the project: the verdict last published stands, rather than
   // a banner that disappears and returns with every hiccup.
@@ -193,16 +193,16 @@ export function installProjectEvents(
     // sandbox is the exception: `unknown` is its status, and the routes report
     // it as an update that is not repairing itself.
     const update = updateView.withSelfRepair(project, status, verdicts);
-    if (
-      !update.lifecycle ||
-      !['queued', 'building', 'switching'].includes(update.lifecycle.phase)
-    ) {
+    const live =
+      !!update.lifecycle && ['queued', 'building', 'switching'].includes(update.lifecycle.phase);
+    const previous = publishedUpdate.get(projectId);
+    if (!live && !previous?.live) {
       if (status.state === 'unknown' && project.state !== 'failed') return;
       if (status.state !== 'unknown' && !canCheckSandboxImage(project)) return;
     }
     const fingerprint = JSON.stringify(update);
-    if (publishedUpdate.get(projectId) === fingerprint) return;
-    bounded(publishedUpdate, projectId, fingerprint);
+    if (previous?.fingerprint === fingerprint) return;
+    bounded(publishedUpdate, projectId, { fingerprint, live });
     publish(projectId, {
       t: 'sandbox.update',
       projectId,
@@ -403,7 +403,13 @@ export function installProjectEvents(
       // A sandbox's `unknown` can come from a failed inspect or registry read, which
       // says nothing about the update: the last state published stands rather
       // than every banner changing whenever the registry stumbles.
-      if (status.state === 'unknown' && project.state !== 'failed') return;
+      if (
+        status.state === 'unknown' &&
+        project.state !== 'failed' &&
+        !publishedUpdate.get(projectId)?.live &&
+        !deps.provisioner?.sandboxUpdateProgress?.().has(projectId)
+      )
+        return;
     }
     // Kept for a project not read yet, and judged once its record is held.
     bounded(lastStatus, projectId, { status, source });
