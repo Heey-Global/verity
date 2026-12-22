@@ -453,7 +453,7 @@ run_reviewer() {
 # Stands in for the project relay: a plain byte pipe from a loopback port to a
 # gateway socket, as the relay does it. TLS runs end to end through it.
 FORWARD='
-import socket, sys, threading
+import errno, socket, sys, threading
 
 def pipe(source, target):
     try:
@@ -481,7 +481,11 @@ def serve(port, path):
         upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             upstream.connect(path)
-        except OSError:
+        except OSError as error:
+            # Only the errno name: the worker quotes it when the reviewer fails.
+            sys.stderr.write(errno.errorcode.get(error.errno, "OSError") + "\n")
+            sys.stderr.flush()
+            upstream.close()
             client.close()
             continue
         threading.Thread(target=pipe, args=(client, upstream), daemon=True).start()
@@ -499,7 +503,7 @@ url_port() {
 }
 
 start_forwarder() {
-  local runner="$1" gid="${VERITY_REVIEW_GATEWAY_GID:-}" routes=() kind url port
+  local runner="$1" errors="$2" gid="${VERITY_REVIEW_GATEWAY_GID:-}" routes=() kind url port
   [[ "$gid" =~ ^[1-9][0-9]*$ ]] || fail 'no socket group for the egress gateway'
   # Socket directories are 0710. Root without DAC_OVERRIDE cannot traverse
   # them. Probe with exactly the identity that connects to the gateway.
@@ -519,7 +523,8 @@ start_forwarder() {
   done
   [ "${#routes[@]}" -gt 0 ] || fail 'no egress gateway socket'
   # The socket group only here: neither the connector nor the reviewer has it.
-  "${as_forwarder[@]}" python3 -I -c "$FORWARD" "${routes[@]}" </dev/null >/dev/null 2>&1 &
+  # Its errors go to a file this script opened: the forwarder may append only.
+  "${as_forwarder[@]}" python3 -I -c "$FORWARD" "${routes[@]}" </dev/null >/dev/null 2>>"$errors" &
   local route attempt
   for route in "${routes[@]}"; do
     for attempt in $(seq 1 50); do
@@ -528,6 +533,9 @@ start_forwarder() {
       sleep 0.1
     done
   done
+  # Only errors from the review onwards say why the reviewer failed. The
+  # forwarder appends, so truncating leaves its stream intact.
+  : >"$errors"
 }
 
 # The reviewer's answer, read leniently: a model is loose with shapes, so keep
@@ -569,15 +577,30 @@ print(json.dumps(out))
 # the end of what it printed, error stream first. The reviewer reads only what
 # the agent may read itself; control characters and length are bounded.
 reviewer_failure() {
-  local status="$1" out="$2" detail=''
-  [ "$status" -ne 124 ] || { printf 'the reviewer timed out'; return; }
+  local status="$1" out="$2" egress="${3:-}" detail=''
+  [ "$status" -ne 124 ] || { printf 'the reviewer timed out%s' "${egress:+ ($egress)}"; return; }
   local file
   for file in "$out.err" "$out"; do
     [ -s "$file" ] || continue
     detail="$(tail -c 2000 "$file" | tr -c '[:print:]' ' ' | tr -s ' ' | sed -E 's/^ +| +$//g' | tail -c 400)"
     [ -z "$detail" ] || break
   done
-  printf 'the reviewer did not finish (exit %s)%s' "$status" "${detail:+: $detail}"
+  printf 'the reviewer did not finish (exit %s%s)%s' "$status" "${egress:+; $egress}" "${detail:+: $detail}"
+}
+
+# Why the reviewer's model requests did not reach the gateway: the last error of
+# the forwarder's connect to the gateway socket and the last request the egress
+# connector rejected. Both are classifications (an errno name, an error class
+# and code), never upstream text; they come first, so a cut message keeps them.
+egress_detail() {
+  local forwarder connector detail=''
+  # Only the errno lines: a Python traceback in the same stream is no classification.
+  forwarder="$(grep -E '^E[A-Z0-9]{1,30}$' "$1" 2>/dev/null | tail -n 1)"
+  connector="$(printf '%s\n' "${2:-}" | jq -Rr 'fromjson? | select(type == "object" and .event == "egress-connector" and .outcome == "rejected") | .reason | strings' 2>/dev/null |
+    tail -n 1 | tr -cd 'A-Za-z0-9_/.<>-' | head -c 60)"
+  [ -z "$forwarder" ] || detail="gateway socket $forwarder"
+  [ -z "$connector" ] || detail="${detail:+$detail, }connector $connector"
+  printf '%s' "${detail:+egress: $detail}"
 }
 
 review_step() {
@@ -586,7 +609,9 @@ review_step() {
   [[ "$runner" =~ ^[1-9][0-9]*$ ]] || fail 'no Runner identity for the egress connector'
   # The key stays the connector's only while the two identities differ.
   [ "$runner" != "$AGENT_UID" ] || fail 'the reviewer would share the connector identity'
-  start_forwarder "$runner"
+  local forward_errors
+  forward_errors="$(mktemp)"
+  start_forwarder "$runner" "$forward_errors"
   setpriv --reuid="$runner" --regid="$runner" --clear-groups --inh-caps=-all \
     "$CONNECTOR_START" --standalone >/dev/null 2>&1 ||
     fail 'the egress connector did not start'
@@ -604,7 +629,13 @@ review_step() {
   # Nothing the reviewer left running may write after this: only this
   # script's last line is the result.
   setpriv --reuid="$AGENT_UID" --regid="$AGENT_UID" --clear-groups kill -KILL -1 2>/dev/null || true
-  [ "$finished" -eq 0 ] || fail "$(reviewer_failure "$finished" "$out")"
+  if [ "$finished" -ne 0 ]; then
+    # The connector's log is the Runner's: read it as the Runner.
+    local connector_log
+    connector_log="$(setpriv --reuid="$runner" --regid="$runner" --clear-groups --inh-caps=-all \
+      tail -n 200 "/tmp/verity-egress-$runner/egress-connector.log" 2>/dev/null || true)"
+    fail "$(reviewer_failure "$finished" "$out" "$(egress_detail "$forward_errors" "$connector_log")")"
+  fi
   # Through a file, not an argument: one argument holds at most 128 KiB.
   local findings
   findings="$(mktemp)"
