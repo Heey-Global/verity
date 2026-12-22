@@ -1423,7 +1423,7 @@ async function measureHomes(directory, names, start, deadline, entries = HOME_US
     }
     if (home === void 0) {
       usage.complete = false;
-      if (index === 0) {
+      if (index === 0 && budget.entries < 0) {
         usage.oversized++;
         next = (position + 1) % sorted.length;
       } else next = position;

@@ -451,9 +451,10 @@ async function measureHomes(
     }
     if (home === undefined) {
       usage.complete = false;
-      // The first home had the whole pass: one that does not fit is skipped,
-      // never retried first forever.
-      if (index === 0) {
+      // Only a first home that used up the whole entry budget is too large for
+      // any pass; one cut short by time, for example after a long reclamation,
+      // is retried first next time.
+      if (index === 0 && budget.entries < 0) {
         usage.oversized++;
         next = (position + 1) % sorted.length;
       } else next = position;

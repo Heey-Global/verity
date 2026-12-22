@@ -464,7 +464,7 @@ describe('broker package caches', () => {
     names.sort();
     const big = join(root, 'session-homes', names[0]!, 'state');
     for (let index = 0; index < 60; index++) await writeFile(join(big, `file-${index}`), 'x');
-    const leaf = (start: number) => {
+    const leaf = (start: number, durationMs = 5_000) => {
       const result = spawnSync(
         process.execPath,
         [
@@ -481,7 +481,7 @@ describe('broker package caches', () => {
             directory: join(root, 'session-homes'),
             names,
             start,
-            durationMs: 5_000,
+            durationMs,
             entries: 40,
           }),
         },
@@ -496,6 +496,9 @@ describe('broker package caches', () => {
     const first = leaf(0);
     expect(first.usage).toMatchObject({ measured: 0, oversized: 1, complete: false });
     expect(first.next).toBe(1);
+    // Cut short by time rather than entries, a home is retried, not skipped.
+    const late = leaf(1, 1);
+    expect(late.usage.oversized).toBe(0);
     const second = leaf(first.next);
     expect(second.usage).toMatchObject({ measured: 2, oversized: 0 });
     expect(second.next).toBe(0);
