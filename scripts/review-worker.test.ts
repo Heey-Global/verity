@@ -452,3 +452,38 @@ describe('verity-review-worker forwarder', () => {
     }
   });
 });
+
+describe('verity-review-worker reviewer failure', () => {
+  const failure = (status: number, err: string, out: string) => {
+    const fn = /^reviewer_failure\(\) \{[\s\S]*?^\}/mu.exec(readFileSync(worker, 'utf8'))?.[0];
+    expect(fn).toBeDefined();
+    const root = mkdtempSync(join(tmpdir(), 'verity-review-failure-'));
+    tempRoots.push(root);
+    const file = join(root, 'out');
+    writeFileSync(file, out);
+    writeFileSync(`${file}.err`, err);
+    return spawnSync(
+      'bash',
+      ['-c', `${fn!}\nreviewer_failure "$1" "$2"`, 'bash', String(status), file],
+      {
+        encoding: 'utf8',
+      },
+    ).stdout;
+  };
+
+  it('names the exit code and the end of the error stream, without control characters', () => {
+    expect(
+      failure(1, `${'x'.repeat(3000)}\n\u001b[31mAPI Error: 401\u001b[0m\n`, 'ignored'),
+    ).toMatch(/^the reviewer did not finish \(exit 1\): x+ \[31mAPI Error: 401 \[0m$/u);
+    expect(failure(1, `${'x'.repeat(3000)}`, '').length).toBeLessThan(460);
+  });
+
+  it('falls back to the output when the error stream is empty, and names a timeout', () => {
+    // Printable ASCII only: the middle dot goes.
+    expect(failure(1, '', 'Not logged in · Please run /login\n')).toBe(
+      'the reviewer did not finish (exit 1): Not logged in Please run /login',
+    );
+    expect(failure(2, '', '')).toBe('the reviewer did not finish (exit 2)');
+    expect(failure(124, 'late', 'late')).toBe('the reviewer timed out');
+  });
+});
