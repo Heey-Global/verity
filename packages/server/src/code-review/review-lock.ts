@@ -128,14 +128,20 @@ export async function headsWithoutReceipt(
   verdicts: AutomationVerdicts,
 ): Promise<ReadonlySet<string> | undefined> {
   if (lock === undefined || !lock.applies(project)) return undefined;
-  const open = new Set(
-    await unreviewedHeads(
-      lock,
-      store,
-      project,
-      heads.map((entry) => entry.head),
-    ),
-  );
+  let open: Set<string>;
+  try {
+    open = new Set(
+      await unreviewedHeads(
+        lock,
+        store,
+        project,
+        heads.map((entry) => entry.head),
+      ),
+    );
+  } catch {
+    // Unreadable receipts: show the list as before; the merge route still decides.
+    return undefined;
+  }
   await Promise.all(
     heads
       .filter((entry) => entry.automation && open.has(entry.head))

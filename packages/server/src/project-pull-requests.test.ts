@@ -228,7 +228,9 @@ describe('GET /projects/:id/pull-requests', () => {
 
   it('under the review lock, lists a ready head without a receipt as unreviewed', async () => {
     const reviewLock = { applies: () => true, exempt: vi.fn(), exempted: () => false };
-    const automationOnlyHead = vi.fn(async (_p: unknown, branch: string) => branch === 'branch-7');
+    const automationOnlyHead = vi.fn(
+      async (_p: unknown, branch: string) => branch === 'branch-7' || branch === 'branch-11',
+    );
     const list = (repo: string) =>
       vi.fn(async (remote: { repo: string }) => ({
         webUrl: `https://github.com/team/${repo}`,
@@ -240,6 +242,8 @@ describe('GET /projects/:id/pull-requests', () => {
                 pull(7, { author: 'renovate[bot]' }),
                 pull(8, { author: 'renovate[bot]' }),
                 pull(9, { status: status(9, { pipeline: 'failure', mergeable: false }) }),
+                pull(11, { author: 'dependabot[bot]' }),
+                pull(12),
               ]
             : [pull(10)],
       }));
@@ -265,6 +269,7 @@ describe('GET /projects/:id/pull-requests', () => {
       reviewLock,
       clearedHeads: ['abc50000'],
       backend: { list: list('site'), automationOnlyHead },
+      links: [{ sessionId: 's', repositoryId: 'default:p', number: 12, name: 'Work' }],
     });
     expect(locked.states).toEqual({
       5: 'ready', // a passed receipt names this head
@@ -273,9 +278,14 @@ describe('GET /projects/:id/pull-requests', () => {
       8: 'unreviewed', // someone else pushed to Renovate's branch
       9: 'failing', // failing CI is told first; the lock only holds a mergeable head
       10: 'ready', // another repository is not locked
+      11: 'ready', // only Dependabot ever moved its branch, as the merge route checks
+      12: 'unreviewed', // a session's branch is the agent's: never asked
     });
-    // Only Renovate's pull requests are asked, and only when no receipt cleared them.
+    // Every head no receipt cleared is asked, like the merge route does, except a
+    // session's own.
     expect(automationOnlyHead.mock.calls.map((call) => call[1]).sort()).toEqual([
+      'branch-11',
+      'branch-6',
       'branch-7',
       'branch-8',
     ]);
@@ -288,6 +298,32 @@ describe('GET /projects/:id/pull-requests', () => {
         backend: { list: list('site'), automationOnlyHead },
       });
       expect(open.states[6]).toBe('ready');
+    }
+  });
+
+  it('lists as before when the verdict is slower than its budget', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { app: instance } = setup({
+        reviewLock: { applies: () => true, exempt: vi.fn(), exempted: () => false },
+        listTimeoutMs: 60_000,
+        backend: {
+          list: vi.fn().mockResolvedValue({
+            webUrl: 'https://github.com/team/site',
+            pulls: [pull(6, { author: 'renovate[bot]' })],
+          }),
+          automationOnlyHead: vi.fn(() => new Promise<boolean>(() => undefined)),
+        },
+      });
+      const response = await instance.inject({ method: 'GET', url: '/projects/p/pull-requests' });
+      const repository = response.json<{
+        repositories: { status: string; pullRequests: { state: string }[] }[];
+      }>().repositories[0]!;
+      // The repository keeps its list; the merge route still decides on the tap.
+      expect(repository.status).toBe('ok');
+      expect(repository.pullRequests[0]!.state).toBe('ready');
+    } finally {
+      vi.useRealTimers();
     }
   });
 

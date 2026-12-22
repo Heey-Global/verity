@@ -138,5 +138,12 @@ describe('headsWithoutReceipt', () => {
     expect(
       await headsWithoutReceipt(undefined, store([]), undefined, project, heads, verdicts),
     ).toBeUndefined();
+    // Unreadable receipts: nothing is marked, the merge route still decides.
+    const broken = {
+      codeReviews: { clearedHeads: vi.fn().mockRejectedValue(new Error('db down')) },
+    };
+    expect(
+      await headsWithoutReceipt(lock, broken, undefined, project, heads, verdicts),
+    ).toBeUndefined();
   });
 });

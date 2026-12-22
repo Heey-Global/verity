@@ -699,7 +699,6 @@ export function pullRequestProgressStatus(pr: ProgressPullRequest): {
   return { text: 'Checking', tone: 'muted' };
 }
 
-/** The message that hands a blocked pull request to the agent. */
 /** The fixed message "Request review" sends the agent for a head without a receipt. */
 export function reviewPrompt(
   pr: Pick<ProgressPullRequest, 'number' | 'url' | 'repository' | 'headSha'>,
@@ -709,6 +708,7 @@ export function reviewPrompt(
   return `The newest commit${head} of pull request ${label} (${pr.url}) has no passed Verity review, so Verity will not merge it. Check out its branch, run \`verity review run\` and handle the findings.`;
 }
 
+/** The message that hands a blocked pull request to the agent. */
 export function fixPrompt(pr: ProgressPullRequest, reason: 'conflict' | 'ci_failed'): string {
   const label = progressPullRequestLabel(pr);
   return reason === 'conflict'

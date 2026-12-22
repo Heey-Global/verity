@@ -242,7 +242,9 @@ async function readProjectPullRequests(input: {
               ready.map((pull) => ({
                 branch: pull.branch,
                 head: pull.headSha,
-                automation: pull.origin.kind === 'renovate',
+                // The merge route asks about every head; a session's branch is the
+                // agent's, so only the others can be dependency automation's.
+                automation: pull.origin.kind !== 'session',
               })),
             ),
           );
@@ -356,6 +358,26 @@ interface PullRequestFixInput {
   branch: string;
   prompt: string;
   userId: string | null;
+}
+
+/** How long the list waits for the review lock's verdict on its heads. */
+const RECEIPT_BUDGET_MS = 3_000;
+
+/** The value, or `undefined` once `ms` passed or it failed. */
+async function withinBudget<T>(value: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      value,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), ms);
+      }),
+    ]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** How recent a list a refresh request still shares instead of reading again. */
@@ -513,14 +535,19 @@ export function registerProjectPullRequestRoutes(
         links,
         measure,
         timeoutMs: listTimeoutMs,
+        // A slow verdict must not cost the repository its list: past the budget it
+        // shows as before, and the merge route still decides.
         withoutReceipt: (heads) =>
-          headsWithoutReceipt(
-            deps.reviewLock,
-            deps.store,
-            deps.backend,
-            project,
-            heads,
-            automationVerdicts,
+          withinBudget(
+            headsWithoutReceipt(
+              deps.reviewLock,
+              deps.store,
+              deps.backend,
+              project,
+              heads,
+              automationVerdicts,
+            ),
+            RECEIPT_BUDGET_MS,
           ),
       }),
     );
