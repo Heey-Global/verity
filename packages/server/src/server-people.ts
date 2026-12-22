@@ -25,7 +25,7 @@ import { registerUserProfileRoutes } from './user-profile-routes.js';
 import { registerGitHubUserRoutes } from './github-user-routes.js';
 import { mintPersonalSigningKey, registerGitIdentityRoutes } from './git-identity-routes.js';
 import { createGitHubUserAuthorization } from './github-user-authorization.js';
-import { CODEX_DEFAULT_MODEL } from '@verity/session';
+import { CODEX_DEFAULT_MODEL, isCodexModel } from '@verity/session';
 import type { EventStore, ProviderConnectionKind } from '@verity/store';
 import { createClaudeUsageService } from './claudeUsage.js';
 import { createCodexUsageService } from './codexUsage.js';
@@ -277,12 +277,10 @@ export function sharedProjectPeople(
     viewer: string,
     model: string,
   ): Promise<string | undefined> => {
-    if (
-      deps.turnCredentials?.controlProviderAccountsAvailable !== undefined &&
-      (session.projectId === null ||
-        (await deps.eventStore.getProject(session.projectId))?.kind === 'control_plane') &&
-      !(await deps.turnCredentials?.controlProviderAccountsAvailable())
-    )
+    const control =
+      session.projectId === null ||
+      (await deps.eventStore.getProject(session.projectId))?.kind === 'control_plane';
+    if (control && (await deps.turnCredentials?.controlProviderAccountsAvailable?.()) === false)
       return 'The Verity Control Runner is not ready to run this agent.';
     const openCode = parseOpenCodeModel(model);
     if (
@@ -297,6 +295,12 @@ export function sharedProjectPeople(
       viewer,
     );
     if (controlRefusal !== undefined) return controlRefusal;
+    if (control && openCode === undefined) {
+      const accounts = await modelAccounts(deps.eventStore, viewer);
+      return (isCodexModel(model) ? accounts.codex : accounts.claude)
+        ? undefined
+        : SESSION_ACCOUNT_UNAVAILABLE;
+    }
     if (session.projectId === null && openCode !== undefined) {
       return (await modelAccounts(deps.eventStore, viewer)).openCode.includes(model)
         ? undefined

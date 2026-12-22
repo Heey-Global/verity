@@ -1016,6 +1016,21 @@ describe('project allowed agents', () => {
     }
   });
 
+  it('refuses Control creation before allocating a worktree without a usable account', async () => {
+    await ctx.store.updateVeritySettings({ advancedModeEnabled: true });
+    await app.inject({ method: 'GET', url: '/projects' });
+    const before = readdirSync(worktreeRoot);
+    for (const model of [undefined, 'claude-opus-5-5', 'codex/default']) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/sessions',
+        payload: { projectId: 'verity-control', ...(model === undefined ? {} : { model }) },
+      });
+      expect(res.statusCode, res.body).toBe(400);
+      expect(readdirSync(worktreeRoot)).toEqual(before);
+    }
+  });
+
   it.each([{ allowedAgents: null }, { allowedAgents: ['opencode'] }])(
     'refuses an unsupported Control default with agent rule %j',
     async ({ allowedAgents }) => {

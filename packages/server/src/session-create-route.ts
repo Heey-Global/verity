@@ -190,9 +190,14 @@ export function registerSessionCreateRoute(
           return { error: new ProjectAgentNotAllowedError(body.model).message };
         }
         const allowedAgents = projectSettings?.allowedAgents ?? null;
-        if (allowedAgents !== null && effectiveModel === undefined) {
+        if (effectiveModel === undefined) {
           reply.code(400);
-          return { error: new NoAllowedAgentError(allowedAgents).message };
+          return {
+            error:
+              allowedAgents === null
+                ? 'No model is available for Verity Control.'
+                : new NoAllowedAgentError(allowedAgents).message,
+          };
         }
         const refusal = controlOpenCodeSelectionRefusal(effectiveModel, viewer);
         if (refusal !== undefined) {
@@ -349,6 +354,10 @@ export function registerSessionCreateRoute(
           }
         }
         if (controlRunner) {
+          if (effectiveModel === undefined) {
+            reply.code(400);
+            return { error: 'No model is available for Verity Control.' };
+          }
           const refusal = controlOpenCodeSelectionRefusal(effectiveModel, viewer);
           if (refusal !== undefined) {
             reply.code(400);

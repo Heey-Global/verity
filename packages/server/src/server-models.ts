@@ -168,7 +168,12 @@ export function createServerModels(ctx: ServerContext): ServerModels {
       !(await deps.turnCredentials?.controlProviderAccountsAvailable())
     )
       return false;
-    if (model === undefined || parseOpenCodeModel(model) === undefined) return true;
+    if (model === undefined) return true;
+    if (parseOpenCodeModel(model) === undefined) {
+      if (!instanceControl) return true;
+      const accounts = await modelAccounts(deps.eventStore, viewer);
+      return isCodexModel(model) ? accounts.codex : accounts.claude;
+    }
     return (
       openCodeAvailable(model, viewer) &&
       (!instanceControl || controlOpenCodeSelectionRefusal(model, viewer) === undefined) &&
