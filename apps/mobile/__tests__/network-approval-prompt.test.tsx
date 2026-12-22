@@ -261,6 +261,7 @@ it('keeps the answers an older server understands', async () => {
   );
   await screen.findByText('Always allow');
   expect(screen.queryByText('Allow once')).toBeNull();
+  expect(screen.queryByText(/five minutes/)).toBeNull();
   await fireEvent.press(screen.getByText('Allow for now'));
   expect(client.decideProjectEgress).toHaveBeenCalledWith('p1', {
     requestId: request.id,

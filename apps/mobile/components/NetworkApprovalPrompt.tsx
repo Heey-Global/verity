@@ -276,9 +276,13 @@ export function NetworkApprovalPrompt({
           />
           {sessionId ? (
             <ApprovalNote icon="rotate-cw">
-              {request.sandboxGeneration
-                ? 'Allow once opens this host and port for five minutes. Allow for this session opens it for the whole project until this session ends. The agent retries automatically.'
-                : 'Allow once opens this host and port for five minutes. The agent retries automatically.'}
+              {legacy
+                ? request.sandboxGeneration
+                  ? 'The agent retries automatically after approval. “Allow for now” covers the whole project until this session ends.'
+                  : 'The agent retries automatically after approval.'
+                : request.sandboxGeneration
+                  ? 'Allow once opens this host and port for five minutes. Allow for this session opens it for the whole project until this session ends. The agent retries automatically.'
+                  : 'Allow once opens this host and port for five minutes. The agent retries automatically.'}
             </ApprovalNote>
           ) : null}
           {pending.length > 1 ? (
