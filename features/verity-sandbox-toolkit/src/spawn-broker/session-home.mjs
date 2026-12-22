@@ -892,7 +892,7 @@ function selectControlOpenCodeProvider(request, env) {
   if (env?.VERITY_CONTROL_MEMORY_URL === undefined) return undefined;
   const model = request.sessionEnv?.VERITY_SESSION_MODEL;
   if (typeof model !== 'string' || !model.startsWith('verity-')) return undefined;
-  const selected = /^verity-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/([^\s]+)$/u.exec(model);
+  const selected = /^verity-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(.+)$/u.exec(model);
   if (selected === null) throw new Error('Invalid Control OpenCode model');
   return { account: selected[1], model: selected[2] };
 }

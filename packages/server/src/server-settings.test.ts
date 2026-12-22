@@ -986,6 +986,19 @@ describe('project allowed agents', () => {
     expect(readdirSync(worktreeRoot)).toEqual(before);
   });
 
+  it('offers the Codex CLI default in both Control modes without model discovery', async () => {
+    await ctx.store.updateVeritySettings({
+      advancedModeEnabled: true,
+      codexAuthJson: '{"tokens":{"access_token":"codex"}}',
+    });
+    await app.inject({ method: 'GET', url: '/projects' });
+    for (const url of ['/models?control=true', '/models?projectId=verity-control']) {
+      const result = await app.inject(url);
+      expect(result.statusCode).toBe(200);
+      expect(result.json()).toMatchObject({ models: ['codex/default'], default: 'codex/default' });
+    }
+  });
+
   it('creates Control sessions on an available personal account in both modes', async () => {
     const connection = await ctx.store.userProviderConnections.add(
       legacyAdministratorId,

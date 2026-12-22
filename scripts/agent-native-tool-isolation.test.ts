@@ -367,7 +367,7 @@ it('writes only the selected Control OpenCode provider into the turn home', asyn
   const directory = await mkdtemp(join(tmpdir(), 'control-model-'));
   const id = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
   const capability = 'A'.repeat(43);
-  const model = 'probe/model';
+  const model = 'probe/model variant';
   const request = {
     command: 'opencode-acp',
     turnCapability: capability,

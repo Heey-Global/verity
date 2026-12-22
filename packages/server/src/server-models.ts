@@ -62,6 +62,8 @@ export function createServerModels(ctx: ServerContext): ServerModels {
     );
     const claudeConfigured = accounts.claude;
     const codexConfigured = accounts.codex;
+    const allowCodexFallback =
+      options.instanceControl === true || options.allowLegacyCodexFallback === true;
     let dynamicModels: string[] = [];
     if (deps.listModels) {
       try {
@@ -104,7 +106,7 @@ export function createServerModels(ctx: ServerContext): ServerModels {
     }
     // Spawn callers can use the authenticated CLI default even when discovery fails.
     // Keep it eligible when a project's rule excludes the global Claude default.
-    if (options.allowLegacyCodexFallback === true && codexConfigured && codexModels.length === 0) {
+    if (allowCodexFallback && codexConfigured && codexModels.length === 0) {
       add(CODEX_DEFAULT_MODEL);
     }
     const models = sortModelIds(merged);
@@ -119,7 +121,7 @@ export function createServerModels(ctx: ServerContext): ServerModels {
     ];
     const fallbackDefault =
       codexDefault ??
-      (options.allowLegacyCodexFallback === true && codexConfigured
+      (allowCodexFallback && codexConfigured
         ? CODEX_DEFAULT_MODEL
         : models.find((model) => parseOpenCodeModel(model) === undefined)) ??
       openCode.find((model) => model === accounts.openCodeDefault) ??
