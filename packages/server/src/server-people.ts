@@ -194,8 +194,9 @@ export function sharedProjectPeople(
   ): Promise<string | undefined> => {
     if (!(await sharedProject(session.projectId))) return undefined;
     const projectId = session.projectId!;
+    const control = (await deps.eventStore.getProject(projectId))?.kind === 'control_plane';
     const [available, settings] = await Promise.all([
-      availableModels({ allowLegacyCodexFallback: true, viewer }),
+      availableModels({ allowLegacyCodexFallback: true, viewer, instanceControl: control }),
       projectSettingsStore(deps.eventStore).getProjectSettings(projectId),
     ]);
     const usable = (model: string): boolean =>
