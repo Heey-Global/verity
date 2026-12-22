@@ -26,7 +26,11 @@ export interface ServerModels {
   }) => Promise<ModelList>;
   projectAgentRejection: (model: string, projectId: string) => Promise<string | undefined>;
   projectDefaultModel: (projectId: string | null) => Promise<string | undefined>;
-  resolveControlModel: (projectId: string | null, viewer: string) => Promise<string | undefined>;
+  resolveControlModel: (
+    projectId: string | null,
+    viewer: string,
+    catalog?: ModelList,
+  ) => Promise<string | undefined>;
   isConfiguredProjectSessionModel: (
     model: string | undefined,
     viewer?: string,
@@ -185,12 +189,14 @@ export function createServerModels(ctx: ServerContext): ServerModels {
   const resolveControlModel = async (
     projectId: string | null,
     viewer: string,
+    catalog?: ModelList,
   ): Promise<string | undefined> => {
-    const accounts = await availableModels({
-      viewer,
-      instanceControl: true,
-      allowLegacyCodexFallback: true,
-    });
+    const accounts =
+      catalog ??
+      (await availableModels({
+        viewer,
+        instanceControl: true,
+      }));
     if (projectId === null) return accounts.default;
     const settings = await projectSettingsStore(deps.eventStore).getProjectSettings(projectId);
     const preferred = await deps.eventStore.userProviderConnections.projectDefaultModel(

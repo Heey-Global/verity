@@ -1029,6 +1029,27 @@ describe('project allowed agents', () => {
     }
   });
 
+  it('offers the remembered Control model as the creation default', async () => {
+    await ctx.store.updateVeritySettings({
+      advancedModeEnabled: true,
+      codexAuthJson: '{"tokens":{"access_token":"codex"}}',
+      claudeCodeOauthCredentialsJson: '{"claudeAiOauth":{}}',
+    });
+    await app.inject('/projects');
+    await ctx.store.userProviderConnections.setLastModel(
+      legacyAdministratorId,
+      'verity-control',
+      'codex/default',
+    );
+    const catalog = await app.inject('/models?projectId=verity-control');
+    expect(catalog.json()).toMatchObject({ default: 'codex/default' });
+    const created = await app.inject({ method: 'POST', url: '/verity-control/session' });
+    expect(created.statusCode, created.body).toBe(201);
+    await expect(
+      ctx.store.getSession(created.json<{ sessionId: string }>().sessionId),
+    ).resolves.toMatchObject({ model: 'codex/default' });
+  });
+
   it('refuses Control creation before allocating a worktree without a usable account', async () => {
     await ctx.store.updateVeritySettings({ advancedModeEnabled: true });
     await app.inject({ method: 'GET', url: '/projects' });

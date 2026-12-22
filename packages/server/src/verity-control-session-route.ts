@@ -1,4 +1,4 @@
-import { viewerId } from './view-state-routes.js';
+import { legacyAdministratorId, viewerId } from './view-state-routes.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { worktreeExists } from '@verity/session';
@@ -38,11 +38,13 @@ export function registerVerityControlSessionRoute(
   app: FastifyInstance,
   deps: VerityControlSessionRouteDeps,
 ): void {
-  const existingControlSession = async (): Promise<string | undefined> => {
+  const existingControlSession = async (viewer: string): Promise<string | undefined> => {
     const sessions = await deps.eventStore.listSessions();
     const newestFirst = [...sessions].reverse();
     for (const session of newestFirst) {
       if (!isVerityControlSession(session)) continue;
+      const creator = await deps.eventStore.sessionPeople.creator(session.sessionId);
+      if ((creator ?? legacyAdministratorId) !== viewer) continue;
       if (await worktreeExists(session.worktree)) {
         if (session.name !== VERITY_CONTROL_SESSION_NAME) {
           await deps.eventStore.renameSession(session.sessionId, VERITY_CONTROL_SESSION_NAME);
@@ -105,7 +107,7 @@ export function registerVerityControlSessionRoute(
           throw error;
         }
       }
-      const existing = await existingControlSession();
+      const existing = await existingControlSession(viewerId(request));
       if (existing !== undefined) return { sessionId: existing };
       const model = deps.resolveModel
         ? await deps.resolveModel(null, viewerId(request))

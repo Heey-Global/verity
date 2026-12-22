@@ -1,4 +1,5 @@
-import { controlOpenCodeModelRefusal, parseOpenCodeModel } from './opencode-access.js';
+import { isVerityControlSession } from './verity-control-session-route.js';
+import { parseOpenCodeModel } from './opencode-access.js';
 import { personModelRefusal } from './turn-sandbox.js';
 import { installOverviewEvents } from './live/overview-events.js';
 import { installSessionProjectAudit } from './session-project-audit.js';
@@ -166,19 +167,21 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
         session.planningModel ?? (shared ? await personSessionModel(session, userId) : undefined);
       if (shared && selection === undefined) return null;
       const model = selection ?? session.model;
-      if (
-        (await controlOpenCodeModelRefusal(deps.eventStore, model, session.projectId, userId)) !==
-        undefined
-      )
-        return null;
-      if (parseOpenCodeModel(model)?.connectionId !== undefined) {
-        if (deps.turnCredentials?.namedOpenCodeEnabled === false) return null;
+      const project =
+        session.projectId === null
+          ? undefined
+          : await deps.eventStore.getProject(session.projectId);
+      const control =
+        isVerityControlSession(session) ||
+        (project !== undefined && isControlPlaneProject(project));
+      if (control || parseOpenCodeModel(model)?.connectionId !== undefined) {
         if (
-          session.projectId === null
-            ? !(await isConfiguredProjectSessionModel(model, userId, true))
-            : (await projectAgentRejection(model, session.projectId)) !== undefined ||
-              (await personModelRefusal(deps.eventStore, session.projectId, userId, model)) !==
-                undefined
+          !(await isConfiguredProjectSessionModel(model, userId, control)) ||
+          (session.projectId !== null &&
+            ((await projectAgentRejection(model, session.projectId)) !== undefined ||
+              (parseOpenCodeModel(model)?.connectionId !== undefined &&
+                (await personModelRefusal(deps.eventStore, session.projectId, userId, model)) !==
+                  undefined)))
         )
           return null;
       }
@@ -495,6 +498,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       sessionResumable,
     },
     availableModels,
+    resolveControlModel,
     personSessionModel,
     projectPeopleNames,
     personalModelRefusal,

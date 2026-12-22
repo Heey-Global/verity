@@ -1,3 +1,4 @@
+import { legacyAdministratorId } from './view-state-routes.js';
 import { parseOpenCodeModel } from './opencode-access.js';
 import { registerAttachmentRoute } from './attachment-route.js';
 import { diskSpaceAt } from './disk-space.js';
@@ -255,6 +256,7 @@ export interface SessionReadsWiring {
     | 'sessionResumable'
   >;
   availableModels: Parameters<typeof peopleDirectQueries>[1];
+  resolveControlModel: import('./server-models.js').ServerModels['resolveControlModel'];
   personSessionModel: SharedProjectPeople['personSessionModel'];
   projectPeopleNames: SharedProjectPeople['projectPeopleNames'];
   personalModelRefusal: SharedProjectPeople['personalModelRefusal'];
@@ -268,6 +270,7 @@ export function installSessionReads(
     hasMeetingJob,
     sessionOverview,
     availableModels,
+    resolveControlModel,
     personSessionModel,
     projectPeopleNames,
     personalModelRefusal,
@@ -308,18 +311,17 @@ export function installSessionReads(
       const available = await availableModels({ viewer, instanceControl: controlPlane });
       const settings = await projectSettingsStore(deps.eventStore).getProjectSettings(projectId);
       // The default offered is the person's own for this project, within its agent rule.
-      const own =
-        viewer === undefined
+      const own = controlPlane
+        ? ((await resolveControlModel(projectId, viewer ?? legacyAdministratorId, available)) ??
+          null)
+        : viewer === undefined
           ? null
           : await deps.eventStore.userProviderConnections.projectDefaultModel(viewer, projectId);
       return filterModelListForProject(
         available,
-        settings === undefined || settings === null
-          ? settings
-          : {
-              ...settings,
-              defaultModel: own,
-            },
+        controlPlane || settings != null
+          ? { allowedAgents: settings?.allowedAgents ?? null, defaultModel: own }
+          : settings,
         (model) =>
           isProjectSessionModel(model) && (!controlPlane || available.models.includes(model)),
       );
