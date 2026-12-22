@@ -126,11 +126,18 @@ export async function acquireRuntimeAdmissionLease(options, exclusive = false) {
 /** Caller must independently prove that every runtime consumer supports exclusion or is stopped. */
 export async function reclaimPackageCachesOffline(request, options) {
   const lease = await acquireRuntimeAdmissionLease(options, true);
+  let reclaimed;
   try {
-    return await reclaimPackageCaches(request, { ...options, runtimeAdmissionLockFd: lease.fd });
+    reclaimed = await reclaimThenMeasure(request, {
+      ...options,
+      runtimeAdmissionLockFd: lease.fd,
+    });
   } finally {
     await lease.close();
   }
+  // Read-only, so it runs after the exclusive admission lease is released.
+  reclaimed.report.unownedHomeUsage = await reclaimed.measure();
+  return reclaimed.report;
 }
 
 export async function packageCacheMaintenanceMain(runtimeDir) {
@@ -467,9 +474,14 @@ async function measureHomes(
       usage.idleHomes++;
       usage.idleBytes += home.bytes;
     }
-    const changed = new Date(home.newest).toISOString();
-    if (usage.oldestChange === null || changed < usage.oldestChange) usage.oldestChange = changed;
-    if (usage.newestChange === null || changed > usage.newestChange) usage.newestChange = changed;
+    // An agent can set any modification time; only plain four-digit years compare as text.
+    const at = new Date(home.newest);
+    const changed =
+      at.getUTCFullYear() >= 1970 && at.getUTCFullYear() <= 9999 ? at.toISOString() : null;
+    if (changed !== null) {
+      if (usage.oldestChange === null || changed < usage.oldestChange) usage.oldestChange = changed;
+      if (usage.newestChange === null || changed > usage.newestChange) usage.newestChange = changed;
+    }
     next = (position + 1) % sorted.length;
   }
   return { usage, next };
@@ -574,6 +586,8 @@ async function measureUnownedHomes(directory, names, markers, ends, options) {
   if (
     !usage ||
     !Number.isSafeInteger(next) ||
+    next < 0 ||
+    next >= Math.max(1, measured.length) ||
     ![
       usage.measured,
       usage.oversized,
@@ -586,9 +600,22 @@ async function measureUnownedHomes(directory, names, markers, ends, options) {
   )
     throw new Error('invalid session home usage result');
   homeUsageOffsets.set(directory, next);
+  // The helper runs as the agent: take only known fields, and only plain
+  // timestamps, since an agent can set any modification time.
+  const plainTime = (value) =>
+    typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u.test(value)
+      ? value
+      : null;
   return {
     homes: names.length,
-    ...usage,
+    measured: usage.measured,
+    oversized: usage.oversized,
+    bytes: usage.bytes,
+    cacheBytes: usage.cacheBytes,
+    idleHomes: usage.idleHomes,
+    idleBytes: usage.idleBytes,
+    oldestChange: plainTime(usage.oldestChange),
+    newestChange: plainTime(usage.newestChange),
     complete: usage.complete && measured.length === names.length,
     withDeletedMarker: names.filter((name) => markers.has(name)).length,
     deletedMarkers: markers.size,
@@ -597,6 +624,13 @@ async function measureUnownedHomes(directory, names, markers, ends, options) {
 
 /** Only the broker can exclude actual child starts; a server activity snapshot cannot. */
 export async function reclaimPackageCaches(request, options) {
+  const { report, measure } = await reclaimThenMeasure(request, options);
+  report.unownedHomeUsage = await measure();
+  return report;
+}
+
+/** Reclamation, and the read-only measurement of unowned homes to run after it. */
+async function reclaimThenMeasure(request, options) {
   if (
     !Array.isArray(request.sessionIds) ||
     request.sessionIds.length > 1000 ||
@@ -718,18 +752,19 @@ export async function reclaimPackageCaches(request, options) {
     await lease?.close();
   }
   // Measured after reclamation, on its own budget: it never delays a removal.
-  report.unownedHomeUsage = safeHomes
-    ? await measureUnownedHomes(
-        directory,
-        unownedNames,
-        deletedMarkers,
-        // Ends within the reclamation budget plus its own, however long reclamation took:
-        // the offline helper stops the broker after 25 s.
-        budget.deadline + HOME_USAGE_MS,
-        options,
-      ).catch(() => null)
-    : null;
-  return report;
+  const measure = async () =>
+    safeHomes
+      ? await measureUnownedHomes(
+          directory,
+          unownedNames,
+          deletedMarkers,
+          // Ends within the reclamation budget plus its own, however long reclamation took:
+          // the offline helper stops the broker after 25 s.
+          budget.deadline + HOME_USAGE_MS,
+          options,
+        ).catch(() => null)
+      : null;
+  return { report, measure };
 }
 
 async function claimSessionHome(request, options) {

@@ -431,6 +431,8 @@ describe('broker package caches', () => {
       await utimes(path, old, old);
     };
     await age(idle.home);
+    // An agent can set any time; a year beyond 9999 is left out of the range.
+    await utimes(join(fresh.home, 'tmp'), new Date(8.64e15), new Date(8.64e15));
     await writeFile(`${fresh.home}.deleted`, '{}');
     const owned = await legacy('owned');
     const report = await reclaimPackageCaches({ sessionIds: ['owned'], maxBytes: cap }, options);
@@ -447,7 +449,8 @@ describe('broker package caches', () => {
     expect(unowned.bytes).toBeGreaterThan(unowned.cacheBytes);
     expect(unowned.idleBytes).toBeGreaterThan(0);
     expect(unowned.idleBytes).toBeLessThan(unowned.bytes);
-    expect(unowned.oldestChange! < unowned.newestChange!).toBe(true);
+    expect(unowned.oldestChange).toMatch(/^\d{4}-/u);
+    expect(unowned.newestChange === null || unowned.newestChange.startsWith('+')).toBe(false);
     // Nothing of an unowned home is touched.
     for (const home of [idle, fresh]) expect((await lstat(home.path)).isDirectory()).toBe(true);
     expect(await readFile(join(idle.home, 'state', 'transcript'), 'utf8')).toBe('agent transcript');

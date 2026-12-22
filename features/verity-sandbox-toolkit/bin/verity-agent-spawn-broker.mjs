@@ -1160,11 +1160,17 @@ async function acquireRuntimeAdmissionLease(options, exclusive = false) {
 }
 async function reclaimPackageCachesOffline(request, options) {
   const lease = await acquireRuntimeAdmissionLease(options, true);
+  let reclaimed;
   try {
-    return await reclaimPackageCaches(request, { ...options, runtimeAdmissionLockFd: lease.fd });
+    reclaimed = await reclaimThenMeasure(request, {
+      ...options,
+      runtimeAdmissionLockFd: lease.fd
+    });
   } finally {
     await lease.close();
   }
+  reclaimed.report.unownedHomeUsage = await reclaimed.measure();
+  return reclaimed.report;
 }
 async function packageCacheMaintenanceMain(runtimeDir) {
   let input = "";
@@ -1436,9 +1442,12 @@ async function measureHomes(directory, names, start, deadline, entries = HOME_US
       usage.idleHomes++;
       usage.idleBytes += home.bytes;
     }
-    const changed = new Date(home.newest).toISOString();
-    if (usage.oldestChange === null || changed < usage.oldestChange) usage.oldestChange = changed;
-    if (usage.newestChange === null || changed > usage.newestChange) usage.newestChange = changed;
+    const at = new Date(home.newest);
+    const changed = at.getUTCFullYear() >= 1970 && at.getUTCFullYear() <= 9999 ? at.toISOString() : null;
+    if (changed !== null) {
+      if (usage.oldestChange === null || changed < usage.oldestChange) usage.oldestChange = changed;
+      if (usage.newestChange === null || changed > usage.newestChange) usage.newestChange = changed;
+    }
     next = (position + 1) % sorted.length;
   }
   return { usage, next };
@@ -1511,7 +1520,7 @@ async function measureUnownedHomes(directory, names, markers, ends, options) {
   const start = measured.length === 0 ? 0 : stored === void 0 ? Math.floor(Math.random() * measured.length) : stored % measured.length;
   const deadline = Math.min(Date.now() + HOME_USAGE_MS, ends);
   const { usage, next } = await measureHomesAsOwner(directory, measured, start, deadline, options);
-  if (!usage || !Number.isSafeInteger(next) || ![
+  if (!usage || !Number.isSafeInteger(next) || next < 0 || next >= Math.max(1, measured.length) || ![
     usage.measured,
     usage.oversized,
     usage.bytes,
@@ -1521,15 +1530,28 @@ async function measureUnownedHomes(directory, names, markers, ends, options) {
   ].every((value) => Number.isSafeInteger(value) && value >= 0) || typeof usage.complete !== "boolean")
     throw new Error("invalid session home usage result");
   homeUsageOffsets.set(directory, next);
+  const plainTime = (value) => typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u.test(value) ? value : null;
   return {
     homes: names.length,
-    ...usage,
+    measured: usage.measured,
+    oversized: usage.oversized,
+    bytes: usage.bytes,
+    cacheBytes: usage.cacheBytes,
+    idleHomes: usage.idleHomes,
+    idleBytes: usage.idleBytes,
+    oldestChange: plainTime(usage.oldestChange),
+    newestChange: plainTime(usage.newestChange),
     complete: usage.complete && measured.length === names.length,
     withDeletedMarker: names.filter((name) => markers.has(name)).length,
     deletedMarkers: markers.size
   };
 }
 async function reclaimPackageCaches(request, options) {
+  const { report, measure } = await reclaimThenMeasure(request, options);
+  report.unownedHomeUsage = await measure();
+  return report;
+}
+async function reclaimThenMeasure(request, options) {
   if (!Array.isArray(request.sessionIds) || request.sessionIds.length > 1e3 || new Set(request.sessionIds).size !== request.sessionIds.length || !Number.isSafeInteger(request.maxBytes) || request.maxBytes <= 0)
     throw new Error("invalid package cache reclamation request");
   const homes = request.sessionIds.map(
@@ -1632,7 +1654,7 @@ async function reclaimPackageCaches(request, options) {
   } finally {
     await lease?.close();
   }
-  report.unownedHomeUsage = safeHomes ? await measureUnownedHomes(
+  const measure = async () => safeHomes ? await measureUnownedHomes(
     directory,
     unownedNames,
     deletedMarkers,
@@ -1641,7 +1663,7 @@ async function reclaimPackageCaches(request, options) {
     budget.deadline + HOME_USAGE_MS,
     options
   ).catch(() => null) : null;
-  return report;
+  return { report, measure };
 }
 async function claimSessionHome(request, options) {
   const sessionId = request.sessionEnv?.VERITY_SESSION_ID;

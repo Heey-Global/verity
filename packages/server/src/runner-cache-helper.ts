@@ -14,8 +14,9 @@ export const runnerHomeUsage = z.object({
   deletedMarkers: bytes,
   idleHomes: bytes,
   idleBytes: bytes,
-  oldestChange: timestamp.nullable(),
-  newestChange: timestamp.nullable(),
+  // Agent-settable times: an unexpected value must not fail the whole response.
+  oldestChange: timestamp.nullable().catch(null),
+  newestChange: timestamp.nullable().catch(null),
   complete: z.boolean(),
 });
 export const cacheMaintenanceResponse = z.object({

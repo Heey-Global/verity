@@ -495,6 +495,36 @@ describe('unowned session home usage', () => {
     );
     expect(evidenceSchema.parse(evidence).largest.runner[0]?.unownedHomes).toEqual(usage);
   });
+
+  it('keeps the runtime report when an agent-set change time is out of range', async () => {
+    const storage = new RunnerCacheStorage({
+      listRuntimes: async () => [{ projectId: 'one', sessionIds: [] }],
+      request: async () =>
+        response({
+          unownedHomeUsage: {
+            homes: 1,
+            measured: 1,
+            oversized: 0,
+            bytes: 10,
+            cacheBytes: 0,
+            withDeletedMarker: 0,
+            deletedMarkers: 0,
+            idleHomes: 0,
+            idleBytes: 0,
+            oldestChange: '+275760-09-13T00:00:00.000Z',
+            newestChange: '+275760-09-13T00:00:00.000Z',
+            complete: true,
+          },
+        }),
+    });
+    await storage.runOnce();
+    expect(storage.lastReport?.blockers).toEqual([]);
+    expect(storage.lastReport?.coverage?.samples[0]?.unownedHomes).toMatchObject({
+      bytes: 10,
+      oldestChange: null,
+      newestChange: null,
+    });
+  });
 });
 
 describe('runner cache maintenance retry backoff', () => {
