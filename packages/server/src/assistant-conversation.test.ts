@@ -835,7 +835,7 @@ describe('assistant handoff cards', () => {
         worktree: '/other-release',
         model: 'm',
         projectId: 'site',
-        name: names.sessionName,
+        name: 'Resolve  conflict in PR #826',
       });
       expect((await read()).items[0]).toMatchObject({ ...names, sessionNameAmbiguous: true });
 

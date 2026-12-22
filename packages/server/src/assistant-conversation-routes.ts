@@ -123,7 +123,7 @@ export function registerAssistantConversationRoutes(
             const project = projectsById.get(target.projectId);
             if (project === undefined || project.hiddenAt !== null || project.archived) return;
             item.project = project.name?.trim() || `${project.owner}/${project.repo}`;
-            const name = target.name?.trim();
+            const name = target.name?.replace(/\s+/gu, ' ').trim();
             if (name) {
               item.sessionName = name;
               if (item.approvalId !== undefined) {
@@ -133,7 +133,7 @@ export function registerAssistantConversationRoutes(
                     (peer) =>
                       peer.sessionId !== targetId &&
                       peer.projectId === target.projectId &&
-                      peer.name?.trim() === name,
+                      peer.name?.replace(/\s+/gu, ' ').trim() === name,
                   )
                 ) {
                   item.sessionNameAmbiguous = true;
