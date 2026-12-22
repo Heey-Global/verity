@@ -234,3 +234,33 @@ it('preserves repeated reports from checkpointed paths', () => {
   });
   expect(summary.blockers).toMatchObject([{ reports: 3, objects: 1 }]);
 });
+it('reports the earliest retention end of copies held without a provable original', () => {
+  const held = (path: string, until: string) => ({
+    path,
+    reason: `Central installation for preserved dependencies is unavailable and no other reference matches; retention ends ${until} (last-change)`,
+  });
+  const data = storageEvidence(
+    {
+      worktrees: {
+        observedAt,
+        dryRun: false,
+        dependenciesRemoved: 0,
+        worktreesRetired: 0,
+        usageComplete: true,
+        blockers: [
+          held('/a', '2027-01-09T00:00:00.000Z'),
+          held('/b', '2027-01-04T12:00:00.000Z'),
+          held('/c', '2027-01-06T00:00:00.000Z'),
+        ],
+      },
+    },
+    observedAt,
+  );
+  expect(evidenceSchema.parse(data)).toBeTruthy();
+  expect(data.blockers).toHaveLength(1);
+  expect(data.blockers[0]).toMatchObject({
+    reports: 3,
+    objects: 3,
+    eligibleAt: '2027-01-04T12:00:00.000Z',
+  });
+});

@@ -4,6 +4,7 @@ import { proofSummary } from './dependency-proof.js';
 import type { ProjectRecord, SessionRecord } from '@verity/store';
 import { readdir, lstat, opendir, realpath } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { withoutRetentionDate } from './unproven-dependencies.js';
 import type {
   SessionStorageCycle,
   SessionStorageReport,
@@ -16,7 +17,7 @@ export function blockerUsage(report: SessionStorageReport) {
   const reports = new Map<string, number>();
   const groups = new Map<string, Set<string>>();
   for (const blocker of [...(report.earlierBlockers ?? []), ...report.blockers]) {
-    const reason = blocker.reason.slice(0, 500);
+    const reason = withoutRetentionDate(blocker.reason).slice(0, 500);
     reports.set(reason, (reports.get(reason) ?? 0) + 1);
     const paths = groups.get(reason) ?? new Set<string>();
     paths.add(sampleKey(report, blocker.path));

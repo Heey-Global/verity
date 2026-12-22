@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { RunnerCacheReclamationReport } from '@verity/events';
+import { retentionEnd, withoutRetentionDate } from './unproven-dependencies.js';
 
 const count = z.number().int().nonnegative();
 const timestamp = z.iso.datetime({ offset: true });
@@ -355,14 +356,20 @@ export function storageEvidence(
     const counts = new Map<string, Set<string>>();
     const byReason = new Map<Reason, Set<string>>();
     for (const b of w.blockers) {
-      occurrences.set(b.reason, (occurrences.get(b.reason) ?? 0) + 1);
-      const paths = counts.get(b.reason) ?? new Set<string>();
+      // Keyed as blockerUsage groups them: without a retention date.
+      const text = withoutRetentionDate(b.reason);
+      occurrences.set(text, (occurrences.get(text) ?? 0) + 1);
+      const paths = counts.get(text) ?? new Set<string>();
       paths.add(b.path);
-      counts.set(b.reason, paths);
+      counts.set(text, paths);
       const reason = reasonFor(b.reason);
-      record('worktrees', w.observedAt, reason, b.path);
+      const row = record('worktrees', w.observedAt, reason, b.path);
+      // The earliest end of a retention that holds a tree without a provable original.
+      const ends = retentionEnd(b.reason);
+      if (ends !== undefined && (row.eligibleAt === null || ends < row.eligibleAt))
+        row.eligibleAt = ends;
       const keys = byReason.get(reason) ?? new Set<string>();
-      keys.add(b.reason);
+      keys.add(text);
       byReason.set(reason, keys);
     }
     // Counts include checkpointed paths, even when the pass list is empty.
