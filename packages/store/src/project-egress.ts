@@ -64,6 +64,8 @@ export interface EgressRequest {
   decidedAt?: number;
   sandboxGeneration?: string;
   temporary?: boolean;
+  /** Answered with "Allow once"; an expiry alone may come from an older pending deadline. */
+  once?: boolean;
 }
 export interface EgressGrant {
   id: string;
@@ -325,7 +327,7 @@ export class ProjectEgressStore {
       // pending card from another sandbox generation is policy-stale. Denials and every
       // other existing decision keep their card until a manager reopens it.
       const replace =
-        (old?.status === 'allowed' && old.expiresAt !== null) ||
+        (old?.status === 'allowed' && old.once === true) ||
         (sandboxGeneration !== undefined &&
           ((old?.status === 'pending' && old.sandboxGeneration !== sandboxGeneration) ||
             (old?.status === 'allowed' && old.temporary === true)));
@@ -389,7 +391,10 @@ export class ProjectEgressStore {
           if (lifetime) request.temporary = true;
           const expiresAt = duration === 'once' ? now + EGRESS_ONCE_MS : now + 3_600_000;
           // Marks a one-time answer, so the next lookup after it lapses asks again.
-          if (duration === 'once') request.expiresAt = expiresAt;
+          if (duration === 'once') {
+            request.once = true;
+            request.expiresAt = expiresAt;
+          }
           state.grants.push({
             id: randomUUID(),
             target: request.target,

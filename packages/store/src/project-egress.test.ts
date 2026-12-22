@@ -6,6 +6,7 @@ import {
   canonicalEgressTarget,
   egressGrantCovers,
   EGRESS_ONCE_MS,
+  egressTargetKey,
   type EgressRequest,
 } from './project-egress.js';
 let ctx: Awaited<ReturnType<typeof createTestDb>>;
@@ -360,4 +361,32 @@ it('lets a one-time approval lapse after five minutes and then asks again', asyn
   const again = await store.requestFromSandbox('once-rules', once, 'generation-a');
   expect(again).toMatchObject({ status: 'pending' });
   expect('id' in again && again.id).not.toBe(request.id);
+});
+
+// Requests decided before "Allow once" can still carry their old pending deadline; only
+// the explicit marker makes a lapsed approval ask again.
+it('does not take an older allowed request with a deadline for a one-time answer', async () => {
+  await sql`insert into projects(id, owner, repo, container_name, kind, state, overview_visible)
+    values ('legacy-allowed', 'owner', 'la', 'la', 'local', 'absent', true)`.execute(ctx.db);
+  const legacy = {
+    id: 'legacy-allowed-request',
+    target: { ...target, host: 'legacy-allowed.example.org' },
+    revision: 0,
+    requestedBy: ['sandbox'],
+    createdAt: 1,
+    expiresAt: 300_001,
+    status: 'allowed',
+    decidedBy: admin,
+    decidedAt: 2,
+  };
+  const policy = {
+    revision: 0,
+    requests: { [egressTargetKey(legacy.target)]: legacy },
+    grants: [],
+  };
+  await sql`insert into project_egress_policy (project_id, state)
+    values ('legacy-allowed', ${JSON.stringify(policy)}::jsonb)
+    on conflict (project_id) do update set state = excluded.state`.execute(ctx.db);
+  const again = await store.requestFromSandbox('legacy-allowed', legacy.target, 'generation-a');
+  expect('id' in again && again.id).toBe(legacy.id);
 });

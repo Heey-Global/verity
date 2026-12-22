@@ -282,11 +282,12 @@ export function configureDetachedSecretApprovals(input: {
       )
         return false;
       const request = requestFor(record);
-      // Plaintext is allowed for this one call only, never as a reusable grant.
-      const reusable = scope !== undefined && scope !== 'once';
+      // Plaintext is allowed once or for this session, exactly as on a live card (ADR 0036);
+      // never as a wider standing grant.
+      const wider = scope !== undefined && scope !== 'once' && scope !== 'session';
       if (
         !request ||
-        (reusable && snapshotHasPlaintext(record.authorizationSnapshot)) ||
+        (wider && snapshotHasPlaintext(record.authorizationSnapshot)) ||
         (decision.behavior === 'allow' &&
           (!(await matchesCurrentSnapshot(record)) || !(await mayApprove(record, actorId))))
       )
