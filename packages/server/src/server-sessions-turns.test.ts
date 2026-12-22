@@ -26,6 +26,7 @@ import {
   isAttachmentBase64SizeAllowed,
   isAttachmentBase64TotalSizeAllowed,
 } from './server.js';
+import { createTurnCredentials } from './turn-credentials.js';
 
 import { legacyAdministratorId } from './view-state-routes.js';
 
@@ -411,7 +412,9 @@ describe('POST /sessions/:id/turns', () => {
 
     expect(res.statusCode).toBe(202);
     expect(res.json()).toEqual({ sessionId: 's-control-turn', accepted: true, queued: false });
-    expect(dispatchTurn).toHaveBeenCalledWith('s-control-turn', 'go', expect.any(Object));
+    expect(dispatchTurn).toHaveBeenCalledWith('s-control-turn', 'go', expect.any(Object), {
+      initiatedBy: { userId: legacyAdministratorId },
+    });
   });
 
   it('reserves the Control OpenCode credential for the instance owner', async () => {
@@ -464,6 +467,113 @@ describe('POST /sessions/:id/turns', () => {
       await secondary.close();
     }
   });
+
+  it.each([null, 'control'])(
+    'uses the viewer’s accounts to list, switch and dispatch Control models (%s)',
+    async (projectId) => {
+      const viewer = 'control-admin';
+      await ctx.db
+        .insertInto('users')
+        .values({ id: viewer, role: 'administrator', status: 'active' })
+        .execute();
+      await ctx.store.userProviderConnections.set(viewer, 'claude', { credential: '{}' });
+      await ctx.store.userProviderConnections.set(viewer, 'codex', { credential: '{}' });
+      const provider = await ctx.store.userProviderConnections.add(viewer, 'opencode', {
+        credential: 'personal-key',
+        baseUrl: 'https://personal.example/v1',
+        models: 'personal-model',
+      });
+      const shared = await ctx.store.sharedOpenCode.save(legacyAdministratorId, {
+        credential: 'shared-key',
+        baseUrl: 'https://shared.example/v1',
+        models: 'shared-model',
+      });
+      await ctx.store.sharedOpenCode.setGrant(shared.id, viewer, true);
+      if (projectId !== null) {
+        await ctx.store.upsertProject({
+          id: projectId,
+          kind: 'control_plane',
+          owner: 'verity',
+          repo: 'control',
+          containerName: 'verity-control',
+          state: 'active',
+        });
+      }
+      await ctx.store.createSession({
+        sessionId: 'control-account-turn',
+        worktree: '/wt/control',
+        name: 'Verity Control',
+        model: 'codex/gpt-5.5',
+        ...(projectId === null ? {} : { projectId }),
+      });
+      let controlRunnerReady = false;
+      const server = buildServer({
+        eventStore: ctx.store,
+        bus,
+        conductor,
+        listModels: () => Promise.resolve(['codex/gpt-5.5']),
+        turnCredentials: {
+          ...createTurnCredentials({ namedOpenCodeEnabled: true }),
+          namedOpenCodeEnabled: true,
+          controlProviderAccountsAvailable: async () => controlRunnerReady,
+        },
+      });
+      server.addHook('onRequest', async (request) => {
+        request.localUserId = viewer;
+      });
+      const model = `verity-${provider}/personal-model`;
+      const sharedModel = `verity-${shared.id}/shared-model`;
+      const sessionUrl = '/sessions/control-account-turn';
+      try {
+        const catalogUrl =
+          projectId === null ? '/models?control=true' : `/models?projectId=${projectId}`;
+        const unavailable = await server.inject(catalogUrl);
+        expect(unavailable.statusCode, unavailable.body).toBe(200);
+        expect(unavailable.json<{ models: string[] }>().models).toEqual([]);
+        const earlySwitch = await server.inject({
+          method: 'PATCH',
+          url: sessionUrl,
+          payload: { model },
+        });
+        expect(earlySwitch.statusCode).toBe(400);
+        const earlyTurn = await server.inject({
+          method: 'POST',
+          url: `${sessionUrl}/turns`,
+          payload: { prompt: 'go' },
+        });
+        expect(earlyTurn.statusCode, earlyTurn.body).toBe(503);
+        expect(dispatchTurn).not.toHaveBeenCalled();
+        controlRunnerReady = true;
+        const catalog = await server.inject(catalogUrl);
+        expect(catalog.statusCode, catalog.body).toBe(200);
+        const { models } = catalog.json<{ models: string[] }>();
+        expect(models).toEqual(
+          expect.arrayContaining(['claude-opus-5-5', 'codex/gpt-5.5', model, sharedModel]),
+        );
+        expect(models).not.toContain('verity/personal-model');
+        expect(
+          (await server.inject({ method: 'PATCH', url: sessionUrl, payload: { model } }))
+            .statusCode,
+        ).toBe(200);
+        dispatchTurn.mockResolvedValueOnce({ queued: false });
+        const turn = await server.inject({
+          method: 'POST',
+          url: `${sessionUrl}/turns`,
+          payload: { prompt: 'go' },
+        });
+        expect(turn.statusCode, turn.body).toBe(202);
+        await ctx.store.sharedOpenCode.setGrant(shared.id, viewer, false);
+        const revoked = await server.inject({
+          method: 'PATCH',
+          url: sessionUrl,
+          payload: { model: sharedModel },
+        });
+        expect(revoked.statusCode).toBe(400);
+      } finally {
+        await server.close();
+      }
+    },
+  );
 
   it('allows Codex model overrides for project-bound sessions', async () => {
     dispatchTurn.mockResolvedValueOnce({ queued: false });

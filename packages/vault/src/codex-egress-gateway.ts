@@ -123,7 +123,11 @@ export interface CodexEgressGatewayHandlerOptions {
   /** Each resolves the login for the authenticated peer behind `socket`. */
   /** `connectionId` is the account the sandbox's bearer names; absent for its
    *  person's default. */
-  credential: (socket: Socket, connectionId?: string) => Promise<CodexGatewayCredential>;
+  credential: (
+    socket: Socket,
+    connectionId?: string,
+    turnBadge?: string,
+  ) => Promise<CodexGatewayCredential>;
   opencodeCredential?: (
     socket: Socket,
     connectionId?: string,
@@ -136,6 +140,7 @@ export interface CodexEgressGatewayHandlerOptions {
     previousAccessToken: string,
     socket: Socket,
     connectionId?: string,
+    turnBadge?: string,
   ) => Promise<unknown>;
   forward?: CodexEgressForward;
   /** Called exactly once for each request. Observer failures never affect egress. */
@@ -262,6 +267,7 @@ async function handleRequest(
     const isOpenCode = (request.url ?? '').startsWith('/opencode/');
     let previousAccessToken: string | undefined;
     let previousConnectionId: string | undefined;
+    let previousTurnBadge: string | undefined;
     const authorized = isOpenCode
       ? await (async () => {
           const headers = requestHeaders(request);
@@ -292,9 +298,14 @@ async function handleRequest(
             url: new URL(request.url ?? '/', CODEX_EGRESS_ORIGIN),
             headers: requestHeaders(request),
           });
-          const credential = await options.credential(request.socket, validated.connectionId);
+          const credential = await options.credential(
+            request.socket,
+            validated.connectionId,
+            ...(validated.turnBadge === undefined ? [] : [validated.turnBadge]),
+          );
           previousAccessToken = credential.accessToken;
           previousConnectionId = validated.connectionId;
+          previousTurnBadge = validated.turnBadge;
           return injectCodexEgressCredential(validated, credential);
         })();
     const upstream = await forward({
@@ -313,7 +324,12 @@ async function handleRequest(
     // request, but preserve this upstream response exactly as Codex received it.
     if (upstream.status === 401 && previousAccessToken && options.refreshAfterUnauthorized) {
       void options
-        .refreshAfterUnauthorized(previousAccessToken, request.socket, previousConnectionId)
+        .refreshAfterUnauthorized(
+          previousAccessToken,
+          request.socket,
+          previousConnectionId,
+          ...(previousTurnBadge === undefined ? [] : [previousTurnBadge]),
+        )
         .catch(() => undefined);
     }
     sentStatus = upstream.status;

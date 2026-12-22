@@ -38,7 +38,7 @@ import { selectedOpenCodeModels } from './opencode-model-selection.js';
 import { isModelAllowedForProject } from './project-agent-policy.js';
 import { preselectModel } from './session-create-route.js';
 import { legacyAdministratorId } from './view-state-routes.js';
-import { personModelRefusal } from './turn-sandbox.js';
+import { personModelRefusal, SESSION_ACCOUNT_UNAVAILABLE } from './turn-sandbox.js';
 import {
   isProjectSessionModel,
   veritySettingsStore,
@@ -276,17 +276,40 @@ export function sharedProjectPeople(
     session: { projectId: string | null },
     viewer: string,
     model: string,
-  ): Promise<string | undefined> =>
-    (deps.turnCredentials?.namedOpenCodeEnabled === false &&
-    parseOpenCodeModel(model)?.connectionId !== undefined
-      ? 'Personal OpenCode accounts require Runner Supervisor and Agent Gateway.'
-      : undefined) ??
-    (await controlOpenCodeModelRefusal(deps.eventStore, model, session.projectId, viewer)) ??
-    (session.projectId !== null &&
-    (parseOpenCodeModel(model)?.connectionId !== undefined ||
-      (await sharedProject(session.projectId)))
-      ? personModelRefusal(deps.eventStore, session.projectId, viewer, model)
-      : undefined);
+  ): Promise<string | undefined> => {
+    if (
+      deps.turnCredentials?.controlProviderAccountsAvailable !== undefined &&
+      (session.projectId === null ||
+        (await deps.eventStore.getProject(session.projectId))?.kind === 'control_plane') &&
+      !(await deps.turnCredentials?.controlProviderAccountsAvailable())
+    )
+      return 'The Verity Control Runner is not ready to run this agent.';
+    const openCode = parseOpenCodeModel(model);
+    if (
+      openCode?.connectionId !== undefined &&
+      deps.turnCredentials?.namedOpenCodeEnabled === false
+    )
+      return 'Personal OpenCode accounts require Runner Supervisor and Agent Gateway.';
+    const controlRefusal = await controlOpenCodeModelRefusal(
+      deps.eventStore,
+      model,
+      session.projectId,
+      viewer,
+    );
+    if (controlRefusal !== undefined) return controlRefusal;
+    if (session.projectId === null && openCode !== undefined) {
+      return (await modelAccounts(deps.eventStore, viewer)).openCode.includes(model)
+        ? undefined
+        : SESSION_ACCOUNT_UNAVAILABLE;
+    }
+    if (
+      session.projectId !== null &&
+      (openCode?.connectionId !== undefined || (await sharedProject(session.projectId)))
+    ) {
+      return personModelRefusal(deps.eventStore, session.projectId, viewer, model);
+    }
+    return undefined;
+  };
   return {
     sharedProject,
     personSessionModel,

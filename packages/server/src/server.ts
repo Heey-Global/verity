@@ -174,10 +174,11 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       if (parseOpenCodeModel(model)?.connectionId !== undefined) {
         if (deps.turnCredentials?.namedOpenCodeEnabled === false) return null;
         if (
-          session.projectId !== null &&
-          ((await projectAgentRejection(model, session.projectId)) !== undefined ||
-            (await personModelRefusal(deps.eventStore, session.projectId, userId, model)) !==
-              undefined)
+          session.projectId === null
+            ? !(await isConfiguredProjectSessionModel(model, userId, true))
+            : (await projectAgentRejection(model, session.projectId)) !== undefined ||
+              (await personModelRefusal(deps.eventStore, session.projectId, userId, model)) !==
+                undefined
         )
           return null;
       }
@@ -465,8 +466,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     worktrees,
     advancedModeEnabled,
     ensureVerityControlProject,
-    availableModels: (...args) => availableModels(...args),
-    isConfiguredProjectSessionModel: (...args) => isConfiguredProjectSessionModel(...args),
+    resolveControlModel: (...args) => resolveControlModel(...args),
   });
 
   const models = createServerModels(ctx);
@@ -475,6 +475,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     projectAgentRejection,
     projectDefaultModel,
     isConfiguredProjectSessionModel,
+    resolveControlModel,
   } = models;
 
   const {
@@ -548,6 +549,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     beginProjectSpawn,
     settleBackgroundProvision,
     availableModels,
+    resolveControlModel,
     presentProject,
   });
   const projectInquiries = installProjectInquiries(app, ctx, {

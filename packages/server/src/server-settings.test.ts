@@ -986,6 +986,36 @@ describe('project allowed agents', () => {
     expect(readdirSync(worktreeRoot)).toEqual(before);
   });
 
+  it('creates Control sessions on an available personal account in both modes', async () => {
+    const connection = await ctx.store.userProviderConnections.add(
+      legacyAdministratorId,
+      'opencode',
+      {
+        credential: 'control-personal-key',
+        baseUrl: 'https://personal.example/v1',
+        models: 'control-model',
+      },
+    );
+    const model = `verity-${connection}/control-model`;
+    const projectless = await app.inject({ method: 'POST', url: '/verity-control/session' });
+    expect(projectless.statusCode, projectless.body).toBe(201);
+    await expect(
+      ctx.store.getSession(projectless.json<{ sessionId: string }>().sessionId),
+    ).resolves.toMatchObject({ model, projectId: null });
+    await ctx.store.updateVeritySettings({ advancedModeEnabled: true });
+    for (const input of [
+      { url: '/verity-control/session' },
+      { url: '/sessions', payload: { projectId: 'verity-control' } },
+      { url: '/sessions', payload: { project: 'verity/control' } },
+    ]) {
+      const created = await app.inject({ method: 'POST', ...input });
+      expect(created.statusCode, created.body).toBe(201);
+      await expect(
+        ctx.store.getSession(created.json<{ sessionId: string }>().sessionId),
+      ).resolves.toMatchObject({ model, projectId: 'verity-control' });
+    }
+  });
+
   it.each([{ allowedAgents: null }, { allowedAgents: ['opencode'] }])(
     'refuses an unsupported Control default with agent rule %j',
     async ({ allowedAgents }) => {

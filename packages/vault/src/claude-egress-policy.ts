@@ -7,7 +7,7 @@
  * the security boundary testable independently from CONNECT/TLS plumbing.
  */
 
-import { parseConnectionPlaceholder } from './provider-connection-placeholder.js';
+import { parseProviderTurnPlaceholder } from './provider-connection-placeholder.js';
 
 export const CLAUDE_EGRESS_ORIGIN = 'https://api.anthropic.com';
 export const CLAUDE_EGRESS_PLACEHOLDER = 'verity-claude-egress-placeholder-v1';
@@ -54,6 +54,7 @@ export interface ValidatedClaudeEgressRequest {
   redirect: 'manual';
   /** The account the sandbox's bearer names; absent for its person's default. */
   connectionId?: string;
+  turnBadge?: string;
 }
 
 const FORBIDDEN_CLIENT_HEADERS = new Set([
@@ -130,7 +131,7 @@ export function validateClaudeEgress(
   const headers = new Headers(request.headers);
   const authorization = headers.get('authorization');
   const placeholder = authorization?.startsWith('Bearer ')
-    ? parseConnectionPlaceholder(CLAUDE_EGRESS_PLACEHOLDER, authorization.slice('Bearer '.length))
+    ? parseProviderTurnPlaceholder(CLAUDE_EGRESS_PLACEHOLDER, authorization.slice('Bearer '.length))
     : undefined;
   if (placeholder === undefined) {
     throw new ClaudeEgressPolicyError('Claude egress placeholder is missing');

@@ -116,6 +116,8 @@ export interface AgentGatewayStatus {
   perUserCredentials?: boolean;
   /** This gateway serves the account a turn's bearer names (ADR 0023 §3a). */
   perConnectionCredentials?: boolean;
+  /** Control peer credentials are scoped to a Server-authorized turn. */
+  controlProviderAccounts?: boolean;
   /** The placeholder gateway listens (ADR 0036); absent from an older gateway. */
   placeholderReady?: boolean;
   placeholderPort?: number;
@@ -717,6 +719,8 @@ function isControlResponse(value: unknown): value is ControlResponse {
     (status.perUserCredentials === undefined || typeof status.perUserCredentials === 'boolean') &&
     (status.perConnectionCredentials === undefined ||
       typeof status.perConnectionCredentials === 'boolean') &&
+    (status.controlProviderAccounts === undefined ||
+      typeof status.controlProviderAccounts === 'boolean') &&
     (status.revision === undefined || typeof status.revision === 'string')
   );
 }

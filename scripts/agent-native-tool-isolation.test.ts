@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -361,3 +362,47 @@ it.each([
     }
   },
 );
+
+it('writes only the selected Control OpenCode provider into the turn home', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'control-model-'));
+  const id = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
+  const capability = 'A'.repeat(43);
+  const model = 'probe/model';
+  const request = {
+    command: 'opencode-acp',
+    turnCapability: capability,
+    sessionEnv: { VERITY_SESSION_MODEL: `verity-${id}/${model}` },
+  };
+  const options = {
+    runtimeDir: directory,
+    enforceRoot: false,
+    agentUid: process.getuid?.() || 1000,
+    agentGid: process.getgid?.() || 1000,
+    env: { VERITY_CONTROL_MEMORY_URL: 'http://verity/internal/control-plane/memory' },
+  };
+  const connector = 'http://127.0.0.1:47821';
+  try {
+    const home = await materializeManagedAgentHome(request, options, connector);
+    const config = JSON.parse(
+      await readFile(join(home.home, 'config', 'opencode.json'), 'utf8'),
+    ) as {
+      provider: Record<string, unknown>;
+    };
+    expect(Object.keys(config.provider)).toEqual([`verity-${id}`]);
+    const proof = createHash('sha256')
+      .update(`verity.opencode-turn.v1\0${capability}`)
+      .digest('base64url');
+    expect(config.provider[`verity-${id}`]).toMatchObject({
+      options: {
+        baseURL: `${connector}/opencode`,
+        apiKey: `verity-opencode-gateway-placeholder-v1.${id}.${proof}`,
+      },
+      models: { [model]: { name: model } },
+    });
+    await expect(
+      materializeManagedAgentHome({ ...request, turnCapability: undefined }, options, connector),
+    ).rejects.toThrow('Control model access requires a turn capability');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

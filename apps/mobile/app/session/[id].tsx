@@ -2565,10 +2565,6 @@ export const SessionChat = guardAssistantSession(function SessionChat({
     switchModel,
   });
 
-  const supportsControlModel = (model: string) =>
-    projectId !== null ||
-    accountChoice.usesInstanceLogins !== false ||
-    !model.startsWith('verity/');
   // Remount the composer on send to clear the native input without a layout flash.
   const [sendNonce, setSendNonce] = useState(0);
   const composerFocusedRef = useRef(false);
@@ -4014,9 +4010,9 @@ export const SessionChat = guardAssistantSession(function SessionChat({
         <EngineSwitcherSheet
           loading={modelsLoading}
           error={modelsError}
-          models={selectableModels.filter(supportsControlModel)}
-          modelOrder={selectableModelOrder.filter(supportsControlModel)}
-          moreModels={selectableMoreModels.filter(supportsControlModel)}
+          models={selectableModels}
+          modelOrder={selectableModelOrder}
+          moreModels={selectableMoreModels}
           selected={effectiveModel}
           busy={switchingModel}
           rateLimitNotice={rateNotice}

@@ -269,6 +269,18 @@ const SPAWNABLE_AGENT_COMMANDS = new Set(['claude-agent-acp', 'codex-acp', 'open
  */
 export const TURN_CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 
+export function providerTurnBadge(capability) {
+  return typeof capability === 'string' && TURN_CAPABILITY_PATTERN.test(capability)
+    ? createHash('sha256').update(`verity.opencode-turn.v1\0${capability}`).digest('base64url')
+    : undefined;
+}
+
+export function controlProviderPlaceholder(base, account, capability) {
+  const badge = providerTurnBadge(capability);
+  if (badge === undefined) throw new Error('Control model access requires a turn capability');
+  return `${base}.${account ?? 'instance'}.${badge}`;
+}
+
 /**
  * The person a turn's commits are authored by (see packages/session/src/git-author.ts,
  * which this mirrors). It travels as its own request field: older peers enforce
@@ -966,7 +978,11 @@ export function childEnvironment(
   if (account !== undefined && !SESSION_ENV_VALUE_SHAPES.VERITY_SESSION_ACCOUNT.test(account))
     // Never the default instead: the turn was started on this account.
     throw new Error('invalid agent session account');
-  const accountPlaceholder = (base) => (account === undefined ? base : `${base}.${account}`);
+  const accountPlaceholder = (base) => {
+    if (source.VERITY_CONTROL_MEMORY_URL !== undefined)
+      return controlProviderPlaceholder(base, account, turnCapability);
+    return account === undefined ? base : `${base}.${account}`;
+  };
   const connectorUrl = source.VERITY_CLAUDE_CONNECTOR_URL;
   const isClaude = command === 'claude-agent-acp';
   const connectorEnv =

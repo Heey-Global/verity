@@ -1719,6 +1719,7 @@ async function handleSupervisorRequest(runtimeDir, runnerInstanceId, request, tu
         cacheMaintenanceVersion: 2,
         capacityLeaseVersion: 1,
         turnOwnershipVersion: 1,
+        controlProviderAccounts: true,
         planningIsolation: capabilities.scriptIsolation,
         knowledgeIsolation: capabilities.scriptIsolation,
         scriptIsolation: capabilities.scriptIsolation,

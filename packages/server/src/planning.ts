@@ -10,8 +10,10 @@ import {
   parsePlanningProposal,
   planningToolName,
 } from '@verity/events';
+import { CONTROL_PLANE_PROJECT_ID } from './control-plane-project.js';
 import { interactiveTurnUser, parseOpenCodeModel } from './opencode-access.js';
 import { legacyAdministratorId } from './view-state-routes.js';
+import { isVerityControlSession } from './verity-control-session-route.js';
 import type { DispatchTurnOptions, TurnOptions } from '@verity/session';
 import type { EventStore, PlanningConsent, SessionPlanning, SessionRecord } from '@verity/store';
 import type { FastifyInstance } from 'fastify';
@@ -169,6 +171,7 @@ export function createSessionPlanning(deps: PlanningDeps): SessionPlanningAction
         initiatedBy?.userId,
         model ?? session.model,
         !useInstanceOwner,
+        isVerityControlSession(session) || session.projectId === CONTROL_PLANE_PROJECT_ID,
       );
       // Acceptance and the implementation backlog entry share one transaction;
       // recovery can resume it even if the server exits before updating its queue.

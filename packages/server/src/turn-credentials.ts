@@ -7,7 +7,10 @@ import {
   openCodeTurnGrantSocketPath,
   openCodeTurnBadgeDigest,
   type OpenCodeTurnGrant,
+  type ControlProviderTurnGrant,
 } from '@verity/vault';
+
+import { controlProviderAccountsAvailable } from './control-runner-provider-status.js';
 
 /**
  * Per-turn sandbox credentials ("the turn's badge").
@@ -35,6 +38,8 @@ interface TurnCredentialBinding {
   /** The person the turn runs for; null for a turn without an initiator. */
   readonly userId: string | null;
   readonly openCodeConnectionId?: string;
+  readonly providerOnly?: boolean;
+  readonly controlProvider?: Pick<ControlProviderTurnGrant, 'provider' | 'connectionId'>;
 }
 
 export interface TurnCredentials {
@@ -51,6 +56,7 @@ export interface TurnCredentials {
 
 interface OpenCodeTurnAuthorizer {
   permitsOpenCode(grant: OpenCodeTurnGrant): boolean;
+  controlProviderUser(grant: ControlProviderTurnGrant): string | null | undefined;
 }
 
 /** The longest a supervised turn may run (24 h) plus slack for its settle path. */
@@ -66,8 +72,10 @@ export function createDeploymentTurnCredentials(config: {
   turnCredentialStatePath?: string | undefined;
   agentGatewayControlSocket?: string | undefined;
   runnerSupervisor?: boolean | undefined;
+  dataVolumeRoot?: string | undefined;
 }): TurnCredentials & {
   namedOpenCodeEnabled: boolean;
+  controlProviderAccountsAvailable(): Promise<boolean>;
   start(): Promise<void>;
   close(): Promise<void>;
 } {
@@ -83,6 +91,7 @@ export function createDeploymentTurnCredentials(config: {
   return {
     ...registry,
     namedOpenCodeEnabled,
+    controlProviderAccountsAvailable: () => controlProviderAccountsAvailable(config),
     async start() {
       if (config.runnerSupervisor === true && config.agentGatewayControlSocket !== undefined)
         close = await listenForOpenCodeTurnGrants(
@@ -128,23 +137,32 @@ export async function listenForOpenCodeTurnGrants(
       }
       if (!request.endsWith('\n')) return;
       socket.off('data', receive);
-      let permitted = false;
+      let reply = '0';
       try {
         const candidate: unknown = JSON.parse(request);
         if (typeof candidate === 'object' && candidate !== null) {
-          const grant = candidate as Partial<OpenCodeTurnGrant>;
+          const grant = candidate as Partial<OpenCodeTurnGrant & ControlProviderTurnGrant>;
           if (
             typeof grant.digest === 'string' &&
             typeof grant.connectionId === 'string' &&
-            typeof grant.projectId === 'string' &&
-            typeof grant.userId === 'string'
-          )
-            permitted = registry.permitsOpenCode(grant as OpenCodeTurnGrant);
+            typeof grant.projectId === 'string'
+          ) {
+            if (
+              grant.provider === 'claude' ||
+              grant.provider === 'codex' ||
+              grant.provider === 'opencode'
+            ) {
+              const userId = registry.controlProviderUser(grant as ControlProviderTurnGrant);
+              if (userId !== undefined) reply = JSON.stringify(userId);
+            } else if (typeof grant.userId === 'string') {
+              reply = registry.permitsOpenCode(grant as OpenCodeTurnGrant) ? '1' : '0';
+            }
+          }
         }
       } catch {
         // Malformed queries cannot authorize credentials.
       }
-      socket.end(permitted ? '1' : '0');
+      socket.end(reply);
     }
     socket.on('data', receive);
   });
@@ -237,16 +255,18 @@ export function createTurnCredentials(options?: {
       const temp = `${path}.${process.pid}.tmp`;
       // OpenCode authorizations are process-local. A restarted Server has no
       // launch badge to release when it reattaches to an older turn.
-      const badges = [...byDigest].map(([digest, entry]) => [
-        digest,
-        {
-          projectId: entry.projectId,
-          sessionId: entry.sessionId,
-          turnId: entry.turnId,
-          userId: entry.userId,
-          expiresAt: entry.expiresAt,
-        },
-      ]);
+      const badges = [...byDigest]
+        .filter(([, entry]) => !entry.providerOnly)
+        .map(([digest, entry]) => [
+          digest,
+          {
+            projectId: entry.projectId,
+            sessionId: entry.sessionId,
+            turnId: entry.turnId,
+            userId: entry.userId,
+            expiresAt: entry.expiresAt,
+          },
+        ]);
       writeFileSync(temp, JSON.stringify(badges), { mode: 0o600 });
       renameSync(temp, path);
     } catch {
@@ -264,19 +284,29 @@ export function createTurnCredentials(options?: {
         (binding.userId === null || options?.namedOpenCodeEnabled !== true)
       )
         throw new Error('Named OpenCode accounts require a personal turn and Agent Gateway.');
+      if (
+        binding.controlProvider !== undefined &&
+        (options?.namedOpenCodeEnabled !== true ||
+          (binding.controlProvider.connectionId !== 'instance' && binding.userId === null))
+      )
+        throw new Error('Control accounts require a supervised turn and Agent Gateway.');
       const token = randomBytes(TOKEN_BYTES).toString('base64url');
       const digest = tokenDigest(token);
       const openCodeDigest =
-        binding.openCodeConnectionId === undefined
+        binding.openCodeConnectionId === undefined && binding.controlProvider === undefined
           ? undefined
           : openCodeTurnBadgeDigest(deriveOpenCodeTurnBadge(token));
       if (openCodeDigest !== undefined) openCodeDigests.set(openCodeDigest, digest);
       byDigest.set(digest, {
         ...(openCodeDigest === undefined ? {} : { openCodeDigest }),
+        ...(binding.providerOnly === true ? { providerOnly: true } : {}),
         projectId: binding.projectId,
         sessionId: binding.sessionId,
         turnId: binding.turnId,
         userId: binding.userId,
+        ...(binding.controlProvider === undefined
+          ? {}
+          : { controlProvider: binding.controlProvider }),
         ...(binding.openCodeConnectionId === undefined
           ? {}
           : { openCodeConnectionId: binding.openCodeConnectionId }),
@@ -296,11 +326,24 @@ export function createTurnCredentials(options?: {
         entry.openCodeConnectionId === connectionId
       );
     },
+    controlProviderUser({ digest, projectId, connectionId, provider }) {
+      const turnDigest = openCodeDigests.get(digest);
+      const entry = turnDigest === undefined ? undefined : byDigest.get(turnDigest);
+      if (
+        entry === undefined ||
+        entry.expiresAt <= now() ||
+        entry.projectId !== projectId ||
+        entry.controlProvider?.connectionId !== connectionId ||
+        entry.controlProvider.provider !== provider
+      )
+        return undefined;
+      return connectionId === 'instance' ? null : (entry.userId ?? undefined);
+    },
     resolve({ projectId, token }) {
       if (!TURN_CAPABILITY_PATTERN.test(token)) return undefined;
       const digest = tokenDigest(token);
       const entry = byDigest.get(digest);
-      if (entry === undefined) return undefined;
+      if (entry === undefined || entry.providerOnly === true) return undefined;
       if (entry.expiresAt <= now()) {
         remove(digest, entry);
         return undefined;

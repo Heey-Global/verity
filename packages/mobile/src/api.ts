@@ -5754,11 +5754,11 @@ export class VerityClient {
     return sessionDeletedSchema.parse(await res.json());
   }
 
-  /** The routable models for the new-session picker (#143): the Claude ids plus any
-   * OpenCode provider-qualified ids the server enumerates, and the spawn default. */
-  async listModels(projectId?: string, signal?: AbortSignal): Promise<ModelList> {
-    // A project narrows the list to its allowed agents and resolves its default.
-    const query = projectId === undefined ? '' : `?projectId=${encodeURIComponent(projectId)}`;
+  /** Null selects the Control catalog. A project ID applies its agent rule. */
+  async listModels(projectId?: string | null, signal?: AbortSignal): Promise<ModelList> {
+    let query = '';
+    if (projectId === null) query = '?control=true';
+    else if (projectId !== undefined) query = `?projectId=${encodeURIComponent(projectId)}`;
     const res = await this.request(`/models${query}`, {
       method: 'GET',
       ...(signal ? { signal } : {}),

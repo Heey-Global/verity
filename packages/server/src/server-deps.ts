@@ -613,7 +613,10 @@ export interface ServerDeps {
   githubUserAuthorization?: GitHubUserAuthorization | undefined;
   /** Per-turn sandbox credentials; resolve a calling turn and its person. */
   turnCredentials?:
-    | (Pick<TurnCredentials, 'resolve' | 'revokeUser'> & { namedOpenCodeEnabled?: boolean })
+    | (Pick<TurnCredentials, 'resolve' | 'revokeUser'> & {
+        namedOpenCodeEnabled?: boolean;
+        controlProviderAccountsAvailable?: () => Promise<boolean>;
+      })
     | undefined;
   /** Sandbox client certificates; a removed member's is revoked with their access. */
   claudeEgressIdentity?:

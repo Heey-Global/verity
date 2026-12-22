@@ -1,6 +1,7 @@
 import { legacyAdministratorId } from './view-state-routes.js';
 import { DockerExecBackend } from './project-backend.js';
-import { CONTROL_OPEN_CODE_OWNER_ERROR, parseOpenCodeModel } from './opencode-access.js';
+import { parseOpenCodeModel } from './opencode-access.js';
+import { ControlProviderBackend, controlTurnProvider } from './control-provider-account.js';
 import type { FastifyBaseLogger } from 'fastify';
 import type { EventStore } from '@verity/store';
 import type { EmbeddedServerConfig } from './embedded-types.js';
@@ -170,13 +171,27 @@ export function buildRunnerConductorWiring(deps: {
         // no provider and fails somewhere inside the first prompt rather than saying
         // so — and the loopback is not an alternative for any ACP backend.
         const useControlPlaneRunner = controlPlaneTurn;
+        const controlConnection =
+          backend instanceof ControlProviderBackend ? backend.connectionId : 'instance';
+        const controlProvider =
+          controlPlaneTurn && isRunnerSupervisorBackend(backend.runnerSupervisorBackend)
+            ? {
+                provider: controlTurnProvider[backend.runnerSupervisorBackend],
+                connectionId: controlConnection,
+              }
+            : undefined;
         if (
-          useControlPlaneRunner &&
-          backend.runnerSupervisorBackend === 'opencode-acp' &&
+          controlProvider?.connectionId === 'instance' &&
           context.initiatedBy !== undefined &&
           context.initiatedBy.userId !== legacyAdministratorId
         )
-          throw new Error(CONTROL_OPEN_CODE_OWNER_ERROR);
+          throw new Error('The instance account cannot serve this Control turn.');
+        if (
+          controlProvider !== undefined &&
+          controlConnection !== 'instance' &&
+          deps.turnCredentials === undefined
+        )
+          throw new Error('Personal Control accounts require a supervised turn and Agent Gateway.');
         const runnerProjectId = useControlPlaneRunner
           ? deps.controlPlaneProjectId
           : (context.projectId ?? undefined);
@@ -373,6 +388,17 @@ export function buildRunnerConductorWiring(deps: {
             ...opts,
             worktree: sandboxPath(opts.worktree),
             cwd: sandboxPath(opts.cwd),
+            ...(controlProvider === undefined
+              ? {}
+              : {
+                  env: {
+                    ...opts.env,
+                    ...(opts.model === undefined ? {} : { VERITY_SESSION_MODEL: opts.model }),
+                    ...(controlConnection === 'instance'
+                      ? {}
+                      : { VERITY_SESSION_ACCOUNT: controlConnection }),
+                  },
+                }),
             ...(projectHttpMcpServers.length === 0
               ? {}
               : {
@@ -405,16 +431,19 @@ export function buildRunnerConductorWiring(deps: {
               }),
           // Bound to the container's own project: that is the project a sandbox
           // route sees on the calling socket, including the control-plane runner.
-          ...(deps.turnCredentials === undefined || ephemeral || context.sessionId === null
+          ...(deps.turnCredentials === undefined ||
+          (controlProvider === undefined && (ephemeral || context.sessionId === null))
             ? {}
             : {
                 turnCapabilities: {
                   issue: (turnId: string) =>
                     deps.turnCredentials!.issue({
                       projectId: runnerProjectId,
-                      sessionId: context.sessionId!,
+                      sessionId: context.sessionId ?? `query-${turnId}`,
                       turnId,
                       userId: context.initiatedBy?.userId ?? null,
+                      ...(controlProvider === undefined ? {} : { controlProvider }),
+                      ...(ephemeral || context.sessionId === null ? { providerOnly: true } : {}),
                       ...(openCodeConnectionId === undefined ? {} : { openCodeConnectionId }),
                     }),
                   release: (token: string) => deps.turnCredentials!.release(token),

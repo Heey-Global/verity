@@ -37,6 +37,24 @@ describe('useModels', () => {
     expect(listModels).toHaveBeenCalledWith('p/1', expect.any(AbortSignal));
   });
 
+  it('keeps named OpenCode models from the projectless Control catalog', async () => {
+    const models = ['claude-sonnet-4-6', 'codex/gpt-5.5', 'verity-provider/deepseek-v3.2'];
+    const listModels = jest.fn().mockResolvedValue({
+      models,
+      default: models[2],
+      modelOrder: models,
+      moreModels: [models[2]],
+    });
+    const client = fakeClient(listModels);
+    const { result } = await renderHook(() => useModels(client, true, null));
+
+    await waitFor(() => expect(result.current.models).toEqual(models));
+    expect(listModels).toHaveBeenCalledWith(null, expect.any(AbortSignal));
+    expect(result.current.modelOrder).toEqual(models);
+    expect(result.current.moreModels).toEqual([models[2]]);
+    expect(result.current.defaultModel).toBe(models[2]);
+  });
+
   it('re-fetches /models on refresh so a later-discovered catalog surfaces', async () => {
     const listModels = jest
       .fn<Promise<ModelList>, []>()

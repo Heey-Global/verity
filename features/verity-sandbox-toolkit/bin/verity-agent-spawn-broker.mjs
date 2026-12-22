@@ -198,7 +198,7 @@ import {
   runsUnderGvisor
 } from "./verity-memory-guard.mjs";
 import { stopTaggedManagedPids } from "./verity-managed-secret-servers.mjs";
-import { createHash as createHash3, randomUUID as randomUUID4 } from "node:crypto";
+import { createHash as createHash2, randomUUID as randomUUID4 } from "node:crypto";
 import { createConnection as createConnection2 } from "node:net";
 import {
   chmod as chmod5,
@@ -326,7 +326,7 @@ function trustedCliEgressProxyEnv(proxy) {
 
 // features/verity-sandbox-toolkit/src/spawn-broker/launch.mjs
 import { spawn as spawn4 } from "node:child_process";
-import { createHash as createHash2 } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   chmod as chmod4,
   chown as chown3,
@@ -346,7 +346,7 @@ import { basename, join as join5, resolve as resolve2 } from "node:path";
 
 // features/verity-sandbox-toolkit/src/spawn-broker/session-home.mjs
 import { spawn as spawn3 } from "node:child_process";
-import { createHash, randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import {
   chmod as chmod3,
   chown as chown2,
@@ -1630,12 +1630,13 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
     );
     if (request.command === "opencode-acp") {
       const configPath = options.env?.OPENCODE_CONFIG;
-      if (typeof configPath !== "string")
+      const selection = selectControlOpenCodeProvider(request, options.env);
+      if (selection === void 0 && typeof configPath !== "string")
         throw new Error("Wiki isolation requires configured OpenCode models");
-      const config = JSON.parse(await readFile3(configPath, "utf8"));
+      const config = selection === void 0 ? JSON.parse(await readFile3(configPath, "utf8")) : {};
       const provider = Object.fromEntries(
         [...openCodeTurnProviders(config, request, options.env)].map(([name, apiKey]) => {
-          const { models } = config.provider[name];
+          const models = selection === void 0 ? config.provider[name].models : { [selection.model]: {} };
           if (!models || typeof models !== "object" || Array.isArray(models))
             throw new Error("Invalid OpenCode model gateway configuration");
           return [
@@ -1802,17 +1803,31 @@ function openCodeProviderNames(config) {
     (name) => name === "verity" || /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name)
   );
 }
+function selectControlOpenCodeProvider(request, env) {
+  if (env?.VERITY_CONTROL_MEMORY_URL === void 0) return void 0;
+  const model = request.sessionEnv?.VERITY_SESSION_MODEL;
+  if (typeof model !== "string" || !model.startsWith("verity-")) return void 0;
+  const selected = /^verity-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/([^\s]+)$/u.exec(model);
+  if (selected === null) throw new Error("Invalid Control OpenCode model");
+  return { account: selected[1], model: selected[2] };
+}
 function openCodeTurnProviders(config, request, env) {
   const placeholder = "verity-opencode-gateway-placeholder-v1";
+  if (env?.VERITY_CONTROL_MEMORY_URL !== void 0) {
+    const selection = selectControlOpenCodeProvider(request, env);
+    const account = selection?.account;
+    const provider = account === void 0 ? "verity" : `verity-${account}`;
+    return selection !== void 0 || openCodeProviderNames(config).includes(provider) ? /* @__PURE__ */ new Map([
+      [provider, controlProviderPlaceholder(placeholder, account, request.turnCapability)]
+    ]) : /* @__PURE__ */ new Map();
+  }
   const names = openCodeProviderNames(config);
   const scoped = new Map(
     names.filter((name) => name !== "verity").map((name) => [name, `${placeholder}.${name.slice("verity-".length)}`])
   );
   const scopedKeys = new Set(scoped.values());
   const providers = /* @__PURE__ */ new Map();
-  const turnCapability = request.turnCapability;
-  const allowScoped = typeof turnCapability === "string" && TURN_CAPABILITY_PATTERN.test(turnCapability) && env?.VERITY_CONTROL_MEMORY_URL === void 0;
-  const turnBadge = allowScoped ? createHash("sha256").update(`verity.opencode-turn.v1\0${turnCapability}`).digest("base64url") : void 0;
+  const turnBadge = providerTurnBadge(request.turnCapability);
   for (const name of names) {
     const key = name === "verity" ? config.provider.verity?.options?.apiKey : scoped.get(name);
     if (typeof key === "string" && key.startsWith(`${placeholder}.`)) {
@@ -2872,7 +2887,7 @@ async function materializeTrustedCliEntryScript(request, options) {
     throw new Error("trusted CLI entry script is not at the attested argument position");
   }
   const bytes = await agentWorkspaceRead("readEntry", request.entryScript.path, options);
-  const digest = createHash2("sha256").update(bytes).digest("hex");
+  const digest = createHash("sha256").update(bytes).digest("hex");
   if (digest !== request.entryScript.sha256) {
     throw new Error("trusted CLI entry script content hash changed after approval");
   }
@@ -3051,7 +3066,7 @@ async function runnerStackHealth(options = {}) {
       const stat = read(`/proc/${pid}/stat`);
       if (stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/u)[19] !== startTime || !read(`/proc/${pid}/cmdline`).includes("/usr/local/bin/verity-egress-connector"))
         throw new Error("stale identity");
-      const hash = createHash3("sha256");
+      const hash = createHash2("sha256");
       for (const name of [
         "VERITY_CLAUDE_EGRESS_URL",
         "VERITY_CLAUDE_EGRESS_AUTHORITY",
@@ -3067,7 +3082,7 @@ async function runnerStackHealth(options = {}) {
       ]) {
         const path = env[name];
         if (!path || !isAbsolute3(path)) throw new Error("missing configuration");
-        hash.update(`${createHash3("sha256").update(read(path)).digest("hex")}  ${path}
+        hash.update(`${createHash2("sha256").update(read(path)).digest("hex")}  ${path}
 `);
       }
       if (fingerprint !== hash.digest("hex")) throw new Error("configuration changed");
@@ -3183,6 +3198,14 @@ var MAX_ARGS_BYTES = 2 * 1024 * 1024;
 var SAFE_CORRELATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 var SPAWNABLE_AGENT_COMMANDS = /* @__PURE__ */ new Set(["claude-agent-acp", "codex-acp", "opencode-acp"]);
 var TURN_CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+function providerTurnBadge(capability) {
+  return typeof capability === "string" && TURN_CAPABILITY_PATTERN.test(capability) ? createHash2("sha256").update(`verity.opencode-turn.v1\0${capability}`).digest("base64url") : void 0;
+}
+function controlProviderPlaceholder(base, account, capability) {
+  const badge = providerTurnBadge(capability);
+  if (badge === void 0) throw new Error("Control model access requires a turn capability");
+  return `${base}.${account ?? "instance"}.${badge}`;
+}
 function unsignedCommitsConfig(source) {
   const raw = source.GIT_CONFIG_COUNT;
   const count = raw !== void 0 && /^\d{1,3}$/u.test(raw) ? Number(raw) : 0;
@@ -3506,7 +3529,7 @@ async function validateSpawnRequest(raw, options) {
       }
       const entry = await agentWorkspaceRead("lstat", canonical, options);
       if (!entry.isFile()) throw new Error("trusted CLI entry script must be a regular file");
-      const digest = createHash3("sha256").update(await agentWorkspaceRead("readEntry", canonical, options)).digest("hex");
+      const digest = createHash2("sha256").update(await agentWorkspaceRead("readEntry", canonical, options)).digest("hex");
       if (digest !== raw.entryScript.sha256) {
         throw new Error("trusted CLI entry script content hash changed after approval");
       }
@@ -3614,7 +3637,11 @@ function childEnvironment(command, source = process.env, sessionEnv = void 0, tu
   const account = runtimeContext.VERITY_SESSION_ACCOUNT;
   if (account !== void 0 && !SESSION_ENV_VALUE_SHAPES.VERITY_SESSION_ACCOUNT.test(account))
     throw new Error("invalid agent session account");
-  const accountPlaceholder = (base) => account === void 0 ? base : `${base}.${account}`;
+  const accountPlaceholder = (base) => {
+    if (source.VERITY_CONTROL_MEMORY_URL !== void 0)
+      return controlProviderPlaceholder(base, account, turnCapability);
+    return account === void 0 ? base : `${base}.${account}`;
+  };
   const connectorUrl = source.VERITY_CLAUDE_CONNECTOR_URL;
   const isClaude = command === "claude-agent-acp";
   const connectorEnv = isClaude && isLocalConnectorUrl(connectorUrl) ? {
@@ -3760,7 +3787,7 @@ async function waitForSessionHome(home) {
 function sessionHomePath(runtimeDir, sessionId) {
   if (typeof sessionId !== "string" || !sessionId || sessionId.length > 256 || hasControlCharacter(sessionId))
     throw new Error("invalid session id");
-  return join6(runtimeDir, "session-homes", createHash3("sha256").update(sessionId).digest("hex"));
+  return join6(runtimeDir, "session-homes", createHash2("sha256").update(sessionId).digest("hex"));
 }
 async function policyWrite(path, content, options = {}) {
   const temporary = `${path}.${randomUUID4()}.tmp`;

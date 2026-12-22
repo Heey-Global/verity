@@ -9,11 +9,16 @@ import { resolveTurnSandbox, resolveTurnAccount } from './turn-sandbox.js';
 import { waitForSandboxTurnReadiness } from './sandbox-turn-readiness.js';
 import { DockerExecBackend } from './project-backend.js';
 import { CONTROL_PLANE_PROJECT_ID } from './control-plane-project.js';
+import { ControlProviderBackend } from './control-provider-account.js';
+import { controlProviderAccountsAvailable } from './control-runner-provider-status.js';
 
 vi.mock('./turn-sandbox.js', () => ({
   resolveTurnSandbox: vi.fn(),
   resolveTurnAccount: vi.fn(),
   SESSION_ACCOUNT_UNAVAILABLE: 'account unavailable',
+}));
+vi.mock('./control-runner-provider-status.js', () => ({
+  controlProviderAccountsAvailable: vi.fn(),
 }));
 vi.mock('./sandbox-turn-readiness.js', () => ({ waitForSandboxTurnReadiness: vi.fn() }));
 
@@ -33,6 +38,7 @@ function fixture() {
   const order: string[] = [];
   const store = {
     getProject: vi.fn(async () => project),
+    userProviderConnections: { get: vi.fn<() => Promise<{ id: string } | undefined>>() },
     getProjectSettings: vi.fn(async () => undefined),
     sharedOpenCode: {
       recordTurn: vi.fn().mockResolvedValue(undefined),
@@ -115,6 +121,7 @@ function fixture() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(controlProviderAccountsAvailable).mockResolvedValue(true);
   vi.mocked(resolveTurnSandbox).mockResolvedValue({ userId: 'person', projectDefault: true });
   vi.mocked(resolveTurnAccount).mockResolvedValue({});
 });
@@ -143,10 +150,32 @@ describe('embedded session backend', () => {
     await writeFile(join(dir, 'supervisor.sock'), '');
     f.context.config = { controlPlaneRunner: true, dataVolumeRoot: root };
     f.session.projectId = null;
+    f.preparation.initiatedBy = undefined;
     expect(await f.resolve()).toBe(selected);
     expect(f.order).toEqual(['identity', 'ack', 'gateway']);
     expect(f.store.getProject).not.toHaveBeenCalled();
   });
+
+  it.each([null, CONTROL_PLANE_PROJECT_ID])(
+    'selects a personal account for Control project %s',
+    async (projectId) => {
+      const f = fixture();
+      const root = await mkdtemp(join(tmpdir(), 'verity-session-backend-'));
+      directories.push(root);
+      const dir = join(root, 'runners', CONTROL_PLANE_PROJECT_ID);
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, 'supervisor.sock'), '');
+      f.context.config = { controlPlaneRunner: true, dataVolumeRoot: root };
+      f.session.projectId = projectId;
+      f.store.getProject.mockResolvedValue({ ...project, kind: 'control_plane' });
+      vi.mocked(resolveTurnAccount).mockResolvedValue({ connectionId: 'claude-connection' });
+      const backend = await f.resolve();
+      expect(backend).toBeInstanceOf(ControlProviderBackend);
+      expect(backend).toMatchObject({ connectionId: 'claude-connection' });
+      expect(f.order).toEqual(['identity', 'ack', 'credential', 'gateway']);
+      expect(f.context.runtime.provisioner?.ensurePersonalSandbox).not.toHaveBeenCalled();
+    },
+  );
 
   it('fails closed when the dedicated control-plane Runner is disabled', async () => {
     const f = fixture();

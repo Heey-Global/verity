@@ -31,7 +31,7 @@ export interface VerityControlSessionRouteDeps {
   advancedModeEnabled: () => Promise<boolean>;
   ensureControlProject: () => Promise<ProjectRecord>;
   /** The model `viewer`'s new Control session starts with. */
-  resolveProjectModel?: (projectId: string, viewer: string) => Promise<string | undefined>;
+  resolveModel?: (projectId: string | null, viewer: string) => Promise<string | undefined>;
 }
 
 export function registerVerityControlSessionRoute(
@@ -53,14 +53,15 @@ export function registerVerityControlSessionRoute(
     return undefined;
   };
 
-  const createControlSession = async (): Promise<string> => {
+  const createControlSession = async (model: string, userId?: string | null): Promise<string> => {
     const worktree = await deps.worktrees.add(deps.makeBranch('verity-control'));
     const sessionId = randomUUID();
     try {
       await deps.eventStore.createSession({
         sessionId,
         worktree,
-        model: deps.defaultModel,
+        model,
+        ...(userId ? { createdByUserId: userId } : {}),
       });
       await deps.eventStore.renameSession(sessionId, VERITY_CONTROL_SESSION_NAME);
       return sessionId;
@@ -76,8 +77,8 @@ export function registerVerityControlSessionRoute(
     async (request, reply): Promise<{ sessionId: string } | { error: string }> => {
       if (await deps.advancedModeEnabled()) {
         const project = await deps.ensureControlProject();
-        const model = deps.resolveProjectModel
-          ? await deps.resolveProjectModel(project.id, viewerId(request))
+        const model = deps.resolveModel
+          ? await deps.resolveModel(project.id, viewerId(request))
           : deps.defaultModel;
         if (model === undefined) {
           reply.code(400);
@@ -106,7 +107,12 @@ export function registerVerityControlSessionRoute(
       }
       const existing = await existingControlSession();
       if (existing !== undefined) return { sessionId: existing };
-      const sessionId = await createControlSession();
+      const model = deps.resolveModel
+        ? await deps.resolveModel(null, viewerId(request))
+        : deps.defaultModel;
+      if (model === undefined)
+        return reply.code(400).send({ error: 'No model is available for Verity Control.' });
+      const sessionId = await createControlSession(model, request.localUserId);
       reply.code(201);
       return { sessionId };
     },
