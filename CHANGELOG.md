@@ -6,6 +6,15 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.135.2](https://github.com/Heey-Global/verity/compare/v4.135.1...v4.135.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **server:** apply built sandbox images instead of re-queuing and deferring them ([#3631](https://github.com/Heey-Global/verity/issues/3631)) ([52fdf6c](https://github.com/Heey-Global/verity/commit/52fdf6c1d96f0e98bcffc77f99627567f4403c3c))
+* **server:** run review steps from the Server's agent-seed and probe gateway sockets as the forwarder ([#3630](https://github.com/Heey-Global/verity/issues/3630)) ([0f66817](https://github.com/Heey-Global/verity/commit/0f66817396549d1c1ca9bb8e764bf51a6e4316d3))
+* **storage:** count covered rounds and name cache helper retention refusals ([#3629](https://github.com/Heey-Global/verity/issues/3629)) ([5e7c3ca](https://github.com/Heey-Global/verity/commit/5e7c3cad9e59b7c643268709555c68fd7842c68f))
+
 ## [4.135.1](https://github.com/Heey-Global/verity/compare/v4.135.0...v4.135.1) (2026-12-21)
 
 
