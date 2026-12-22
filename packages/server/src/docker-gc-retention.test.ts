@@ -99,8 +99,7 @@ describe('planImageRetention', () => {
     });
 
     it("changes nothing without the projects' selections", () => {
-      const { projectImages: _, ...unknown } = base;
-      expect(planImageSweep(unknown)).toEqual([]);
+      expect(planImageSweep({ ...base, projectImages: undefined })).toEqual([]);
     });
   });
 
