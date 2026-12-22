@@ -372,6 +372,103 @@ export async function packageCacheLeafMain() {
 }
 
 /** Only the broker can exclude actual child starts; a server activity snapshot cannot. */
+/** Entries and time one pass spends measuring unowned homes, after reclamation. */
+const HOME_USAGE_ENTRIES = 100_000;
+const HOME_USAGE_MS = 5_000;
+/** A home unchanged this long counts as idle in the usage report. */
+const HOME_IDLE_MS = 30 * 24 * 60 * 60_000;
+/** Where the next pass starts measuring, per session homes directory. */
+const homeUsageOffsets = new Map();
+
+/** Allocated bytes and newest modification of one home, never following links.
+ *  Undefined when the budget ends first: a partial home is not reported. */
+async function measureHome(home, budget) {
+  const seen = new Set();
+  const result = { bytes: 0, cacheBytes: 0, newest: 0 };
+  const stack = [{ path: home, cache: false }];
+  while (stack.length > 0) {
+    if (--budget.entries < 0 || Date.now() > budget.deadline) return undefined;
+    const { path, cache } = stack.pop();
+    const stats = await lstat(path);
+    result.newest = Math.max(result.newest, stats.mtimeMs);
+    if (stats.nlink > 1 && !stats.isDirectory()) {
+      const key = `${stats.dev}:${stats.ino}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    const bytes = stats.blocks * 512;
+    result.bytes += bytes;
+    if (cache) result.cacheBytes += bytes;
+    if (!stats.isDirectory()) continue;
+    const directory = await opendir(path);
+    for await (const entry of directory)
+      stack.push({
+        path: join(path, entry.name),
+        cache: cache || (path === home && entry.name === 'cache'),
+      });
+  }
+  return result;
+}
+
+/**
+ * Read-only size and age of session homes no requested session owns. Nothing
+ * here removes or changes a home: the report only shows what such homes hold.
+ * The walk is bounded and starts where the previous pass stopped, so a runtime
+ * with many homes is covered across passes.
+ */
+async function measureUnownedHomes(directory, names, markers, ends, now = Date.now()) {
+  const usage = {
+    homes: names.length,
+    measured: 0,
+    bytes: 0,
+    cacheBytes: 0,
+    withDeletedMarker: names.filter((name) => markers.has(name)).length,
+    deletedMarkers: markers.size,
+    idleHomes: 0,
+    idleBytes: 0,
+    oldestChange: null,
+    newestChange: null,
+    complete: true,
+  };
+  const sorted = [...names].sort();
+  const budget = {
+    entries: HOME_USAGE_ENTRIES,
+    deadline: Math.min(Date.now() + HOME_USAGE_MS, ends),
+  };
+  const start = sorted.length === 0 ? 0 : (homeUsageOffsets.get(directory) ?? 0) % sorted.length;
+  let next = start;
+  for (let index = 0; index < sorted.length; index++) {
+    const position = (start + index) % sorted.length;
+    let home;
+    try {
+      home = await measureHome(join(directory, sorted[position]), budget);
+    } catch {
+      // A home removed or unreadable meanwhile stays unmeasured.
+      usage.complete = false;
+      next = (position + 1) % sorted.length;
+      continue;
+    }
+    if (home === undefined) {
+      usage.complete = false;
+      next = position;
+      break;
+    }
+    usage.measured++;
+    usage.bytes += home.bytes;
+    usage.cacheBytes += home.cacheBytes;
+    if (now - home.newest >= HOME_IDLE_MS) {
+      usage.idleHomes++;
+      usage.idleBytes += home.bytes;
+    }
+    const changed = new Date(home.newest).toISOString();
+    if (usage.oldestChange === null || changed < usage.oldestChange) usage.oldestChange = changed;
+    if (usage.newestChange === null || changed > usage.newestChange) usage.newestChange = changed;
+    next = (position + 1) % sorted.length;
+  }
+  homeUsageOffsets.set(directory, next);
+  return usage;
+}
+
 export async function reclaimPackageCaches(request, options) {
   if (
     !Array.isArray(request.sessionIds) ||
@@ -402,8 +499,10 @@ export async function reclaimPackageCaches(request, options) {
   let safeHomes = true;
   // One blocker per pass, not one identical line per retained home.
   let unownedHomes = 0;
+  const unownedNames = [];
+  const deletedMarkers = new Set();
+  const directory = join(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, 'session-homes');
   try {
-    const directory = join(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, 'session-homes');
     const metadata = await lstat(directory).catch((error) => {
       if (error.code === 'ENOENT') return undefined;
       throw error;
@@ -422,8 +521,12 @@ export async function reclaimPackageCaches(request, options) {
       for await (const entry of entries) {
         if (++budget.entries > 100_000 || Date.now() > budget.deadline)
           throw new Error('package cache inventory limit');
-        if (/^[a-f0-9]{64}$/u.test(entry.name) && !owned.has(join(directory, entry.name)))
+        if (/^[a-f0-9]{64}$/u.test(entry.name) && !owned.has(join(directory, entry.name))) {
           unownedHomes++;
+          unownedNames.push(entry.name);
+        }
+        if (/^[a-f0-9]{64}\.deleted$/u.test(entry.name))
+          deletedMarkers.add(entry.name.slice(0, 64));
       }
     }
   } catch (error) {
@@ -487,6 +590,17 @@ export async function reclaimPackageCaches(request, options) {
   } finally {
     await lease?.close();
   }
+  // Measured after reclamation, on its own budget: it never delays a removal.
+  report.unownedHomeUsage = safeHomes
+    ? await measureUnownedHomes(
+        directory,
+        unownedNames,
+        deletedMarkers,
+        // Ends within the reclamation budget plus its own, however long reclamation took:
+        // the offline helper stops the broker after 25 s.
+        budget.deadline + HOME_USAGE_MS,
+      ).catch(() => null)
+    : null;
   return report;
 }
 

@@ -1364,6 +1364,88 @@ async function packageCacheLeafMain() {
   process.stdout.write(JSON.stringify(result));
   return true;
 }
+var HOME_USAGE_ENTRIES = 1e5;
+var HOME_USAGE_MS = 5e3;
+var HOME_IDLE_MS = 30 * 24 * 60 * 6e4;
+var homeUsageOffsets = /* @__PURE__ */ new Map();
+async function measureHome(home, budget) {
+  const seen = /* @__PURE__ */ new Set();
+  const result = { bytes: 0, cacheBytes: 0, newest: 0 };
+  const stack = [{ path: home, cache: false }];
+  while (stack.length > 0) {
+    if (--budget.entries < 0 || Date.now() > budget.deadline) return void 0;
+    const { path, cache } = stack.pop();
+    const stats = await lstat3(path);
+    result.newest = Math.max(result.newest, stats.mtimeMs);
+    if (stats.nlink > 1 && !stats.isDirectory()) {
+      const key = `${stats.dev}:${stats.ino}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    const bytes = stats.blocks * 512;
+    result.bytes += bytes;
+    if (cache) result.cacheBytes += bytes;
+    if (!stats.isDirectory()) continue;
+    const directory = await opendir(path);
+    for await (const entry of directory)
+      stack.push({
+        path: join4(path, entry.name),
+        cache: cache || path === home && entry.name === "cache"
+      });
+  }
+  return result;
+}
+async function measureUnownedHomes(directory, names, markers, ends, now = Date.now()) {
+  const usage = {
+    homes: names.length,
+    measured: 0,
+    bytes: 0,
+    cacheBytes: 0,
+    withDeletedMarker: names.filter((name) => markers.has(name)).length,
+    deletedMarkers: markers.size,
+    idleHomes: 0,
+    idleBytes: 0,
+    oldestChange: null,
+    newestChange: null,
+    complete: true
+  };
+  const sorted = [...names].sort();
+  const budget = {
+    entries: HOME_USAGE_ENTRIES,
+    deadline: Math.min(Date.now() + HOME_USAGE_MS, ends)
+  };
+  const start = sorted.length === 0 ? 0 : (homeUsageOffsets.get(directory) ?? 0) % sorted.length;
+  let next = start;
+  for (let index = 0; index < sorted.length; index++) {
+    const position = (start + index) % sorted.length;
+    let home;
+    try {
+      home = await measureHome(join4(directory, sorted[position]), budget);
+    } catch {
+      usage.complete = false;
+      next = (position + 1) % sorted.length;
+      continue;
+    }
+    if (home === void 0) {
+      usage.complete = false;
+      next = position;
+      break;
+    }
+    usage.measured++;
+    usage.bytes += home.bytes;
+    usage.cacheBytes += home.cacheBytes;
+    if (now - home.newest >= HOME_IDLE_MS) {
+      usage.idleHomes++;
+      usage.idleBytes += home.bytes;
+    }
+    const changed = new Date(home.newest).toISOString();
+    if (usage.oldestChange === null || changed < usage.oldestChange) usage.oldestChange = changed;
+    if (usage.newestChange === null || changed > usage.newestChange) usage.newestChange = changed;
+    next = (position + 1) % sorted.length;
+  }
+  homeUsageOffsets.set(directory, next);
+  return usage;
+}
 async function reclaimPackageCaches(request, options) {
   if (!Array.isArray(request.sessionIds) || request.sessionIds.length > 1e3 || new Set(request.sessionIds).size !== request.sessionIds.length || !Number.isSafeInteger(request.maxBytes) || request.maxBytes <= 0)
     throw new Error("invalid package cache reclamation request");
@@ -1387,8 +1469,10 @@ async function reclaimPackageCaches(request, options) {
   const budget = { entries: 0, deadline: Date.now() + 15e3 };
   let safeHomes = true;
   let unownedHomes = 0;
+  const unownedNames = [];
+  const deletedMarkers = /* @__PURE__ */ new Set();
+  const directory = join4(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, "session-homes");
   try {
-    const directory = join4(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, "session-homes");
     const metadata2 = await lstat3(directory).catch((error) => {
       if (error.code === "ENOENT") return void 0;
       throw error;
@@ -1401,8 +1485,12 @@ async function reclaimPackageCaches(request, options) {
       for await (const entry of entries) {
         if (++budget.entries > 1e5 || Date.now() > budget.deadline)
           throw new Error("package cache inventory limit");
-        if (/^[a-f0-9]{64}$/u.test(entry.name) && !owned.has(join4(directory, entry.name)))
+        if (/^[a-f0-9]{64}$/u.test(entry.name) && !owned.has(join4(directory, entry.name))) {
           unownedHomes++;
+          unownedNames.push(entry.name);
+        }
+        if (/^[a-f0-9]{64}\.deleted$/u.test(entry.name))
+          deletedMarkers.add(entry.name.slice(0, 64));
       }
     }
   } catch (error) {
@@ -1461,6 +1549,14 @@ async function reclaimPackageCaches(request, options) {
   } finally {
     await lease?.close();
   }
+  report.unownedHomeUsage = safeHomes ? await measureUnownedHomes(
+    directory,
+    unownedNames,
+    deletedMarkers,
+    // Ends within the reclamation budget plus its own, however long reclamation took:
+    // the offline helper stops the broker after 25 s.
+    budget.deadline + HOME_USAGE_MS
+  ).catch(() => null) : null;
   return report;
 }
 async function claimSessionHome(request, options) {

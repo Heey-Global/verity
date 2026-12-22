@@ -278,7 +278,13 @@ turn whose owning session cannot be resolved no longer withholds every session:
 the known sessions without a turn in flight stay eligible, and a home any live
 process holds is retained through its lease. Homes no known session owns are
 retained and reported once per pass, with their count
-(`unownedSessionHomes`).
+(`unownedSessionHomes`). After reclamation the broker measures them read-only on
+its own bounded budget (`unownedHomeUsage`, per runtime in the runner samples):
+measured homes, allocated bytes and the share under `cache/`, homes unchanged
+for 30 days and their bytes, the oldest and newest change, and how many have a
+`<session-hash>.deleted` marker. Each pass continues where the previous one
+stopped; `complete` is false until one pass covers every home. The Server cannot
+read runner runtimes itself, so the volume breakdown shows them as unreadable.
 
 A sleeping project with no supervisor listener can use a short-lived trusted
 sandbox helper without waking its project. This fallback requires the project

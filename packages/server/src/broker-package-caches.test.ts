@@ -7,8 +7,10 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { createConnection } from 'node:net';
@@ -414,6 +416,53 @@ describe('broker package caches', () => {
     expect(report).toMatchObject({ legacyBytes: null, removedBytes: 0, usageComplete: false });
     expect(report.blockers).toContain('session home ownership is unknown');
     expect((await lstat(path)).isDirectory()).toBe(true);
+  });
+
+  it('measures unowned homes read-only: size, cache share, age and deletion markers', async () => {
+    const idle = await legacy('stranger-idle');
+    const fresh = await legacy('stranger-fresh');
+    await writeFile(join(idle.home, 'state', 'transcript'), 'agent transcript');
+    // Old enough to count as idle: every entry of the home unchanged for 40 days.
+    const old = new Date(Date.now() - 40 * 24 * 60 * 60_000);
+    const age = async (path: string): Promise<void> => {
+      const stats = await lstat(path);
+      if (stats.isDirectory()) for (const name of await readdir(path)) await age(join(path, name));
+      await utimes(path, old, old);
+    };
+    await age(idle.home);
+    await writeFile(`${fresh.home}.deleted`, '{}');
+    const owned = await legacy('owned');
+    const report = await reclaimPackageCaches({ sessionIds: ['owned'], maxBytes: cap }, options);
+    expect(report.unownedHomeUsage).toMatchObject({
+      homes: 2,
+      measured: 2,
+      withDeletedMarker: 1,
+      deletedMarkers: 1,
+      idleHomes: 1,
+      complete: true,
+    });
+    const unowned = report.unownedHomeUsage!;
+    expect(unowned.cacheBytes).toBeGreaterThan(0);
+    expect(unowned.bytes).toBeGreaterThan(unowned.cacheBytes);
+    expect(unowned.idleBytes).toBeGreaterThan(0);
+    expect(unowned.idleBytes).toBeLessThan(unowned.bytes);
+    expect(unowned.oldestChange! < unowned.newestChange!).toBe(true);
+    // Nothing of an unowned home is touched.
+    for (const home of [idle, fresh]) expect((await lstat(home.path)).isDirectory()).toBe(true);
+    expect(await readFile(join(idle.home, 'state', 'transcript'), 'utf8')).toBe('agent transcript');
+    // The requested home's idle cache is reclaimed as before.
+    await expect(lstat(owned.path)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('reports no unowned home usage when every home belongs to a requested session', async () => {
+    await legacy('owned');
+    const report = await reclaimPackageCaches({ sessionIds: ['owned'], maxBytes: cap }, options);
+    expect(report.unownedHomeUsage).toMatchObject({
+      homes: 0,
+      measured: 0,
+      bytes: 0,
+      complete: true,
+    });
   });
 
   it('reclaims idle requested homes, retains a home whose lock a live child holds, and reports unowned homes once', async () => {

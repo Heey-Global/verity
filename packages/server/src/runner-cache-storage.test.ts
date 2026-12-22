@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { MaintenanceImageError } from './maintenance-image.js';
+import { evidenceSchema, storageEvidence } from './storage-evidence.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   RunnerCacheStorage,
@@ -456,6 +457,42 @@ describe('bounded runner cache failure diagnostics', () => {
     expect(storage.lastReport?.blockers).toEqual([
       'Project one: session home ownership is unknown (3 session homes retained) reports=1 blockedBytes=unknown projectSharedBytes=30 projectLegacyBytes=unknown usageComplete=false',
     ]);
+  });
+});
+
+describe('unowned session home usage', () => {
+  it('carries the read-only measurement into the runtime sample and its diagnostics', async () => {
+    const usage = {
+      homes: 3,
+      measured: 2,
+      bytes: 5_000,
+      cacheBytes: 3_000,
+      withDeletedMarker: 1,
+      deletedMarkers: 1,
+      idleHomes: 1,
+      idleBytes: 2_000,
+      oldestChange: '2026-10-01T00:00:00.000Z',
+      newestChange: '2026-12-20T00:00:00.000Z',
+      complete: false,
+    };
+    const storage = new RunnerCacheStorage({
+      listRuntimes: async () => [
+        { projectId: 'one', sessionIds: [] },
+        { projectId: 'two', sessionIds: [] },
+      ],
+      request: async (projectId) =>
+        projectId === 'one' ? response({ unownedHomeUsage: usage }) : response(),
+    });
+    await storage.runOnce();
+    const samples = storage.lastReport?.coverage?.samples ?? [];
+    // Unowned bytes count toward a sample's size, so that runtime ranks first.
+    expect(samples[0]?.unownedHomes).toEqual(usage);
+    expect(samples[1]?.unownedHomes).toBeUndefined();
+    const evidence = storageEvidence(
+      { runnerCaches: storage.lastReport ?? null },
+      usage.newestChange,
+    );
+    expect(evidenceSchema.parse(evidence).largest.runner[0]?.unownedHomes).toEqual(usage);
   });
 });
 
