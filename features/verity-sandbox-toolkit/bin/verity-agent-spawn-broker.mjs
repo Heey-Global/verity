@@ -366,7 +366,7 @@ import { isAbsolute as isAbsolute2, join as join4 } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 
 // features/verity-sandbox-toolkit/src/spawn-broker/opencode-providers.mjs
-function openCodeProviderNames2(config) {
+function openCodeProviderNames(config) {
   return Object.keys(config?.provider ?? {}).filter(
     (name) => name === "verity" || /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name)
   );
@@ -385,11 +385,11 @@ function openCodeTurnProviders(config, request, env) {
     const selection = selectControlOpenCodeProvider(request, env);
     const account = selection?.account;
     const provider = account === void 0 ? "verity" : `verity-${account}`;
-    return selection !== void 0 || openCodeProviderNames2(config).includes(provider) ? /* @__PURE__ */ new Map([
+    return selection !== void 0 || openCodeProviderNames(config).includes(provider) ? /* @__PURE__ */ new Map([
       [provider, controlProviderPlaceholder(placeholder, account, request.turnCapability)]
     ]) : /* @__PURE__ */ new Map();
   }
-  const names = openCodeProviderNames2(config);
+  const names = openCodeProviderNames(config);
   const scoped = new Map(
     names.filter((name) => name !== "verity").map((name) => [name, `${placeholder}.${name.slice("verity-".length)}`])
   );

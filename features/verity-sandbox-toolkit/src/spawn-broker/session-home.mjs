@@ -34,7 +34,11 @@ import {
   validateImmutablePath,
   waitForSessionHome,
 } from './request.mjs';
-import { openCodeTurnProviders, selectControlOpenCodeProvider } from './opencode-providers.mjs';
+import {
+  openCodeProviderNames,
+  openCodeTurnProviders,
+  selectControlOpenCodeProvider,
+} from './opencode-providers.mjs';
 import { validateRunnerRuntimeStats } from './process.mjs';
 
 async function packageCacheDirectory(options) {

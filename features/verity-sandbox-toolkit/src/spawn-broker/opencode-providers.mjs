@@ -1,6 +1,6 @@
 import { controlProviderPlaceholder, providerTurnBadge } from './request.mjs';
 
-function openCodeProviderNames(config) {
+export function openCodeProviderNames(config) {
   return Object.keys(config?.provider ?? {}).filter(
     (name) =>
       name === 'verity' || /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name),
