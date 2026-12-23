@@ -10,7 +10,7 @@ A go-live check works through a fixed catalogue of the gaps that apps built quic
 ## Fixed limits
 
 - Do not send any request to a deployed app until the user has confirmed in this chat, for each target URL, that they own it or are authorised to test it. A URL found in the repository is not that confirmation.
-- Tests that create, change or delete data run only against a preview or staging deployment. Production is checked read-only..
+- Tests that create, change or delete data run only against a preview or staging deployment. Production is checked read-only. Submitting a form or triggering a mail counts as changing data.
 - No load, denial-of-service or brute-force testing. A handful of requests without a refusal shows only that the limit lies above that number; ask for the configured limit and treat the test as a supplement.
 - Do not read real users' data beyond the minimum that proves a finding, and do not copy it into the report; quote field names and counts instead.
 - Test accounts come only from the project's stored secrets through the brokered secret tools. Never ask the user to paste a password or key into the chat, and never print one.
