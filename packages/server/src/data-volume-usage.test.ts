@@ -434,24 +434,27 @@ it('resumes across repeated restarts without recounting hardlinks or the checkpo
   expect(result?.categories).toEqual(baseline.diagnostics().complete?.categories);
   expect(result?.sharedBytes).toEqual(baseline.diagnostics().complete?.sharedBytes);
 });
-it.each(['corrupt', 'symlink', 'future'])('rejects a %s volume checkpoint', async (kind) => {
-  const { root, outside } = fixture();
-  const file = join(root, 'volume-scan.json');
-  if (kind === 'symlink') symlinkSync(join(outside, 'huge.bin'), file);
-  else writeFileSync(file, kind === 'future' ? '{"version":99}' : '{');
-  const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 1, continueAfterMs: 0 });
-  await scan.runOnce();
-  expect(scan.diagnostics().checkpointIssue).toBe('invalid');
-  expect(scan.progress()?.entries).toBe(1);
-  expect((await lstat(join(outside, 'huge.bin'))).size).toBe(1024 * 1024);
-  const reason = { corrupt: 'syntax', symlink: 'ELOOP', future: 'schema' }[kind];
-  expect(scan.diagnostics().checkpointProblem).toMatchObject({ kind: 'restore', reason });
-  // The cause outlives the pass that saw it; the validity flag does not.
-  await scan.runOnce();
-  expect(scan.diagnostics().checkpointIssue).toBeUndefined();
-  expect(scan.diagnostics().checkpointProblem).toMatchObject({ kind: 'restore', reason });
-  expect(scan.diagnostics().checkpointWrittenAt).toEqual(expect.any(String));
-});
+it.each(['corrupt', 'symlink', 'future'] as const)(
+  'rejects a %s volume checkpoint',
+  async (kind) => {
+    const { root, outside } = fixture();
+    const file = join(root, 'volume-scan.json');
+    if (kind === 'symlink') symlinkSync(join(outside, 'huge.bin'), file);
+    else writeFileSync(file, kind === 'future' ? '{"version":99}' : '{');
+    const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 1, continueAfterMs: 0 });
+    await scan.runOnce();
+    expect(scan.diagnostics().checkpointIssue).toBe('invalid');
+    expect(scan.progress()?.entries).toBe(1);
+    expect((await lstat(join(outside, 'huge.bin'))).size).toBe(1024 * 1024);
+    const reason = { corrupt: 'syntax', symlink: 'ELOOP', future: 'schema' }[kind];
+    expect(scan.diagnostics().checkpointProblem).toMatchObject({ kind: 'restore', reason });
+    // The cause outlives the pass that saw it; the validity flag does not.
+    await scan.runOnce();
+    expect(scan.diagnostics().checkpointIssue).toBeUndefined();
+    expect(scan.diagnostics().checkpointProblem).toMatchObject({ kind: 'restore', reason });
+    expect(scan.diagnostics().checkpointWrittenAt).toEqual(expect.any(String));
+  },
+);
 it('names an oversized volume checkpoint as such', async () => {
   const { root } = fixture();
   const { truncate } = await import('node:fs/promises');
@@ -464,15 +467,42 @@ it('names an oversized volume checkpoint as such', async () => {
     reason: 'oversized',
   });
 });
-it.each(['directory', 'fifo'])('names a %s volume checkpoint as not a file', async (kind) => {
+it.each(['directory', 'fifo'] as const)(
+  'names a %s volume checkpoint as not a file',
+  async (kind) => {
+    const { root } = fixture();
+    const file = join(root, 'volume-scan.json');
+    if (kind === 'directory') mkdirSync(file);
+    else execFileSync('mkfifo', [file]);
+    const { restoreVolume, CheckpointNotFileError } = await import('./data-volume-checkpoint.js');
+    await expect(restoreVolume(root, {} as never, 1)).rejects.toBeInstanceOf(
+      CheckpointNotFileError,
+    );
+  },
+);
+
+it.each([
+  ['a FIFO', 'not-file'],
+  ['an inconsistent checkpoint', 'inconsistent'],
+] as const)('reports %s as %s when restoring', async (kind, reason) => {
   const { root } = fixture();
   const file = join(root, 'volume-scan.json');
-  if (kind === 'directory') mkdirSync(file);
-  else execFileSync('mkfifo', [file]);
-  const { restoreVolume, CheckpointNotFileError } = await import('./data-volume-checkpoint.js');
-  await expect(restoreVolume(root, {} as never, 1)).rejects.toBeInstanceOf(CheckpointNotFileError);
+  if (reason === 'not-file') execFileSync('mkfifo', [file]);
+  else {
+    await new DataVolumeUsage({
+      root,
+      persist: true,
+      entryBudget: 4,
+      continueAfterMs: 0,
+    }).runOnce();
+    const saved = JSON.parse(await readFile(file, 'utf8')) as { entries: number };
+    writeFileSync(file, JSON.stringify({ ...saved, entries: 0 }));
+  }
+  const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 1, continueAfterMs: 0 });
+  await scan.runOnce();
+  expect(scan.diagnostics().checkpointIssue).toBe('invalid');
+  expect(scan.diagnostics().checkpointProblem).toMatchObject({ kind: 'restore', reason });
 });
-
 it('rejects a checkpoint copied to another volume root', async () => {
   const { root } = fixture();
   const other = fixture().root;
