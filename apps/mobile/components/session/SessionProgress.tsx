@@ -555,7 +555,12 @@ function MergeButton({
         onPress={merge.press}
       />
       {merge.error ? (
-        <Text variant="footnote" tone="attention" style={styles.mergeError}>
+        <Text
+          variant="footnote"
+          tone={merge.retryable ? 'muted' : 'attention'}
+          numberOfLines={merge.retryable ? 2 : undefined}
+          style={styles.mergeError}
+        >
           {merge.error}
         </Text>
       ) : null}

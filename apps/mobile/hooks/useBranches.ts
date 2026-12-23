@@ -500,10 +500,12 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
 
   const mergePullRequest = useCallback<UseBranches['mergePullRequest']>(
     async (number, repositoryId, expectedHeadSha) => {
+      let answered = false;
       try {
         await (repositoryId === undefined && expectedHeadSha === undefined
           ? client.mergePullRequest(sessionId, number)
           : client.mergePullRequest(sessionId, number, expectedHeadSha, repositoryId));
+        answered = true;
         const snapshot = cachedBranches(client, sessionId);
         const isDefault =
           repositoryId === undefined ||
@@ -562,21 +564,36 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
         await load({ fresh: true });
         return { ok: true };
       } catch (err) {
+        // No answer from Core (connection dropped, app sent to the background) or a
+        // relay's 502/504: the merge may or may not have happened, so this is not a
+        // refusal. Re-read the status and offer Refresh instead of the diagnostics.
+        // An error after Core confirmed the merge is not in question and keeps its message.
+        const unconfirmed =
+          !answered &&
+          (!(err instanceof VerityApiError) || err.status === 502 || err.status === 504);
+        if (unconfirmed) {
+          publishPullRequestStatusMutation({ sessionId });
+          void load();
+          return {
+            ok: false,
+            retryable: true,
+            message: 'Connection lost before the merge was confirmed. Refresh to check.',
+          };
+        }
+        if (!(err instanceof VerityApiError))
+          return { ok: false, message: err instanceof Error ? err.message : String(err) };
         const retryable =
-          err instanceof VerityApiError &&
-          (err.code === 'merge_status_pending' || err.code === 'merge_status_unavailable');
-        if (err instanceof VerityApiError && (err.status === 409 || retryable)) {
+          err.code === 'merge_status_pending' || err.code === 'merge_status_unavailable';
+        if (err.status === 409 || retryable) {
           publishPullRequestStatusMutation({ sessionId });
           void load();
         }
         return {
           ok: false,
-          permissionDenied: err instanceof VerityApiError && err.code === 'merge_permission_denied',
+          permissionDenied: err.code === 'merge_permission_denied',
           ...(retryable ? { retryable: true } : {}),
-          ...(err instanceof VerityApiError && err.code === 'merge_review_missing'
-            ? { reviewMissing: true }
-            : {}),
-          message: err instanceof Error ? err.message : String(err),
+          ...(err.code === 'merge_review_missing' ? { reviewMissing: true } : {}),
+          message: err.message,
         };
       }
     },

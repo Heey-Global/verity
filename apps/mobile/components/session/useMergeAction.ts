@@ -69,6 +69,8 @@ export interface MergeAction {
   enabled: boolean;
   /** The forge's refusal of the last attempt, until the pull request changes. */
   error: string | undefined;
+  /** The error is an open question (status pending, connection lost), not a refusal. */
+  retryable: boolean;
   press(): void;
 }
 
@@ -211,6 +213,7 @@ export function useMergeAction({
     accessibilityLabel,
     enabled,
     error: rejected ? error : undefined,
+    retryable: rejected && retryable,
     press: button.kind === 'refresh' ? refresh : merge,
   };
 }

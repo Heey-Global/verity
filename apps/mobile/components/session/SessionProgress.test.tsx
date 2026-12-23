@@ -147,6 +147,28 @@ it('shows the retryable merge error until the user refreshes', async () => {
   expect(screen.queryByText(message)).toBeNull();
 });
 
+it('shows an open merge question muted and a refusal in the attention color', async () => {
+  let muted: string | undefined;
+  let attention: string | undefined;
+  function Progress({ retryable }: { retryable: boolean }) {
+    const { colors } = useUnistyles().theme;
+    muted = colors.textMuted;
+    attention = colors.attention;
+    const onMerge = jest.fn().mockResolvedValue({ ok: false, retryable, message: 'Not merged' });
+    return (
+      <SessionProgress view={view({ pullRequests: [pull('app', 42)] })} {...actions({ onMerge })} />
+    );
+  }
+  for (const retryable of [true, false]) {
+    const rendered = await render(<Progress retryable={retryable} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Merge pull request 42 in app' }));
+    expect(await screen.findByText('Not merged')).toHaveStyle({
+      color: retryable ? muted : attention,
+    });
+    await rendered.unmount();
+  }
+});
+
 it('keeps a refused merge visible until the pull request changes', async () => {
   const onMerge = jest.fn().mockResolvedValue({ ok: false, message: 'Required review missing' });
   await render(
