@@ -401,6 +401,49 @@ import { constants as constants2, lstatSync } from "node:fs";
 import { isAbsolute as isAbsolute2, join as join4 } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 
+// features/verity-sandbox-toolkit/src/spawn-broker/opencode-providers.mjs
+function openCodeProviderNames(config) {
+  return Object.keys(config?.provider ?? {}).filter(
+    (name) => name === "verity" || /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name)
+  );
+}
+function selectControlOpenCodeProvider(request, env) {
+  if (env?.VERITY_CONTROL_MEMORY_URL === void 0) return void 0;
+  const model = request.sessionEnv?.VERITY_SESSION_MODEL;
+  if (typeof model !== "string" || !model.startsWith("verity-")) return void 0;
+  const selected = /^verity-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(.+)$/u.exec(model);
+  if (selected === null) throw new Error("Invalid Control OpenCode model");
+  return { account: selected[1], model: selected[2] };
+}
+function openCodeTurnProviders(config, request, env) {
+  const placeholder = "verity-opencode-gateway-placeholder-v1";
+  if (env?.VERITY_CONTROL_MEMORY_URL !== void 0) {
+    const selection = selectControlOpenCodeProvider(request, env);
+    const account = selection?.account;
+    const provider = account === void 0 ? "verity" : `verity-${account}`;
+    return selection !== void 0 || openCodeProviderNames(config).includes(provider) ? /* @__PURE__ */ new Map([
+      [provider, controlProviderPlaceholder(placeholder, account, request.turnCapability)]
+    ]) : /* @__PURE__ */ new Map();
+  }
+  const names = openCodeProviderNames(config);
+  const scoped = new Map(
+    names.filter((name) => name !== "verity").map((name) => [name, `${placeholder}.${name.slice("verity-".length)}`])
+  );
+  const scopedKeys = new Set(scoped.values());
+  const providers = /* @__PURE__ */ new Map();
+  const turnBadge = providerTurnBadge(request.turnCapability);
+  for (const name of names) {
+    const key = name === "verity" ? config.provider.verity?.options?.apiKey : scoped.get(name);
+    if (typeof key === "string" && key.startsWith(`${placeholder}.`)) {
+      if (turnBadge !== void 0 && scopedKeys.has(key))
+        providers.set(name, `${key}.${turnBadge}`);
+    } else if (name === "verity") {
+      providers.set(name, placeholder);
+    }
+  }
+  return providers;
+}
+
 // features/verity-sandbox-toolkit/src/spawn-broker/process.mjs
 import { spawn as spawn2 } from "node:child_process";
 import { createManagedSecretServers } from "./verity-managed-secret-servers.mjs";
@@ -2002,47 +2045,6 @@ function restrictedOpenCodePermissions() {
     { action: "*", resource: "*", effect: "deny" },
     { action: "verity_*", resource: "*", effect: "allow" }
   ];
-}
-function openCodeProviderNames(config) {
-  return Object.keys(config?.provider ?? {}).filter(
-    (name) => name === "verity" || /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name)
-  );
-}
-function selectControlOpenCodeProvider(request, env) {
-  if (env?.VERITY_CONTROL_MEMORY_URL === void 0) return void 0;
-  const model = request.sessionEnv?.VERITY_SESSION_MODEL;
-  if (typeof model !== "string" || !model.startsWith("verity-")) return void 0;
-  const selected = /^verity-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(.+)$/u.exec(model);
-  if (selected === null) throw new Error("Invalid Control OpenCode model");
-  return { account: selected[1], model: selected[2] };
-}
-function openCodeTurnProviders(config, request, env) {
-  const placeholder = "verity-opencode-gateway-placeholder-v1";
-  if (env?.VERITY_CONTROL_MEMORY_URL !== void 0) {
-    const selection = selectControlOpenCodeProvider(request, env);
-    const account = selection?.account;
-    const provider = account === void 0 ? "verity" : `verity-${account}`;
-    return selection !== void 0 || openCodeProviderNames(config).includes(provider) ? /* @__PURE__ */ new Map([
-      [provider, controlProviderPlaceholder(placeholder, account, request.turnCapability)]
-    ]) : /* @__PURE__ */ new Map();
-  }
-  const names = openCodeProviderNames(config);
-  const scoped = new Map(
-    names.filter((name) => name !== "verity").map((name) => [name, `${placeholder}.${name.slice("verity-".length)}`])
-  );
-  const scopedKeys = new Set(scoped.values());
-  const providers = /* @__PURE__ */ new Map();
-  const turnBadge = providerTurnBadge(request.turnCapability);
-  for (const name of names) {
-    const key = name === "verity" ? config.provider.verity?.options?.apiKey : scoped.get(name);
-    if (typeof key === "string" && key.startsWith(`${placeholder}.`)) {
-      if (turnBadge !== void 0 && scopedKeys.has(key))
-        providers.set(name, `${key}.${turnBadge}`);
-    } else if (name === "verity") {
-      providers.set(name, placeholder);
-    }
-  }
-  return providers;
 }
 function restrictedOpenCodePolicies(providers = ["verity"]) {
   return [
