@@ -23,7 +23,8 @@ const EVENT_LOOP_QUIET = 0.3;
  * the threshold. There the load average reads zero, so no quiet run starts; on a
  * host whose kernel charges that work to the process it must be confirmed in
  * operation. A wrong pause only falls back to the regular spacing, which
- * `lastRun.cause` shows.
+ * `lastRun.cause` shows. The times are the host's, not the container's: other
+ * containers on the same CPUs count as foreign, as they compete for them.
  */
 const FOREIGN_CPU_PRESSURE = 0.8;
 const FOREIGN_CPU_WINDOWS = 2;
@@ -188,19 +189,19 @@ export class MaintenanceLoad {
           if (!before) return 'unknown';
           const after = { host: hostCpu(), own: ownCpu(), at: now() };
           const own = after.own - before.own;
+          const reported = after.host.total - before.host.total;
           // Time spent waiting on storage or stolen by a hypervisor is missing from
           // the reported total; it was not taken by others either.
-          const capacity = Math.max(
-            after.host.total - before.host.total,
-            (after.at - before.at) * after.host.count,
-          );
+          const capacity = Math.max(reported, (after.at - before.at) * after.host.count);
           // What the scan left to others, and how much of it others took.
           const left = capacity - own;
           const foreign = after.host.busy - before.host.busy - own;
           before = after;
           // A platform that reports no CPU time gives no signal.
-          if (!(left > 0) || !Number.isFinite(foreign)) return 'unknown';
-          foreignWindows = foreign / left >= FOREIGN_CPU_PRESSURE ? foreignWindows + 1 : 0;
+          if (!(reported > 0) || !Number.isFinite(foreign)) return 'unknown';
+          // Nothing left means the scan itself used every CPU: its own load is no pressure.
+          foreignWindows =
+            left > 0 && foreign / left >= FOREIGN_CPU_PRESSURE ? foreignWindows + 1 : 0;
           if (foreignWindows >= FOREIGN_CPU_WINDOWS) return 'cpu';
           if (!monitor) return 'unknown';
           // Too few samples means the loop could not even run the sampling timer.

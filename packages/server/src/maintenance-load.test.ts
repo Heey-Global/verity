@@ -179,6 +179,11 @@ describe('maintenance load', () => {
       for (let i = 0; i < 5; i++) expect(run.pressure()).toBeUndefined();
     });
 
+    it('takes a scan using every CPU of a small host as its own load', () => {
+      const run = watched({ cpus: 1, own: 1, foreign: [0] });
+      for (let i = 0; i < 5; i++) expect(run.pressure()).toBeUndefined();
+    });
+
     it('pauses on foreign CPU load only once it holds for two windows', () => {
       // Four CPU-bound processes next to the scan, as measured.
       const run = watched({ own: 0.3, foreign: [0.85, 0.5, 0.83, 0.93] });
@@ -198,6 +203,11 @@ describe('maintenance load', () => {
       ['exceptional event loop delay', { p95Ms: 150 }, 'event-loop'],
       ['a loop too blocked to sample', { samples: 3 }, 'event-loop'],
       ['no CPU time reported', { hostCpu: () => ({ busy: 0, total: 0, count: 0 }) }, 'unknown'],
+      [
+        'CPU times that do not advance',
+        { hostCpu: () => ({ busy: 0, total: 0, count: 4 }) },
+        'unknown',
+      ],
       [
         'failing CPU times',
         {

@@ -231,7 +231,8 @@ sandbox kernel's work for the scan is not charged to the Server, and a scan
 alone read anywhere from 21% to above the threshold. There the load average
 reads zero, so no quiet run starts; elsewhere the reading must be confirmed in
 operation. CPU time spent waiting on storage or stolen by a hypervisor counts as
-left to others. Where `lastRun.cause` keeps reading `cpu` without other load,
+left to others. CPU times are the host's, so other containers on the same CPUs
+count as foreign load. Where `lastRun.cause` keeps reading `cpu` without other load,
 quiet runs fall back to the regular spacing. A signal
 that cannot be read, or a loop too blocked to sample its delay, also pauses the
 run. Regular runs are not watched. The round and its checkpoint stay as they
