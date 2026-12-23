@@ -218,13 +218,14 @@ is not quiet then, the run waits out the regular 15 minutes. A `quiet` schedule
 in the diagnostics is therefore confirmed only at its next run. A quiet run yields at its next safe point (every 256 entries) once a build or
 session start begins, or once that check fails, and the following run keeps the
 regular spacing. A quiet run also pauses at its next safe point, at most once a second, on
-exceptional pressure: a one-minute load average of at least one per CPU, or an
-event loop delay of at least 100 ms at the 95th percentile. Delay rather than
-utilisation is watched because the scan keeps the loop busy but yields between
-entries: measured with a 95,574-entry scan in 20 seconds, the delay stayed at
-11-12 ms (p95) as when idle. The load threshold is twice the quiet start
-threshold, and within 20 seconds the one-minute average takes up only about a
-third of the run's own load, so only load from elsewhere crosses it. A signal
+exceptional pressure: a one-minute load average of at least one per CPU that has
+also risen since the run began by more than the run's own threads can add
+(about 0.28 per runnable libuv or main thread within 20 seconds) plus half a
+load per CPU, or an event loop delay of at least 100 ms at the 95th percentile.
+Delay rather than utilisation is watched because the scan keeps the loop busy
+but yields between entries: measured with a 95,574-entry scan in 20 seconds, the
+delay stayed at 11-12 ms (p95) as when idle. Comparing with the load at the
+run's start keeps a host with one or two CPUs from pausing on its own scan. A signal
 that cannot be read, or a loop too blocked to sample its delay, also pauses the
 run. Regular runs are not watched. The round and its checkpoint stay as they
 are, and the next run follows the regular spacing; `lastRun.cause` in the

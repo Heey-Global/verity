@@ -106,6 +106,9 @@ describe('maintenance load', () => {
   describe('pressure during a quiet run', () => {
     type Options = {
       average?: number | (() => number[]);
+      /** The load when the run began; `average` is reported from then on. */
+      base?: number;
+      cpus?: number;
       p95Ms?: number;
       samples?: number;
       delayMonitor?: Deps['delayMonitor'];
@@ -122,9 +125,18 @@ describe('maintenance load', () => {
         count: options.samples ?? 50,
       };
       const { average = 0.4 } = options;
+      let started = false;
       const probe = load({
         now: () => clock,
-        loadavg: typeof average === 'function' ? average : () => [average, 0.4, 0.4],
+        cpus: () => options.cpus ?? 4,
+        loadavg:
+          typeof average === 'function'
+            ? average
+            : () => {
+                const value = started || options.base === undefined ? average : options.base;
+                started = true;
+                return [value, 0.4, 0.4];
+              },
         delayMonitor: options.delayMonitor ?? (() => monitor),
       });
       const watch = probe.watch();
@@ -150,14 +162,28 @@ describe('maintenance load', () => {
       expect(run.monitor.enabled).toBe(false);
     });
 
+    it.each([
+      ['one CPU', 1, 1.8],
+      ['two CPUs', 2, 2.2],
+      ['four CPUs', 4, 3.2],
+    ])('tolerates the most its own threads can add on %s', (_, cpus, average) => {
+      // Started quiet at 0.4 per CPU; its own five runnable threads add up to 1.42.
+      expect(watched({ cpus, base: 0.4 * cpus, average }).pressure()).toBeUndefined();
+    });
+
+    it('needs a full load per CPU even after a large rise', () => {
+      expect(watched({ cpus: 8, base: 0.1, average: 7 }).pressure()).toBeUndefined();
+    });
+
     it('judges at most once per window', () => {
-      const run = watched({ average: 8 });
+      const run = watched({ base: 0.4, average: 8 });
       expect(run.early()).toBeUndefined();
       expect(run.pressure()).toBe('cpu');
     });
 
     it.each([
-      ['exceptional CPU load', { average: 4 }, 'cpu'],
+      ['exceptional CPU load', { base: 0.4, average: 4.4 }, 'cpu'],
+      ['exceptional CPU load on one CPU', { cpus: 1, base: 0.4, average: 2.5 }, 'cpu'],
       ['exceptional event loop delay', { p95Ms: 150 }, 'event-loop'],
       ['a loop too blocked to sample', { samples: 3 }, 'event-loop'],
       ['no load average', { average: 0 }, 'unknown'],

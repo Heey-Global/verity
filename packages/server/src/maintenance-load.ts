@@ -11,13 +11,17 @@ const CPU_QUIET = 0.5;
 /** Share of time the event loop may be busy between checks. */
 const EVENT_LOOP_QUIET = 0.3;
 /**
- * During a quiet run, the load per CPU (one-minute average) that pauses it. The
- * run only starts below CPU_QUIET, and in its 20 seconds the one-minute average
- * takes up at most about a third of the run's own load (1 - e^(-20/60)); even a
- * scan keeping every libuv thread and the main thread runnable on a single CPU
- * stays below this, so only load from elsewhere crosses it.
+ * During a quiet run, CPU pressure needs both: a one-minute load of at least
+ * CPU_PRESSURE per CPU, and a rise since the run began that the run itself
+ * cannot explain. Within 20 seconds the one-minute average moves at most
+ * 1 - e^(-20/60) ≈ 0.2835 of the way to the run's own runnable count (every
+ * libuv thread plus the main thread), so the run's own share is bounded by
+ * OWN_RISE × that count; FOREIGN_MARGIN per CPU on top keeps a small host from
+ * pausing on its own scan.
  */
 const CPU_PRESSURE = 1.0;
+const OWN_RISE = 1 - Math.exp(-20 / 60);
+const FOREIGN_MARGIN = 0.5;
 /**
  * During a quiet run, the event loop delay (95th percentile) that pauses it.
  * Delay, not utilisation: the scan keeps the loop busy but yields between
@@ -137,6 +141,15 @@ export class MaintenanceLoad {
       monitor = undefined;
     }
     let judged = now();
+    // The load the run started from, and the most its own threads can add.
+    let base: number | undefined;
+    try {
+      const first = (this.deps.loadavg ?? loadavg)()[0];
+      if (first !== undefined && first > 0) base = first;
+    } catch {
+      base = undefined;
+    }
+    const threads = (Number(process.env.UV_THREADPOOL_SIZE) || 4) + 1;
     return {
       pressure: () => {
         if (now() - judged < PRESSURE_WINDOW_MS) return undefined;
@@ -145,7 +158,12 @@ export class MaintenanceLoad {
           const average = (this.deps.loadavg ?? loadavg)()[0];
           const cpus = (this.deps.cpus ?? availableParallelism)();
           if (average === undefined || !(average > 0) || !(cpus > 0)) return 'unknown';
-          if (average / cpus >= CPU_PRESSURE) return 'cpu';
+          if (base === undefined) return 'unknown';
+          if (
+            average / cpus >= CPU_PRESSURE &&
+            average - base >= OWN_RISE * threads + FOREIGN_MARGIN * cpus
+          )
+            return 'cpu';
           if (!monitor) return 'unknown';
           // Too few samples means the loop could not even run the sampling timer.
           if (monitor.count < PRESSURE_MIN_SAMPLES) return 'event-loop';
