@@ -6,6 +6,33 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.137.0](https://github.com/Heey-Global/verity/compare/v4.136.2...v4.137.0) (2026-12-23)
+
+
+### Features
+
+* **agent:** add go-live check Skill ([#3676](https://github.com/Heey-Global/verity/issues/3676)) ([5a055eb](https://github.com/Heey-Global/verity/commit/5a055ebd6df35ab792fce257962ac1eba3ebfcdf))
+* dev-server start cards answer Deny, Allow once and Allow for this session ([#3678](https://github.com/Heey-Global/verity/issues/3678)) ([51587ef](https://github.com/Heey-Global/verity/commit/51587ef55a741d68b4f921ee39f37fdb2d32f39d))
+* keep mockups in the plan and start the code from their review ([#3650](https://github.com/Heey-Global/verity/issues/3650)) ([f03c177](https://github.com/Heey-Global/verity/commit/f03c17757581682e5069481241b7308baf8746ca))
+* one access decision bar for secrets, Docker and network requests ([#3658](https://github.com/Heey-Global/verity/issues/3658)) ([a75a93a](https://github.com/Heey-Global/verity/commit/a75a93a8edf9b333f1c058b76eeb1214348e7bc1))
+* **review:** show a missing review before merging ([#3659](https://github.com/Heey-Global/verity/issues/3659)) ([26250bf](https://github.com/Heey-Global/verity/commit/26250bff68255fc2be0fecd8633709ba762225c9))
+* **sandbox:** show update progress and protect running replacements ([#3649](https://github.com/Heey-Global/verity/issues/3649)) ([d0bae69](https://github.com/Heey-Global/verity/commit/d0bae69ab81760460a9647752c6c963b5322c729))
+* **storage:** measure session homes no session owns, read-only ([#3661](https://github.com/Heey-Global/verity/issues/3661)) ([935eef1](https://github.com/Heey-Global/verity/commit/935eef10079ea46b3ab675bf1cbb8f34ca56ea53))
+
+
+### Bug Fixes
+
+* **assistant:** show handoff destination and delivery status ([#3653](https://github.com/Heey-Global/verity/issues/3653)) ([a08adaf](https://github.com/Heey-Global/verity/commit/a08adafabed2abe7a0e4e18866e7f39d4a5a1358))
+* **control:** use session model selection and provider accounts ([#3655](https://github.com/Heey-Global/verity/issues/3655)) ([08ead15](https://github.com/Heey-Global/verity/commit/08ead15de24e491c9dd916caf3e32cb4341fa87b))
+* **deps:** update agent clis ([#3665](https://github.com/Heey-Global/verity/issues/3665)) ([ae7093e](https://github.com/Heey-Global/verity/commit/ae7093ec134dd58b6c4211d7ea58551baf248226))
+* **deps:** update dependency @noble/curves to v2.5.1 ([#3666](https://github.com/Heey-Global/verity/issues/3666)) ([7c8bec2](https://github.com/Heey-Global/verity/commit/7c8bec2ce7614dab478ffa5420c566461051fb99))
+* **deps:** update dependency ws to v8.23.4 ([#3667](https://github.com/Heey-Global/verity/issues/3667)) ([fc249dd](https://github.com/Heey-Global/verity/commit/fc249dd9b7cbacb7337b3a4f15853f2d5568a216))
+* **docker:** keep no rollback build beside a stopped sandbox's image ([#3657](https://github.com/Heey-Global/verity/issues/3657)) ([0273c26](https://github.com/Heey-Global/verity/commit/0273c26ceeef6b24963c5dfdc59524ef42454169))
+* **mobile:** resolve SVG selectors with patched domutils ([#3679](https://github.com/Heey-Global/verity/issues/3679)) ([a83699d](https://github.com/Heey-Global/verity/commit/a83699d0203b6f35166cfe02664434d45e55bd54))
+* **sandbox:** split OpenCode provider selection from session homes ([#3672](https://github.com/Heey-Global/verity/issues/3672)) ([4706f11](https://github.com/Heey-Global/verity/commit/4706f11081496f5cf813567399a29bcb14aeebc9))
+* **server:** refuse late Implement plan taps and let the agent skip a plan's mockups ([#3656](https://github.com/Heey-Global/verity/issues/3656)) ([eee4da1](https://github.com/Heey-Global/verity/commit/eee4da10f20033e127fc710cc341a352013cd78a))
+* **storage:** name when retention releases a dependency tree without an original ([#3652](https://github.com/Heey-Global/verity/issues/3652)) ([43ae09c](https://github.com/Heey-Global/verity/commit/43ae09c823b35c9ef96fd6bc380759c68567f79b))
+
 ## [4.136.2](https://github.com/Heey-Global/verity/compare/v4.136.1...v4.136.2) (2026-12-22)
 
 
