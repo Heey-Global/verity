@@ -23,6 +23,12 @@ that does not apply — no plan for a small fix, no Actions after a merge — st
 in place and is drawn faint, so the lane keeps its shape in every session.
 Mockups are part of Plan.
 
+The lane uses few colors so the running phase stands out: magenta for the phase
+in progress, Verity blue for finished phases, the warning color for a failure,
+and one neutral gray for every phase still to come — a merge that is ready
+included, which only its bold label sets apart. The status line keeps its icon
+neutral unless something failed.
+
 The lane follows the pull request of the branch the session works on. Without
 one, an open task list means the agent works on something new and the lane shows
 no pull request; otherwise it keeps the newest open pull request of the project's
@@ -43,7 +49,7 @@ upwards to that phase's details, and tapping another switches to it, so only one
 phase is unfolded at a time. The chevron in the status line unfolds the bar at
 the current phase — the first one running, failed, ready or waiting for the
 person, else the last one finished — and folds it again. The selected phase sits
-on a quiet fill; the lane colors stay as they are.
+on a quiet fill and keeps its lane color.
 
 Each phase shows a short status in the lane's color and only what the app
 already knows:
