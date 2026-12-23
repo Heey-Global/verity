@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { RunnerCacheReclamationReport } from '@verity/events';
 import { retentionEnd, withoutRetentionDate } from './unproven-dependencies.js';
+import { runnerHomeUsage } from './runner-cache-helper.js';
 
 const count = z.number().int().nonnegative();
 const timestamp = z.iso.datetime({ offset: true });
@@ -15,6 +16,8 @@ const runnerEntry = z.object({
   legacyBytes: count.nullable(),
   complete: z.boolean(),
   observedAt: timestamp,
+  /** Read-only usage of session homes no session owns, from brokers that report it. */
+  unownedHomes: runnerHomeUsage.nullable().optional(),
 });
 export const runnerEvidenceCoverage = z.object({
   total: count.optional(),
@@ -36,7 +39,8 @@ export function rememberRunnerSample(
   coverage: z.infer<typeof runnerEvidenceCoverage>,
   sample: z.infer<typeof runnerEntry>,
 ) {
-  const size = (s: typeof sample) => (s.sharedBytes ?? 0) + (s.legacyBytes ?? 0);
+  const size = (s: typeof sample) =>
+    (s.sharedBytes ?? 0) + (s.legacyBytes ?? 0) + (s.unownedHomes?.bytes ?? 0);
   coverage.samples.push(sample);
   coverage.samples.sort((a, b) => size(b) - size(a));
   if (coverage.samples.length > 20) {
