@@ -177,6 +177,56 @@ describe('pinned native file transport', () => {
     await Promise.all([first, second]);
   });
 
+  it('lets an urgent download, or one promoted while waiting, jump the lane queue', async () => {
+    // First come, first served would leave the picture on screen waiting behind
+    // every chat image and history read that happened to queue before it.
+    const completions: Array<() => void> = [];
+    mockRequest.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          completions.push(() => resolve({ status: 200, headers: {}, bodyText: '' }));
+        }),
+    );
+    const order: string[] = [];
+    mockDownload.mockImplementation(async (url: string) => {
+      order.push(url);
+      return { status: 200, uri: 'file:///saved' };
+    });
+    const fetch = createPinnedFetch('pin');
+    const busy = [fetch('https://urgent-gate.test/1'), fetch('https://urgent-gate.test/2')];
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const later = { urgent: false } as { urgent: boolean; promote?: () => void };
+    const downloads = [
+      downloadPinnedFile({
+        url: 'https://urgent-gate.test/queued',
+        destination: 'file:///a',
+        tlsPin: 'pin',
+      }),
+      downloadPinnedFile({
+        url: 'https://urgent-gate.test/promoted',
+        destination: 'file:///b',
+        tlsPin: 'pin',
+        priority: later,
+      }),
+      downloadPinnedFile({
+        url: 'https://urgent-gate.test/urgent',
+        destination: 'file:///c',
+        tlsPin: 'pin',
+        priority: { urgent: true },
+      }),
+    ];
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    later.promote!();
+    completions[0]!();
+    completions[1]!();
+    await Promise.all([...busy, ...downloads]);
+    expect(order).toEqual([
+      'https://urgent-gate.test/promoted',
+      'https://urgent-gate.test/urgent',
+      'https://urgent-gate.test/queued',
+    ]);
+  });
+
   it('keeps host queues independent and releases admission after native failure', async () => {
     const finish: Array<(failed?: boolean) => void> = [];
     mockRequest.mockImplementation(

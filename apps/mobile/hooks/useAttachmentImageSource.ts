@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { getAuthToken } from '../lib/authToken';
 import { getVerityBaseUrl } from '../lib/client';
-import { downloadPinnedFile } from '../lib/pinnedTransport';
+import { downloadPinnedFile, type LanePriority } from '../lib/pinnedTransport';
 import { getServerProfile } from '../lib/serverProfile';
 import { prepareStoredImages, storedImage, storedImageGeneration } from '../lib/storedImages';
 
@@ -37,20 +37,40 @@ function attachmentSource(a: {
 const CONTENT_ADDRESSED = /\/attachments\/([a-f0-9]{64})$/u;
 
 /** Downloads of content-addressed images under way, by the file they fill, so
- * views showing the same image at once share one download. */
-const pendingImages = new Map<string, Promise<string>>();
+ * views showing the same image at once share one download. A view that needs the
+ * image now can still move a download another view queued to the front. */
+const pendingImages = new Map<string, { download: Promise<string>; priority: LanePriority }>();
+
+/** Move a queued download of this stored image to the front of its lane. */
+function promotePending(uri: string | undefined): void {
+  const hash = uri === undefined ? undefined : CONTENT_ADDRESSED.exec(uri)?.[1];
+  const baseUrl = getVerityBaseUrl();
+  if (hash === undefined || baseUrl === null) return;
+  const stored = storedImage(baseUrl, hash);
+  const pending = pendingImages.get(`${stored.uri}#${String(storedImageGeneration(baseUrl))}`);
+  if (pending === undefined) return;
+  pending.priority.urgent = true;
+  pending.priority.promote?.();
+}
 
 /** Resolve stored images through the same native public-key-pinned downloader as
  * API requests. Passing their HTTPS URL directly to expo-image would use its own
  * URLSession and therefore reject the installer's self-signed certificate. */
-export function useAttachmentImageSource(a: {
-  id?: string;
-  data?: string;
-  uri?: string;
-  mediaType: string;
-}): ImageSource | undefined {
+export function useAttachmentImageSource(
+  a: {
+    id?: string;
+    data?: string;
+    uri?: string;
+    mediaType: string;
+  },
+  options: {
+    onError?: () => void;
+    /** The image is on screen now: its download goes ahead of queued ones. */
+    urgent?: boolean;
+  } = {},
+): ImageSource | undefined {
   const immediate = useMemo(() => attachmentSource(a), [a.data, a.id, a.uri, a.mediaType]);
-  return usePinnedImageSource(immediate, a.id);
+  return usePinnedImageSource(immediate, a.id, options.onError, options.urgent);
 }
 
 /** Load a server-hosted image source (`immediate`) through the pinned downloader
@@ -61,9 +81,16 @@ export function usePinnedImageSource(
   immediate: ImageSource | undefined,
   cacheKey: string | undefined,
   onError?: () => void,
+  urgent = false,
 ): ImageSource | undefined {
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const urgentRef = useRef(urgent);
+  urgentRef.current = urgent;
+  // Becoming urgent must not restart the download below, only move it forward.
+  useEffect(() => {
+    if (urgent) promotePending(immediate?.uri);
+  }, [urgent, immediate]);
   const [source, setSource] = useState<ImageSource | undefined>(
     cacheKey === undefined ? immediate : undefined,
   );
@@ -99,8 +126,9 @@ export function usePinnedImageSource(
       }
       const generation = storedImageGeneration(baseUrl);
       const pendingKey = `${stored.uri}#${String(generation)}`;
-      let download = pendingImages.get(pendingKey);
+      let download = pendingImages.get(pendingKey)?.download;
       if (download === undefined) {
+        const priority: LanePriority = { urgent: urgentRef.current };
         prepareStoredImages(baseUrl);
         const partial = new FsFile(
           Paths.cache,
@@ -113,6 +141,7 @@ export function usePinnedImageSource(
           destination: partial.uri,
           tlsPin: endpoint.tlsPin,
           useRemote: true,
+          priority,
           ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
         })
           // Only a complete download takes the stored name.
@@ -136,7 +165,7 @@ export function usePinnedImageSource(
             throw error;
           })
           .finally(() => pendingImages.delete(pendingKey));
-        pendingImages.set(pendingKey, download);
+        pendingImages.set(pendingKey, { download, priority });
       }
       download
         .then((uri) => {

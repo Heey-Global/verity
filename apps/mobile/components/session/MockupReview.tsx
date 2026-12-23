@@ -8,6 +8,7 @@ import type { ImageSource } from 'expo-image';
 import { mockupProgress, type MockupReviewScreen, type MockupScreenView } from '@verity/mobile';
 import { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   type ScrollViewInstance,
   type ViewInstance,
   Modal,
@@ -78,6 +79,64 @@ function HtmlMockupLabel({ name }: { name: string }) {
   );
 }
 
+/** A mockup picture with its loading state. A stored screen arrives through a
+ *  download before it can be shown, which over a slow or relayed connection takes
+ *  seconds; without a spinner the stage stays an empty dark frame that reads as
+ *  broken. A failed download says so instead of spinning forever. */
+function MockupImage({
+  screen,
+  style,
+  frameStyle,
+  urgent = false,
+  onSource,
+}: {
+  screen: Pick<MockupScreenView, 'attachment' | 'mediaType' | 'name'>;
+  style: object | object[];
+  /** The box the image fills, when it fills its parent rather than sizing itself. */
+  frameStyle?: object;
+  /** The screen is in view: its download goes ahead of the others. */
+  urgent?: boolean;
+  onSource?: (source: ImageSource | undefined) => void;
+}) {
+  const { theme } = useUnistyles();
+  const [failedFor, setFailedFor] = useState<string>();
+  const [loadedUri, setLoadedUri] = useState<string>();
+  const source = useAttachmentImageSource(
+    { id: screen.attachment, mediaType: screen.mediaType },
+    { onError: () => setFailedFor(screen.attachment), urgent },
+  );
+  const uri = source?.uri;
+  const failed = failedFor === screen.attachment;
+  const loaded = uri !== undefined && loadedUri === uri;
+  useEffect(() => onSource?.(source), [onSource, source]);
+  return (
+    <View style={[styles.imageFrame, frameStyle]}>
+      <Image
+        source={source}
+        style={style}
+        contentFit="contain"
+        accessibilityLabel={`${screen.name} mockup`}
+        onLoad={() => setLoadedUri(uri)}
+        onError={() => setFailedFor(screen.attachment)}
+      />
+      {loaded ? null : (
+        <View style={styles.imageCover} pointerEvents="none">
+          {failed ? (
+            <Text variant="bodySmall" tone="muted">
+              Could not load this screen
+            </Text>
+          ) : (
+            <ActivityIndicator
+              color={theme.colors.textMuted}
+              accessibilityLabel={`Loading ${screen.name}`}
+            />
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+
 function MockupPicture({
   screen,
   style,
@@ -85,15 +144,7 @@ function MockupPicture({
   screen: Pick<MockupScreenView, 'attachment' | 'mediaType' | 'name'>;
   style: object | object[];
 }) {
-  const source = useAttachmentImageSource({ id: screen.attachment, mediaType: screen.mediaType });
-  return (
-    <Image
-      source={source}
-      style={style}
-      contentFit="contain"
-      accessibilityLabel={`${screen.name} mockup`}
-    />
-  );
+  return <MockupImage screen={screen} style={style} />;
 }
 
 /** A screen to look at full size, with the source it was showing when tapped. */
@@ -107,12 +158,15 @@ interface Enlarged {
  *  tappable until its image has a source, so a tap never opens a viewer later. */
 function MockupStage({
   screen,
+  inView,
   onEnlarge,
 }: {
   screen: MockupScreenView;
+  /** The screen the review shows now, loaded before the rest of the round. */
+  inView: boolean;
   onEnlarge: (enlarged: Enlarged) => void;
 }) {
-  const source = useAttachmentImageSource({ id: screen.attachment, mediaType: screen.mediaType });
+  const [source, setSource] = useState<ImageSource>();
   return (
     <Pressable
       accessibilityRole="imagebutton"
@@ -122,11 +176,12 @@ function MockupStage({
       onPress={() => source !== undefined && onEnlarge({ name: screen.name, source })}
       style={[styles.flex, screen.verdict === 'discarded' ? styles.dimmed : null]}
     >
-      <Image
-        source={source}
+      <MockupImage
+        screen={screen}
         style={styles.image}
-        contentFit="contain"
-        accessibilityLabel={`${screen.name} mockup`}
+        frameStyle={styles.flex}
+        urgent={inView}
+        onSource={setSource}
       />
     </Pressable>
   );
@@ -519,7 +574,7 @@ export function MockupReviewSheet({
                     />
                   </View>
                 ) : (
-                  <MockupStage screen={current} onEnlarge={setEnlarged} />
+                  <MockupStage screen={current} inView onEnlarge={setEnlarged} />
                 )
               ) : null}
             </View>
@@ -536,7 +591,7 @@ export function MockupReviewSheet({
                 return (
                   <View key={screen.name} style={[styles.stage, { width }]}>
                     {viewport === undefined ? (
-                      <MockupStage screen={screen} onEnlarge={setEnlarged} />
+                      <MockupStage screen={screen} inView={at === index} onEnlarge={setEnlarged} />
                     ) : // Live previews only around the screen in view keep the
                     // swipe smooth; a neighbour is ready before it slides in.
                     Math.abs(at - index) <= 1 ? (
@@ -748,6 +803,12 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: 'center',
     alignItems: 'center',
     gap: theme.spacing.sm,
+  },
+  imageFrame: { width: '100%' },
+  imageCover: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   image: {
     flex: 1,
