@@ -20,8 +20,8 @@ A go-live check works through a fixed catalogue of the gaps that apps built quic
 ## Procedure
 
 1. **Scope.** Ask what is needed and wait: the target URLs with the confirmation above, which is production and which is staging, the platforms in use (for example Supabase, Firebase, Stripe, an AI API), and whether two test accounts exist as stored secrets. Without a deployed target or without test accounts, continue with the parts that remain and list the rest as not checked.
-2. **Code and dependencies.** Read the routes, server functions, database migrations and policies, and the client configuration. Run `gitleaks` over the full history and `osv-scanner` over the lockfiles.
-3. **Outside view.** With single requests and no login: response headers, CORS, exposed files, what the public keys in the page can read.
+2. **Code and dependencies.** Read the routes, server functions, database migrations and policies, and the client configuration. Run `gitleaks` over the full history and `osv-scanner` over each lockfile, naming the lockfiles explicitly; a scan that reports no package sources has checked nothing.
+3. **Outside view.** With single requests and no login: response headers, CORS, exposed files, what the public keys in the page can read. First request a random path: an app that answers every path with 200 makes probes for exposed files meaningless unless each response is compared with that baseline. Measure readable tables by row count, not by reading rows; when the table list is not published, take the table names from the code or the frontend bundle.
 4. **Logic tests.** Sign in as test user A and as test user B. Try to reach B's records, files and admin functions as A, and to set protected fields.
 5. **Report and fixes.** Write the report below. Fix what can be fixed in the repository, one finding per commit, on the session branch. Pushing and pull requests follow the normal rules and happen only when the user asks.
 
