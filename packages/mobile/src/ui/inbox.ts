@@ -2,11 +2,13 @@ import type { MockupReviewScreen, ProjectRecord, SessionSummary, UpcomingMeeting
 import { projectNoun } from '../changeSubmissions.js';
 import { sessionAttention } from './attention.js';
 import { mockupProgress } from './mockups.js';
+import { updatePresentation } from './updatePresentation.js';
 import { projectNeedsRepair } from './projectBadge.js';
 import { projectDisplayName } from './projectName.js';
 import { QA_DECISION_LABELS, qaIssueTitle, qaStopReason } from './qaRole.js';
 import type { QAIssueDecision } from '../project-qa-api.js';
 import { pullRequestMergeButton } from './pullRequest.js';
+import { reviewPrompt } from './sessionProgress.js';
 import {
   isSecuritySandboxUpdate,
   sandboxUpdateBlockedInboxMessage,
@@ -44,6 +46,7 @@ export type InboxItemKind =
   | 'mockup_review'
   | 'crashed'
   | 'merge_ready'
+  | 'review_missing'
   | 'code_review'
   | 'project_health'
   | 'qa_stop';
@@ -54,6 +57,8 @@ export type InboxAction =
   | { kind: 'deny'; label: string; sessionId: string; toolUseId: string }
   | { kind: 'answer'; label: string; sessionId: string; answer: string }
   | { kind: 'merge'; label: string; sessionId: string; number: number }
+  /** Asks the session's agent to review a pull request head that has no receipt. */
+  | { kind: 'request_review'; label: string; sessionId: string; number: number; prompt: string }
   | { kind: 'resume'; label: string; sessionId: string }
   | { kind: 'join_meeting'; label: string; eventKey: string }
   | { kind: 'skip_meeting'; label: string; eventKey: string }
@@ -67,7 +72,7 @@ export type InboxAction =
     }
   | { kind: 'open_session'; label: string; sessionId: string }
   | { kind: 'review_mockups'; label: string; sessionId: string }
-  | { kind: 'open_project'; label: string; projectId: string };
+  | { kind: 'open_project'; label: string; projectId: string; sandbox?: boolean };
 
 export interface InboxItem {
   /** Stable while the item means the same thing, so a list keeps its row and a
@@ -128,6 +133,7 @@ const RANK: Record<InboxItemKind, number> = {
   crashed: 3,
   code_review: 2,
   merge_ready: 2,
+  review_missing: 2,
   project_health: 1,
 };
 
@@ -201,6 +207,7 @@ export function inboxSummary(items: readonly InboxItem[]): string {
   add('crashed', 'crashed session', 'crashed sessions');
   add('code_review', 'code review', 'code reviews');
   add('merge_ready', 'pull request ready', 'pull requests ready');
+  add('review_missing', 'review missing', 'reviews missing');
   add('project_health', 'project needs care', 'projects need care');
   return parts.join(' · ');
 }
@@ -463,6 +470,29 @@ function sessionItems(
           : [open()],
     });
   }
+  // A head Verity's review lock holds: the agent reviews it, one tap asks it to.
+  if (flags.includes('review_missing') && pr) {
+    items.push({
+      ...base,
+      key: `review:${session.sessionId}:${pr.number}:${pr.headSha ?? ''}`,
+      kind: 'review_missing',
+      tag: 'Review missing',
+      tone: 'attention',
+      title: pr.title,
+      context: `${project ? projectDisplayName(project) : label} · PR #${pr.number}`,
+      message: 'Newest commit has no Verity review.',
+      actions: [
+        {
+          kind: 'request_review',
+          label: 'Request review',
+          sessionId: session.sessionId,
+          number: pr.number,
+          prompt: reviewPrompt(pr),
+        },
+        open(),
+      ],
+    });
+  }
   return items;
 }
 
@@ -522,8 +552,28 @@ function projectHealthItem(project: ProjectRecord): InboxItem | undefined {
           : [{ kind: 'repair_project', label: 'Repair', projectId: project.id }, openProject],
     };
   }
-  if (sandboxUpdateNeedsAttention(project.sandboxUpdate)) {
+  if (
+    sandboxUpdateNeedsAttention(project.sandboxUpdate) &&
+    (!project.sandboxUpdate.lifecycle || project.viewer?.isAdministrator !== false)
+  ) {
     const update = project.sandboxUpdate;
+    const flow = update.lifecycle;
+    if (flow) {
+      const presentation = updatePresentation(flow);
+      return {
+        ...base,
+        key: key('update', flow.attemptId),
+        tag: isSecuritySandboxUpdate(update) ? 'Security update' : 'Update',
+        context: 'Sandbox',
+        message:
+          flow.phase === 'waiting'
+            ? (presentation?.title ?? 'Update waiting')
+            : (presentation?.detail ?? 'Update failed'),
+        actions: [
+          { kind: 'open_project', projectId: project.id, label: 'View update', sandbox: true },
+        ],
+      };
+    }
     return {
       ...base,
       key:

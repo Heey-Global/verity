@@ -808,7 +808,9 @@ export function ProjectWork({
           // answer can be given here, such as a stalled update.
           navigates
           onPress={() =>
-            open !== undefined ? send(item, open) : openSandbox(item.projectId ?? projectId ?? '')
+            open !== undefined && !open.sandbox
+              ? send(item, open)
+              : openSandbox(item.projectId ?? projectId ?? '')
           }
           answers={answersFor(item)}
           action={

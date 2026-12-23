@@ -504,3 +504,45 @@ describe('sandboxUpdateProgress', () => {
     expect(sandboxUpdateSchema.parse(update()).progress).toBeUndefined();
   });
 });
+
+it('counts only actionable updates and suppresses a missing container during switching', () => {
+  const projects = [
+    'scheduled',
+    'waiting',
+    'queued',
+    'building',
+    'switching',
+    'updated',
+    'failed',
+  ].map(
+    (phase, i) =>
+      ({
+        id: String(i),
+        owner: 'test',
+        repo: 'web',
+        state: phase === 'switching' ? 'failed' : 'active',
+        provisionError: null,
+        sandboxUpdate: update({
+          turnBlocked: true,
+          selfRepair: 'stalled',
+          lifecycle: {
+            phase: phase as NonNullable<SandboxUpdate['lifecycle']>['phase'],
+            revision: 1,
+            attemptId: 'one',
+            targetVersion: '2',
+            phaseSince: 0,
+            blockers: ['turn'],
+            names: ['Deploy staging'],
+            attention: { required: phase === 'failed' },
+            reasonCode: 'build',
+          },
+        }),
+      }) as ProjectRecord,
+  );
+  expect(inboxItems({ sessions: [], projects: projects.slice(0, 6), now: 2 })).toHaveLength(0);
+  expect(inboxItems({ sessions: [], projects, now: 2 })).toMatchObject([
+    { tag: 'Update', message: 'The new image couldn’t be built.' },
+  ]);
+  expect(sandboxUpdateSummary(projects[1]!.sandboxUpdate)).toContain('Deploy staging');
+  expect(projectCardState(projects[4]!).note?.label).toBe('Switching');
+});

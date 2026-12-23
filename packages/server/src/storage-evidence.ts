@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { RunnerCacheReclamationReport } from '@verity/events';
+import { retentionEnd, withoutRetentionDate } from './unproven-dependencies.js';
+import { runnerHomeUsage } from './runner-cache-helper.js';
 
 const count = z.number().int().nonnegative();
 const timestamp = z.iso.datetime({ offset: true });
@@ -14,6 +16,8 @@ const runnerEntry = z.object({
   legacyBytes: count.nullable(),
   complete: z.boolean(),
   observedAt: timestamp,
+  /** Read-only usage of session homes no session owns, from brokers that report it. */
+  unownedHomes: runnerHomeUsage.nullable().optional(),
 });
 export const runnerEvidenceCoverage = z.object({
   total: count.optional(),
@@ -35,7 +39,8 @@ export function rememberRunnerSample(
   coverage: z.infer<typeof runnerEvidenceCoverage>,
   sample: z.infer<typeof runnerEntry>,
 ) {
-  const size = (s: typeof sample) => (s.sharedBytes ?? 0) + (s.legacyBytes ?? 0);
+  const size = (s: typeof sample) =>
+    (s.sharedBytes ?? 0) + (s.legacyBytes ?? 0) + (s.unownedHomes?.bytes ?? 0);
   coverage.samples.push(sample);
   coverage.samples.sort((a, b) => size(b) - size(a));
   if (coverage.samples.length > 20) {
@@ -354,15 +359,23 @@ export function storageEvidence(
     const occurrences = new Map<string, number>();
     const counts = new Map<string, Set<string>>();
     const byReason = new Map<Reason, Set<string>>();
+    // A row's eligibleAt holds only when every object in it waits on a known date.
+    const undated = new Set<{ eligibleAt: string | null }>();
     for (const b of w.blockers) {
-      occurrences.set(b.reason, (occurrences.get(b.reason) ?? 0) + 1);
-      const paths = counts.get(b.reason) ?? new Set<string>();
+      // Keyed as blockerUsage groups them: without a retention date.
+      const text = withoutRetentionDate(b.reason);
+      occurrences.set(text, (occurrences.get(text) ?? 0) + 1);
+      const paths = counts.get(text) ?? new Set<string>();
       paths.add(b.path);
-      counts.set(b.reason, paths);
+      counts.set(text, paths);
       const reason = reasonFor(b.reason);
-      record('worktrees', w.observedAt, reason, b.path);
+      const row = record('worktrees', w.observedAt, reason, b.path);
+      // The earliest end of a retention that holds a tree without a provable original.
+      const ends = retentionEnd(b.reason);
+      if (ends === undefined) undated.add(row);
+      else if (row.eligibleAt === null || ends < row.eligibleAt) row.eligibleAt = ends;
       const keys = byReason.get(reason) ?? new Set<string>();
-      keys.add(b.reason);
+      keys.add(text);
       byReason.set(reason, keys);
     }
     // Counts include checkpointed paths, even when the pass list is empty.
@@ -376,6 +389,8 @@ export function storageEvidence(
     for (const g of w.blockerUsage?.groups ?? []) {
       const reason = reasonFor(g.reason);
       const b = record('worktrees', w.observedAt, reason, undefined, undefined, 0);
+      // Earlier passes' objects carry no date this pass can read.
+      if ((counts.get(g.reason)?.size ?? 0) < g.count) undated.add(b);
       b.reports += Math.max(
         0,
         g.reports === undefined
@@ -395,6 +410,7 @@ export function storageEvidence(
         b.linkedBytes = g.linkedBytes;
       }
     }
+    for (const row of undated) row.eligibleAt = null;
   }
   if (r) {
     const c = r.coverage;

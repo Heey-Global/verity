@@ -232,6 +232,7 @@ export function createServerProjectSandboxRuntime(ctx: ServerContext): ProjectSa
       projectId,
       exceptSessionIds,
       listSessions: () => deps.eventStore.listSessions(),
+      activeTurnIdentity: (id) => conductor.activeTurnIdentity?.(id),
       isTurnBusy: (sessionId) => conductor.isBusy(sessionId),
       listShares: () => deps.eventStore.listPublicPreviewShares(projectId),
       hasLocalPreviewShares: () => deps.localPreviewManager?.hasProjectShares(projectId) ?? false,

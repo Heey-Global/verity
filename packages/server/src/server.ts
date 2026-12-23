@@ -58,6 +58,7 @@ import { createServerAutomations } from './server-automations.js';
 import { createServerModels } from './server-models.js';
 import { createServerScheduling } from './server-scheduling.js';
 import { type FastifyInstance } from 'fastify';
+import { refreshReviewHeads } from './code-review/review-refresh.js';
 import { createServerSessionOverview } from './server-session-overview.js';
 import { createServerInquiryTool, installProjectInquiries } from './server-project-inquiries.js';
 import { installConnections } from './server-connections.js';
@@ -328,6 +329,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     invalidatePrSummaryAction,
     invalidateBranchCache,
     resolvePullRequests,
+    withSessionReviewHeads,
   } = createServerSessionOverview({
     conductor,
     deps,
@@ -375,7 +377,18 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     availableModels: () => availableModels(),
   });
   installRepositoryTools(app, ctx, branchesForSession);
-  installCodeReview(app, ctx);
+  const refreshSessionReviewHeads = refreshReviewHeads({
+    getSession: (sessionId) => deps.eventStore.getSession(sessionId),
+    invalidate: (path) => ctx.resources.invalidate(path),
+    invalidateStatus: (session) => invalidatePrSummaryAction(session, true),
+    readStatus: (session) => sessionPrCache.get(session, { fresh: true }),
+  });
+  installCodeReview(app, ctx, {
+    // A passed or overridden review clears the head: Merge comes back without a restart.
+    receiptChanged: (sessionId) => {
+      void refreshSessionReviewHeads(sessionId).catch(() => undefined);
+    },
+  });
   installUserContext(app, ctx);
   installPeople(ctx, { agentLogin, persistPersonal, administratorAccounts, managedAccounts });
   if (deps.safeSecrets !== undefined) {
@@ -631,6 +644,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       invalidatePrSummaryAction,
       invalidateBranchCache,
       resolvePullRequests,
+      withSessionReviewHeads,
     },
     beginProjectSpawn,
     pushFirePoints,

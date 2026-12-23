@@ -78,7 +78,15 @@ export interface UseBranches {
     repositoryId?: string,
     expectedHeadSha?: string,
   ) => Promise<
-    { ok: true } | { ok: false; message: string; permissionDenied?: boolean; retryable?: boolean }
+    | { ok: true }
+    | {
+        ok: false;
+        message: string;
+        permissionDenied?: boolean;
+        retryable?: boolean;
+        /** Verity's review lock refused the head: the app shows it as Review missing. */
+        reviewMissing?: boolean;
+      }
   >;
   /** The base branch this session can be merged into WITHOUT GitHub, or undefined
    * when the project has a repository (merging goes through its PR) or the server is
@@ -565,6 +573,9 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
           ok: false,
           permissionDenied: err instanceof VerityApiError && err.code === 'merge_permission_denied',
           ...(retryable ? { retryable: true } : {}),
+          ...(err instanceof VerityApiError && err.code === 'merge_review_missing'
+            ? { reviewMissing: true }
+            : {}),
           message: err instanceof Error ? err.message : String(err),
         };
       }

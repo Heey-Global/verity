@@ -705,16 +705,15 @@ function SessionList({ client }: { client: VerityClient }) {
     (project: ProjectRecord) => {
       const update = project.sandboxUpdate;
       if (!sandboxUpdateNeedsAttention(update)) return;
+      if (update.lifecycle) {
+        router.push({ pathname: '/project/[id]/settings/sandbox', params: { id: project.id } });
+        return;
+      }
       Alert.alert(
         // "Retry" is a claim about history and only one of these two has any:
         // a blocked update has never been attempted, it has been held back.
         update.turnBlocked ? sandboxUpdateWaitingLabel(update) : 'Retry sandbox update?',
         sandboxUpdateAlertMessage(project, update),
-        // Dismiss-only while the turn holds it off. `updateProjectSandbox` posts
-        // the same recreate the Server refuses for as long as a turn is running
-        // (SBX-1), so an Update button here is an offer that cannot be accepted:
-        // every press returns the 409 and surfaces as "Update failed", which reads
-        // like a broken sandbox rather than a turn the operator has to end first.
         update.turnBlocked
           ? [{ text: 'OK', style: 'cancel' }]
           : [

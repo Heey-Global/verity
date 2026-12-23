@@ -13,9 +13,11 @@ const briefing =
 export function HandoffApprovalPanel({
   expanded = false,
   state = 'waiting',
+  showDestinationSession = false,
 }: {
   expanded?: boolean;
   state?: 'waiting' | 'working' | 'done';
+  showDestinationSession?: boolean;
 }) {
   const waiting = state === 'waiting';
   const done = state === 'done';
@@ -45,7 +47,11 @@ export function HandoffApprovalPanel({
       >
         <View style={styles.body}>
           <View style={styles.mine}>
-            <Text variant="bodySmall">Heey OCR PR #826 hat einen Merge-Konflikt.</Text>
+            <Text variant="bodySmall">
+              {showDestinationSession
+                ? 'Die Release-PRs in Heey OCR haben Merge-Konflikte.'
+                : 'Heey OCR PR #826 hat einen Merge-Konflikt.'}
+            </Text>
           </View>
           <Card stacked>
             <View style={styles.route}>
@@ -57,9 +63,20 @@ export function HandoffApprovalPanel({
                 <View style={styles.arrowLine} />
                 <Icon name="arrow-right" size={16} color={theme.colors.action} />
               </View>
-              <Text variant="row">Heey OCR</Text>
+              {showDestinationSession ? (
+                <View style={styles.destination}>
+                  <Text variant="row">Heey OCR</Text>
+                  <Text variant="footnote">Resolve merge conflict in PR #826 (release api)</Text>
+                </View>
+              ) : (
+                <Text variant="row">Heey OCR</Text>
+              )}
             </View>
-            <Text variant="row">Resolve merge conflict in PR #826</Text>
+            <Text variant="row">
+              {showDestinationSession
+                ? 'Resolve merge conflicts in the release PRs'
+                : 'Resolve merge conflict in PR #826'}
+            </Text>
             {waiting ? (
               <>
                 <View style={styles.actions}>
@@ -135,6 +152,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   arrow: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   arrowLine: { flex: 1, height: 1, backgroundColor: theme.colors.border },
+  destination: { flexShrink: 1, minWidth: 0, maxWidth: '62%' },
   briefingLink: { flex: 1 },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: theme.spacing.sm },
 }));

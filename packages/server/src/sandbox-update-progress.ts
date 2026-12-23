@@ -2,6 +2,9 @@
 export type SandboxUpdatePhase = 'queued' | 'building' | 'applying';
 
 export interface SandboxUpdateProgress {
+  attemptId?: string;
+  queue?: { position: number; total: number };
+  eta?: number;
   phase: SandboxUpdatePhase;
   /** Builds ahead in this Server's build queue, the running one included.
    *  Only for `queued`; `null` when the queue did not say. */

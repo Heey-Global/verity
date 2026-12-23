@@ -1,3 +1,4 @@
+import { lifecycleFor } from './sandbox-lifecycle.js';
 import type { ProjectRecord } from '@verity/store';
 import type { ProjectActivityReason } from './project-idle-sleep.js';
 import type { SandboxUpdateStatus } from './sandbox-updates.js';
@@ -32,7 +33,7 @@ export function createSandboxUpdateView(deps: Pick<ServerDeps, 'provisioner'>) {
    * has stalled. Other unknowns (custom image, registry failure) remain unknown
    * and converging rather than acquiring a verdict nobody established.
    */
-  const withSelfRepair = (
+  const legacy = (
     project: ProjectRecord,
     status: SandboxUpdateStatus,
     verdicts: SandboxRepairVerdicts,
@@ -121,5 +122,19 @@ export function createSandboxUpdateView(deps: Pick<ServerDeps, 'provisioner'>) {
       ? { lastFailures: deps.provisioner.sandboxRepairLastFailures() }
       : {}),
   });
+  const withSelfRepair = (
+    project: ProjectRecord,
+    status: SandboxUpdateStatus,
+    verdicts: SandboxRepairVerdicts,
+  ): SandboxUpdateStatus => {
+    const base = legacy(project, status, verdicts);
+    if (!deps.provisioner?.sandboxUpdateProgress && !deps.provisioner?.sandboxUpdateStates)
+      return base;
+    const live = deps.provisioner.sandboxUpdateProgress?.().get(project.id);
+    // A regular provision reports progress but cannot be overridden as an update.
+    if (live && !live.attemptId) return base;
+    const saved = deps.provisioner.sandboxUpdateStates?.().get(project.id);
+    return { ...base, lifecycle: lifecycleFor(deps.provisioner, project.id, base, live, saved) };
+  };
   return { withSelfRepair, sandboxRepairVerdicts };
 }

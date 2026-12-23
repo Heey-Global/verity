@@ -19,6 +19,8 @@ interface MergeEntry {
   rejectedFor: string | undefined;
   /** The pull request state the agent was last asked to fix. */
   fixSentFor: string | undefined;
+  /** A head the Server refused for lack of a review, until the status says so itself. */
+  reviewMissingFor: string | undefined;
 }
 
 const IDLE: MergeEntry = {
@@ -28,6 +30,7 @@ const IDLE: MergeEntry = {
   retryable: false,
   rejectedFor: undefined,
   fixSentFor: undefined,
+  reviewMissingFor: undefined,
 };
 
 export interface MergeStates {
@@ -91,7 +94,15 @@ export function useMergeAction({
   confirmHint(): Promise<boolean>;
 }): MergeAction {
   const { url } = pullRequest;
-  const { merging, error, permissionDenied, retryable, rejectedFor } = states.entry(url);
+  const { merging, error, permissionDenied, retryable, rejectedFor, reviewMissingFor } =
+    states.entry(url);
+  // The Server refused this head for lack of a review: show it as Review missing at
+  // once, before the re-read status says so, instead of an error beside the title.
+  const held =
+    reviewMissingFor !== undefined &&
+    reviewMissingFor === (pullRequest.headSha ?? '') &&
+    pullRequest.reviewHead !== 'cleared';
+  const shown: BranchPullRequest = held ? { ...pullRequest, reviewHead: 'missing' } : pullRequest;
   const { update } = states;
   const { checks } = pullRequest;
   const stateKey = [
@@ -110,6 +121,7 @@ export function useMergeAction({
         : 'unknown',
     pullRequest.mergeState ?? 'no-state',
     String(pullRequest.viewerCanMerge),
+    pullRequest.reviewHead ?? 'no-review-state',
   ].join(':');
   const pending = pullRequest.pipeline === 'running' || pullRequest.pipeline === 'pending';
   const rejected = !pending && rejectedFor === stateKey && error !== undefined;
@@ -125,8 +137,8 @@ export function useMergeAction({
   // not blocked — both are resolved inside `pullRequestMergeButton`.
   const verdict = pullRequestMergeButton(
     (rejected && permissionDenied) || onMerge === undefined
-      ? { ...pullRequest, viewerCanMerge: false }
-      : pullRequest,
+      ? { ...shown, viewerCanMerge: false }
+      : shown,
     { merging, mergeRejected: rejected, mergeRetryable: rejected && retryable },
   );
   const button: PullRequestMergeButton =
@@ -143,6 +155,7 @@ export function useMergeAction({
     rejected: `Merge blocked because the forge rejected pull request ${prNumber}`,
     conflict: `Merge blocked because pull request ${prNumber} conflicts with ${conflictTarget}`,
     ci_failed: `Merge blocked because CI failed for pull request ${prNumber}`,
+    review_missing: `Merge held because pull request ${prNumber} has no Verity review`,
     blocked: `Merge blocked for pull request ${prNumber}`,
   };
   const accessibilityLabel =
@@ -167,7 +180,9 @@ export function useMergeAction({
           pullRequest.repository?.id,
           pullRequest.headSha,
         );
-        if (!result.ok)
+        if (!result.ok && result.reviewMissing === true)
+          update(url, { reviewMissingFor: pullRequest.headSha ?? '' });
+        else if (!result.ok)
           update(url, {
             error: result.message,
             permissionDenied: result.permissionDenied === true,

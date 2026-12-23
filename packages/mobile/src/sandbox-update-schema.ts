@@ -3,6 +3,37 @@ import { z } from 'zod';
 /** A project's sandbox update status as the Server reports it
  *  (`packages/server/src/sandbox-updates.ts`). */
 export const sandboxUpdateSchema = z.object({
+  lifecycle: z
+    .object({
+      phase: z.enum([
+        'scheduled',
+        'waiting',
+        'queued',
+        'building',
+        'switching',
+        'updated',
+        'failed',
+        'current',
+        'unknown',
+      ]),
+      attemptId: z.string(),
+      revision: z.number(),
+      phaseSince: z.number(),
+      targetVersion: z.string().nullable(),
+      schedule: z.enum(['tonight', 'idle']).optional(),
+      blockers: z.array(z.string()),
+      names: z.array(z.string()).optional(),
+      confirmation: z.string().optional(),
+      queue: z.object({ position: z.number(), total: z.number() }).optional(),
+      build: z
+        .object({ step: z.string(), estimatedRemainingSeconds: z.number().optional() })
+        .optional(),
+      attention: z.object({ required: z.boolean(), since: z.number().optional() }),
+      reasonCode: z.string().optional(),
+      primaryAction: z.string().optional(),
+    })
+    .optional()
+    .catch(undefined),
   state: z.enum(['current', 'available', 'unknown']),
   kind: z.enum(['normal', 'security']).nullable(),
   category: z.enum(['software', 'security', 'configuration']).nullable(),

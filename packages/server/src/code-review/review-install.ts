@@ -63,12 +63,21 @@ export async function sweepCodeReviews(
 }
 
 /** `POST /internal/project/review` with its service, when this server can run reviews. */
-export function installCodeReview(app: FastifyInstance, ctx: ServerContext): void {
+export function installCodeReview(
+  app: FastifyInstance,
+  ctx: ServerContext,
+  hooks: {
+    /** A receipt of the session changed: its pull requests' `reviewHead` is re-read. */
+    receiptChanged?: (sessionId: string) => void;
+  } = {},
+): void {
   const { deps } = ctx;
   const runtime = deps.codeReview;
   const docker = runtime?.docker;
-  const changed = (sessionId: string) =>
+  const changed = (sessionId: string) => {
     ctx.resources.invalidate(`/sessions/${encodeURIComponent(sessionId)}/code-review`);
+    hooks.receiptChanged?.(sessionId);
+  };
   const service =
     runtime &&
     docker?.waitContainer &&

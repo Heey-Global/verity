@@ -1161,11 +1161,17 @@ async function acquireRuntimeAdmissionLease(options, exclusive = false) {
 }
 async function reclaimPackageCachesOffline(request, options) {
   const lease = await acquireRuntimeAdmissionLease(options, true);
+  let reclaimed;
   try {
-    return await reclaimPackageCaches(request, { ...options, runtimeAdmissionLockFd: lease.fd });
+    reclaimed = await reclaimThenMeasure(request, {
+      ...options,
+      runtimeAdmissionLockFd: lease.fd
+    });
   } finally {
     await lease.close();
   }
+  reclaimed.report.unownedHomeUsage = await reclaimed.measure();
+  return reclaimed.report;
 }
 async function packageCacheMaintenanceMain(runtimeDir) {
   let input = "";
@@ -1365,7 +1371,188 @@ async function packageCacheLeafMain() {
   process.stdout.write(JSON.stringify(result));
   return true;
 }
+var HOME_USAGE_ENTRIES = 1e5;
+var HOME_USAGE_MS = 5e3;
+var HOME_IDLE_MS = 30 * 24 * 60 * 6e4;
+var HOME_USAGE_MAX_NAMES = 1e4;
+var homeUsageOffsets = /* @__PURE__ */ new Map();
+async function measureHome(home, budget) {
+  const seen = /* @__PURE__ */ new Set();
+  const result = { bytes: 0, cacheBytes: 0, newest: 0 };
+  const stack = [{ path: home, cache: false }];
+  while (stack.length > 0) {
+    if (--budget.entries < 0 || Date.now() > budget.deadline) return void 0;
+    const { path, cache } = stack.pop();
+    const stats = await lstat3(path);
+    result.newest = Math.max(result.newest, stats.mtimeMs);
+    if (stats.nlink > 1 && !stats.isDirectory()) {
+      const key = `${stats.dev}:${stats.ino}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    const bytes = stats.blocks * 512;
+    result.bytes += bytes;
+    if (cache) result.cacheBytes += bytes;
+    if (!stats.isDirectory()) continue;
+    const directory = await opendir(path);
+    for await (const entry of directory)
+      stack.push({
+        path: join4(path, entry.name),
+        cache: cache || path === home && entry.name === "cache"
+      });
+  }
+  return result;
+}
+async function measureHomes(directory, names, start, deadline, entries = HOME_USAGE_ENTRIES, now = Date.now()) {
+  const usage = {
+    measured: 0,
+    oversized: 0,
+    bytes: 0,
+    cacheBytes: 0,
+    idleHomes: 0,
+    idleBytes: 0,
+    oldestChange: null,
+    newestChange: null,
+    complete: true
+  };
+  const sorted = [...names].sort();
+  const budget = { entries, deadline };
+  let next = start;
+  for (let index = 0; index < sorted.length; index++) {
+    const position = (start + index) % sorted.length;
+    let home;
+    try {
+      home = await measureHome(join4(directory, sorted[position]), budget);
+    } catch {
+      usage.complete = false;
+      next = (position + 1) % sorted.length;
+      continue;
+    }
+    if (home === void 0) {
+      usage.complete = false;
+      if (index === 0 && budget.entries < 0) {
+        usage.oversized++;
+        next = (position + 1) % sorted.length;
+      } else next = position;
+      break;
+    }
+    usage.measured++;
+    usage.bytes += home.bytes;
+    usage.cacheBytes += home.cacheBytes;
+    if (now - home.newest >= HOME_IDLE_MS) {
+      usage.idleHomes++;
+      usage.idleBytes += home.bytes;
+    }
+    const at = new Date(home.newest);
+    const changed = at.getUTCFullYear() >= 1970 && at.getUTCFullYear() <= 9999 ? at.toISOString() : null;
+    if (changed !== null) {
+      if (usage.oldestChange === null || changed < usage.oldestChange) usage.oldestChange = changed;
+      if (usage.newestChange === null || changed > usage.newestChange) usage.newestChange = changed;
+    }
+    next = (position + 1) % sorted.length;
+  }
+  return { usage, next };
+}
+async function measureHomesAsOwner(directory, names, start, deadline, options) {
+  const { uid, gid } = validateIdentity(options);
+  if (uid === process.getuid() && gid === process.getgid())
+    return await measureHomes(directory, names, start, deadline);
+  const durationMs = Math.max(1, deadline - Date.now());
+  return await new Promise((resolveResult, rejectResult) => {
+    const child = spawn3(
+      options.setprivPath ?? "/usr/bin/setpriv",
+      [
+        `--reuid=${uid}`,
+        `--regid=${gid}`,
+        "--clear-groups",
+        process.execPath,
+        fileURLToPath(import.meta.url),
+        "--home-usage-leaf"
+      ],
+      { stdio: ["pipe", "pipe", "ignore"], env: { PATH: "/usr/local/bin:/usr/bin:/bin" } }
+    );
+    let output = "";
+    const timer = setTimeout(() => child.kill("SIGKILL"), durationMs + 1e3);
+    child.stdout.on("data", (chunk) => {
+      output += chunk.toString();
+      if (output.length > 4096) child.kill("SIGKILL");
+    });
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      rejectResult(error);
+    });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0 || output.length > 4096)
+        return rejectResult(new Error("session home usage could not be measured"));
+      try {
+        resolveResult(JSON.parse(output));
+      } catch {
+        rejectResult(new Error("invalid session home usage result"));
+      }
+    });
+    child.stdin.on("error", () => {
+    });
+    child.stdin.end(JSON.stringify({ directory, names, start, durationMs }));
+  });
+}
+async function homeUsageLeafMain() {
+  let input = "";
+  for await (const chunk of process.stdin) {
+    input += chunk.toString();
+    if (input.length > 1e6) throw new Error("invalid session home usage request");
+  }
+  const value = JSON.parse(input);
+  if (typeof value.directory !== "string" || !isAbsolute2(value.directory) || !Array.isArray(value.names) || value.names.length > HOME_USAGE_MAX_NAMES || !value.names.every((name) => typeof name === "string" && /^[a-f0-9]{64}$/u.test(name)) || !Number.isSafeInteger(value.start) || value.start < 0 || value.names.length > 0 && value.start >= value.names.length || !Number.isSafeInteger(value.durationMs) || value.durationMs < 1 || value.durationMs > HOME_USAGE_MS || value.entries !== void 0 && (!Number.isSafeInteger(value.entries) || value.entries < 1 || value.entries > HOME_USAGE_ENTRIES))
+    throw new Error("invalid session home usage request");
+  const result = await measureHomes(
+    value.directory,
+    value.names,
+    value.start,
+    Date.now() + value.durationMs,
+    value.entries
+  );
+  process.stdout.write(JSON.stringify(result));
+  return true;
+}
+async function measureUnownedHomes(directory, names, markers, ends, options) {
+  const measured = names.slice(0, HOME_USAGE_MAX_NAMES);
+  const stored = homeUsageOffsets.get(directory);
+  const start = measured.length === 0 ? 0 : stored === void 0 ? Math.floor(Math.random() * measured.length) : stored % measured.length;
+  const deadline = Math.min(Date.now() + HOME_USAGE_MS, ends);
+  const { usage, next } = await measureHomesAsOwner(directory, measured, start, deadline, options);
+  if (!usage || !Number.isSafeInteger(next) || next < 0 || next >= Math.max(1, measured.length) || ![
+    usage.measured,
+    usage.oversized,
+    usage.bytes,
+    usage.cacheBytes,
+    usage.idleHomes,
+    usage.idleBytes
+  ].every((value) => Number.isSafeInteger(value) && value >= 0) || typeof usage.complete !== "boolean")
+    throw new Error("invalid session home usage result");
+  homeUsageOffsets.set(directory, next);
+  const plainTime = (value) => typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u.test(value) ? value : null;
+  return {
+    homes: names.length,
+    measured: usage.measured,
+    oversized: usage.oversized,
+    bytes: usage.bytes,
+    cacheBytes: usage.cacheBytes,
+    idleHomes: usage.idleHomes,
+    idleBytes: usage.idleBytes,
+    oldestChange: plainTime(usage.oldestChange),
+    newestChange: plainTime(usage.newestChange),
+    complete: usage.complete && measured.length === names.length,
+    withDeletedMarker: names.filter((name) => markers.has(name)).length,
+    deletedMarkers: markers.size
+  };
+}
 async function reclaimPackageCaches(request, options) {
+  const { report, measure } = await reclaimThenMeasure(request, options);
+  report.unownedHomeUsage = await measure();
+  return report;
+}
+async function reclaimThenMeasure(request, options) {
   if (!Array.isArray(request.sessionIds) || request.sessionIds.length > 1e3 || new Set(request.sessionIds).size !== request.sessionIds.length || !Number.isSafeInteger(request.maxBytes) || request.maxBytes <= 0)
     throw new Error("invalid package cache reclamation request");
   const homes = request.sessionIds.map(
@@ -1388,8 +1575,10 @@ async function reclaimPackageCaches(request, options) {
   const budget = { entries: 0, deadline: Date.now() + 15e3 };
   let safeHomes = true;
   let unownedHomes = 0;
+  const unownedNames = [];
+  const deletedMarkers = /* @__PURE__ */ new Set();
+  const directory = join4(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, "session-homes");
   try {
-    const directory = join4(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, "session-homes");
     const metadata2 = await lstat3(directory).catch((error) => {
       if (error.code === "ENOENT") return void 0;
       throw error;
@@ -1402,8 +1591,12 @@ async function reclaimPackageCaches(request, options) {
       for await (const entry of entries) {
         if (++budget.entries > 1e5 || Date.now() > budget.deadline)
           throw new Error("package cache inventory limit");
-        if (/^[a-f0-9]{64}$/u.test(entry.name) && !owned.has(join4(directory, entry.name)))
+        if (/^[a-f0-9]{64}$/u.test(entry.name) && !owned.has(join4(directory, entry.name))) {
           unownedHomes++;
+          unownedNames.push(entry.name);
+        }
+        if (/^[a-f0-9]{64}\.deleted$/u.test(entry.name))
+          deletedMarkers.add(entry.name.slice(0, 64));
       }
     }
   } catch (error) {
@@ -1462,7 +1655,16 @@ async function reclaimPackageCaches(request, options) {
   } finally {
     await lease?.close();
   }
-  return report;
+  const measure = async () => safeHomes ? await measureUnownedHomes(
+    directory,
+    unownedNames,
+    deletedMarkers,
+    // Ends within the reclamation budget plus its own, however long reclamation took:
+    // the offline helper stops the broker after 25 s.
+    budget.deadline + HOME_USAGE_MS,
+    options
+  ).catch(() => null) : null;
+  return { report, measure };
 }
 async function claimSessionHome(request, options) {
   const sessionId = request.sessionEnv?.VERITY_SESSION_ID;
@@ -3854,7 +4056,7 @@ if (invokedPath === fileURLToPath2(import.meta.url)) {
   const runtimeDir = process.env.VERITY_RUNNER_RUNTIME ?? DEFAULT_RUNTIME_DIR;
   const controlDir = process.env.VERITY_AGENT_BROKER_RUNTIME ?? DEFAULT_CONTROL_DIR;
   const sharedSessionRoot = process.env.VERITY_AGENT_SHARED_SESSION_ROOT === "1" || process.env.VERITY_AGENT_SHARED_SESSION_ROOT === "true" ? SHARED_SESSION_ROOT : void 0;
-  const launch = process.argv[2] === "--reclaim-package-caches-maintenance" ? packageCacheMaintenanceMain(runtimeDir) : process.argv[2] === "--package-cache-leaf" ? packageCacheLeafMain() : process.argv[2] === "--probe" ? probeAgentSpawnBroker(controlDir) : runAgentSpawnBroker({
+  const launch = process.argv[2] === "--reclaim-package-caches-maintenance" ? packageCacheMaintenanceMain(runtimeDir) : process.argv[2] === "--package-cache-leaf" ? packageCacheLeafMain() : process.argv[2] === "--home-usage-leaf" ? homeUsageLeafMain() : process.argv[2] === "--probe" ? probeAgentSpawnBroker(controlDir) : runAgentSpawnBroker({
     runtimeDir,
     controlDir,
     ...sharedSessionRoot === void 0 ? {} : { sharedSessionRoot },

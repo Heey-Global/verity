@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { sessionProgress, type SessionProgressInput } from '@verity/mobile';
+import { useUnistyles } from 'react-native-unistyles';
 import type { BranchPullRequest } from '../../hooks/useBranches';
 import { SessionProgress, type SessionProgressActions } from './SessionProgress';
 
@@ -50,6 +51,46 @@ function actions(over: Partial<SessionProgressActions> = {}): SessionProgressAct
     ...over,
   };
 }
+
+it.each([
+  { pipeline: 'running', mergeable: null, label: 'CI', colorRole: 'signature' },
+  { pipeline: 'success', mergeable: true, label: 'Merge', colorRole: 'textMuted' },
+  { pipeline: 'failure', mergeable: false, label: 'CI', colorRole: 'attention' },
+] as const)('uses $colorRole for $label when the pipeline is $pipeline', async (entry) => {
+  const { pipeline, mergeable, label, colorRole } = entry;
+  const pr = pull('app', 43, { pipeline, mergeable });
+  let color: string | undefined;
+
+  function Progress() {
+    color = useUnistyles().theme.colors[colorRole];
+    return <SessionProgress view={view({ pullRequests: [pr] })} {...actions()} />;
+  }
+
+  await render(<Progress />);
+
+  const bar = screen.getByRole('button', { name: /Show pull requests/ });
+  expect(within(bar).getByText(label)).toHaveStyle({ color });
+});
+
+it('distinguishes a completed CI step from a merge that still needs to happen', async () => {
+  let colors: ReturnType<typeof useUnistyles>['theme']['colors'] | undefined;
+
+  function Progress() {
+    colors = useUnistyles().theme.colors;
+    return <SessionProgress view={view({ pullRequests: [pull('app', 43)] })} {...actions()} />;
+  }
+
+  await render(<Progress />);
+
+  const bar = within(screen.getByRole('button', { name: /Show pull requests/ }));
+  expect(bar.getByTestId('progress-segment-ci')).toHaveStyle({ backgroundColor: colors?.action });
+  expect(bar.getByTestId('progress-segment-merge')).toHaveStyle({
+    backgroundColor: colors?.border,
+  });
+  expect(bar.getByTestId('progress-segment-release')).toHaveStyle({
+    backgroundColor: colors?.border,
+  });
+});
 
 it('merges from the line above the lane, never from the lane itself', async () => {
   const ready = pull('app', 42, { headSha: 'abc123' });
@@ -241,4 +282,38 @@ it('asks the agent once per pull request state', async () => {
   await fireEvent.press(screen.getByRole('button', { name: 'The agent was asked to fix api #7' }));
   expect(handlers.onFix).toHaveBeenCalledTimes(1);
   expect(handlers.onFix).toHaveBeenCalledWith(expect.stringContaining('conflicts with'));
+});
+
+it('asks the agent to review a head Verity has no review for, once, instead of offering Merge', async () => {
+  const held = pull('app', 42, { headSha: 'd6e900ca392dc170', reviewHead: 'missing' });
+  const handlers = actions();
+  await render(<SessionProgress view={view({ pullRequests: [held] })} {...handlers} />);
+  expect(screen.getByText('#42 · Review missing')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Merge pull request 42 in app' })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Ask the agent to review #42' }));
+  await screen.findByRole('button', { name: 'The agent was asked to review #42', disabled: true });
+  await fireEvent.press(screen.getByRole('button', { name: 'The agent was asked to review #42' }));
+  expect(handlers.onFix).toHaveBeenCalledTimes(1);
+  expect(handlers.onFix).toHaveBeenCalledWith(expect.stringContaining('verity review run'));
+});
+
+it('shows a merge the review lock refused as Review missing, not as an error beside the title', async () => {
+  const onMerge = jest.fn().mockResolvedValue({
+    ok: false,
+    reviewMissing: true,
+    message: 'The pull request head has no passed Verity review.',
+  });
+  await render(
+    <SessionProgress
+      view={view({ pullRequests: [pull('app', 42, { headSha: 'd6e900c' })] })}
+      {...actions({ onMerge })}
+    />,
+  );
+  await fireEvent.press(screen.getByRole('button', { name: 'Merge pull request 42 in app' }));
+  expect(
+    await screen.findByRole('button', {
+      name: 'Merge held because pull request 42 in app has no Verity review',
+    }),
+  ).toBeTruthy();
+  expect(screen.queryByText('The pull request head has no passed Verity review.')).toBeNull();
 });

@@ -203,6 +203,47 @@ function SandboxSection({
   const failed = project.state === 'failed';
   const starting = project.state === 'container_starting';
   const update = project.sandboxUpdate;
+  const flow = update?.lifecycle;
+  const live = flow && ['queued', 'building', 'switching'].includes(flow.phase) ? flow : undefined;
+  const interrupt =
+    live?.phase === 'switching'
+      ? 'The switch will finish first. '
+      : live?.phase === 'queued'
+        ? 'You’ll lose your place in the update queue. '
+        : live
+          ? 'This stops the current build. '
+          : '';
+  const affected = flow?.names?.length ? 'Affected activity: ' + flow.names.join(', ') + '. ' : '';
+  const canOverride =
+    !!live && (working === undefined || working === 'update' || working === 'rebuild');
+  // Broadcast progress cannot carry a viewer's activity confirmation.
+  const needsConfirmation =
+    !!flow && !flow.confirmation && (access.administrator || (access.remove && !!live));
+  const reviewActivity = useCallback(() => {
+    if (!needsConfirmation) return true;
+    onReload();
+    Alert.alert('Checking project activity', 'Review the refreshed sandbox before confirming.');
+    return false;
+  }, [needsConfirmation, onReload]);
+  const reloadRef = useRef(onReload);
+  useEffect(() => {
+    reloadRef.current = onReload;
+  }, [onReload]);
+  useEffect(() => {
+    if (needsConfirmation) reloadRef.current();
+  }, [needsConfirmation, flow?.revision]);
+  useEffect(() => {
+    if (
+      !live &&
+      working !== 'update' &&
+      working !== 'rebuild' &&
+      flow?.phase !== 'waiting' &&
+      flow?.phase !== 'scheduled'
+    )
+      return;
+    const timer = setInterval(() => reloadRef.current(), live || working ? 5000 : 30000);
+    return () => clearInterval(timer);
+  }, [live?.phase, working, flow?.phase]);
   // Null exactly when there is no pending update, so it gates the update row as
   // well as labelling it — one source of truth instead of a boolean that has to
   // stay in agreement with the summary next to it.
@@ -258,17 +299,28 @@ function SandboxSection({
 
   // Pause: stop and remove the sandbox but keep the local clone for next start.
   const pause = useCallback(() => {
-    if (working !== undefined) return;
+    if ((working !== undefined && !canOverride) || !reviewActivity()) return;
     confirm({
-      title: 'Pause project?',
+      title: live ? 'Pause sandbox?' : 'Pause project?',
       message:
+        interrupt +
+        affected +
         'This stops the project sandbox. Your local files stay, so you can start it again anytime.',
       confirmLabel: 'Pause sandbox',
       onConfirm: () => {
+        recoveryGeneration.current++;
         setWorking('pause');
         setError(undefined);
         void client
-          .deprovisionProject(project.id, { purge: false })
+          .deprovisionProject(project.id, {
+            purge: false,
+            ...(live
+              ? {
+                  overrideAttempt: live.attemptId,
+                  ...(live.confirmation ? { confirmation: live.confirmation } : {}),
+                }
+              : {}),
+          })
           .then(onUpdated)
           .catch((caught) => {
             setError(caught instanceof VerityApiError ? caught.message : 'Could not pause project');
@@ -276,7 +328,18 @@ function SandboxSection({
           .finally(() => setWorking(undefined));
       },
     });
-  }, [client, confirm, onUpdated, project.id, working]);
+  }, [
+    reviewActivity,
+    affected,
+    interrupt,
+    live,
+    canOverride,
+    client,
+    confirm,
+    onUpdated,
+    project.id,
+    working,
+  ]);
 
   // Both container-replacing actions run the same request and differ only in
   // whether the image is rebuilt, so they share one driver — including the
@@ -301,6 +364,8 @@ function SandboxSection({
           forceRebuild,
           interruptServices,
           cancelTurns,
+          ...(flow?.confirmation ? { confirmation: flow.confirmation } : {}),
+          ...(forceRebuild && live ? { overrideAttempt: live.attemptId } : {}),
         })
         .then(() => {
           if (recoveryGeneration.current === generation) onReload();
@@ -368,6 +433,8 @@ function SandboxSection({
     },
     [
       client,
+      flow?.confirmation,
+      live,
       onReload,
       onUpdated,
       project.id,
@@ -378,7 +445,45 @@ function SandboxSection({
   );
 
   const runUpdate = useCallback(() => {
-    if (!updateSummary || working !== undefined) return;
+    if (!updateSummary || working !== undefined || live) return;
+    if (flow?.primaryAction === 'storage') {
+      confirm({
+        title: 'Manage storage',
+        message: 'Remove unused build data on the server? Active workspaces stay in place.',
+        confirmLabel: 'Free space',
+        onConfirm: () => {
+          setWorking('update');
+          void client
+            .reclaimStorage()
+            .then((result) => {
+              if (!result.supported || result.state === 'failed')
+                setError(
+                  'Automatic cleanup is unavailable. Free space on the server and try again.',
+                );
+              else {
+                setProgress(
+                  result.state === 'running'
+                    ? 'Storage cleanup is running.'
+                    : 'Storage cleanup finished.',
+                );
+                onReload();
+              }
+            })
+            .catch(() => setError('Storage cleanup could not start.'))
+            .finally(() => setWorking(undefined));
+        },
+      });
+      return;
+    }
+    if (flow?.primaryAction === 'diagnostics' || flow?.primaryAction === 'services') {
+      Alert.alert(
+        'Update details',
+        flow.primaryAction === 'services'
+          ? 'Check the project’s dev servers and restart any stopped service.'
+          : 'The previous operation still owns the sandbox. Check the server logs before retrying.',
+      );
+      return;
+    }
 
     if (update?.turnBlocked && !interruptionSupported) {
       Alert.alert(
@@ -387,18 +492,50 @@ function SandboxSection({
       );
       return;
     }
-    const cancelTurns = update?.blockedBy.includes('turn') === true;
+    if (!reviewActivity()) return;
+    const cancelTurns = (flow?.blockers ?? update?.blockedBy)?.includes('turn') === true;
+    if (flow && cancelTurns && !flow.confirmation) {
+      onReload();
+      return;
+    }
     confirm({
-      title: cancelTurns ? 'Stop turn and update now?' : 'Update sandbox now?',
-      message: cancelTurns
-        ? 'This cancels the running turns in this project. Their current responses may be incomplete. Dev servers and previews will also be briefly interrupted. Dev servers restart automatically; share URLs and PINs stay the same. Verity checks recovery after the update.'
-        : 'Dev servers and previews will be briefly interrupted. Dev servers restart automatically; share URLs and PINs stay the same. Verity checks that services recover after the update.',
-      confirmLabel: cancelTurns ? 'Stop turn and update' : 'Update now',
+      title:
+        flow && cancelTurns
+          ? 'Stop & update now?'
+          : cancelTurns
+            ? 'Stop turn and update now?'
+            : 'Update sandbox now?',
+      message: flow
+        ? affected +
+          (cancelTurns ? 'This stops the current turn. Its response may be incomplete. ' : '') +
+          'Dev servers and previews may briefly go offline during the restart.'
+        : cancelTurns
+          ? 'This cancels the running turns in this project. Their current responses may be incomplete. Dev servers and previews will also be briefly interrupted. Dev servers restart automatically; share URLs and PINs stay the same. Verity checks recovery after the update.'
+          : 'Dev servers and previews will be briefly interrupted. Dev servers restart automatically; share URLs and PINs stay the same. Verity checks that services recover after the update.',
+      confirmLabel:
+        flow && cancelTurns
+          ? 'Stop & update now'
+          : cancelTurns
+            ? 'Stop turn and update'
+            : 'Update now',
       destructive: cancelTurns,
       onConfirm: () =>
         void recreate(false, 'Could not update project', interruptionSupported, cancelTurns),
     });
-  }, [confirm, interruptionSupported, recreate, update, updateSummary, working]);
+  }, [
+    reviewActivity,
+    affected,
+    client,
+    flow,
+    live,
+    onReload,
+    confirm,
+    interruptionSupported,
+    recreate,
+    update,
+    updateSummary,
+    working,
+  ]);
 
   // Rebuild image: the escape hatch for a devcontainer change the image cache
   // cannot see. Verity caches the built image under a content hash over the
@@ -407,15 +544,35 @@ function SandboxSection({
   // hash, and therefore the cached image, exactly as it was. Update and Repair
   // both reuse it; this discards it.
   const rebuild = useCallback(() => {
-    if (working !== undefined) return;
+    if ((working !== undefined && !canOverride) || !reviewActivity()) return;
     confirm({
-      title: 'Rebuild image?',
+      title: live ? 'Start a fresh build?' : 'Rebuild image?',
       message:
+        interrupt +
+        affected +
+        (flow ? 'Running turns will stop and previews may briefly go offline. ' : '') +
         'This rebuilds the project image from the repository devcontainer without the build cache, then recreates the sandbox. It can take several minutes.',
       confirmLabel: 'Rebuild',
-      onConfirm: () => void recreate(true, 'Could not rebuild project image'),
+      onConfirm: () =>
+        void recreate(
+          true,
+          'Could not rebuild project image',
+          !!flow && interruptionSupported,
+          !!flow?.confirmation && interruptionSupported && flow.blockers.includes('turn'),
+        ),
     });
-  }, [confirm, recreate, working]);
+  }, [
+    reviewActivity,
+    affected,
+    interrupt,
+    flow,
+    interruptionSupported,
+    canOverride,
+    live,
+    confirm,
+    recreate,
+    working,
+  ]);
 
   // Only a project on a BUILT image has a build to redo, and the server rejects
   // a recreate for a paused or mid-provision project — so the button is absent
@@ -430,39 +587,40 @@ function SandboxSection({
     access.administrator &&
     rebuildSupported &&
     usesDevcontainerImage(project.imageRef) &&
-    (running || failed);
+    (running || failed || !!live);
 
   // One primary action, chosen by run state. Unknown/transient states disable it.
-  const primary = running
-    ? {
-        label: 'Pause',
-        run: pause,
-        busy: working === 'pause',
-        enabled: true,
-        allowed: access.remove,
-      }
-    : failed || starting
+  const primary =
+    running || live
       ? {
-          label: 'Repair',
-          run: start,
-          busy: working === 'start',
+          label: 'Pause',
+          run: pause,
+          busy: working === 'pause',
           enabled: true,
-          allowed: access.manage,
+          allowed: access.remove,
         }
-      : {
-          label: 'Start',
-          run: start,
-          busy: working === 'start',
-          enabled: stopped,
-          allowed: access.manage,
-        };
+      : failed || starting
+        ? {
+            label: 'Repair',
+            run: start,
+            busy: working === 'start',
+            enabled: true,
+            allowed: access.manage,
+          }
+        : {
+            label: 'Start',
+            run: start,
+            busy: working === 'start',
+            enabled: stopped,
+            allowed: access.manage,
+          };
 
   // One line per problem; the server's own message stays behind it. A local
   // failure that only repeats the server's warning is not listed twice.
   const notices: SandboxCardNotice[] = [];
   // A failed sandbox always says so and what answers it, with or without a
   // message from the server.
-  if (failed)
+  if (failed && !live && flow?.phase !== 'failed')
     notices.push({
       notice: sandboxNotice(
         'start',
@@ -485,7 +643,7 @@ function SandboxSection({
   // `updateFailure` decides whether the failure is still worth showing; the
   // notice is built from the failure's own time and message.
   const lastFailure = updateFailure ? update?.lastRepairFailure : undefined;
-  if (lastFailure)
+  if (lastFailure && flow?.phase !== 'failed')
     notices.push({
       notice: sandboxNotice(
         update?.selfRepair === 'stalled' ? 'update' : 'updateRetry',
@@ -508,7 +666,10 @@ function SandboxSection({
       update?.currentRevision,
     ) ?? undefined;
   const canUpdate =
-    access.administrator && (update?.state === 'available' || update?.selfRepair === 'stalled');
+    access.administrator &&
+    (flow
+      ? !!flow.primaryAction
+      : update?.state === 'available' || update?.selfRepair === 'stalled');
   const cancelsTurn = interruptionSupported && update?.blockedBy.includes('turn') === true;
 
   const actions: SandboxCardAction[] = [];
@@ -519,7 +680,7 @@ function SandboxSection({
       accessibilityLabel: `${primary.label} project`,
       primary: primary.label === 'Repair',
       loading: primary.busy,
-      disabled: !primary.enabled || (working !== undefined && !primary.busy),
+      disabled: !primary.enabled || (!canOverride && working !== undefined && !primary.busy),
       onPress: primary.run,
     });
   if (canRebuild)
@@ -527,9 +688,9 @@ function SandboxSection({
       label: 'Rebuild',
       icon: 'refresh-cw',
       accessibilityLabel: 'Rebuild project image',
-      loading: working === 'rebuild',
+      loading: working === 'rebuild' && !canOverride,
       // Also a rebuild another device started: the server would only refuse it.
-      disabled: working !== undefined || rebuilding,
+      disabled: !canOverride && (working !== undefined || rebuilding),
       onPress: rebuild,
     });
 
@@ -546,13 +707,42 @@ function SandboxSection({
           updateSummary
             ? {
                 title: updateSummary,
+                diagnostics:
+                  flow?.phase === 'failed'
+                    ? [
+                        versions.join(' → '),
+                        new Date(lastFailure?.at ?? flow.phaseSince).toLocaleString(),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : undefined,
                 detail:
-                  [progressDetail, versions.join(' → ')].filter(Boolean).join('\n\n') || undefined,
+                  [
+                    progressDetail,
+                    flow && update?.category === 'security' ? 'Security update' : undefined,
+                    flow ? undefined : versions.join(' → '),
+                  ]
+                    .filter(Boolean)
+                    .join('\n\n') || undefined,
                 action: canUpdate
                   ? {
-                      label: cancelsTurn ? 'Stop turn and update now' : 'Update',
+                      label: flow
+                        ? flow.primaryAction === 'stop'
+                          ? 'Stop & update now'
+                          : flow.primaryAction === 'storage'
+                            ? 'Manage storage'
+                            : flow.primaryAction === 'diagnostics'
+                              ? 'View diagnostics'
+                              : flow.primaryAction === 'services'
+                                ? 'Check services'
+                                : flow.primaryAction === 'retry'
+                                  ? 'Retry update'
+                                  : 'Update now'
+                        : cancelsTurn
+                          ? 'Stop turn and update now'
+                          : 'Update',
                       // The long label gets its own row instead of squeezing the text.
-                      below: cancelsTurn,
+                      below: !!flow || cancelsTurn,
                       loading: working === 'update',
                       disabled: working !== undefined,
                       onPress: runUpdate,
@@ -562,7 +752,14 @@ function SandboxSection({
             : undefined
         }
         actions={actions}
-        progress={progress}
+        progress={
+          progress ??
+          (live?.phase === 'switching'
+            ? 'Choose Pause or Rebuild now. It will take effect as soon as the switch finishes.'
+            : live
+              ? 'Pause or Rebuild replaces this update after you confirm.'
+              : undefined)
+        }
         version={
           currentVersion
             ? `Version ${currentVersion}${update?.state === 'current' ? ' · up to date' : ''}`

@@ -1,3 +1,12 @@
+import { recreateBody, overrideHeaders } from './project-provision-options.js';
+import type {
+  ProjectProvisionOptions,
+  RecreateProjectContainerOptions,
+} from './project-provision-options.js';
+export type {
+  ProjectProvisionOptions,
+  RecreateProjectContainerOptions,
+} from './project-provision-options.js';
 import { assistantConversationClient } from './assistant-conversation-api.js';
 import {
   managedServerProviderSnapshotSchema,
@@ -2052,17 +2061,6 @@ const meetingTranscriptCreatedSchema = z.union([
   z.object({ accepted: z.literal(true) }),
 ]);
 export type MeetingTranscriptCreated = z.infer<typeof meetingTranscriptCreatedSchema>;
-
-export interface ProjectProvisionOptions {
-  confirmWarnings?: boolean;
-}
-
-export interface RecreateProjectContainerOptions extends ProjectProvisionOptions {
-  /** Rebuild the derived devcontainer image instead of reusing its cached tag. */
-  forceRebuild?: boolean;
-  interruptServices?: boolean;
-  cancelTurns?: boolean;
-}
 
 export function isServerSecretSealedError(error: unknown): error is VerityApiError {
   return (
@@ -4782,10 +4780,14 @@ export class VerityClient {
     return linkedProjectSchema.parse(await res.json());
   }
 
-  async deprovisionProject(id: string, opts: { purge?: boolean } = {}): Promise<ProjectRecord> {
+  async deprovisionProject(
+    id: string,
+    opts: { purge?: boolean; overrideAttempt?: string; confirmation?: string } = {},
+  ): Promise<ProjectRecord> {
     const qs = opts.purge === true ? '?purge=true' : '';
     const res = await this.request(`/projects/${encodeURIComponent(id)}/deprovision${qs}`, {
       method: 'POST',
+      ...overrideHeaders(opts),
     });
     return z.object({ project: projectRecordSchema }).parse(await res.json()).project;
   }
@@ -5217,11 +5219,7 @@ export class VerityClient {
     id: string,
     opts: RecreateProjectContainerOptions = {},
   ): Promise<ProjectRecord> {
-    const body: RecreateProjectContainerOptions = {};
-    if (opts.confirmWarnings === true) body.confirmWarnings = true;
-    if (opts.forceRebuild === true) body.forceRebuild = true;
-    if (opts.interruptServices === true) body.interruptServices = true;
-    if (opts.cancelTurns === true) body.cancelTurns = true;
+    const body = recreateBody(opts);
     const res = await this.request(
       `/verity-control/projects/${encodeURIComponent(id)}/recreate-container`,
       {

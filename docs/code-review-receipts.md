@@ -257,10 +257,30 @@ There is no switch: a project the Server cannot review is not locked at all.
 - **Merge.** Verity's own merges — from a session and from the project's pull
   request list — merge the default repository's pull request only at a head
   with a cleared receipt, and pinned to that head. Otherwise they answer `409`
-  with `code: merge_review_missing`, and the app shows the reason at the merge.
-  The app does not predict the refusal: only the Server knows every receipt
-  and exemption that clears a head. A merge whose head is unknown answers
+  with `code: merge_review_missing`. A merge whose head is unknown answers
   `409` `pull request revision is unavailable`, to be refreshed, not reviewed.
+- **What the app shows.** The app never decides the lock itself: only the
+  Server knows every receipt and exemption that clears a head. The Server tells
+  it, with the merge's own checks, so the app offers no Merge the Server would
+  refuse:
+  - A session's pull request statuses carry `reviewHead` (`cleared` or
+    `missing`) for each open pull request of the project's own repository
+    (`withReviewHeads`). A session's branch is the agent's, so dependency
+    automation clears nothing there. The session list, the branches route and the
+    live `pr.status` event all carry it. When a receipt of the session changes,
+    the Server reads the session's pull request status again and announces it,
+    so Merge returns without a restart once a review passes.
+  - The project's pull request list reports a ready pull request whose head the
+    lock holds as `unreviewed` (`headsWithoutReceipt`). Renovate's pull requests
+    are asked whether only dependency automation moved them; the answer is kept
+    per head, a "no" for ten minutes, since it may be a failed read.
+  - Without the lock, or from an older Server, the field is absent and the app
+    shows what it showed before. A refusal that arrives anyway (a commit just
+    before the tap) shows the same "Review missing" state, not an error.
+  The app shows such a head as *Review missing*, in the session's progress bar,
+  on Home and in the project's pull request list. In a session, *Request
+  review* sends the agent a fixed message to run `verity review run` for that
+  head (docs/session-progress.md).
 
 A review the Server can never run for the session — no reviewer account, no
 egress connector in the sandbox, no gateway for the reviewer in a running

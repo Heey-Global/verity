@@ -19,7 +19,14 @@ type DeprovisionOutcome =
   { code: 200; project: ProjectRecord } | { code: 404 | 409 | 503; error: string };
 type RepairOutcome =
   | { code: 200 | 202; project: ProjectRecord }
-  | { code: 404 | 503; error: string; status?: 'sealed' }
+  | {
+      code: 404 | 409;
+      error: string;
+      status?: never;
+      requiresConfirmation?: never;
+      warnings?: never;
+    }
+  | { code: 503; error: string; status?: 'sealed' }
   | { code: 409; requiresConfirmation: true; warnings: string[] };
 type SleepWakeOutcome = { code: 200; project: object } | { code: 404 | 409 | 503; error: string };
 
@@ -81,7 +88,7 @@ export function registerProjectLifecycleRoutes(
       const outcome = await deps.repair(request, id, confirmWarnings);
       reply.code(outcome.code);
       if ('project' in outcome) return { project: outcome.project };
-      if ('requiresConfirmation' in outcome) {
+      if ('requiresConfirmation' in outcome && outcome.requiresConfirmation === true) {
         return { requiresConfirmation: true, warnings: outcome.warnings };
       }
       return {

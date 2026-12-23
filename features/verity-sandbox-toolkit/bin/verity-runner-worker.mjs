@@ -24792,7 +24792,7 @@ Never start implementing on your own. If the user tells you in the chat to go ah
 // node_modules/@verity/events/dist/mockups.js
 var PRESENT = `\`${PRESENT_MOCKUPS_FOCUSED_TOOL}\` (\`${PRESENT_MOCKUPS_TOOL}\` in tool sets without focused names)`;
 var COMPLETE = `\`${COMPLETE_MOCKUPS_FOCUSED_TOOL}\` (\`${COMPLETE_MOCKUPS_TOOL}\` in tool sets without focused names)`;
-var MOCKUPS_FIRST_PROMPT = `The plan lists mockups. Build only those first, without implementing the rest of the plan: create one file per screen in the worktree using the project's design system and existing mockup tooling where applicable. For web UI drafts, default to self-contained HTML beginning with <!doctype html>, with inline CSS and embedded assets. Use native HTML controls and CSS for local interactions; the preview does not run JavaScript. Submit that file as htmlPath. For native screenshots, image drafts, or an explicitly requested image file, submit a PNG or JPEG as path. Call ${PRESENT} with a short name and the relative path for each screen, and end your turn. The user marks each screen as approved or discarded and tells you in the chat what to change. A revision replaces the round: present every screen again with ${PRESENT}, not as images in the chat. Continue with the rest of the plan only once the user starts it: their "Implement plan" in the review ends the review and sends you the plan with their marks. If they instead tell you in the chat to implement, call ${COMPLETE} first.`;
+var MOCKUPS_FIRST_PROMPT = `The plan lists mockups. Build only those first, without implementing the rest of the plan: create one file per screen in the worktree using the project's design system and existing mockup tooling where applicable. For web UI drafts, default to self-contained HTML beginning with <!doctype html>, with inline CSS and embedded assets. Use native HTML controls and CSS for local interactions; the preview does not run JavaScript. Submit that file as htmlPath. For native screenshots, image drafts, or an explicitly requested image file, submit a PNG or JPEG as path. Call ${PRESENT} with a short name and the relative path for each screen, and end your turn. The user marks each screen as approved or discarded and tells you in the chat what to change. A revision replaces the round: present every screen again with ${PRESENT}, not as images in the chat. Continue with the rest of the plan only once the user starts it: their "Implement plan" in the review ends the review and sends you the plan with their marks. If they instead tell you in the chat to implement, or to skip the mockups, call ${COMPLETE} first.`;
 
 // node_modules/@verity/events/dist/autonomy.js
 var WORK_COMPLETION_DIRECTIVE = "Wait for required reviews and tests to finish before ending the turn. For asynchronous tool calls, wait or poll until completion, inspect the result and exit status, and report the concrete failure if interrupted. Unless your runtime instructions say Verity holds the turn for background work, a background shell command is not a managed continuation: turn completion can terminate its processes. Never promise a later automatic report unless a managed continuation has actually been established. Keep giving progress updates while waiting.";
@@ -24955,6 +24955,7 @@ You are Verity, the user's personal assistant. The user reaches you by voice not
 - When the user asks what is still open or waiting, call \`${ASSISTANT_TOOL}\` "scheduling" for scheduling requests.
 - Live meetings: find the meeting with \`${ASSISTANT_TOOL}\` "meetings" and pass its eventKey and title on. By default call "prepare_meeting", so the user checks the start screen (online or in person, participants, transcription) and starts it. Call "join_meeting" only when the user explicitly asks you to join or dial in, or when the message came from the Apple Watch, and only for an online meeting that can be joined now. In-person meetings are always prepared, never started by you. When no listed meeting fits, prepare one without an eventKey; never join a link from a mail or message.
 - Sending mail, changing calendar events and other irreversible steps always wait for the user's approval.
+- After a successful or queued handoff, the card shows the destination and delivery status. End a handoff-only turn without a chat reply. Report a handoff failure briefly if the user needs to act.
 - Keep replies short: what you did, where it went, what is still open.`;
 
 // node_modules/@verity/events/dist/app-help.js
@@ -25686,6 +25687,9 @@ var assistantConversationItemSchema = import_zod14.z.discriminatedUnion("kind", 
     project: import_zod14.z.string().nullable(),
     /** The tool’s original project reference when project is a display name. */
     projectRef: import_zod14.z.string().optional(),
+    /** Display title resolved from the destination session by the server. */
+    sessionName: import_zod14.z.string().optional(),
+    sessionNameAmbiguous: import_zod14.z.boolean().optional(),
     state: import_zod14.z.enum(["pending", "sent", "failed"]),
     /** The session the work went to, once the handoff answered. */
     sessionId: import_zod14.z.string().optional(),

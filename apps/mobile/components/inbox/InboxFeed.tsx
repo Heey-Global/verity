@@ -167,6 +167,13 @@ export function useInboxFeed({
       if (action.kind === 'review_mockups')
         return onOpenSession(action.sessionId, { mockups: true });
       if (action.kind === 'open_project') {
+        if (action.sandbox) {
+          router.push({
+            pathname: '/project/[id]/settings/sandbox',
+            params: { id: action.projectId },
+          });
+          return;
+        }
         if (onOpenProject) onOpenProject(action.projectId);
         else router.push({ pathname: '/project/[id]', params: { id: action.projectId } });
         return;
@@ -483,6 +490,8 @@ export function replyFor(action: InboxAction): PushReplyAction | null {
       };
     case 'resume':
       return { type: 'send-turn', sessionId: action.sessionId, prompt: RESUME_PROMPT };
+    case 'request_review':
+      return { type: 'send-turn', sessionId: action.sessionId, prompt: action.prompt };
     case 'merge':
       return {
         type: 'merge-pull-request',

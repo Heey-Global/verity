@@ -19,6 +19,7 @@ export function nightlySandboxUpdate(
 }
 
 export interface SandboxUpdateState {
+  attempt?: { id: string; target: string; revision: number };
   since: number;
   reasons: string[];
   reportedAt: number;
@@ -76,7 +77,12 @@ export class SandboxUpdateTracker {
       ordered.join(',') !== previous.reasons.join(',') ||
       now - previous.reportedAt >= 30 * 60_000;
     const state: SandboxUpdateState = {
-      since: previous?.since ?? now,
+      since:
+        previous &&
+        canInterruptSandboxServices(previous.reasons as ProjectActivityReason[]) ===
+          canInterruptSandboxServices(ordered)
+          ? previous.since
+          : now,
       reasons: ordered,
       reportedAt: report ? now : previous.reportedAt,
     };
@@ -84,13 +90,21 @@ export class SandboxUpdateTracker {
     this.states.set(id, state);
     return report;
   }
+  private metadata(id: string, now: number) {
+    const attempt = this.states.get(id)?.attempt;
+    return attempt
+      ? { attempt: { ...attempt, revision: Math.max(now, attempt.revision + 1) } }
+      : {};
+  }
   async recovered(
     store: StateStore | undefined,
     id: string,
     recovery: NonNullable<SandboxUpdateState['recovery']>,
+    attempt?: SandboxUpdateState['attempt'],
   ): Promise<void> {
     await this.restore(store);
     const state: SandboxUpdateState = {
+      ...(attempt ? { attempt } : this.metadata(id, recovery.at)),
       since: recovery.at,
       reasons: [],
       reportedAt: recovery.at,
@@ -99,23 +113,33 @@ export class SandboxUpdateTracker {
     await store?.set(id, state);
     this.states.set(id, state);
   }
-  async beginRecovery(store: StateStore | undefined, id: string): Promise<void> {
-    await this.recovered(store, id, {
-      state: 'checking',
-      at: Date.now(),
-      detail: 'Update started; checking service recovery after replacement',
-    });
+  async beginRecovery(
+    store: StateStore | undefined,
+    id: string,
+    attempt?: SandboxUpdateState['attempt'],
+  ): Promise<void> {
+    await this.recovered(
+      store,
+      id,
+      {
+        state: 'checking',
+        at: Date.now(),
+        detail: 'Update started; checking service recovery after replacement',
+      },
+      attempt,
+    );
   }
   /** Journal before interruption, then recheck after the durable write. */
   async authorizeRecovery<T>(
     store: StateStore | undefined,
     id: string,
     authorize: () => Promise<T>,
+    attempt?: SandboxUpdateState['attempt'],
   ): Promise<T> {
     await this.restore(store);
     const previous = this.states.get(id);
     await authorize();
-    await this.beginRecovery(store, id);
+    await this.beginRecovery(store, id, attempt);
     const checking = this.states.get(id);
     try {
       return await authorize();

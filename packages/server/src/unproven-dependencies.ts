@@ -186,6 +186,25 @@ export interface UnprovenRemoval {
   reference: string | undefined;
 }
 
+/** Why a tree without a provable original is still kept. `last-change` counts
+ *  status changes (ctime) as well as content writes. */
+export type UnprovenHold =
+  { clock: 'no-log' } | { clock: 'first-seen' | 'last-change'; until: number };
+
+/** Blocker text for a hold. {@link retentionEnd} reads the date back. */
+export function describeHold(hold: UnprovenHold | undefined): string {
+  if (hold === undefined) return '';
+  if (hold.clock === 'no-log') return '; removal log unavailable, retained';
+  return `; retention ends ${new Date(hold.until).toISOString()} (${hold.clock})`;
+}
+/** The blocker text without its date, so copies held by the same clock group together. */
+export function withoutRetentionDate(reason: string): string {
+  return reason.replace(/ retention ends \S+ \(/u, ' retention pending (');
+}
+export function retentionEnd(reason: string): string | undefined {
+  return / retention ends (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z) /u.exec(reason)?.[1];
+}
+
 /**
  * Removes a tree without a provable original once it and its first sighting
  * are older than the retention. Returns the freed bytes, or undefined when the
@@ -200,10 +219,22 @@ export async function removeUnproven(
   signal: AbortSignal,
   dryRun: boolean,
   confirm: () => Promise<void> = async () => {},
+  /** Told why nothing was removed: which clock holds the tree, and until when. */
+  pending?: (hold: UnprovenHold) => void,
 ): Promise<{ bytes: number; log: string | null } | undefined> {
-  if (!logs || now - removal.since < UNPROVEN_RETENTION_MS) return undefined;
+  if (!logs) {
+    pending?.({ clock: 'no-log' });
+    return undefined;
+  }
+  if (now - removal.since < UNPROVEN_RETENTION_MS) {
+    pending?.({ clock: 'first-seen', until: removal.since + UNPROVEN_RETENTION_MS });
+    return undefined;
+  }
   const first = await scanTree(removal.tree, signal);
-  if (now - first.newestChangeMs < UNPROVEN_RETENTION_MS) return undefined;
+  if (now - first.newestChangeMs < UNPROVEN_RETENTION_MS) {
+    pending?.({ clock: 'last-change', until: first.newestChangeMs + UNPROVEN_RETENTION_MS });
+    return undefined;
+  }
   const reference =
     removal.reference === undefined
       ? undefined
@@ -298,6 +329,7 @@ async function retireUnprovenInstallation(
     tree.idleSince === undefined || firstMissing === undefined
       ? undefined
       : Math.max(tree.idleSince, firstMissing);
+  let hold: UnprovenHold | undefined;
   const removed =
     since === undefined
       ? undefined
@@ -321,8 +353,10 @@ async function retireUnprovenInstallation(
             if (latest.ino !== tree.rootStat.ino || latest.dev !== tree.rootStat.dev)
               throw new Error('Dependency root changed');
           },
+          (pending) => (hold = pending),
         );
-  if (!removed) throw new Error(reason, cause === undefined ? undefined : { cause });
+  if (!removed)
+    throw new Error(reason + describeHold(hold), cause === undefined ? undefined : { cause });
   if (!tree.dryRun && tree.logs !== undefined)
     await rm(marker(tree.logs, tree.modules), { force: true });
   recordUnproven(report, removed);

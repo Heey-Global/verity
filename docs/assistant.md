@@ -201,14 +201,16 @@ of approval inputs in total. The panel fetches larger requests individually by
 approval ID, while they are pending, and offers a retry if the request cannot load.
 
 A handoff stays on one card from the request to its result. The card shows the
-route from Verity to the destination and the task. While a decision is pending,
+route from Verity to the destination and the task. For a named destination session,
+it shows the project name and the session title. While a decision is pending,
 `Show briefing` expands the full briefing, with invisible bidi controls spelled
 out. `Hand over` approves the request once. `Decline` sends the denial message
 that identifies the user's choice. The gateway approval ID identifies the card
 even when the permission event arrives before its tool call.
 
 After the decision, the card shows the session status and a link once the
-destination session is available. The card displays `Done` or `Open` alongside
+destination session is available. This status is the confirmation of delivery.
+The card displays `Done` or `Open` alongside
 the published outcome (see [Handoff results](#handoff-results)). Other approvals
 are also shown in the panel. The panel offers approval only when it can show
 the full request.

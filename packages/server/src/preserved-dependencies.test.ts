@@ -342,7 +342,8 @@ it('holds a receipt-less copy that matches no reference by name', async () => {
   expect(f.report.blockers).toEqual([
     {
       path: f.copy,
-      reason: 'Preserved dependencies have no installation receipt and match no reference',
+      reason:
+        'Preserved dependencies have no installation receipt and match no reference; removal log unavailable, retained',
     },
   ]);
   expect(await readFile(join(f.copy, 'package', 'file.js'), 'utf8')).toBe('local patch');
@@ -365,7 +366,8 @@ it('compares only the newest sealed inventories with a receipt-less copy', async
   expect(f.report.blockers).toEqual([
     {
       path: f.copy,
-      reason: 'Preserved dependencies have no installation receipt and match no reference',
+      reason:
+        'Preserved dependencies have no installation receipt and match no reference; removal log unavailable, retained',
     },
   ]);
 });
@@ -402,7 +404,7 @@ it.each([false, true])(
       {
         path: f.copy,
         reason:
-          'Central installation for preserved dependencies is unavailable and no other reference matches',
+          'Central installation for preserved dependencies is unavailable and no other reference matches; removal log unavailable, retained',
       },
     ]);
     expect(await readFile(join(f.copy, 'package', 'file.js'), 'utf8')).toBe('baseline');
