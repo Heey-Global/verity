@@ -830,7 +830,8 @@ describe('quiet continuation', () => {
       lastRun: { entries: 3, stop: 'budget' },
     });
     expect(quiet.reason).toBeUndefined();
-    expect(scan.historySample(Date.now()).delay).toBe(5 * MINUTE);
+    // History records the latest the run is due, which a fallback still meets.
+    expect(scan.historySample(Date.now()).delay).toBe(15 * MINUTE);
     state.quiet = false;
     await advance(scan, 5);
     expect(scan.diagnostics().schedule).toMatchObject({ mode: 'regular', reason: 'load-cpu' });

@@ -307,7 +307,7 @@ export class DataVolumeUsage {
       .finally(() => {
         this.flight = undefined;
         this.quietRun = false;
-        // Planned before the history sample, which records the actual spacing.
+        // Planned before the history sample, so diagnostics read during it are current.
         this.plan =
           this.round !== undefined && !this.shutdown.signal.aborted
             ? this.planContinuation()
@@ -367,7 +367,8 @@ export class DataVolumeUsage {
         : null,
       delay:
         r && !this.shutdown.signal.aborted
-          ? (this.plan?.delay ?? this.deps.continueAfterMs ?? CONTINUE_AFTER_MS)
+          ? // The latest a continuation runs: a quiet one may fall back to it.
+            (this.deps.continueAfterMs ?? CONTINUE_AFTER_MS)
           : null,
     };
   }
@@ -613,6 +614,7 @@ export class DataVolumeUsage {
                   this.shutdown.signal.aborted ||
                   (++listed % 256 === 0 && now() >= deadline && !top.listingRetry)
                 ) {
+                  if (this.shutdown.signal.aborted) stop = 'shutdown';
                   top.listingRetry = true;
                   endRun();
                   return;
