@@ -572,8 +572,9 @@ named `…ApprovalCard`, `…ApprovalPrompt`, `PinnedPlan` or `…InquiryCards`.
   accent outline) alone in the second. Deny answers this request only; Allow
   once covers one use; Allow for this session covers the same access for the
   requesting session until it ends. Standing project rules ("Always allow",
-  "30 days") are never offered on a request card; they live in the project's
-  settings. The history shows `Denied`, `Allowed once` or `Allowed this
+  "30 days") live in the project's settings. The one exception is the network
+  card, which passes `access.always` and adds `Always allow` (shield) after
+  `Allow for this session` for a permanent rule on the exact target. The history shows `Denied`, `Allowed once` or `Allowed this
   session` (`ACCESS_OUTCOMES`).
 - **Pinned above the composer:** at most 60 % of the session column (the plan
   card measures the window above the keyboard instead); the content scrolls

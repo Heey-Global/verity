@@ -214,12 +214,12 @@ fallback as part of this feature.
 | Permanent network rule                    | Project `manage`, through explicit project settings                                            | Exact target until explicit revocation                                 |
 | Hard-blocked target/bypass                | No ordinary approver                                                                           | Denied; any architecture/system-policy change is a separate administrative operation                  |
 
-The session card offers the shared access answers: Deny, Allow once and Allow
-for this session. Allow once admits the exact target for five minutes, the time
+The session card offers the shared access answers, Deny, Allow once and Allow
+for this session, plus Always allow, which only the network card adds. Allow once admits the exact target for five minutes, the time
 the waiting step needs to connect, because admission works on names and
 corridors rather than single connections; the next lookup after it lapses files a
-new request. Always allow is a permanent rule made in the project's network
-settings. Allow for this session is a temporary approval; it applies project-wide within the identified sandbox generation and ends
+new request. Always allow creates a permanent rule for the exact target, the
+same rule the project's network settings manage and revoke. Allow for this session is a temporary approval; it applies project-wide within the identified sandbox generation and ends
 when the selected project session is deleted or moved, or that generation is
 retired. The request names the sandbox but carries no originating session
 identity, so the session card binds the approval to the session where the manager

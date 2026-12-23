@@ -51,9 +51,14 @@ export interface AccessDecision {
   /** Nothing to bind a session grant to: "Allow for this session" stays visible but off. */
   sessionDisabled?: boolean;
   /** The answer that is being sent; every button is locked meanwhile. */
-  pending?: AccessChoice | undefined;
+  pending?: AccessChoice | 'always' | undefined;
   /** Read after "Allow for this session": what the session grant covers. */
   sessionHint?: string | undefined;
+  /**
+   * A fourth answer, "Always allow", for a request that can also become a standing
+   * rule (network targets). Shown after the session answer; absent on every other card.
+   */
+  always?: { onDecide: () => void; hint?: string | undefined } | undefined;
   onPressIn?: (timestamp: number) => void;
 }
 
@@ -242,6 +247,21 @@ function AccessActions({ decision }: { decision: AccessDecision }) {
     sent.current = false;
   }
   const locked = decision.disabled === true || decision.pending !== undefined;
+  const always = decision.always;
+  const alwaysAction = (): ApprovalAction => ({
+    label: 'Always allow',
+    icon: 'shield',
+    variant: 'secondary',
+    disabled: (locked && decision.pending !== 'always') || decision.allowDisabled === true,
+    loading: decision.pending === 'always',
+    ...(always?.hint ? { accessibilityHint: always.hint } : {}),
+    ...(decision.onPressIn ? { onPressIn: decision.onPressIn } : {}),
+    onPress: () => {
+      if (locked || sent.current || decision.allowDisabled || !always) return;
+      sent.current = true;
+      always.onDecide();
+    },
+  });
   const action = (choice: AccessChoice): ApprovalAction => ({
     label: ACCESS_LABELS[choice],
     icon: choice === 'deny' ? 'x' : choice === 'once' ? 'check' : 'check-circle',
@@ -270,7 +290,7 @@ function AccessActions({ decision }: { decision: AccessDecision }) {
   return (
     <>
       <ActionRow actions={[action('deny'), action('once')]} />
-      <ActionRow actions={[action('session')]} />
+      <ActionRow actions={always ? [action('session'), alwaysAction()] : [action('session')]} />
     </>
   );
 }

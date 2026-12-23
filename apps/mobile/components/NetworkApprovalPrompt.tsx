@@ -36,7 +36,7 @@ export function NetworkApprovalPrompt({
   // bar's to report, so the card does not repeat it beside the bar.
   const [error, setError] = useState<{ text: string; loadFailure?: unknown }>();
   const [working, setWorking] = useState(false);
-  const [pendingChoice, setPendingChoice] = useState<AccessChoice>();
+  const [pendingChoice, setPendingChoice] = useState<AccessChoice | 'always'>();
   const refresh = useRef<(() => Promise<void>) | undefined>(undefined);
   const busy = useRef(false);
   const generation = useRef(0);
@@ -113,7 +113,7 @@ export function NetworkApprovalPrompt({
   const decide = async (choice: AccessChoice | 'always' | 'review'): Promise<void> => {
     if (!request || !policy || busy.current) return;
     if (choice === 'session' && (!sessionId || !request.sandboxGeneration)) return;
-    if (choice !== 'review' && choice !== 'always') setPendingChoice(choice);
+    if (choice !== 'review') setPendingChoice(choice);
     const current = generation.current;
     busy.current = true;
     policyVersion.current++;
@@ -212,6 +212,10 @@ export function NetworkApprovalPrompt({
           pending: pendingChoice,
           sessionDisabled: !sessionBound,
           sessionHint: 'Whole project, until this session ends',
+          always: {
+            hint: 'Permanent rule for this project until you remove it in network settings',
+            onDecide: () => void decide('always'),
+          },
           onDecide: (choice) => void decide(choice),
         };
   const actions = [
@@ -281,8 +285,8 @@ export function NetworkApprovalPrompt({
                   ? 'The agent retries automatically after approval. “Allow for now” covers the whole project until this session ends.'
                   : 'The agent retries automatically after approval.'
                 : request.sandboxGeneration
-                  ? 'Allow once opens this host and port for five minutes. Allow for this session opens it for the whole project until this session ends. The agent retries automatically.'
-                  : 'Allow once opens this host and port for five minutes. The agent retries automatically.'}
+                  ? 'Allow once opens this host and port for five minutes. Allow for this session opens it for the whole project until this session ends. Always allow keeps it open until you remove the rule. The agent retries automatically.'
+                  : 'Allow once opens this host and port for five minutes. Always allow keeps it open until you remove the rule. The agent retries automatically.'}
             </ApprovalNote>
           ) : null}
           {pending.length > 1 ? (

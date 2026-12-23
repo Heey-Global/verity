@@ -27,8 +27,8 @@ it('shows an old unanswered request directly in the session and submits its exac
   expect(screen.getByText('Every session and background process')).toBeTruthy();
   // Without a session nothing continues after approval, so nothing may promise it.
   expect(screen.queryByText(/The agent retries automatically/)).toBeNull();
-  // Permanent rules live in the project settings, not on the card.
-  expect(screen.queryByText('Always allow')).toBeNull();
+  // A permanent rule stays possible from the card, as a fourth answer.
+  expect(screen.getByRole('button', { name: 'Always allow' })).toBeEnabled();
   // Nothing binds a session grant here, so the third answer stays visible but off.
   expect(screen.getByRole('button', { name: 'Allow for this session' })).toBeDisabled();
   client.getProjectEgress.mockResolvedValue({ ...policy, requests: {} });
@@ -283,4 +283,22 @@ it('keeps the answers an older server understands', async () => {
       resumeSessionId: 'session-a',
     }),
   );
+});
+
+it('makes a permanent rule from the card with Always allow', async () => {
+  const client = clientMock();
+  await render(<NetworkApprovalPrompt client={client as unknown as VerityClient} projectId="p1" />);
+  await screen.findByText('example.com');
+  client.getProjectEgress.mockResolvedValue({ ...policy, requests: {} });
+  await fireEvent.press(screen.getByText('Always allow'));
+  await waitFor(() =>
+    expect(client.decideProjectEgress).toHaveBeenCalledWith('p1', {
+      requestId: request.id,
+      revision: 1,
+      allow: true,
+      duration: 'always',
+    }),
+  );
+  // One answer only: the other buttons cannot send a second decision meanwhile.
+  expect(client.decideProjectEgress).toHaveBeenCalledTimes(1);
 });

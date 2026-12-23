@@ -132,4 +132,17 @@ describe('access decisions', () => {
     }
     expect(onDecide).not.toHaveBeenCalled();
   });
+
+  it('adds Always allow after the session answer only for a card that offers it', async () => {
+    const onDecide = jest.fn();
+    const always = jest.fn();
+    await render(card({ onDecide, always: { onDecide: always } }));
+    const labels = screen.getAllByRole('button').map((button) => button.props.accessibilityLabel);
+    expect(labels).toEqual([...Object.values(ACCESS_LABELS), 'Always allow']);
+    await fireEvent.press(screen.getByRole('button', { name: 'Always allow' }));
+    // The first answer locks the bar, so a later tap cannot send a second one.
+    await fireEvent.press(screen.getByRole('button', { name: ACCESS_LABELS.once }));
+    expect(always).toHaveBeenCalledTimes(1);
+    expect(onDecide).not.toHaveBeenCalled();
+  });
 });
