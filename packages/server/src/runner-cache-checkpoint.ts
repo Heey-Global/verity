@@ -6,6 +6,12 @@ import { atomicJson } from './preserved-dependencies.js';
 
 const project = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u);
 const queue = z.strictObject({
+  lap: z
+    .object({
+      started: z.number().int().nonnegative(),
+      reached: z.array(z.string().regex(/^[a-f0-9]{16}$/u)).max(1000),
+    })
+    .optional(),
   version: z.literal(1),
   next: project.optional(),
   pending: z.array(project).max(1000),
@@ -25,6 +31,10 @@ export async function saveRunnerQueue(
   path: string,
   next: string | undefined,
   pending: Set<string>,
+  lap?: z.infer<typeof queue>['lap'],
 ) {
-  await atomicJson(path, queue.parse({ version: 1, next, pending: [...pending].slice(0, 1000) }));
+  await atomicJson(
+    path,
+    queue.parse({ version: 1, lap, next, pending: [...pending].slice(0, 1000) }),
+  );
 }
