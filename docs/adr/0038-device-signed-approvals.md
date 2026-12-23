@@ -4,7 +4,8 @@
 - Date: 2026-12-09
 - Amended: 2026-12-11, adding a device by comparing six digits; 2026-12-12,
   one approval covers a managed dev server's restarts; 2026-12-12, protection
-  can be switched on and a replaced value is resumed
+  can be switched on and a replaced value is resumed; 2026-12-23, a managed dev
+  server's card answers Allow once (five minutes) or Allow for this session
 - Builds on: [ADR 0034](0034-secret-safe-service.md) step 5,
   [ADR 0035](0035-built-in-safe-storage.md),
   [ADR 0036](0036-destination-bound-secret-placeholders.md)
@@ -55,6 +56,20 @@ For a protected secret:
   at most 12 hours. A command's approval is consumed when the run starts.
   Placeholder renewals continue until the signed end, and a new approval is
   needed afterwards.
+- A managed dev server's card answers with the shared access bar (Deny, Allow
+  once, Allow for this session) against a Server that offers it. Allow once is
+  signed for five minutes and covers every start in that time; a server holding
+  placeholders loses them at that end, and the card says so. Allow for this
+  session is signed for the usual 12 hours. The Server also records the
+  approving session (for Allow once with its end) and admits a new start only
+  within the answer of the session it starts in. Answers of several sessions
+  stand side by side only for the same person without a signed statement;
+  otherwise a new answer replaces the earlier ones, and their sessions are
+  asked again. A running server is never stopped by them, but a start that
+  needs an approval after Allow once lapsed (a person's start, or any start of
+  a server with secrets, also Verity's automatic restart after a crash or a
+  Server restart) asks again and leaves the server stopped until it is given.
+  An older app sends no answer scope and keeps the 12-hour approval below.
 - A managed dev server's approval covers every start of the same server until
   its signed end: a restart by the person or the agent, after a crash, after a
   Server restart or when the sandbox is recreated. A dev server restarts often

@@ -907,8 +907,8 @@ const managedDevServerSchema = z.object({
   command: z.string(),
   workdir: z.string(),
   approved: z.boolean(),
-  /** Present on Cores with the Local and Shared online switches. */
-  accessSwitches: z.boolean().optional(),
+  allowOnce: z.literal(true).optional(), // Cores whose start card answers Allow once
+  accessSwitches: z.boolean().optional(), // Cores with the Local and Shared online switches
   instance: z
     .object({
       id: z.string(),
@@ -5037,8 +5037,8 @@ export class VerityClient {
     options: {
       local?: boolean;
       plaintextAcknowledged?: true;
-      /** For protected secrets: covers this server's starts until its end (ADR 0038). */
-      deviceApproval?: DeviceSignedApproval;
+      deviceApproval?: DeviceSignedApproval; // protected secrets: starts until its end (ADR 0038)
+      scope?: 'once' | 'session'; // Allow once or for this session; only with `allowOnce`
     } = {},
   ): Promise<ManagedDevServer[]> {
     const res = await this.request(

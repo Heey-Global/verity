@@ -62,6 +62,8 @@ export interface ManagedDevServerRecord {
   approved: boolean;
   /** Who approved it; null for an approval made before projects had people. */
   approvedBy: string | null;
+  /** Sessions whose starts the approval covers; null covers every session (older approvals). */
+  approvedSessions: ManagedApprovalSession[] | null;
   secretBindings: ManagedDevServerSecretBinding[];
   createdAt: Date;
   updatedAt: Date;
@@ -184,6 +186,7 @@ function serverRecord(row: Selectable<ManagedDevServersTable>): ManagedDevServer
       row.approved_workdir === row.workdir &&
       managedDevServerBindingsEqual(row.approved_secret_bindings ?? [], row.secret_bindings),
     approvedBy: row.approved_by_user_id,
+    approvedSessions: row.approved_sessions,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -241,6 +244,34 @@ interface ManagedApproval {
   requiredSecretPermission?: 'execute' | 'code' | undefined;
   /** The device-signed statement for protected secrets; replaced or cleared by every approval. */
   deviceApproval?: unknown;
+  /** "Allow once" or "Allow for this session"; absent for an app without these answers. */
+  scope?: ManagedApprovalSession | undefined;
+}
+
+/** One session's answer on the start card: `until` (ms) ends "Allow once"; null has no end. */
+export interface ManagedApprovalSession {
+  sessionId: string;
+  until: number | null;
+}
+
+/** How long "Allow once" covers new starts of a dev server. */
+export const MANAGED_APPROVAL_ONCE_MS = 5 * 60_000;
+
+/** Whether an approval of exactly this command covers a new start in this session now.
+ *  A running server is never stopped by this: it only decides whether a start may begin. */
+export function managedApprovalCovers(
+  entry: Pick<ManagedDevServerRecord, 'approved' | 'approvedSessions'>,
+  sessionId: string,
+  now: number = Date.now(),
+): boolean {
+  return (
+    entry.approved &&
+    (entry.approvedSessions === null ||
+      entry.approvedSessions.some(
+        (session) =>
+          session.sessionId === sessionId && (session.until === null || session.until > now),
+      ))
+  );
 }
 
 export class ManagedDevServerStore {
@@ -446,6 +477,7 @@ export class ManagedDevServerStore {
           approved_by_user_id: null,
           approved_secret_bindings: '[]',
           approved_device_approval: null,
+          approved_sessions: null,
           updated_at: sql`now()` as unknown as string,
         })
         .where('id', 'in', ids)
@@ -479,6 +511,17 @@ export class ManagedDevServerStore {
     id: string,
     seen: ManagedApproval,
   ): Promise<ManagedDevServerRecord | undefined> {
+    const bindings = JSON.stringify(normalizeManagedDevServerSecretBindings(seen.secretBindings));
+    // Answers of several sessions stand side by side only for the same person and exactly
+    // this approval, and never with a signed statement: one signature per server, and a
+    // person's removal clears what they approved. Otherwise the new answer replaces all.
+    const sameApproval =
+      seen.deviceApproval === undefined
+        ? sql<boolean>`(approved_sessions is not null and approved_device_approval is null
+            and approved_by_user_id is not distinct from ${seen.approvedBy ?? null}
+            and approved_command = ${seen.command} and approved_workdir = ${seen.workdir}
+            and approved_secret_bindings = ${bindings}::jsonb)`
+        : sql<boolean>`false`;
     const row = await db
       .updateTable('managed_dev_servers')
       .set({
@@ -486,11 +529,17 @@ export class ManagedDevServerStore {
         approved_by_user_id: seen.approvedBy ?? null,
         approved_command: seen.command,
         approved_workdir: seen.workdir,
-        approved_secret_bindings: JSON.stringify(
-          normalizeManagedDevServerSecretBindings(seen.secretBindings),
-        ),
+        approved_secret_bindings: bindings,
         approved_device_approval:
           seen.deviceApproval === undefined ? null : JSON.stringify(seen.deviceApproval),
+        // Another session's answer for the same approval stays; a changed one starts afresh.
+        approved_sessions:
+          seen.scope === undefined
+            ? null
+            : sql<string>`case when ${sameApproval}
+              then coalesce((select jsonb_agg(entry) from jsonb_array_elements(approved_sessions) entry
+                where entry->>'sessionId' <> ${seen.scope.sessionId}), '[]'::jsonb)
+              else '[]'::jsonb end || ${JSON.stringify([seen.scope])}::jsonb`,
         updated_at: sql`now()` as unknown as string,
       })
       .where('id', '=', id)
@@ -515,10 +564,12 @@ export class ManagedDevServerStore {
     command: string,
     workdir: string,
     secretBindings: ManagedDevServerSecretBinding[] = [],
+    /** For a start: the approval must also cover this session now. */
+    start?: { sessionId: string; now?: number },
   ): Promise<boolean> {
     const row = await this.db
       .selectFrom('managed_dev_servers')
-      .select('id')
+      .select(['id', 'approved_sessions'])
       .where('id', '=', id)
       .where('approved_command', '=', command)
       .where('approved_workdir', '=', workdir)
@@ -530,7 +581,15 @@ export class ManagedDevServerStore {
         >`${JSON.stringify(normalizeManagedDevServerSecretBindings(secretBindings))}::jsonb`,
       )
       .executeTakeFirst();
-    return row !== undefined;
+    if (row === undefined) return false;
+    return (
+      start === undefined ||
+      managedApprovalCovers(
+        { approved: true, approvedSessions: row.approved_sessions },
+        start.sessionId,
+        start.now,
+      )
+    );
   }
 
   /** The pair of entry and session, created with a free sandbox port on first use. */

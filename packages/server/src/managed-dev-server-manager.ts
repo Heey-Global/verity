@@ -25,6 +25,12 @@ export type {
 } from './managed-dev-server-options.js';
 import { ManagedDevServerLiveness } from './managed-dev-server-liveness.js';
 import { ManagedDevServerError } from './managed-dev-server-error.js';
+import {
+  MANAGED_PROVIDER_CHANGED,
+  managedApprovalScope,
+  sameManagedProvider,
+  type ManagedApprovalScope,
+} from './managed-dev-server-approval-scope.js';
 export { ManagedDevServerError };
 import type { ManagedInstanceView, ManagedServerView } from './managed-dev-server-views.js';
 export type { ManagedInstanceView, ManagedServerView } from './managed-dev-server-views.js';
@@ -38,6 +44,7 @@ export type { StartedBy } from './managed-dev-server-people.js';
 import {
   ManagedDevServerConflictError,
   managedDevServerBindingsEqual,
+  managedApprovalCovers,
   type ManagedDevServerSecretBinding,
   ManagedDevServerInputError,
   ManagedDevServerPortsFullError,
@@ -305,9 +312,10 @@ export class ManagedDevServerManager {
           ...managedSnapshotView(snapshot),
           ...device,
           workdir: entry.workdir,
-          // Protected secrets also need a device approval for the next start (ADR 0038).
+          // For the next start: covered now and, for protected secrets, signed (ADR 0038).
           approved:
             approved &&
+            managedApprovalCovers(entry, sessionId, this.now()) &&
             !(
               device &&
               secretApprovalNeedsDevice(device.secretApproval) &&
@@ -473,6 +481,7 @@ export class ManagedDevServerManager {
       local?: boolean | undefined;
       approvedBy?: string | null | undefined;
       deviceApproval?: DeviceSignedApproval | undefined;
+      scope?: ManagedApprovalScope | undefined;
     } = {},
   ): Promise<ManagedServerView[]> {
     const { project } = await this.context(sessionId);
@@ -486,19 +495,8 @@ export class ManagedDevServerManager {
           project.id,
           seen.secretBindings,
         );
-        const snapshot = seen.providerSnapshot;
-        if (
-          !current?.authority ||
-          !snapshot ||
-          snapshot.authority !== current.authority ||
-          snapshot.provider !== current.provider ||
-          snapshot.project !== current.project ||
-          snapshot.config !== current.config
-        )
-          throw new ManagedDevServerError(
-            'The secret provider changed or is unavailable. Refresh and review it again before approving.',
-            409,
-          );
+        if (!current?.authority || !sameManagedProvider(seen.providerSnapshot, current))
+          throw new ManagedDevServerError(MANAGED_PROVIDER_CHANGED, 409);
         await this.options.deviceApproval?.check(
           project.id,
           entry.id,
@@ -518,6 +516,7 @@ export class ManagedDevServerManager {
         ...(providerAuthority === undefined ? {} : { providerAuthority }),
         approvedBy: options.approvedBy ?? null,
         requiredSecretPermission,
+        ...managedApprovalScope(options.scope, sessionId, this.now()),
         // Kept only where it was checked against what it approves.
         ...(seen.secretBindings?.length && this.options.deviceApproval
           ? { deviceApproval: options.deviceApproval }
@@ -589,7 +588,7 @@ export class ManagedDevServerManager {
           by !== 'agent',
         );
       if (by === 'operator' || entry.secretBindings.length > 0) {
-        if (!entry.approved)
+        if (!managedApprovalCovers(entry, sessionId, this.now()))
           throw new ManagedDevServerError('Review and approve the command first', 409);
       }
       await this.startEntry(context, entry, by, options.local, person);
@@ -609,7 +608,11 @@ export class ManagedDevServerManager {
     const { project } = context;
     const entry = await this.locked(project.id, async () => {
       const entry = await this.entry(project.id, idOrName);
-      if (on && (!entry.approved || !(await managedProviderApproved(this.options, entry))))
+      if (
+        on &&
+        (!managedApprovalCovers(entry, sessionId, this.now()) ||
+          !(await managedProviderApproved(this.options, entry)))
+      )
         throw new ManagedDevServerError('Review and approve the command first', 409);
       const instance = (await this.servers.listInstances({ serverId: entry.id, sessionId }))[0];
       if (on) {
@@ -727,7 +730,8 @@ export class ManagedDevServerManager {
       // Refuse before stopping: a restart that cannot start must not kill what runs.
       if (
         (by === 'operator' || entry.secretBindings.length > 0) &&
-        (!entry.approved || !(await managedProviderApproved(this.options, entry)))
+        (!managedApprovalCovers(entry, sessionId, this.now()) ||
+          !(await managedProviderApproved(this.options, entry)))
       )
         throw new ManagedDevServerError('Review and approve the command first', 409);
       assertOwnApproval(entry, by, person);
@@ -1014,9 +1018,10 @@ export class ManagedDevServerManager {
     const workdir = by === 'recovery' ? (instance.lastRunWorkdir ?? entry.workdir) : entry.workdir;
     const secretBindings =
       by === 'recovery' ? instance.lastRunSecretBindings : entry.secretBindings;
+    const start = { sessionId, now: this.now() };
     if (
       secretBindings.length > 0 &&
-      !(await this.servers.isApproved(entry.id, command, workdir, secretBindings))
+      !(await this.servers.isApproved(entry.id, command, workdir, secretBindings, start))
     ) {
       await this.servers.updateInstance(instance.id, {
         desired: 'stopped',
@@ -1064,7 +1069,7 @@ export class ManagedDevServerManager {
             (await currentManagedProviderSnapshot(this.options, project.id, secretBindings))
               ?.authority ||
           approvedAuthority !== (await approval()) ||
-          !(await this.servers.isApproved(entry.id, command, workdir, secretBindings))
+          !(await this.servers.isApproved(entry.id, command, workdir, secretBindings, start))
         )
           throw new Error('provider authority changed');
         runAuthority = approvedAuthority;
