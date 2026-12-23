@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
-import { sessionProgress, type SessionProgressInput } from '@verity/mobile';
+import { sessionProgress, sessionProgressDetails, type SessionProgressInput } from '@verity/mobile';
+import { Linking } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 import type { BranchPullRequest } from '../../hooks/useBranches';
 import { SessionProgress, type SessionProgressActions } from './SessionProgress';
@@ -39,6 +40,22 @@ function view(over: Partial<SessionProgressInput<BranchPullRequest>>) {
   return result;
 }
 
+/** The bar's props as the session screen passes them: the view and every step's details. */
+function progress(over: Partial<SessionProgressInput<BranchPullRequest>>) {
+  const input = {
+    pullRequests: [],
+    planning: undefined,
+    planWaiting: false,
+    mockups: undefined,
+    todo: null,
+    working: false,
+    branchPullRequest: undefined,
+    ...over,
+  };
+  const result = view(over);
+  return { view: result, details: sessionProgressDetails(input, result) };
+}
+
 function actions(over: Partial<SessionProgressActions> = {}): SessionProgressActions {
   return {
     confirmHint: async () => true,
@@ -68,8 +85,8 @@ it.each([
 
   await render(<Progress />);
 
-  const bar = screen.getByRole('button', { name: /Show pull requests/ });
-  expect(within(bar).getByText(label)).toHaveStyle({ color });
+  const lane = screen.getByTestId('progress-lane');
+  expect(within(lane).getByText(label)).toHaveStyle({ color });
 });
 
 it('distinguishes a completed CI step from a merge that still needs to happen', async () => {
@@ -82,8 +99,8 @@ it('distinguishes a completed CI step from a merge that still needs to happen', 
 
   await render(<Progress />);
 
-  const bar = within(screen.getByRole('button', { name: /Show pull requests/ }));
-  expect(bar.getByTestId('progress-segment-ci')).toHaveStyle({ backgroundColor: colors?.action });
+  const bar = within(screen.getByTestId('progress-lane'));
+  expect(bar.getByTestId('progress-segment-ci')).toHaveStyle({ backgroundColor: colors?.success });
   expect(bar.getByTestId('progress-segment-merge')).toHaveStyle({
     backgroundColor: colors?.border,
   });
@@ -232,12 +249,15 @@ it('groups pull requests by who has to act and hides finished ones on request', 
   });
   const running = pull('app', 43, { pipeline: 'running', mergeable: null });
   const handlers = actions();
-  await render(<SessionProgress view={view({ pullRequests: [done, running] })} {...handlers} />);
+  await render(<SessionProgress {...progress({ pullRequests: [done, running] })} {...handlers} />);
 
-  await fireEvent.press(screen.getByRole('button', { name: /Show pull requests/ }));
-  expect(screen.getByText('Running')).toBeTruthy();
-  expect(screen.getByText('Done')).toBeTruthy();
-  const links = screen.getAllByRole('link').map((link) => link.props.accessibilityLabel);
+  await fireEvent.press(screen.getByRole('button', { name: /Show progress/ }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Show pull requests, 2' }));
+  // The unfolded CI step says "Running" too; the groups live in the sheet.
+  const list = within(screen.getByTestId('pull-request-list'));
+  expect(list.getByText('Running')).toBeTruthy();
+  expect(list.getByText('Done')).toBeTruthy();
+  const links = list.getAllByRole('link').map((link) => link.props.accessibilityLabel);
   expect(links).toEqual(['Open #43 on GitHub: CI running', 'Open docs #5 on GitHub: Merged']);
   // Only finished pull requests can be hidden.
   expect(screen.queryByRole('button', { name: 'Hide pull request #43' })).toBeNull();
@@ -283,8 +303,9 @@ it('lets a failed release be hidden like any finished pull request', async () =>
     checks: { ...checks, failed: 1, successful: 2 },
   });
   const handlers = actions();
-  await render(<SessionProgress view={view({ pullRequests: [released] })} {...handlers} />);
-  await fireEvent.press(screen.getByRole('button', { name: /Show pull requests/ }));
+  await render(<SessionProgress {...progress({ pullRequests: [released] })} {...handlers} />);
+  await fireEvent.press(screen.getByRole('button', { name: /Show progress/ }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Show pull requests, 1' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Hide pull request #41' }));
   await screen.findByText('Pull requests');
   expect(handlers.onDismiss).toHaveBeenCalledWith(released);
@@ -338,4 +359,82 @@ it('shows a merge the review lock refused as Review missing, not as an error bes
     }),
   ).toBeTruthy();
   expect(screen.queryByText('The pull request head has no passed Verity review.')).toBeNull();
+});
+
+it('unfolds to a tapped step and switches between steps like tabs', async () => {
+  const pr = pull('app', 42, { pipeline: 'failure', mergeable: false, headSha: 'a1c9e04b7d' });
+  await render(
+    <SessionProgress
+      {...progress({ pullRequests: [pr], branchPullRequest: 42, planning: 'implemented' })}
+      {...actions()}
+    />,
+  );
+  expect(screen.queryByTestId('progress-details')).toBeNull();
+
+  await fireEvent.press(screen.getByRole('tab', { name: /^CI,/ }));
+  const details = within(screen.getByTestId('progress-details'));
+  expect(details.getByText('Failed')).toBeTruthy();
+  expect(details.getByText('a1c9e04')).toBeTruthy();
+  expect(screen.getByRole('tab', { name: /^CI,/ })).toHaveProp('accessibilityState', {
+    selected: true,
+  });
+
+  // Another step replaces the details; only one is ever unfolded.
+  await fireEvent.press(screen.getByRole('tab', { name: /^Plan,/ }));
+  expect(within(screen.getByTestId('progress-details')).getByText('Approved')).toBeTruthy();
+  expect(screen.getAllByTestId('progress-details')).toHaveLength(1);
+  expect(screen.getByRole('tab', { name: /^CI,/ })).toHaveProp('accessibilityState', {
+    selected: false,
+  });
+
+  await fireEvent.press(screen.getByRole('button', { name: /Hide progress/ }));
+  expect(screen.queryByTestId('progress-details')).toBeNull();
+});
+
+it('opens on the current step from the header, also without a pull request', async () => {
+  const todo = {
+    entries: [
+      { content: 'Read the route', status: 'completed' as const },
+      { content: 'Add the filter', status: 'in_progress' as const },
+    ],
+    completed: 1,
+    current: 'Add the filter',
+  };
+  await render(<SessionProgress {...progress({ todo, working: true })} {...actions()} />);
+
+  await fireEvent.press(screen.getByRole('button', { name: /Show progress/ }));
+  const details = within(screen.getByTestId('progress-details'));
+  expect(details.getByText('Code')).toBeTruthy();
+  expect(details.getByText('Add the filter')).toBeTruthy();
+  expect(details.getByText('None yet')).toBeTruthy();
+  // No pull request, so no row leads to the pull request list.
+  expect(screen.queryByRole('button', { name: /Show pull requests/ })).toBeNull();
+});
+
+it('asks before following a step link to the code host', async () => {
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  const confirmHint = jest.fn().mockResolvedValue(false);
+  const pr = pull('app', 42, { pipeline: 'failure', mergeable: false });
+  await render(
+    <SessionProgress
+      {...progress({ pullRequests: [pr], branchPullRequest: 42 })}
+      {...actions({ confirmHint })}
+    />,
+  );
+  await fireEvent.press(screen.getByRole('tab', { name: /^CI,/ }));
+  await fireEvent.press(screen.getByRole('link', { name: 'Open #42' }));
+  expect(confirmHint).toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+
+  confirmHint.mockResolvedValue(true);
+  await fireEvent.press(screen.getByRole('link', { name: 'Open #42' }));
+  await Promise.resolve();
+  expect(open).toHaveBeenCalledWith(pr.url);
+  open.mockRestore();
+});
+
+it('stays folded without step details', async () => {
+  await render(<SessionProgress view={view({ pullRequests: [pull('app', 42)] })} {...actions()} />);
+  expect(screen.queryByRole('tab')).toBeNull();
+  expect(screen.queryByRole('button', { name: /Show progress/ })).toBeNull();
 });

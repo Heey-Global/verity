@@ -8,6 +8,7 @@ import { sandboxUpdatesSpec } from './sandbox-updates';
 import { updateFlowSpec } from './update-flow';
 import { serverMonitoringSpec } from './server-monitoring';
 import { approvalCardsSpec } from './approval-cards';
+import { sessionProgressDetailsSpec } from './session-progress-details';
 import { prProgressSpec } from './pr-progress';
 import { accountSignInSpec } from './account-sign-in';
 import { aiAccountsSpec } from './ai-accounts';
@@ -61,6 +62,7 @@ import { knowledgeAnswersSpec } from './knowledge-answers';
 export const MOCKUP_SPECS: readonly MockupSpec[] = [
   projectDeleteSpec,
   approvalCardsSpec,
+  sessionProgressDetailsSpec,
   prProgressSpec,
   compactApprovalsSpec,
   chatSecretPasteSpec,
