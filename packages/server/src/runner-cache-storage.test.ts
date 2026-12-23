@@ -997,3 +997,44 @@ it('retries only the matching project mutation once, even when it came due durin
     vi.useRealTimers();
   }
 });
+
+it('restores unresolved failures and identifies ownership counts without blocker text', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const root = await mkdtemp(tmpdir() + '/lap-');
+  let time = 0;
+  const seen: string[] = [];
+  try {
+    const create = () =>
+      new RunnerCacheStorage({
+        checkpoint: root + '/progress',
+        now: () => time,
+        listRuntimes: async () => ['a', 'b'].map((projectId) => ({ projectId, sessionIds: [] })),
+        request: async (id) => {
+          seen.push(id);
+          if (id === 'a') {
+            time += 60000;
+            throw Object.assign(new Error(), { runnerCacheFailure: { code: 'runtime-not-idle' } });
+          }
+          return response({
+            turnOwnershipCounts: { missingState: 1, invalidState: 0, unsettledWithoutSession: 0 },
+            usageComplete: false,
+          });
+        },
+      });
+    const first = create();
+    await first.runOnce();
+    await first.stop();
+    time += 5000;
+    const next = create();
+    await next.runOnce();
+    await next.stop();
+    expect(seen).toEqual(['a', 'b']);
+    expect(next.lastReport?.coverage?.outstanding).toEqual([
+      { project: evidenceId('a'), reason: 'runtime-not-idle', ageMs: 5000 },
+      { project: evidenceId('b'), reason: 'turn-ownership-unknown', ageMs: 0 },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

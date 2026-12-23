@@ -8,6 +8,16 @@ const project = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u);
 const queue = z.strictObject({
   lap: z
     .object({
+      issues: z
+        .array(
+          z.object({
+            project: z.string().regex(/^[a-f0-9]{16}$/u),
+            reason: z.string().max(128),
+            since: z.number().int().nonnegative(),
+          }),
+        )
+        .max(1000)
+        .optional(),
       started: z.number().int().nonnegative(),
       reached: z.array(z.string().regex(/^[a-f0-9]{16}$/u)).max(1000),
     })
@@ -21,7 +31,7 @@ const queue = z.strictObject({
 export async function restoreRunnerQueue(path: string) {
   if (!(await lstat(dirname(path))).isDirectory()) throw new Error('Invalid runner journal root');
   try {
-    return queue.parse(await readBoundedJson(path, 160 * 1024));
+    return queue.parse(await readBoundedJson(path, 384 * 1024));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;

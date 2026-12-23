@@ -102,6 +102,24 @@ const safeBlockers = new Set([
   'Retained non-cacache npm cache entries have unknown allocation',
   'Runner sessions have unsettled turns; their legacy package caches were retained',
 ]);
+// A journal can supply scheduling hints, never arbitrary diagnostic text.
+const restoredReasons = new Set([
+  ...safeBlockers,
+  ...maintenanceFailure.shape.code.options,
+  'scan-pending',
+  'session-limit',
+  'retry-deferred',
+  'usage-incomplete',
+  'project-mutation-in-progress',
+  'supervisor-access-denied',
+  'supervisor-unavailable',
+  'supervisor-timeout',
+  'unclassified-failure',
+  'image-unavailable',
+  'image-preparation-failed',
+  'image-preparation-timeout',
+  'image-preparation-cancelled',
+]);
 function safeBlocker(blocker: string): string {
   return safeBlockers.has(blocker) ? blocker : '[unclassified-cache-blocker] Details withheld';
 }
@@ -277,6 +295,15 @@ export class RunnerCacheStorage {
         const saved = await restoreRunnerQueue(checkpoint);
         this.nextProject = saved?.next;
         this.lap = saved?.lap;
+        const reached = new Set(this.lap?.reached);
+        for (const { project, reason, since } of saved?.lap?.issues ?? []) {
+          if (reached.has(project))
+            this.issue(
+              project,
+              restoredReasons.has(reason) ? reason : 'unclassified-failure',
+              Math.min(startedAt, since),
+            );
+        }
         for (const id of saved?.pending ?? []) this.pendingProjects.add(id);
       } catch {
         this.checkpointFailed = true;
@@ -444,19 +471,6 @@ export class RunnerCacheStorage {
             if (!response.maintenancePending) {
               coverage.pending--;
             }
-            const reason = response.maintenancePending
-              ? 'scan-pending'
-              : project.blockers.length
-                ? safeBlocker(project.blockers[0]!)
-                : project.unownedSessionHomes
-                  ? 'session home ownership is unknown'
-                  : !project.usageComplete ||
-                      project.sharedBytes === null ||
-                      project.legacyBytes === null
-                    ? 'usage-incomplete'
-                    : undefined;
-            if (reason) this.issue(key, reason, now());
-            else this.issues.delete(key);
             rememberRunnerSample(coverage, {
               project: evidenceId(runtime.projectId),
               sharedBytes: project.sharedBytes,
@@ -490,6 +504,18 @@ export class RunnerCacheStorage {
             }
             if (project.unownedSessionHomes && !reports.has(homeReason)) reports.set(homeReason, 0);
             if (unknownTurn && !reports.has(turnReason)) reports.set(turnReason, 0);
+            const reason = response.maintenancePending
+              ? 'scan-pending'
+              : unknownTurn
+                ? 'turn-ownership-unknown'
+                : (reports.keys().next().value ??
+                  (!project.usageComplete ||
+                  project.sharedBytes === null ||
+                  project.legacyBytes === null
+                    ? 'usage-incomplete'
+                    : undefined));
+            if (reason) this.issue(key, reason, now());
+            else this.issues.delete(key);
             for (const [blocker, total] of reports) {
               if (report.blockers.length >= 100) break;
               const detail =
@@ -563,7 +589,17 @@ export class RunnerCacheStorage {
     }
     if (checkpoint && this.restored) {
       try {
-        await saveRunnerQueue(checkpoint, this.nextProject, this.pendingProjects, this.lap);
+        const lap = this.lap;
+        const issues = lap?.reached.flatMap((project) => {
+          const issue = this.issues.get(project);
+          return issue ? [{ project, ...issue }] : [];
+        });
+        await saveRunnerQueue(
+          checkpoint,
+          this.nextProject,
+          this.pendingProjects,
+          lap && { ...lap, issues },
+        );
         if (this.pendingProjects.size > MAX_RUNTIMES) {
           this.checkpointFailed = true;
           incomplete('Runner cache checkpoint pending list truncated; rotation preserved.');
