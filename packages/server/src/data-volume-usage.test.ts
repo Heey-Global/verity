@@ -757,3 +757,179 @@ it('does not credit a checkpoint-named directory as skipped', async () => {
   await resumed.runOnce();
   expect(resumed.diagnostics().checkpointIssue).toBe('invalid');
 });
+
+describe('quiet continuation', () => {
+  const MINUTE = 60_000;
+  type Signal = { busy?: 'build' | 'start'; quiet: boolean };
+  const signals = (state: Signal) => ({
+    settle: () => undefined,
+    busy: () => state.busy,
+    check: () =>
+      state.busy
+        ? ({ quiet: false, reason: state.busy } as const)
+        : state.quiet
+          ? ({ quiet: true } as const)
+          : ({ quiet: false, reason: 'cpu' } as const),
+  });
+  const flight = (scan: DataVolumeUsage) =>
+    (scan as unknown as { flight?: Promise<void> }).flight ?? Promise.resolve();
+  /** Advances the simulated clock minute by minute, letting every run finish. */
+  async function advance(scan: DataVolumeUsage, minutes: number) {
+    for (let i = 0; i < minutes; i++) {
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      await flight(scan);
+    }
+  }
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('continues after five quiet minutes and at least doubles entries per hour with identical totals', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { root } = fixture();
+    const results = [];
+    for (const state of [undefined, { quiet: true }]) {
+      const scan = new DataVolumeUsage({
+        root,
+        entryBudget: 3,
+        ...(state ? { load: signals(state) } : {}),
+      });
+      let runs = 0;
+      scan.onPass = () => runs++;
+      await scan.runOnce();
+      await advance(scan, 60);
+      const perHour = scan.diagnostics().round?.entries ?? Number.POSITIVE_INFINITY;
+      const hourRuns = runs;
+      while (!scan.lastComplete) await advance(scan, 15);
+      await scan.stop();
+      results.push({ perHour, hourRuns, complete: scan.lastComplete });
+    }
+    const [regular, quiet] = results;
+    expect(regular!.hourRuns).toBe(5);
+    expect(quiet!.hourRuns).toBe(13);
+    expect(quiet!.perHour).toBeGreaterThanOrEqual(2 * regular!.perHour);
+    expect(quiet!.complete.categories).toEqual(regular!.complete.categories);
+    expect(quiet!.complete.sharedBytes).toEqual(regular!.complete.sharedBytes);
+    expect(quiet!.complete.entries).toEqual(regular!.complete.entries);
+  });
+
+  it('reports the quiet schedule with its last run, and the regular one with a reason', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { root } = fixture();
+    const state: Signal = { quiet: true };
+    const load = signals(state);
+    const check = vi.fn(load.check);
+    const scan = new DataVolumeUsage({ root, entryBudget: 3, load: { ...load, check } });
+    await scan.runOnce();
+    // CPU and event loop are not judged over the run's own work.
+    expect(check).not.toHaveBeenCalled();
+    const quiet = scan.diagnostics().schedule;
+    expect(quiet).toMatchObject({
+      mode: 'quiet',
+      nextAt: new Date(Date.now() + 5 * MINUTE).toISOString(),
+      lastRun: { entries: 3, stop: 'budget' },
+    });
+    expect(quiet.reason).toBeUndefined();
+    // History records the latest the run is due, which a fallback still meets.
+    expect(scan.historySample(Date.now()).delay).toBe(15 * MINUTE);
+    state.quiet = false;
+    await advance(scan, 5);
+    expect(scan.diagnostics().schedule).toMatchObject({ mode: 'regular', reason: 'load-cpu' });
+    expect(scan.historySample(Date.now()).delay).toBe(15 * MINUTE);
+    await scan.stop();
+  });
+
+  it('keeps the regular spacing and the checkpoint without load signals', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { root } = fixture();
+    const options = { root, persist: true, entryBudget: 3 };
+    const scan = new DataVolumeUsage(options);
+    await scan.runOnce();
+    expect(scan.diagnostics().schedule).toMatchObject({ mode: 'regular', reason: 'no-signal' });
+    await advance(scan, 14);
+    expect(scan.progress()?.entries).toBe(3);
+    await advance(scan, 1);
+    expect(scan.progress()?.entries).toBe(6);
+    await scan.stop();
+    // A Server with signals resumes the saved round rather than starting over.
+    const resumed = new DataVolumeUsage({ ...options, load: signals({ quiet: true }) });
+    await resumed.runOnce();
+    expect(resumed.progress()?.entries).toBe(9);
+    expect(resumed.diagnostics().schedule.mode).toBe('quiet');
+    await resumed.stop();
+  });
+
+  it('waits out the regular spacing when load returns during the pause', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { root } = fixture();
+    const state: Signal = { quiet: true };
+    const scan = new DataVolumeUsage({ root, entryBudget: 3, load: signals(state) });
+    await scan.runOnce();
+    state.busy = 'build';
+    await advance(scan, 5);
+    expect(scan.progress()?.entries).toBe(3);
+    expect(scan.diagnostics().schedule).toMatchObject({ mode: 'regular', reason: 'load-build' });
+    await advance(scan, 9);
+    expect(scan.progress()?.entries).toBe(3);
+    await advance(scan, 1);
+    expect(scan.progress()?.entries).toBe(6);
+    await scan.stop();
+  });
+
+  it('yields a quiet run to a starting session at its next entry and falls back', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { root } = fixture();
+    const state: Signal = { quiet: true };
+    const load = signals(state);
+    let starting = false;
+    const scan = new DataVolumeUsage({
+      root,
+      entryBudget: 3,
+      // Quiet when the pause ends, a session start at the run's first safe point.
+      load: { ...load, busy: () => (starting ? 'start' : undefined) },
+    });
+    await scan.runOnce();
+    starting = true;
+    await advance(scan, 5);
+    expect(scan.progress()?.entries).toBe(3);
+    expect(scan.diagnostics().schedule).toMatchObject({
+      mode: 'regular',
+      reason: 'interrupted',
+      lastRun: { entries: 0, stop: 'interrupted' },
+    });
+    expect(scan.lastComplete).toBeUndefined();
+    await scan.stop();
+  });
+
+  it('never overlaps runs and keeps an interrupted round partial', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { root } = fixture();
+    const scan = new DataVolumeUsage({ root, entryBudget: 3, load: signals({ quiet: true }) });
+    const first = scan.runOnce();
+    expect(scan.runOnce()).toBe(first);
+    await first;
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    const timed = flight(scan);
+    expect(scan.runOnce()).toBe(timed);
+    await timed;
+    expect(scan.progress()?.entries).toBe(6);
+    expect(scan.lastComplete).toBeUndefined();
+    await scan.stop();
+  });
+
+  it('falls back to the regular spacing after a failed run', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { root } = fixture();
+    const scan = new DataVolumeUsage({ root, entryBudget: 3, load: signals({ quiet: true }) });
+    await scan.runOnce();
+    rmSync(root, { recursive: true });
+    await advance(scan, 5);
+    expect(scan.lastPassFailed).toBe(true);
+    // The round restarts on the next maintenance pass; no early retry is scheduled.
+    expect(scan.diagnostics().schedule).toMatchObject({
+      nextAt: null,
+      lastRun: { stop: 'failed' },
+    });
+    await scan.stop();
+  });
+});

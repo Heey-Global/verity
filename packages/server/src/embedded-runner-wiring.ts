@@ -1,3 +1,4 @@
+import { noteSessionStart } from './maintenance-load.js';
 import { legacyAdministratorId } from './view-state-routes.js';
 import { DockerExecBackend } from './project-backend.js';
 import { parseOpenCodeModel } from './opencode-access.js';
@@ -137,6 +138,8 @@ export function buildRunnerConductorWiring(deps: {
           : { controlPlaneProjectId: deps.controlPlaneProjectId }),
       }),
       runner: async (backend, context) => {
+        // Every turn start, loopback or supervised; storage maintenance waits behind it.
+        noteSessionStart();
         // Every supervised backend is an ACP one and vice versa (see
         // `RUNNER_SUPERVISOR_BACKENDS`), so ask the closed set rather than restating
         // its members here — a third and fourth agent were exactly the drift this
@@ -314,6 +317,7 @@ export function buildRunnerConductorWiring(deps: {
           // `steer`) and matches the other production call sites.
           timeoutMs: 15_000,
           onTelemetry: (telemetry) => {
+            noteSessionStart();
             // One line per start, only when it is worth reading: a start that had to be
             // reconciled or retried, one that failed, or one slow enough that the next
             // report of a "hanging" turn should be able to point at a number. A prompt

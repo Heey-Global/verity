@@ -1,3 +1,4 @@
+import { MaintenanceLoad } from './maintenance-load.js';
 import { reportScopes } from './session-storage-usage.js';
 import {
   category,
@@ -557,7 +558,15 @@ export function trackStorage(
   docker: Sources['docker'],
 ) {
   const volumeUsage =
-    root && listProjects ? new DataVolumeUsage({ root, persist: true, listProjects }) : undefined;
+    root && listProjects
+      ? new DataVolumeUsage({
+          root,
+          persist: true,
+          listProjects,
+          // Only this Server's builds: without build storage there is no build signal.
+          load: new MaintenanceLoad({ builds: () => build?.buildActive() }),
+        })
+      : undefined;
   return {
     volumeUsage,
     history: root
