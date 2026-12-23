@@ -11,19 +11,22 @@ A go-live check works through a fixed catalogue of the gaps that apps built quic
 
 - Do not send any request to a deployed app until the user has confirmed in this chat, for each target URL, that they own it or are authorised to test it. A URL found in the repository is not that confirmation.
 - Tests that create, change or delete data run only against a preview or staging deployment. Production is checked read-only.
-- No load, denial-of-service or brute-force testing. Show a missing rate limit with a handful of requests, not hundreds.
+- No load, denial-of-service or brute-force testing. A handful of requests without a refusal shows only that the limit lies above that number; ask for the configured limit and treat the test as a supplement.
 - Do not read real users' data beyond the minimum that proves a finding, and do not copy it into the report; quote field names and counts instead.
 - Test accounts come only from the project's stored secrets through the brokered secret tools. Never ask the user to paste a password or key into the chat, and never print one.
+- When a target URL is itself stored as a secret, the user confirms it by the secret's name and says whether it is staging. Before any other request, compare its host with the known production hosts and stop on a match, without printing the value.
+- Tests that use up or permanently change an account, such as account deletion or a plan change, need a disposable third account or the user's explicit consent for that test.
+- Do not follow redirects automatically. Record each redirect and decide whether its target is within the confirmed scope.
 - Do not change settings on a live platform (database policies, auth settings, DNS). Deliver such fixes as a migration or as steps for the user.
 - Do not install scanners. Use the tools already present (`gitleaks`, `osv-scanner`), the code itself and single HTTP requests.
 
 ## Procedure
 
-1. **Scope.** Ask what is needed and wait: the target URLs with the confirmation above, which is production and which is staging, the platforms in use (for example Supabase, Firebase, Stripe, an AI API), and whether two test accounts exist as stored secrets. Without a deployed target or without test accounts, continue with the parts that remain and list the rest as not checked.
-2. **Code and dependencies.** Read the routes, server functions, database migrations and policies, and the client configuration. Run `gitleaks` over the full history and `osv-scanner` over each lockfile, naming the lockfiles explicitly; a scan that reports no package sources has checked nothing.
+1. **Scope.** Start step 2 right away; it needs no confirmation. For the deployed app, ask what is needed and wait: the target URLs with the confirmation above, which is production and which is staging, the platforms in use (for example Supabase, Firebase, Stripe, an AI API), and whether two test accounts exist as stored secrets. Without a deployed target or without test accounts, continue with the parts that remain and list the rest as not checked. When rights, auth settings or gateway rules live in another repository or in infrastructure configuration, name that place and list the affected items as not checked unless it is available.
+2. **Code and dependencies.** Read the routes, server functions, database migrations and policies, and the client configuration. Run `gitleaks` over the full history and `osv-scanner` over each lockfile, naming the lockfiles explicitly; a scan that reports no package sources has checked nothing. A manifest without pinned transitive versions makes the scanner guess them: check such hits against the installed version or mark them unconfirmed.
 3. **Outside view.** With single requests and no login: response headers, CORS, exposed files, what the public keys in the page can read. First request a random path: an app that answers every path with 200 makes probes for exposed files meaningless unless each response is compared with that baseline. Measure readable tables by row count, not by reading rows; when the table list is not published, take the table names from the code or the frontend bundle.
-4. **Logic tests.** Sign in as test user A and as test user B. Try to reach B's records, files and admin functions as A, and to set protected fields.
-5. **Report and fixes.** Write the report below. Fix what can be fixed in the repository, one finding per commit, on the session branch. Pushing and pull requests follow the normal rules and happen only when the user asks.
+4. **Logic tests.** Sign in as test user A and as test user B. Try to reach B's records, files and admin functions as A, and to set protected fields. On staging, an update or delete filtered on an ID that does not exist shows the write rights on a table without changing data. A staging deployment that is down or answers with a server error leaves its items not checked.
+5. **Report and fixes.** Write the report below. Every finding ends in one of three ways: a commit on the session branch, one finding per commit, when the fix is small and unambiguous; steps for the owner when the fix lies outside the repository; or a decision for the owner when it is a product or infrastructure choice. Pushing and pull requests follow the normal rules and happen only when the user asks.
 
 ## Catalogue
 
@@ -34,10 +37,10 @@ Methods: C = code, S = dependencies, D = outside view, L = logic test with accou
 - 1.1 Row-level security is on for every table reachable with the public key, with restrictive policies per operation; no always-true policy. (P, D, L)
 - 1.2 One user cannot read, change or delete another user's records by changing an ID. (L)
 - 1.3 Users cannot set protected fields such as role, plan or owner. (L, C)
-- 1.4 Admin routes and functions check the role on the server, not only in the interface. (L, C)
+- 1.4 Admin routes and functions check the role on the server, not only in the interface. A network rule that blocks admin paths matches a pattern, not a list of names that each new function has to be added to. (L, C)
 - 1.5 Every route and server function requires a login unless it is deliberately public; list all routes. Authorisation does not rest on middleware alone. (C, D)
 - 1.6 Storage buckets are not publicly listable or readable unless intended; signed URLs expire. (P, D, L)
-- 1.7 Database views and functions do not bypass row-level security, and no policy trusts metadata the user can edit. (P, C)
+- 1.7 Database views and functions do not bypass row-level security, and no policy trusts metadata the user can edit. Check the execute rights on functions per role: revoking them from `PUBLIC` alone leaves grants made directly to the public and signed-in roles. (P, C)
 - 1.8 Responses contain only the fields the caller may see. (L, C)
 
 ### 2. Secrets and keys
@@ -84,7 +87,7 @@ Methods: C = code, S = dependencies, D = outside view, L = logic test with accou
 - 7.2 Logins, failed access and admin actions are logged, without secrets or needless personal data. (C)
 - 7.3 Backups exist and a restore has been tested. (P)
 - 7.4 Domain and TLS certificate are not close to expiry and renew automatically. (D, P)
-- 7.5 A CI pipeline runs on every pull request and on the main branch: build, tests, lint or type check, a secret scan and a dependency scan; the main branch accepts changes only through pull requests with passing checks. If there is none, propose a minimal pipeline for the project's code host as a fix, using the project's existing scripts, pinned action versions and no deployment step or new secret. If one exists, report which of these checks are missing, and check that workflows pin third-party actions, give their tokens only the permissions they need and do not expose secrets to pull requests from forks. Pipeline speed and cost are out of scope. (C, P)
+- 7.5 A CI pipeline runs on every pull request and on the main branch: build, tests, lint or type check, a secret scan and a dependency scan; the main branch accepts changes only through pull requests with passing checks. If there is none, propose a minimal pipeline for the project's code host as a fix, using the project's existing scripts, pinned action versions and no deployment step or new secret. If one exists, report which of these checks are missing, and check that workflows pin third-party actions, give their tokens only the permissions they need and do not expose secrets to pull requests from forks, and that self-hosted runners do not run pull-request code on the machines that build releases. Pipeline speed and cost are out of scope. (C, P)
 
 ### 8. Data protection (GDPR)
 
@@ -114,7 +117,7 @@ Raise these as questions for the owner; whether a duty applies is theirs to deci
 Give the report in the reply. Do not commit it to the repository, where it would publish open gaps; save it to the Wiki only when the user confirms.
 
 - **Scope:** what was checked, against which targets and code revision, with which methods.
-- **Findings:** ordered by severity (critical, high, medium, low). Each has the catalogue number, the evidence (request and response, or file and line), the consequence in one sentence, and the fix or the commit that fixes it.
+- **Findings:** ordered by severity (critical, high, medium, low). Mark a finding that is possible in the code but not shown on a deployment as unconfirmed, next to its severity. Each has the catalogue number, the evidence (request and response, or file and line), the consequence in one sentence, and the fix or the commit that fixes it.
 - **Not checked:** every catalogue item that could not be checked, with the reason. An unchecked item is not a passed item.
 - **Wording:** "checked against the go-live catalogue". Never "secure", "safe" or "compliant".
 
