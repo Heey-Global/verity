@@ -16,25 +16,31 @@ const EVENT_LOOP_QUIET = 0.3;
  * a row. Host CPU time minus this process's own, so the scan's own load never
  * counts however few CPUs the host has; the one-minute load average is too slow
  * to react within a 20-second run. Measured on four CPUs over 20 one-second
- * windows: a scan alone left at most 0.21 to others (mostly below 0.1), while
+ * windows in a gVisor sandbox: one scan alone left at most 0.21 to others, while
  * four CPU-bound processes took 0.83-0.93 of what the scan left. Under gVisor
  * the sandbox kernel's work for a scan of many small files is not charged to the
- * process and can read as foreign; there the load average reads zero, so no
- * quiet run starts. A wrong pause only falls back to the regular spacing.
+ * process and reads as foreign, enough to pause a scan with nothing else running;
+ * there the load average reads zero, so no quiet run starts. A wrong pause only
+ * falls back to the regular spacing, which `lastRun.cause` shows.
  */
 const FOREIGN_CPU_PRESSURE = 0.8;
 const FOREIGN_CPU_WINDOWS = 2;
 
-/** Host CPU time in milliseconds: busy and total (busy plus idle) over all CPUs. */
-function hostCpuTimes(): { busy: number; total: number } {
+/**
+ * Host CPU time in milliseconds over all CPUs: busy, and total (busy plus idle).
+ * The total leaves out iowait, softirq and steal, so callers also bound it by
+ * wall-clock time times `count`.
+ */
+function hostCpuTimes(): { busy: number; total: number; count: number } {
   let busy = 0;
   let total = 0;
-  for (const { times } of cpuInfo()) {
+  const info = cpuInfo();
+  for (const { times } of info) {
     const used = times.user + times.nice + times.sys + times.irq;
     busy += used;
     total += used + times.idle;
   }
-  return { busy, total };
+  return { busy, total, count: info.length };
 }
 function ownCpuMs(): number {
   const { user, system } = process.cpuUsage();
@@ -116,7 +122,7 @@ export class MaintenanceLoad {
       /** Begin times of starts still in flight. */
       inFlight?: ((now: number) => number[]) | undefined;
       delayMonitor?: () => DelayMonitor;
-      hostCpu?: () => { busy: number; total: number };
+      hostCpu?: () => { busy: number; total: number; count: number };
       ownCpu?: () => number;
     },
   ) {}
@@ -164,10 +170,11 @@ export class MaintenanceLoad {
     let judged = now();
     const hostCpu = this.deps.hostCpu ?? hostCpuTimes;
     const ownCpu = this.deps.ownCpu ?? ownCpuMs;
-    let before: { host: { busy: number; total: number }; own: number } | undefined;
+    let before:
+      { host: { busy: number; total: number; count: number }; own: number; at: number } | undefined;
     let foreignWindows = 0;
     try {
-      before = { host: hostCpu(), own: ownCpu() };
+      before = { host: hostCpu(), own: ownCpu(), at: now() };
     } catch {
       before = undefined;
     }
@@ -177,10 +184,16 @@ export class MaintenanceLoad {
         judged = now();
         try {
           if (!before) return 'unknown';
-          const after = { host: hostCpu(), own: ownCpu() };
+          const after = { host: hostCpu(), own: ownCpu(), at: now() };
           const own = after.own - before.own;
+          // Time spent waiting on storage or stolen by a hypervisor is missing from
+          // the reported total; it was not taken by others either.
+          const capacity = Math.max(
+            after.host.total - before.host.total,
+            (after.at - before.at) * after.host.count,
+          );
           // What the scan left to others, and how much of it others took.
-          const left = after.host.total - before.host.total - own;
+          const left = capacity - own;
           const foreign = after.host.busy - before.host.busy - own;
           before = after;
           // A platform that reports no CPU time gives no signal.

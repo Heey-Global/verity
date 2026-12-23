@@ -226,9 +226,12 @@ than utilisation is watched because the scan keeps the loop busy but yields
 between entries: sampled every 20 ms, p95 per second read 21 ms when idle and
 at most 24 ms during a 20-second scan. On four CPUs a scan alone left at most
 21% of the rest to others, while four CPU-bound processes took 83-93%. Under
-gVisor the sandbox kernel's work for a scan of many small files is not charged
-to the Server and can read as foreign load; there the load average reads zero,
-so no quiet run starts. A signal
+gVisor the sandbox kernel's work for the scan is not charged to the Server and
+reads as foreign load, enough to pause a scan with nothing else running; there
+the load average reads zero, so no quiet run starts. CPU time spent waiting on
+storage or stolen by a hypervisor counts as left to others. Where `lastRun.cause`
+keeps reading `cpu` without other load, quiet runs fall back to the regular
+spacing. A signal
 that cannot be read, or a loop too blocked to sample its delay, also pauses the
 run. Regular runs are not watched. The round and its checkpoint stay as they
 are, and the next run follows the regular spacing; `lastRun.cause` in the

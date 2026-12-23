@@ -110,6 +110,8 @@ describe('maintenance load', () => {
       /** The scan's own share of all CPU time per window. */
       own?: number;
       cpus?: number;
+      /** Share of wall-clock CPU time the platform reports; the rest is iowait or steal. */
+      reported?: number;
       p95Ms?: number;
       samples?: number;
       hostCpu?: Deps['hostCpu'];
@@ -137,7 +139,11 @@ describe('maintenance load', () => {
           (() => {
             let busy = 0;
             for (let i = 0; i < window; i++) busy += (own + share(i) * (1 - own)) * capacity;
-            return { busy, total: window * capacity };
+            return {
+              busy,
+              total: window * capacity * (options.reported ?? 1),
+              count: options.cpus ?? 4,
+            };
           }),
         ownCpu: () => own * capacity * window,
         delayMonitor: options.delayMonitor ?? (() => monitor),
@@ -166,6 +172,13 @@ describe('maintenance load', () => {
       expect(run.monitor.enabled).toBe(false);
     });
 
+    it('counts time missing from the reported total as left to others', () => {
+      // The scan waits on storage: 62% of each window is iowait and not reported.
+      // Judged against the reported total alone, others would hold 0.875.
+      const run = watched({ own: 0.3, foreign: [0.1], reported: 0.38 });
+      for (let i = 0; i < 5; i++) expect(run.pressure()).toBeUndefined();
+    });
+
     it('pauses on foreign CPU load only once it holds for two windows', () => {
       // Four CPU-bound processes next to the scan, as measured.
       const run = watched({ own: 0.3, foreign: [0.85, 0.5, 0.83, 0.93] });
@@ -184,7 +197,7 @@ describe('maintenance load', () => {
     it.each([
       ['exceptional event loop delay', { p95Ms: 150 }, 'event-loop'],
       ['a loop too blocked to sample', { samples: 3 }, 'event-loop'],
-      ['no CPU time reported', { hostCpu: () => ({ busy: 0, total: 0 }) }, 'unknown'],
+      ['no CPU time reported', { hostCpu: () => ({ busy: 0, total: 0, count: 0 }) }, 'unknown'],
       [
         'failing CPU times',
         {
