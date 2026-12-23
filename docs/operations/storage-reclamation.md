@@ -203,6 +203,21 @@ breakdown is published only when a whole round has finished; until then the
 previous one stays in place with its own timestamp, and an unfinished round is
 never reported as zero. Runs are sequential and stop at shutdown.
 
+While the Server is demonstrably quiet, the next run follows after 5 minutes
+instead of 15, with the same 20-second budget. Quiet means: no build holds or
+waits for this Server's build lease, no session start began or ended in the last
+5 minutes, the one-minute load average is below half a load per CPU and the
+event loop was busy less than 30% of the time since the last check. A missing
+or failing signal is never quiet. The early continuation also requires that the
+previous run stopped at its budget, made progress, did not fail and wrote its
+checkpoint. Load is checked again when the pause ends; if it returned, the run
+waits out the regular 15 minutes. A quiet run yields at its next safe point once
+a build or session start begins, and the following run keeps the regular spacing.
+Other maintenance intervals and finished rounds are unaffected.
+`storageReclamation.dataVolume.schedule` shows the spacing (`quiet` or
+`regular` with its reason), the next run and the last run's duration, entry
+gain and how it ended.
+
 Entries are grouped by their path on the volume. These categories describe
 locations, not deletion eligibility: dependency paths can contain unique edits
 and remain protected by recovery holds until verified.

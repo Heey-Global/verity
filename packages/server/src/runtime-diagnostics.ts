@@ -354,6 +354,35 @@ const storageReclamationSchema = z.object({
         })
         .optional(),
       checkpointWrittenAt: timestamp.optional(),
+      // Optional: Servers before quiet continuation omit it.
+      schedule: z
+        .object({
+          mode: z.enum(['quiet', 'regular']),
+          reason: z
+            .enum([
+              'no-signal',
+              'failed',
+              'checkpoint',
+              'interrupted',
+              'no-progress',
+              'load-build',
+              'load-start',
+              'load-cpu',
+              'load-event-loop',
+              'load-unknown',
+            ])
+            .optional(),
+          nextAt: timestamp.nullable(),
+          lastRun: z
+            .object({
+              startedAt: timestamp,
+              durationMs: number,
+              entries: number,
+              stop: z.enum(['budget', 'interrupted', 'complete', 'failed']),
+            })
+            .nullable(),
+        })
+        .optional(),
       complete: z
         .object({
           startedAt: timestamp,

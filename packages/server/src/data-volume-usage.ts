@@ -8,6 +8,7 @@ import {
   checkpoints,
 } from './data-volume-checkpoint.js';
 import { z } from 'zod';
+import type { LoadCheck, MaintenanceLoad } from './maintenance-load.js';
 import { constants } from 'node:fs';
 import { open, type FileHandle, lstat, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -43,6 +44,22 @@ const PROTECTED = [
   'backups',
   'buildStorage',
 ] as const;
+/** How the last run ended. */
+type RunStop = 'budget' | 'interrupted' | 'complete' | 'failed';
+/** Why the next run follows the regular spacing rather than the quiet one. */
+type RegularReason =
+  | 'no-signal'
+  | 'failed'
+  | 'checkpoint'
+  | 'interrupted'
+  | 'no-progress'
+  | `load-${Extract<LoadCheck, { quiet: false }>['reason']}`;
+export type DataVolumeSchedule = {
+  mode: 'quiet' | 'regular';
+  reason?: RegularReason;
+  nextAt: string | null;
+  lastRun: { startedAt: string; durationMs: number; entries: number; stop: RunStop } | null;
+};
 /** Why the last checkpoint was not restored, not used or not written. */
 export type CheckpointProblem = {
   at: string;
@@ -61,6 +78,8 @@ const ENTRY_BUDGET = 250_000;
 const TIME_BUDGET_MS = 20_000;
 /** Spacing of the follow-up runs while a round is unfinished. */
 const CONTINUE_AFTER_MS = 15 * 60_000;
+/** Spacing instead while the Server is demonstrably quiet. */
+const QUIET_CONTINUE_AFTER_MS = 5 * 60_000;
 const UNKNOWN_SHOWN = 10;
 /** Multi-link files remembered per round; further unknown inodes are omitted. */
 const LINKED_LIMIT = 500_000;
@@ -198,6 +217,12 @@ export class DataVolumeUsage {
     this.checkpointProblem = { at: new Date().toISOString(), kind, reason };
   }
   private round: Round | undefined;
+  /** Set while a run started early because the Server was quiet. */
+  private quietRun = false;
+  private lastRun:
+    { startedAt: number; durationMs: number; entries: number; stop: RunStop } | undefined;
+  private plan:
+    { mode: 'quiet' | 'regular'; reason?: RegularReason; delay: number; at: number } | undefined;
   private flight: Promise<void> | undefined;
   private continuation: ReturnType<typeof setTimeout> | undefined;
   private readonly shutdown = new AbortController();
@@ -214,6 +239,9 @@ export class DataVolumeUsage {
       entryBudget?: number;
       /** 0 disables continuation runs. */
       continueAfterMs?: number;
+      /** Load signals; without them every continuation keeps the regular spacing. */
+      load?: Pick<MaintenanceLoad, 'busy' | 'check'>;
+      quietContinueAfterMs?: number;
       /** Test seams for filesystems and permissions a test cannot create. */
       lstat?: typeof lstat;
       readdir?: (path: string) => Promise<string[]>;
@@ -225,6 +253,7 @@ export class DataVolumeUsage {
     this.shutdown.abort();
     clearTimeout(this.continuation);
     this.continuation = undefined;
+    this.plan = undefined;
     return this.flight ?? Promise.resolve();
   }
 
@@ -235,6 +264,7 @@ export class DataVolumeUsage {
     if (this.flight) return this.flight;
     clearTimeout(this.continuation);
     this.continuation = undefined;
+    this.plan = undefined;
     this.passStarted = Date.now();
     this.lastPassFailed = false;
     this.checkpointIssue = undefined;
@@ -266,18 +296,25 @@ export class DataVolumeUsage {
       })
       .catch(() => {
         this.lastPassFailed = true;
+        if (this.lastRun) this.lastRun = { ...this.lastRun, stop: 'failed' };
         // An unreadable root or a vanished volume restarts the round; the last
         // complete breakdown stays published with its own timestamp.
         this.round = undefined;
       })
       .finally(() => {
         this.flight = undefined;
+        this.quietRun = false;
+        // Planned before the history sample, which records the actual spacing.
+        this.plan =
+          this.round !== undefined && !this.shutdown.signal.aborted
+            ? this.planContinuation()
+            : undefined;
         try {
           this.onPass?.();
         } catch {
           /* History failures must not stop scheduled measurements. */
         }
-        if (this.round !== undefined && !this.shutdown.signal.aborted) this.scheduleContinuation();
+        if (this.plan) this.schedule(this.plan.delay);
       });
     return this.flight;
   }
@@ -295,6 +332,7 @@ export class DataVolumeUsage {
     checkpointWrittenAt?: string;
     complete: DataVolumeBreakdown | null;
     round: { startedAt: string; entries: number } | null;
+    schedule: DataVolumeSchedule;
   } {
     return {
       ...(this.checkpointBytes !== undefined ? { checkpointBytes: this.checkpointBytes } : {}),
@@ -305,6 +343,14 @@ export class DataVolumeUsage {
         : {}),
       complete: this.lastComplete ?? null,
       round: this.progress(),
+      schedule: {
+        mode: this.plan?.mode ?? 'regular',
+        ...(this.plan?.reason ? { reason: this.plan.reason } : {}),
+        nextAt: this.plan ? new Date(this.plan.at).toISOString() : null,
+        lastRun: this.lastRun
+          ? { ...this.lastRun, startedAt: new Date(this.lastRun.startedAt).toISOString() }
+          : null,
+      },
     };
   }
 
@@ -318,7 +364,7 @@ export class DataVolumeUsage {
         : null,
       delay:
         r && !this.shutdown.signal.aborted
-          ? (this.deps.continueAfterMs ?? CONTINUE_AFTER_MS)
+          ? (this.plan?.delay ?? this.deps.continueAfterMs ?? CONTINUE_AFTER_MS)
           : null,
     };
   }
@@ -329,11 +375,54 @@ export class DataVolumeUsage {
       : null;
   }
 
-  private scheduleContinuation(): void {
-    const delay = this.deps.continueAfterMs ?? CONTINUE_AFTER_MS;
-    if (delay <= 0) return;
+  /**
+   * The quiet spacing only after a run that stopped at its budget, made progress,
+   * failed nothing and left the Server quiet; anything else keeps the regular one.
+   */
+  private planContinuation(): DataVolumeUsage['plan'] {
+    const regular = this.deps.continueAfterMs ?? CONTINUE_AFTER_MS;
+    if (regular <= 0) return undefined;
+    const now = (this.deps.now ?? Date.now)();
+    const last = this.lastRun;
+    let reason: RegularReason | undefined;
+    if (!this.deps.load) reason = 'no-signal';
+    else if (this.lastPassFailed || !last || last.stop === 'failed') reason = 'failed';
+    else if (this.checkpointIssue) reason = 'checkpoint';
+    else if (last.stop === 'interrupted') reason = 'interrupted';
+    else if (last.entries === 0) reason = 'no-progress';
+    else {
+      const busy = this.deps.load.check();
+      if (!busy.quiet) reason = `load-${busy.reason}`;
+    }
+    const quiet = Math.min(this.deps.quietContinueAfterMs ?? QUIET_CONTINUE_AFTER_MS, regular);
+    return reason === undefined
+      ? { mode: 'quiet', delay: quiet, at: now + quiet }
+      : { mode: 'regular', reason, delay: regular, at: now + regular };
+  }
+
+  private schedule(delay: number): void {
     this.continuation = setTimeout(() => {
       this.continuation = undefined;
+      const plan = this.plan;
+      if (plan?.mode === 'quiet') {
+        // Load may have returned during the pause: then wait out the regular spacing.
+        const check = this.deps.load?.check() ?? { quiet: false, reason: 'unknown' };
+        if (!check.quiet) {
+          const regular = this.deps.continueAfterMs ?? CONTINUE_AFTER_MS;
+          const rest = Math.max(0, regular - plan.delay);
+          const now = (this.deps.now ?? Date.now)();
+          this.plan = {
+            mode: 'regular',
+            reason: `load-${check.reason}`,
+            delay: regular,
+            at: now + rest,
+          };
+          this.schedule(rest);
+          return;
+        }
+      }
+      if (this.flight) return;
+      this.quietRun = plan?.mode === 'quiet';
       void this.runOnce();
     }, delay);
     this.continuation.unref?.();
@@ -342,6 +431,8 @@ export class DataVolumeUsage {
   private async run(): Promise<void> {
     const now = this.deps.now ?? Date.now;
     const started = now();
+    // Replaced when the run ends; a run that throws first stays failed.
+    this.lastRun = { startedAt: started, durationMs: 0, entries: 0, stop: 'failed' };
     const deadline = started + (this.deps.timeBudgetMs ?? TIME_BUDGET_MS);
     const budget = this.deps.entryBudget ?? ENTRY_BUDGET;
     const root = await (this.deps.lstat ?? lstat)(this.deps.root);
@@ -407,8 +498,23 @@ export class DataVolumeUsage {
     await round.attribution.prepare(this.deps.listProjects ? () => this.owners() : undefined);
     const restoredDepth = round.stack.length;
     let visited = 0;
+    let stop: RunStop = 'budget';
+    const entriesBefore = round.entries;
     const endRun = () => {
       round.durationMs += now() - started;
+      this.lastRun = {
+        startedAt: started,
+        durationMs: now() - started,
+        entries: round.entries - entriesBefore,
+        stop,
+      };
+    };
+    // A quiet run yields at its next entry once a build or start begins.
+    const interrupted = () => {
+      if (!this.quietRun || visited % 256 !== 0 || this.deps.load?.busy() === undefined)
+        return false;
+      stop = 'interrupted';
+      return true;
     };
     // Hold each directory open during traversal. Every child is opened relative
     // to its verified parent, including ancestors of a restored frame.
@@ -539,7 +645,12 @@ export class DataVolumeUsage {
           round.stack.pop();
           continue;
         }
-        if (visited >= budget || now() >= deadline || this.shutdown.signal.aborted) {
+        if (
+          visited >= budget ||
+          now() >= deadline ||
+          this.shutdown.signal.aborted ||
+          interrupted()
+        ) {
           endRun();
           return;
         }
@@ -603,6 +714,7 @@ export class DataVolumeUsage {
     } finally {
       while (handles.length) await handles.pop()!.close();
     }
+    stop = 'complete';
     endRun();
     // A root that vanished or was replaced mid-round left a partial count.
     if (!this.sameRoot(await (this.deps.lstat ?? lstat)(this.deps.root)))
