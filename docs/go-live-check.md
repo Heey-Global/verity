@@ -27,16 +27,16 @@ remains, the code and dependencies, and lists the rest as not checked.
 
 ## What is checked
 
-| Area                          | Examples                                                                                   |
-| ----------------------------- | ------------------------------------------------------------------------------------------ |
-| Data access and authorisation | Row-level security, access to other users' records, admin routes, storage buckets          |
-| Secrets and keys              | Secret keys in the frontend, in the Git history or in public environment variables         |
-| Authentication and sessions   | Rate limits, reset links, cookie attributes, redirects, logout                             |
-| Payments and webhooks         | Signature checks, prices and entitlements decided on the server                            |
-| Input, output and AI features | Injection, server-side requests, uploads, prompt injection, cost limits                    |
-| Configuration and platform    | CORS, security headers, debug output, exposed files                                        |
-| Dependencies and operations   | Known vulnerabilities, logging, backups, certificate expiry, a CI pipeline with checks                     |
-| Data protection (GDPR)        | Consent before tracking, third-party requests, data regions, export and deletion           |
+| Area                          | Examples                                                                                    |
+| ----------------------------- | ------------------------------------------------------------------------------------------- |
+| Data access and authorisation | Row-level security, access to other users' records, admin routes, storage buckets           |
+| Secrets and keys              | Secret keys in the frontend, in the Git history or in public environment variables          |
+| Authentication and sessions   | Rate limits, reset links, cookie attributes, redirects, logout                              |
+| Payments and webhooks         | Signature checks, prices and entitlements decided on the server                             |
+| Input, output and AI features | Injection, server-side requests, uploads, prompt injection, cost limits                     |
+| Configuration and platform    | CORS, security headers, debug output, exposed files                                         |
+| Dependencies and operations   | Known vulnerabilities, logging, backups, certificate expiry, a CI pipeline with checks      |
+| Data protection (GDPR)        | Consent before tracking, third-party requests, data regions, export and deletion            |
 | Other legal go-live points    | Disclosure of AI features, accessibility of apps through which consumers conclude contracts |
 
 The agent reads the code, runs the secret and vulnerability scanners that the

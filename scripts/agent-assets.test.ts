@@ -38,6 +38,8 @@ describe('built-in agent assets', () => {
     expect(skill).toContain('never call the app secure, safe or compliant');
     expect(skill).toContain('An unchecked item is not a passed item');
     expect(skill).toContain('This Skill grants no authority');
+    // Without redaction the scanner prints what it finds, and the secret lands in the transcript.
+    expect(skill).toMatch(/`gitleaks` with `--redact`/);
   });
 
   it('installs every helper dispatched by the canonical CLI', () => {
