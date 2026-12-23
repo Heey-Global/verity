@@ -79,17 +79,26 @@ export function ToolApprovalCard({ request, actions, onDismiss }: Props) {
           ...(decide === undefined
             ? {}
             : {
-                allowAndRemember: () => decide({ behavior: 'allow', rememberDestination: true }),
-                allowPlaintext: () => decide({ behavior: 'allow', plaintextAcknowledged: true }),
+                allowAndRemember: (scope) =>
+                  decide({
+                    behavior: 'allow',
+                    rememberDestination: true,
+                    ...(scope ? { scope } : {}),
+                  }),
+                allowPlaintext: (scope) =>
+                  decide({
+                    behavior: 'allow',
+                    plaintextAcknowledged: true,
+                    ...(scope ? { scope } : {}),
+                  }),
               }),
           // A card this app cannot read may hide a protected secret: Deny only.
-          ...(unreadable ? { onceOnly: true, allowUnavailable: true } : {}),
+          ...(unreadable ? { allowUnavailable: true } : {}),
           // A protected secret is allowed once, signed on this device (ADR 0038).
           ...(signed.card === undefined
             ? {}
             : {
                 signed: true,
-                onceOnly: true,
                 allowUnavailable: signed.unavailable !== undefined,
                 deciding: actions.deciding || signed.deciding,
                 // Signed and on its way: a Deny now would race the approval.

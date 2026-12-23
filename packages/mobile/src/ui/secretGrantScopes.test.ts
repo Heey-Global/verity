@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { secretGrantScopes } from './secretGrantScopes.js';
 
 describe('secretGrantScopes', () => {
-  it('does not offer a permanent grant', () => {
-    // The server refuses `forever` there (ADR 0014 D3), so offering it would run the
-    // call and then report the scope as unsaved — a choice that cannot be honoured.
-    expect(secretGrantScopes('verity_http_request')).toEqual(['session', 'project']);
+  it('offers this session only, never a project or permanent grant', () => {
+    // The server refuses project and permanent scopes from a request card, so offering
+    // one would answer the card with an error instead of a decision.
+    expect(secretGrantScopes('verity_http_request')).toEqual(['session']);
   });
 
   it.each([
@@ -14,7 +14,7 @@ describe('secretGrantScopes', () => {
     { command: ['/usr/bin/python3', '-m', 'app'] },
     { command: ['/usr/bin/node', '/work/deploy.js'], entryScript: { loading: 'dynamic' } },
   ])('offers the same scopes for every secret-tool invocation: %j', (input) => {
-    expect(secretGrantScopes('verity_secret_run', input)).toEqual(['session', 'project']);
+    expect(secretGrantScopes('verity_secret_run', input)).toEqual(['session']);
   });
 
   it('does not offer reusable grants for ordinary tools', () => {

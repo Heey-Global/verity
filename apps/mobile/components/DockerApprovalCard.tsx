@@ -9,7 +9,7 @@ import { StyleSheet } from 'react-native-unistyles';
 
 import { approvalLeading } from './approval/approvalLeading';
 import type { IconName } from './Icon';
-import { ApprovalCard, ApprovalFlow, ApprovalNote, Button, Text } from './ui';
+import { ApprovalCard, ApprovalFlow, ApprovalNote, Button, Text, type AccessChoice } from './ui';
 
 function iconFor(summary: DockerRequestSummary): IconName {
   if (summary.operation === 'exec') return 'terminal';
@@ -19,9 +19,9 @@ function iconFor(summary: DockerRequestSummary): IconName {
 
 /**
  * Approval for one `verity_docker` call on the shared approval card: the target
- * container, then what happens to it, the exact command behind "technical details",
- * and a session-wide allowance offered only for read-only operations. The server decides
- * what an allowance covers; this card only chooses which buttons to show.
+ * container, then what happens to it, the exact command behind "technical details", and
+ * the three answers of every access card. For this session covers all reads after a read,
+ * and only this exact change after a change; the server decides what it covers.
  */
 export function DockerApprovalCard({
   summary,
@@ -39,6 +39,7 @@ export function DockerApprovalCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [open, setOpen] = useState(true);
+  const [choice, setChoice] = useState<AccessChoice>();
   const { title, detail, commandLine, container, readOnly } = summary;
   const pinned = actions !== undefined;
   return (
@@ -60,36 +61,22 @@ export function DockerApprovalCard({
       bodyTestID={pinned ? 'docker-approval-body' : undefined}
       alertLabel={`Approval required for Docker: ${title}`}
       onDismiss={onDismiss}
-      actions={
+      access={
         actions
-          ? [
-              {
-                label: 'Deny',
-                icon: 'x',
-                disabled: actions.disabled,
-                onPress: actions.deny,
+          ? {
+              disabled: actions.disabled,
+              pending: actions.deciding ? choice : undefined,
+              widerHint: readOnly
+                ? 'Allows Docker reads again until this session ends.'
+                : 'Allows exactly this Docker change again until this session ends.',
+              onDecide: (next) => {
+                setChoice(next);
+                if (next === 'deny') actions.deny();
+                else if (next === 'session') actions.allow('session');
+                else actions.allow();
               },
-              {
-                label: 'Allow once',
-                variant: 'primary',
-                icon: 'check',
-                disabled: actions.disabled,
-                loading: actions.deciding,
-                onPress: () => actions.allow(),
-              },
-            ]
-          : []
-      }
-      moreActions={
-        actions && readOnly
-          ? [
-              {
-                label: 'Allow read-only Docker this session',
-                disabled: actions.disabled,
-                onPress: () => actions.allow('session'),
-              },
-            ]
-          : []
+            }
+          : undefined
       }
     >
       <ApprovalFlow
@@ -147,8 +134,8 @@ export function DockerApprovalCard({
       {readOnly ? null : (
         <ApprovalNote>
           {summary.operation === 'exec'
-            ? 'The command runs inside the container and can change files or processes. You approve this command only.'
-            : 'This changes the container. You approve this action only.'}
+            ? 'The command runs inside the container and can change files or processes. An allow covers exactly this command.'
+            : 'This changes the container. An allow covers exactly this action.'}
         </ApprovalNote>
       )}
       <View style={styles.details}>

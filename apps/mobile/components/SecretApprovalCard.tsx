@@ -7,7 +7,6 @@ import {
   secretDeliveryOf,
   secretPlaintextEntries,
   secretDestinationOffer,
-  secretGrantScopes,
   spellOutBidiControls,
   trustedCliCommandLine,
   trustedCliSummary,
@@ -34,6 +33,9 @@ import {
   Button,
   HintBox,
   Text,
+  ACCESS_OUTCOMES,
+  type AccessChoice,
+  type AccessDecision,
   type ApprovalAction,
 } from './ui';
 
@@ -82,8 +84,9 @@ function spellOutValue(text: string): string {
 type Decision = NonNullable<Extract<AgentEvent, { t: 'notice' }>['secretApproval']>['decision'];
 
 const labels: Record<Decision, string> = {
-  once: 'Allowed once',
-  session: 'Allowed for this session',
+  once: ACCESS_OUTCOMES.once.label,
+  session: ACCESS_OUTCOMES.session.label,
+  // Earlier cards could still grant this; their history keeps saying so.
   project: 'Allowed in project for 30 days',
   denied: 'Denied',
   save_failed: 'Approval could not be saved',
@@ -111,7 +114,6 @@ export function SecretApprovalCard({
   actions?: {
     disabled: boolean;
     deciding: boolean;
-    onceOnly?: boolean;
     allowLabel?: string;
     /** A protected secret (ADR 0038): one use, signed with Face ID; nothing to remember. */
     signed?: boolean;
@@ -120,9 +122,9 @@ export function SecretApprovalCard({
     allow: (scope?: StandingSecretGrantScope) => void;
     /** Allow a card that delivers plaintext, confirming its warning was shown (ADR 0036).
      *  Without it such a card cannot be allowed. */
-    allowPlaintext?: () => void;
+    allowPlaintext?: (scope?: StandingSecretGrantScope) => void;
     /** Allow and store the card's host as its secrets' destination (ADR 0036). */
-    allowAndRemember?: () => void;
+    allowAndRemember?: (scope?: StandingSecretGrantScope) => void;
     deny: () => void;
   };
   /** Offered only for a request the server reports as reopenable: a denied one,
@@ -168,19 +170,7 @@ export function SecretApprovalCard({
   const separate =
     reported?.some((entry) => entry.delivery === 'placeholder') ||
     new Set(exposed.map((entry) => entry.reason)).size > 1;
-  const share = mixed
-    ? 'Share once'
-    : exposed.length === 2
-      ? 'Share both once'
-      : exposed.length === 1
-        ? 'Share once'
-        : 'Share all once';
-  // Remembering is a one-off approval of its own, and plaintext is only ever allowed once;
-  // otherwise the usual choices stay.
-  const scopes =
-    remembering || plaintext || unreadable || actions?.signed === true
-      ? []
-      : secretGrantScopes(request.tool);
+  const [choice, setChoice] = useState<AccessChoice>();
   const aliases = http
     ? [http.secretAlias]
     : (cli?.secrets.map((secret) => secret.secretAlias) ?? []);
@@ -207,74 +197,66 @@ export function SecretApprovalCard({
   };
   const pinned = actions !== undefined;
   const subject = title ?? (isHttp ? 'a web request' : 'a program');
-  const allowLabel = `${
-    plaintext
-      ? actions?.signed && actions.allowLabel !== undefined
-        ? 'Share credentials'
-        : share
-      : remembering
-        ? 'Allow and remember'
-        : (actions?.allowLabel ?? 'Allow once')
-  }${actions?.signed ? ' with Face ID' : ''}`;
-  const decisions: ApprovalAction[] = actions
-    ? [
-        { label: 'Deny', icon: 'x', disabled: actions.disabled, onPress: actions.deny },
-        ...(actions.allowUnavailable
-          ? []
-          : [
-              {
-                label: allowLabel,
-                variant: 'primary' as const,
-                icon: 'check' as const,
-                disabled:
-                  actions.disabled ||
-                  unreadable ||
-                  (plaintext && actions.allowPlaintext === undefined),
-                loading: actions.deciding,
-                onPress: () =>
-                  plaintext
-                    ? actions.allowPlaintext?.()
-                    : remembering && actions.allowAndRemember
-                      ? actions.allowAndRemember()
-                      : actions.allow(),
-              },
-            ]),
-      ]
-    : reopen
-      ? [
-          {
-            label: 'Review again',
-            accessibilityHint: 'Asks you to decide again. It does not run the action.',
-            icon: 'rotate-ccw',
-            loading: reopen.working,
-            disabled: reopen.disabled,
-            onPress: reopen.onPress,
+  // A protected secret is still signed for one use with Face ID (ADR 0038); every other
+  // card answers with the same three choices as any access request.
+  const signedAllowLabel = `${
+    plaintext ? 'Share credentials' : (actions?.allowLabel ?? 'Allow once')
+  } with Face ID`;
+  const access: AccessDecision | undefined =
+    actions && actions.signed !== true
+      ? {
+          disabled: actions.disabled,
+          allowDisabled:
+            actions.allowUnavailable === true ||
+            unreadable ||
+            (plaintext && actions.allowPlaintext === undefined),
+          pending: actions.deciding ? choice : undefined,
+          widerHint: 'Allows the same access again until this session ends.',
+          onDecide: (next) => {
+            setChoice(next);
+            if (next === 'deny') return actions.deny();
+            const allow = plaintext
+              ? actions.allowPlaintext
+              : remembering && actions.allowAndRemember
+                ? actions.allowAndRemember
+                : actions.allow;
+            if (next === 'session') allow?.('session');
+            else allow?.();
           },
-        ]
-      : [];
-  const wider: ApprovalAction[] =
-    actions && !actions.onceOnly
+        }
+      : undefined;
+  const decisions: ApprovalAction[] =
+    actions && access === undefined
       ? [
-          ...(scopes.includes('session')
-            ? [
+          { label: 'Deny', icon: 'x', disabled: actions.disabled, onPress: actions.deny },
+          ...(actions.allowUnavailable
+            ? []
+            : [
                 {
-                  label: 'Allow this session',
-                  disabled: actions.disabled,
-                  onPress: () => actions.allow('session'),
+                  label: signedAllowLabel,
+                  variant: 'primary' as const,
+                  icon: 'check' as const,
+                  disabled:
+                    actions.disabled ||
+                    unreadable ||
+                    (plaintext && actions.allowPlaintext === undefined),
+                  loading: actions.deciding,
+                  onPress: () => (plaintext ? actions.allowPlaintext?.() : actions.allow()),
                 },
-              ]
-            : []),
-          ...(scopes.includes('project')
-            ? [
-                {
-                  label: 'Allow in project for 30 days',
-                  disabled: actions.disabled,
-                  onPress: () => actions.allow('project'),
-                },
-              ]
-            : []),
+              ]),
         ]
-      : [];
+      : !actions && reopen
+        ? [
+            {
+              label: 'Review again',
+              accessibilityHint: 'Asks you to decide again. It does not run the action.',
+              icon: 'rotate-ccw',
+              loading: reopen.working,
+              disabled: reopen.disabled,
+              onPress: reopen.onPress,
+            },
+          ]
+        : [];
   // The command is authoritative. Avoid guessing an intent from a tool name.
   const historySummary = pending
     ? undefined
@@ -310,11 +292,14 @@ export function SecretApprovalCard({
       }
       status={
         pending
-          ? plaintext && !title
-            ? { intent: 'needsSetup', label: 'One run' }
-            : undefined
+          ? undefined
           : {
-              intent: decision === 'denied' || decision === 'save_failed' ? 'needsSetup' : 'ready',
+              intent:
+                decision === 'denied' || decision === 'save_failed'
+                  ? 'needsSetup'
+                  : decision === 'session'
+                    ? ACCESS_OUTCOMES.session.intent
+                    : 'ready',
               label: reopen?.status === 'expired' ? 'Not used in time' : labels[decision],
             }
       }
@@ -324,7 +309,7 @@ export function SecretApprovalCard({
       alertLabel={pending ? `Approval required for ${subject}` : undefined}
       onDismiss={onDismiss}
       actions={decisions}
-      moreActions={wider}
+      access={access}
       footer={
         <>
           {pending && rawCommand === undefined ? pendingDetails : null}

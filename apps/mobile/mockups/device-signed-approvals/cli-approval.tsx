@@ -24,7 +24,6 @@ export default function CommandApprovalMockup() {
           />
         }
         actions={{
-          onceOnly: true,
           allowLabel: 'Approve with Face ID',
           allow: ignore,
           deny: ignore,

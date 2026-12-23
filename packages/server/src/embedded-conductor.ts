@@ -26,6 +26,7 @@ import {
   brokeredDopplerBindingId,
   brokeredDopplerSnapshotApplies,
   brokeredGrantBindingApplies,
+  snapshotPlaintext,
   tryParseBrokeredDopplerBinding,
 } from './brokered-doppler-binding.js';
 import { resolveTurnSandbox } from './turn-sandbox.js';
@@ -154,6 +155,7 @@ export function createEmbeddedConductorBindings(ctx: {
             // only where personless-credential.ts allows it at all.
             userId: await personForCredential(eventStore, input.projectId, input.userId),
             bindingId,
+            plaintext: snapshotPlaintext(approved),
           });
     },
     persistBrokeredHttpGrant: async (input) => {

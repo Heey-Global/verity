@@ -85,17 +85,16 @@ export function snapshotPlaintext(snapshot: BrokeredDopplerBinding | undefined):
   return snapshot?.plaintext ?? [];
 }
 
-/** Whether a call may be covered by, and may create, a reusable grant: a secret tool
- *  whose approval lets no command receive plaintext. */
-export function reusableSecretConsent(toolName: string, snapshot: string | undefined): boolean {
-  return (
-    (toolName === 'verity_http_request' || toolName === 'verity_secret_run') &&
-    !snapshotHasPlaintext(snapshot)
-  );
+/** Whether a call may be covered by, and may create, a reusable grant: a secret tool.
+ *  A plaintext call is covered only by a session grant for exactly its plaintext set,
+ *  which the grant store keys on; a plain grant never covers it. */
+export function reusableSecretConsent(toolName: string): boolean {
+  return toolName === 'verity_http_request' || toolName === 'verity_secret_run';
 }
 
 /** Whether an approval's snapshot string lets a command receive plaintext. Such an
- *  approval is single-use and confirmed by the app that showed the warning. */
+ *  approval is confirmed by the app that showed the warning and reaches at most the
+ *  approving session, for exactly the same plaintext set (ADR 0036 Amendment 1). */
 export function snapshotHasPlaintext(snapshot: string | undefined): boolean {
   return (
     snapshot !== undefined && snapshotPlaintext(tryParseBrokeredDopplerBinding(snapshot)).length > 0

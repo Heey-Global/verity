@@ -18,7 +18,7 @@ const decision = z
     requestId: z.string().uuid(),
     revision: z.number().int().nonnegative(),
     allow: z.boolean(),
-    duration: z.union([z.literal('always'), z.literal('for_now')]).optional(),
+    duration: z.union([z.literal('always'), z.literal('for_now'), z.literal('once')]).optional(),
     sessionId: z.string().min(1).max(128).optional(),
     /** The session the person decided from; an approval continues it when it is idle. */
     resumeSessionId: z.string().min(1).max(128).optional(),
@@ -76,10 +76,9 @@ export function registerProjectEgressRoutes(
       const { id } = params.parse(request.params);
       const policy = await store.read(id, user(request));
       const includeStatus = z.object({ status: z.literal('1').optional() }).parse(request.query);
-      return {
-        enforcement: 'unavailable',
-        policy: status && includeStatus.status ? { ...policy, ...(await status(id)) } : policy,
-      };
+      const read = status && includeStatus.status ? { ...policy, ...(await status(id)) } : policy;
+      // Tells newer apps this server accepts "Allow once"; older apps ignore the field.
+      return { enforcement: 'unavailable', policy: { ...read, allowOnce: true } };
     });
     app.post('/projects/:id/egress/requests', async (request) => {
       const input = target.parse(request.body);
@@ -97,11 +96,11 @@ export function registerProjectEgressRoutes(
       )
         throw new ProjectEgressError('invalid');
       const duration =
-        input.sessionId === undefined
-          ? input.duration === 'always'
-            ? 'always'
-            : undefined
-          : { sessionId: input.sessionId };
+        input.sessionId !== undefined
+          ? { sessionId: input.sessionId }
+          : input.duration === 'always' || input.duration === 'once'
+            ? input.duration
+            : undefined;
       if (input.allow) {
         // Requests stored before classification existed cannot be approved either.
         const policy = await store.read(params.parse(request.params).id, user(request));

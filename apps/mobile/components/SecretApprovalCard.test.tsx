@@ -33,12 +33,11 @@ it('shows all allowed choices with the exact request one tap away', async () => 
       'Verity signs in to staging.example.com for the agent. The agent sees the answer, never the secret.',
     ),
   ).toBeTruthy();
-  await fireEvent.press(screen.getByRole('button', { name: 'Allow once' }));
-  await fireEvent.press(screen.getByRole('button', { name: 'Allow this session' }));
-  await fireEvent.press(screen.getByRole('button', { name: 'Allow in project for 30 days' }));
-  await fireEvent.press(screen.getByRole('button', { name: 'Deny' }));
-  expect(allow.mock.calls).toEqual([[], ['session'], ['project']]);
-  expect(deny).toHaveBeenCalledTimes(1);
+  // The three answers of every access card; a project-wide grant lives in settings now.
+  expect(screen.queryByRole('button', { name: 'Allow in project for 30 days' })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Allow for this session' }));
+  expect(allow.mock.calls).toEqual([['session']]);
+  expect(deny).not.toHaveBeenCalled();
   // The exact request stays one tap away before the decision.
   expect(screen.queryByText('GET staging.example.com/health')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: /^Show technical details/ }));
@@ -304,13 +303,13 @@ it('shows where a placeholder goes and keeps the reusable choices', async () => 
   // Placeholders never reach the program as the value, so the plaintext hint would lie.
   expect(screen.queryByText(/gets the secret itself/)).toBeNull();
   expect(screen.queryByText('Plaintext access')).toBeNull();
-  await fireEvent.press(screen.getByRole('button', { name: 'Allow this session' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Allow for this session' }));
   expect(allow).toHaveBeenCalledWith('session');
 });
 
 // Allowing plaintext through the ordinary answer would reach the Server without the
-// acknowledgement, and a reusable scope would cover later plaintext without a warning.
-it('allows plaintext only once and only with the acknowledgement', async () => {
+// acknowledgement, so later plaintext would be covered without the warning.
+it('allows plaintext once or for this session, only with the acknowledgement', async () => {
   const allow = jest.fn();
   const allowPlaintext = jest.fn();
   await render(
@@ -337,10 +336,9 @@ it('allows plaintext only once and only with the acknowledgement', async () => {
   ).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: /^Show technical details/ }));
   expect(screen.getByText(/DATABASE_PASSWORD · This secret has no destinations/)).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Allow this session' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Allow in project for 30 days' })).toBeNull();
-  await fireEvent.press(screen.getByRole('button', { name: 'Share once' }));
-  expect(allowPlaintext).toHaveBeenCalledTimes(1);
+  await fireEvent.press(screen.getByRole('button', { name: 'Allow for this session' }));
+  expect(allowPlaintext.mock.calls).toEqual([['session']]);
   expect(allow).not.toHaveBeenCalled();
 });
 
@@ -365,7 +363,8 @@ it('names why the agent gets plaintext for a secret with destinations', async ()
     screen.getByText(/STRIPE_SECRET_KEY · The agent requested plaintext even though/),
   ).toBeTruthy();
   // A caller that cannot send the acknowledgement cannot allow plaintext at all.
-  expect(screen.getByRole('button', { name: 'Share once' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Allow once' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Allow for this session' })).toBeDisabled();
 });
 
 // Read as absent, a report this app cannot parse would drop the plaintext warning it may
@@ -381,7 +380,7 @@ it('cannot allow a command whose delivery it cannot read', async () => {
 
   expect(screen.getByText('Update the app')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Allow once' })).toBeDisabled();
-  expect(screen.queryByRole('button', { name: 'Allow this session' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Allow for this session' })).toBeDisabled();
   expect(screen.queryByText(/gets the secret itself/)).toBeNull();
 });
 
@@ -415,7 +414,6 @@ it.each([
     );
     expect(screen.getByText(label)).toBeTruthy();
     expect(screen.getByText('STRIPE_SECRET_KEY\nDATABASE_PASSWORD as PGPASSWORD')).toBeTruthy();
-    expect(screen.getByText('One run')).toBeTruthy();
     expect(screen.getByText('The program can read both credentials and keep a copy.')).toBeTruthy();
     expect(
       screen.getByRole('button', {
@@ -424,8 +422,8 @@ it.each([
     ).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: /^Show technical details/ }));
     expect(screen.getByText(/maintenance.*"--dry-run"/)).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Share both once' }));
-    expect(allowPlaintext).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByRole('button', { name: 'Allow once' }));
+    expect(allowPlaintext.mock.calls).toEqual([[]]);
     expect(allow).not.toHaveBeenCalled();
     await view.rerender(<SecretApprovalCard request={req} decision="once" />);
     expect(screen.queryByText(label)).toBeNull();

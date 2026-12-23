@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 
 import { brokeredDopplerSnapshot } from './brokered-doppler-binding.js';
+import { createDockerSessionGrants } from './docker-session-grants.js';
 import { BUILTIN_SOURCE_PREFIX } from './doppler-secret-reference.js';
 import {
   registerSessionControlRoutes,
@@ -79,7 +80,7 @@ describe('Session control routes', () => {
     const response = await app.inject({
       method: 'POST',
       url: '/sessions/s1/permissions/tool-1',
-      payload: { behavior: 'allow', scope: 'project' },
+      payload: { behavior: 'allow', scope: 'session' },
     });
     expect(response.json()).toMatchObject({
       decided: true,
@@ -203,29 +204,81 @@ describe('Session control routes', () => {
   });
 
   // The plaintext is named by the card's bound snapshot, never by the request body: an
-  // older app, or a reusable scope, must not let a command receive a value unannounced.
-  it('allows a plaintext card only once and only with the acknowledgement', async () => {
+  // older app must not let a command receive a value unannounced, and no scope may carry
+  // plaintext past the session that showed the warning.
+  it('allows a plaintext card once or for this session, only with the acknowledgement', async () => {
     vi.mocked(deps.conductor.secretApprovalSnapshot).mockReturnValue(
       JSON.stringify(brokeredDopplerSnapshot([database], ['DB'])),
     );
     const decide = (payload: Record<string, unknown>) =>
       app.inject({ method: 'POST', url: '/sessions/s1/permissions/tool-1', payload });
 
-    const older = await decide({ behavior: 'allow' });
+    const older = await decide({ behavior: 'allow', scope: 'session' });
     expect(older.statusCode).toBe(409);
     expect(older.json()).toMatchObject({ code: 'plaintext_update_required' });
-    const reusable = await decide({
+    const project = await decide({
       behavior: 'allow',
-      scope: 'session',
+      scope: 'project',
       plaintextAcknowledged: true,
     });
-    expect(reusable.statusCode).toBe(400);
-    expect(reusable.json()).toMatchObject({ code: 'plaintext_once_only' });
+    expect(project.statusCode).toBe(409);
+    expect(project.json()).toMatchObject({ code: 'scope_unavailable' });
     expect(deps.conductor.decidePermission).not.toHaveBeenCalled();
 
     expect((await decide({ behavior: 'deny' })).statusCode).toBe(200);
     expect((await decide({ behavior: 'allow', plaintextAcknowledged: true })).statusCode).toBe(200);
-    expect(deps.conductor.decidePermission).toHaveBeenCalledTimes(2);
+    const session = await decide({
+      behavior: 'allow',
+      scope: 'session',
+      plaintextAcknowledged: true,
+    });
+    expect(session.statusCode).toBe(200);
+    expect(deps.conductor.decidePermission).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(deps.conductor.decidePermission).mock.calls[2]?.[3]).toMatchObject({
+      scope: 'session',
+    });
+  });
+
+  // Standing project rules left the request cards; an older app still offering
+  // "30 days" must get an error, not a narrower or wider grant than it showed.
+  it('refuses a project or permanent scope from a request card', async () => {
+    for (const scope of ['project', 'forever']) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/sessions/s1/permissions/tool-1',
+        payload: { behavior: 'allow', scope },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toMatchObject({ code: 'scope_unavailable' });
+    }
+    expect(deps.conductor.decidePermission).not.toHaveBeenCalled();
+  });
+
+  // The route reads what the card allows before the decision withdraws its note; read
+  // after, a session answer on a Docker change would silently save nothing.
+  it('saves a Docker session answer as exactly the change on the card', async () => {
+    const grants = createDockerSessionGrants();
+    const docker = Fastify();
+    docker.decorateRequest('localUserId', null);
+    docker.addHook('onRequest', async (request) => {
+      request.localUserId = 'ada';
+    });
+    registerSessionControlRoutes(docker, { ...deps, dockerSessionGrants: grants });
+    const restart = { operation: 'restart_container', container: 'web' };
+    const withdraw = grants.offer('s1', 'tool-1', 'verity_docker', restart);
+    vi.mocked(deps.conductor.decidePermission).mockImplementationOnce(async () => {
+      withdraw();
+      return true;
+    });
+    const response = await docker.inject({
+      method: 'POST',
+      url: '/sessions/s1/permissions/tool-1',
+      payload: { behavior: 'allow', scope: 'session' },
+    });
+    expect(response.json()).toMatchObject({ decided: true, scopeSaved: true });
+    expect(grants.covers('s1', 'ada', restart)).toBe(true);
+    expect(grants.covers('s1', 'ada', { ...restart, container: 'db' })).toBe(false);
+    await docker.close();
   });
 
   it('decides a card without plaintext as before', async () => {

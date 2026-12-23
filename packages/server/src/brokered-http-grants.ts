@@ -259,7 +259,14 @@ export function createBrokeredHttpGrantStore(
         'includesBareReference' in approved.bindings[0] &&
         approved.bindings[0].includesBareReference === true;
       const sessionId = input.scope === 'session' ? input.sessionId : null;
+      // A plaintext approval reaches only the session that saw its warning, and only for
+      // exactly the values it named; a plain grant never covers a call that reads them.
+      const plaintext = (approved?.plaintext ?? []).join(',');
+      if (plaintext !== '' && input.scope !== 'session') {
+        throw new Error('a plaintext grant can only cover the session that approved it');
+      }
       const key = [
+        plaintext,
         input.userId,
         input.projectId,
         input.bindingId,
@@ -280,6 +287,7 @@ export function createBrokeredHttpGrantStore(
             .where('scope', '=', input.scope)
             .where('session_id', sessionId === null ? 'is' : '=', sessionId)
             .where('user_id', '=', input.userId)
+            .where('plaintext', '=', plaintext)
             .where('state', '=', 'active')
             .where('issuer', '=', GRANT_ISSUER)
             .executeTakeFirst()
@@ -344,6 +352,7 @@ export function createBrokeredHttpGrantStore(
               .where('scope', '=', input.scope)
               .where('session_id', sessionId === null ? 'is' : '=', sessionId)
               .where('user_id', '=', input.userId)
+              .where('plaintext', '=', plaintext)
               .where('state', '=', 'active')
               .where('issuer', '=', GRANT_ISSUER)
               .where('expires_at', '<=', new Date())
@@ -390,6 +399,7 @@ export function createBrokeredHttpGrantStore(
                 granted_by: 'operator',
                 user_id: input.userId,
                 issuer: GRANT_ISSUER,
+                plaintext,
                 state: 'active',
               })
               .onConflict((conflict) => conflict.doNothing())
@@ -542,6 +552,8 @@ export function createBrokeredHttpGrantStore(
       toolName: BrokeredGrantToolName;
       target: string;
       channel: BrokeredGrantChannel;
+      /** The references this call lets a command read as plaintext, sorted. */
+      plaintext?: readonly string[];
     }): Promise<boolean> {
       // Unversioned legacy rows cannot establish consent for a concrete invocation.
       if (!validGrantTarget(input.toolName, input.target)) return false;
@@ -555,6 +567,7 @@ export function createBrokeredHttpGrantStore(
         .where('state', '=', 'active')
         .where('issuer', '=', GRANT_ISSUER)
         .where('user_id', '=', input.userId)
+        .where('plaintext', '=', (input.plaintext ?? []).join(','))
         .execute();
       const now = Date.now();
       const covering = rows.filter(

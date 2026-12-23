@@ -209,7 +209,6 @@ function DevServerApproval({ request }: { request: DevServerApprovalRequest }) {
             }
             actions={{
               signed: true,
-              onceOnly: true,
               allowLabel: 'Approve',
               allowUnavailable: signed.unavailable !== undefined,
               // Signed and on its way: a Deny now would not stop the approval.

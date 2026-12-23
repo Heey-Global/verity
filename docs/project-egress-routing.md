@@ -208,18 +208,23 @@ fallback as part of this feature.
 | Decision                                  | Who may decide?                                                                                | Scope / lifetime                                                                                      |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Direct target already covered             | No new person/card                                                                             | Exact existing project rule, until its expiry or revocation                                           |
-| New direct target                         | Current project `manage`; a valid executing user/service may request but cannot self-authorize | Exact target/protocol/port for all project sessions and background processes; allow permanently, allow for now, or deny |
+| New direct target                         | Current project `manage`; a valid executing user/service may request but cannot self-authorize | Exact target/protocol/port for all project sessions and background processes; allow once, allow for this project, or deny |
 | Broker action not covered                 | Person authorized by that adapter, with current account/resource rights                        | Exact action/resource/provider; retain existing once/standing-grant rules                             |
 | Missing connection or insufficient rights | Account owner or authorized administrator through setup; no approval substitution              | No effect until actual setup/rights exist                                                             |
 | Permanent network rule                    | Project `manage`, through explicit project settings                                            | Exact target until explicit revocation                                 |
 | Hard-blocked target/bypass                | No ordinary approver                                                                           | Denied; any architecture/system-policy change is a separate administrative operation                  |
 
-Project managers can choose Always allow, Allow for now, or Deny. A temporary
-approval applies project-wide within the identified sandbox generation and ends
-when the selected project session is deleted or moved, or that generation is
-retired. The request names the sandbox but carries no originating session
-identity, so the session card binds the approval to the session where the manager
-chooses it. Denial suppresses new requests for the exact target until a manager
+The session card offers Deny, Allow once and Allow for this project. A network
+rule always covers the whole project, so the card's third answer is the project,
+not the session. Allow once admits the exact target for five minutes, the time
+the waiting step needs to connect, because admission works on names and
+corridors rather than single connections; the next lookup after it lapses files a
+new request. Allow for this project creates a permanent rule for the exact
+target, the same rule the project's network settings manage and revoke. The
+server still accepts the earlier temporary approval (`for_now`) from older apps:
+it applies project-wide within the identified sandbox generation and ends when
+the selected project session is deleted or moved, or that generation is retired,
+bound to the session where the manager chooses it. Denial suppresses new requests for the exact target until a manager
 reopens it. Host blocks withdraw every existing direct grant for the host and
 suppress new ones until lifted. Lifting a block permits fresh requests without
 restoring the withdrawn grants.
@@ -282,9 +287,10 @@ existing operation definitions before enabling that path.
 > Allow this project to connect to `downloads.example.invalid` over TCP port 443?
 >
 > This allows sessions and background processes in this project to send data to
-> this destination. Allow for now ends when this session or sandbox generation ends.
+> this destination. Allow once opens it for five minutes. Allow for this project
+> keeps it open until someone removes the rule in the project's network settings.
 >
-> Always allow · Allow for now · Deny
+> Deny · Allow once · Allow for this project
 
 For an executing user without `manage`, show “Waiting for someone with permission
 to manage this project.” Do not offer an effective approval button. Do not display

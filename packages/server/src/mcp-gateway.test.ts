@@ -18,6 +18,7 @@ import {
   mcpGatewayInvocationId,
   type McpGatewayDeps,
 } from './mcp-gateway.js';
+import { createDockerSessionGrants } from './docker-session-grants.js';
 import { ALLOW, call, harness, HTTP_ARGUMENTS, resultOf } from './mcp-gateway.test-helper.js';
 
 it('scopes replay identities to the authenticated turn', () => {
@@ -1140,23 +1141,29 @@ it('never invokes a Matrix send after deny, edited content, edited room or a non
 
 // The session allowance for Docker reads is one permission provider among several; one that
 // answered for a change would run `exec` or `stop` without anyone seeing the command.
-it('requires a real card for every Docker change even when a standing provider allows it', async () => {
-  for (const request of [
-    { operation: 'exec', container: 'runner', command: ['id'] },
-    { operation: 'stop_container', container: 'runner' },
-  ]) {
-    const { gateway, invokeTool } = harness({
+// A session answer on a Docker change covers that exact change and nothing else: the
+// gateway asks the real grant store, so another change still raises its own card.
+it('runs a Docker change on a session grant only for exactly that change', async () => {
+  const grants = createDockerSessionGrants();
+  const allowed = { operation: 'exec', container: 'runner', command: ['id'] };
+  grants.offer('s1', 'card', 'verity_docker', allowed);
+  grants.grant('s1', 'ada', grants.offered('s1', 'card')!);
+  for (const [request, cards] of [
+    [allowed, 0],
+    [{ operation: 'exec', container: 'runner', command: ['id', '-u'] }, 1],
+    [{ operation: 'stop_container', container: 'runner' }, 1],
+  ] as const) {
+    const { gateway, invokeTool, requestApproval } = harness({
       servedTools: ['verity_docker'],
-      hasStandingAuthorization: async () => true,
-      requestApproval: async () => ({ decision: { behavior: 'allow' }, decidedBy: 'grant' }),
+      hasStandingAuthorization: async (standing) => grants.covers('s1', 'ada', standing.request),
     });
-    const answer = await gateway.handle({
+    await gateway.handle({
       projectId: 'p1',
       token: 'session-token',
       body: call(request, 'verity_docker'),
     });
-    expect(JSON.stringify(answer)).toContain('requires explicit card approval');
-    expect(invokeTool).not.toHaveBeenCalled();
+    expect(requestApproval).toHaveBeenCalledTimes(cards);
+    expect(invokeTool).toHaveBeenCalledOnce();
   }
 });
 

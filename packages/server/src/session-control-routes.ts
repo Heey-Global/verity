@@ -68,7 +68,8 @@ export interface SessionControlRouteDeps {
     ): Promise<SignedDecisionCheck>;
     hold: Pick<SignedApprovalHold, 'hold' | 'drop'>;
   };
-  /** Where "Allow read-only Docker this session" is recorded (ADR 0006 Amendment 2). */
+  /** Where a Docker "Allow for this session" is recorded: read-only access, or exactly the
+   *  approved change (ADR 0006 Amendment 2). */
   dockerSessionGrants?: Pick<DockerSessionGrants, 'offered' | 'grant'> | undefined;
   decidePendingLinkedMessage?: (
     sessionId: string,
@@ -124,8 +125,17 @@ export function registerSessionControlRoutes(
         error: 'You do not have permission for one or more requested secrets or resources.',
       };
     }
-    // A card that lets a command receive plaintext is allowed once, and only by an app that
-    // showed its warning (ADR 0036); live and saved cards alike carry their snapshot.
+    // A request card grants at most this session; standing project rules are managed in the
+    // project's settings. An older app offering "30 days" gets an answer, never a wider grant.
+    if (body.behavior === 'allow' && (body.scope === 'project' || body.scope === 'forever')) {
+      reply.code(409);
+      return {
+        code: 'scope_unavailable',
+        error: 'Update the app to allow this request once or for this session. Nothing ran.',
+      };
+    }
+    // A card that lets a command receive plaintext is allowed only by an app that showed its
+    // warning (ADR 0036); live and saved cards alike carry their snapshot.
     if (
       body.behavior === 'allow' &&
       snapshotHasPlaintext(deps.conductor.secretApprovalSnapshot(id, toolUseId))
@@ -136,10 +146,6 @@ export function registerSessionControlRoutes(
           code: 'plaintext_update_required',
           error: 'Update the app to allow plaintext. Nothing ran.',
         };
-      }
-      if (body.scope !== undefined && body.scope !== 'once') {
-        reply.code(400);
-        return { code: 'plaintext_once_only', error: 'Plaintext can only be allowed once.' };
       }
     }
     const deviceApproval = body.behavior === 'allow' ? body.deviceApproval : undefined;
@@ -191,11 +197,10 @@ export function registerSessionControlRoutes(
     let scopeSaved: boolean | undefined;
     let actionContinued: boolean | undefined;
     // Read before the decision: settling the card withdraws its note.
-    const dockerReads =
-      body.behavior === 'allow' &&
-      body.scope === 'session' &&
-      body.updatedInput === undefined &&
-      deps.dockerSessionGrants?.offered(id, toolUseId) === true;
+    const dockerAllowance =
+      body.behavior === 'allow' && body.scope === 'session' && body.updatedInput === undefined
+        ? deps.dockerSessionGrants?.offered(id, toolUseId)
+        : undefined;
     // Held before deciding: the run can start as soon as the card is allowed.
     const held =
       deviceApproval === undefined
@@ -261,9 +266,9 @@ export function registerSessionControlRoutes(
       reply.code(404);
       return { error: `no pending permission ${toolUseId} for session ${id}` };
     }
-    if (dockerReads) {
+    if (dockerAllowance !== undefined) {
       // Only the person answering consents; the gateway applies it to their turns alone.
-      deps.dockerSessionGrants?.grant(id, viewerId(request));
+      deps.dockerSessionGrants?.grant(id, viewerId(request), dockerAllowance);
       scopeSaved = true;
       actionContinued = true;
     }

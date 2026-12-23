@@ -506,3 +506,21 @@ it('gives the gateway the held device approvals of live and saved cards', async 
   );
   expect(gateway.takeDeviceApproval?.('s', 'tool-1')).toBe(approval);
 });
+
+// A saved plaintext card offers the same answers as a live one: once or this session.
+it('allows saved plaintext for the session but never as a project grant', async () => {
+  const run = secretRun('plaintext-run', [staging]);
+  const { provider, decide, snapshot } = harness({
+    pending: [run],
+    bindings: async () => [staging],
+  });
+  snapshot.mockResolvedValue(run.authorizationSnapshot);
+  expect(await provider.decide('session', run.id, { behavior: 'allow' }, 'user', 'project')).toBe(
+    false,
+  );
+  expect(decide).not.toHaveBeenCalled();
+  expect(await provider.decide('session', run.id, { behavior: 'allow' }, 'user', 'session')).toBe(
+    true,
+  );
+  expect(decide).toHaveBeenCalledWith(run.id, 'session', true, 'user', 'session');
+});

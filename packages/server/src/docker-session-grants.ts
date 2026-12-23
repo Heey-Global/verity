@@ -1,10 +1,11 @@
 import { DOCKER_READ_OPERATIONS, dockerToolRequestSchema } from './docker-tool-request.js';
 
 /**
- * "Allow read-only Docker this session" (ADR 0006 Amendment 2): a person's allowance for the
- * read operations of `verity_docker`, for one session. It covers only that person's turns,
- * only in that session, and only operations in `DOCKER_READ_OPERATIONS`; every change keeps
- * its card.
+ * "Allow for this session" on a `verity_docker` card (ADR 0006 Amendment 2): a person's
+ * allowance for one session. It covers only that person's turns, only in that session.
+ * Answered on a read card, it covers every operation in `DOCKER_READ_OPERATIONS`; answered
+ * on a change card, it covers only that exact change again — the same operation on the
+ * same container with the same parameters. Any other change keeps its card.
  *
  * Held in memory on purpose. A restarted Server forgets every allowance and asks again,
  * which fails closed. An allowance outlives its session only in memory, where no turn of
@@ -12,51 +13,75 @@ import { DOCKER_READ_OPERATIONS, dockerToolRequestSchema } from './docker-tool-r
  */
 export interface DockerSessionGrants {
   /**
-   * Note a pending card that may be answered with the session allowance. Only read requests
-   * are noted. Returns the withdrawal, to call once the card is answered or abandoned.
+   * Note a pending card that may be answered for the session. Returns the withdrawal, to
+   * call once the card is answered or abandoned.
    */
   offer(sessionId: string, toolUseId: string, toolName: string, request: unknown): () => void;
-  /** Whether this pending card was noted; read before the decision settles the card. */
-  offered(sessionId: string, toolUseId: string): boolean;
+  /** What this pending card's session answer allows; read before the decision settles it. */
+  offered(sessionId: string, toolUseId: string): string | undefined;
   /** Record the allowance of the person who answered a noted card. */
-  grant(sessionId: string, userId: string): void;
-  /** Whether a call needs no card: a read, in a turn of a person who allowed reads here. */
+  grant(sessionId: string, userId: string, allowance: string): void;
+  /** Whether a call needs no card: covered by an allowance of the turn's person here. */
   covers(sessionId: string, userId: string | undefined, request: unknown): boolean;
 }
 
 /** True only for a well-formed request of an operation listed as reading. */
 export function isDockerReadRequest(request: unknown): boolean {
+  return dockerAllowance(request) === READS;
+}
+
+const READS = 'reads';
+
+/** The allowance a request needs: all reads, or this one change; none if malformed. */
+function dockerAllowance(request: unknown): string | undefined {
   const parsed = dockerToolRequestSchema.safeParse(request);
-  return parsed.success && DOCKER_READ_OPERATIONS.has(parsed.data.operation);
+  if (!parsed.success) return undefined;
+  if (DOCKER_READ_OPERATIONS.has(parsed.data.operation)) return READS;
+  return `change:${canonical(parsed.data)}`;
+}
+
+/** Key order must not make the same change look like another one. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value !== null && typeof value === 'object')
+    return `{${Object.entries(value)
+      .filter(([, entry]) => entry !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`)
+      .join(',')}}`;
+  return JSON.stringify(value);
 }
 
 export function createDockerSessionGrants(): DockerSessionGrants {
-  const allowed = new Map<string, Set<string>>();
-  const pending = new Map<string, Set<string>>();
-  const add = (map: Map<string, Set<string>>, key: string, value: string) => {
-    const set = map.get(key) ?? new Set<string>();
-    set.add(value);
-    map.set(key, set);
-  };
+  // session → person → allowances
+  const allowed = new Map<string, Map<string, Set<string>>>();
+  // session → card → allowance
+  const pending = new Map<string, Map<string, string>>();
   return {
     offer(sessionId, toolUseId, toolName, request) {
-      if (toolName !== 'verity_docker' || !isDockerReadRequest(request)) return () => undefined;
-      add(pending, sessionId, toolUseId);
+      const allowance = toolName === 'verity_docker' ? dockerAllowance(request) : undefined;
+      if (allowance === undefined) return () => undefined;
+      const cards = pending.get(sessionId) ?? new Map<string, string>();
+      cards.set(toolUseId, allowance);
+      pending.set(sessionId, cards);
       return () => {
-        const set = pending.get(sessionId);
-        set?.delete(toolUseId);
-        if (set?.size === 0) pending.delete(sessionId);
+        cards.delete(toolUseId);
+        if (cards.size === 0 && pending.get(sessionId) === cards) pending.delete(sessionId);
       };
     },
-    offered: (sessionId, toolUseId) => pending.get(sessionId)?.has(toolUseId) === true,
-    grant(sessionId, userId) {
-      add(allowed, sessionId, userId);
+    offered: (sessionId, toolUseId) => pending.get(sessionId)?.get(toolUseId),
+    grant(sessionId, userId, allowance) {
+      const people = allowed.get(sessionId) ?? new Map<string, Set<string>>();
+      const set = people.get(userId) ?? new Set<string>();
+      set.add(allowance);
+      people.set(userId, set);
+      allowed.set(sessionId, people);
     },
     covers(sessionId, userId, request) {
+      if (userId === undefined) return false;
+      const allowance = dockerAllowance(request);
       return (
-        userId !== undefined &&
-        allowed.get(sessionId)?.has(userId) === true &&
-        isDockerReadRequest(request)
+        allowance !== undefined && allowed.get(sessionId)?.get(userId)?.has(allowance) === true
       );
     },
   };

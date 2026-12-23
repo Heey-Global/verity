@@ -3,7 +3,7 @@ import {
   brokeredExecutionClaimIds,
 } from './brokered-http-consumption.js';
 import { CANARY_TRIPPED_MESSAGE } from './safe-canary-trip.js';
-import { legacyDopplerApprovalSnapshot, snapshotHasPlaintext } from './brokered-doppler-binding.js';
+import { legacyDopplerApprovalSnapshot } from './brokered-doppler-binding.js';
 import { APPROVAL_REDEMPTION_TTL_MS } from './brokered-tool-approval-store.js';
 import { MCP_GATEWAY_APPROVAL_TIMEOUT_MS } from './mcp-gateway-timeout.js';
 import { noteGatewayFailure } from './mcp-gateway-failure.js';
@@ -34,7 +34,6 @@ import {
 import { GOOGLE_DRIVE_TOOL_DESCRIPTION, googleDriveRequestSchema } from './google-drive-request.js';
 import { googleContactsRequestSchema } from './google-contacts.js';
 import * as networkShare from './network-share-request.js';
-import { isDockerReadRequest } from './docker-session-grants.js';
 import { DOCKER_TOOL_DESCRIPTION, dockerToolRequestSchema } from './docker-tool-request.js';
 import { googleCalendarRequestSchema } from './google-calendar.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1037,12 +1036,12 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         );
       }
     }
-    // Matrix sends and Docker changes always need a card, whatever a permission provider says.
+    // Matrix sends always need a card, whatever a permission provider says. A Docker change
+    // or a plaintext call is covered only by a session grant for exactly the same change or
+    // plaintext set, which their grant stores check (ADR 0006 Amendment 2, ADR 0036).
     const cardOnly =
-      (toolName === 'verity_matrix' && matrixRequestSchema.parse(request.data).action === 'send') ||
-      (toolName === 'verity_docker' && !isDockerReadRequest(request.data));
-    // Plaintext is allowed per call only, so no earlier grant covers it (ADR 0036).
-    if (cardOnly || snapshotHasPlaintext(authorizationSnapshot)) standingAuthorization = false;
+      toolName === 'verity_matrix' && matrixRequestSchema.parse(request.data).action === 'send';
+    if (cardOnly) standingAuthorization = false;
     const approvalStore = deps.detachedApprovals;
     if (approvalStore && secretTool) {
       if (authorizationSnapshot === undefined)

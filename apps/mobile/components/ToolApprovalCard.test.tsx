@@ -6,7 +6,7 @@ import { hasToolApprovalCard, ToolApprovalCard } from './ToolApprovalCard';
 
 const docker = (input: Record<string, unknown>) => ({ tool: 'verity_docker', input });
 
-it('offers the session allowance for a Docker read', async () => {
+it('offers the three access answers for a Docker read', async () => {
   const allow = jest.fn();
   const deny = jest.fn();
   await render(
@@ -21,29 +21,28 @@ it('offers the session allowance for a Docker read', async () => {
   expect(screen.getByText('Container verity-server')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Expand request' }));
   expect(screen.getByText('verity-server')).toBeTruthy();
-  await fireEvent.press(screen.getByRole('button', { name: 'Allow once' }));
-  await fireEvent.press(
-    screen.getByRole('button', { name: 'Allow read-only Docker this session' }),
-  );
-  await fireEvent.press(screen.getByRole('button', { name: 'Deny' }));
-  expect(allow.mock.calls).toEqual([[], ['session']]);
-  expect(deny).toHaveBeenCalledTimes(1);
+  await fireEvent.press(screen.getByRole('button', { name: 'Allow for this session' }));
+  expect(allow.mock.calls).toEqual([['session']]);
+  expect(deny).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
   expect(screen.getByText('docker logs --tail 50 verity-server')).toBeTruthy();
 });
 
-it('asks for each change on its own and shows the exec arguments', async () => {
-  // The server never lets a session allowance cover a change; offering one here would
-  // save a scope that then silently does nothing.
+it('offers the same answers for a change, scoped to exactly that change', async () => {
+  // The server keys a change's session allowance on the exact request; the card says so.
+  const allow = jest.fn();
   await render(
     <ToolApprovalCard
       request={docker({ operation: 'exec', container: 'web', command: ['df', '-h'] })}
-      actions={{ allow: jest.fn(), deny: jest.fn(), deciding: false, disabled: false }}
+      actions={{ allow, deny: jest.fn(), deciding: false, disabled: false }}
     />,
   );
   expect(screen.getByText('df -h')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Allow read-only Docker this session' })).toBeNull();
-  expect(screen.getByText(/You approve this command only/u)).toBeTruthy();
+  expect(screen.getByText(/An allow covers exactly this command/u)).toBeTruthy();
+  const session = screen.getByRole('button', { name: 'Allow for this session' });
+  expect(session.props.accessibilityHint).toMatch(/exactly this Docker change/u);
+  await fireEvent.press(session);
+  expect(allow.mock.calls).toEqual([['session']]);
 });
 
 it('leaves an unreadable Docker request to the generic prompt', () => {
