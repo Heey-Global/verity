@@ -1,5 +1,8 @@
 import type { ColumnType } from 'kysely';
-import type { ManagedDevServerSecretBinding } from './managed-dev-servers.js';
+import type {
+  ManagedApprovalSession,
+  ManagedDevServerSecretBinding,
+} from './managed-dev-servers.js';
 
 /** A dev server the agent set up for a project (concept 2.6). `name_key` is the
  *  name normalized to upper-case letters, digits and underscores; it is unique per
@@ -20,10 +23,13 @@ export interface ManagedDevServersTable {
   approved_device_approval: ColumnType<unknown, string | null | undefined, string | null>;
   /** Who approved the current command; null for approvals before people (ADR 0023). */
   approved_by_user_id: ColumnType<string | null, string | null | undefined, string | null>;
-  /** The session the approval covers starts in; null for approvals before scopes. */
-  approved_session_id: ColumnType<string | null, string | null | undefined, string | null>;
-  /** When an "Allow once" approval stops covering starts; null when it has no end. */
-  approved_until: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** Sessions the approval covers starts in (`until` in ms, null without end); null for
+   *  an approval without a scope, which covers every session. */
+  approved_sessions: ColumnType<
+    ManagedApprovalSession[] | null,
+    string | null | undefined,
+    string | null
+  >;
   approved_secret_bindings: ColumnType<
     ManagedDevServerSecretBinding[] | null,
     string | null | undefined,

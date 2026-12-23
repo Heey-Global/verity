@@ -60,10 +60,13 @@ For a protected secret:
   once, Allow for this session) against a Server that offers it. Allow once is
   signed for five minutes and covers every start in that time; a server holding
   placeholders loses them at that end, and the card says so. Allow for this
-  session is signed for the usual 12 hours. The Server also records the
-  approving session and, for Allow once, the end, and admits a new start only
-  within both; a running server is never stopped by them. An older app sends
-  neither and keeps the 12-hour approval below.
+  session is signed for the usual 12 hours. The Server also records each
+  session's answer side by side (for Allow once with its end) and admits a new
+  start only within the answer of the session it starts in. A running server is
+  never stopped by them, but a start after Allow once lapsed, also Verity's
+  automatic restart after a crash or a Server restart, asks again and leaves the
+  server stopped until it is given. An older app sends neither and keeps the
+  12-hour approval below.
 - A managed dev server's approval covers every start of the same server until
   its signed end: a restart by the person or the agent, after a crash, after a
   Server restart or when the sandbox is recreated. A dev server restarts often

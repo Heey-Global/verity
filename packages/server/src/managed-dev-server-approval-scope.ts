@@ -13,13 +13,10 @@ export function managedApprovalScope(
   scope: ManagedApprovalScope | undefined,
   sessionId: string,
   now: number,
-): { scope: { sessionId: string; until: Date | null } } | Record<string, never> {
+): { scope: { sessionId: string; until: number | null } } | Record<string, never> {
   if (scope === undefined) return {};
   return {
-    scope: {
-      sessionId,
-      until: scope === 'once' ? new Date(now + MANAGED_APPROVAL_ONCE_MS) : null,
-    },
+    scope: { sessionId, until: scope === 'once' ? now + MANAGED_APPROVAL_ONCE_MS : null },
   };
 }
 
@@ -39,3 +36,7 @@ export function sameManagedProvider(
     seen.config === current.config
   );
 }
+
+/** Whether a signed statement ends within the five minutes Allow once covers. */
+export const signedForOnce = (statement: { issuedAt: string; expiresAt: string }) =>
+  Date.parse(statement.expiresAt) - Date.parse(statement.issuedAt) <= MANAGED_APPROVAL_ONCE_MS;

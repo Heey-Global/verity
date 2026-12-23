@@ -13,6 +13,7 @@ import {
   type ManagedServerView,
 } from './managed-dev-server-manager.js';
 import { MANAGED_PLAINTEXT_AUTHORITY_PREFIX } from './managed-dev-server-secrets.js';
+import { signedForOnce } from './managed-dev-server-approval-scope.js';
 
 const sessionParams = z.object({ sessionId: z.string().min(1) });
 /** Start from Shared online leaves Local off; absent keeps what the instance had. */
@@ -126,6 +127,9 @@ export function registerManagedDevServerRoutes(
         .parse(request.body);
       // An authority naming plaintext is approved only by an app that warned about it; the
       // manager refuses any other authority than the current one.
+      // Allow once is signed for the five minutes it covers, so the Safe ends it too.
+      if (scope === 'once' && deviceApproval && !signedForOnce(deviceApproval.statement))
+        return reply.code(400).send({ error: 'Allow once must be signed for five minutes.' });
       if (
         seen.providerSnapshot?.authority?.startsWith(MANAGED_PLAINTEXT_AUTHORITY_PREFIX) &&
         plaintextAcknowledged !== true

@@ -62,10 +62,8 @@ export interface ManagedDevServerRecord {
   approved: boolean;
   /** Who approved it; null for an approval made before projects had people. */
   approvedBy: string | null;
-  /** The session the approval covers starts in; null covers every session (older approvals). */
-  approvedSessionId: string | null;
-  /** When an "Allow once" approval stops covering new starts; null when it has no end. */
-  approvedUntil: Date | null;
+  /** Sessions whose starts the approval covers; null covers every session (older approvals). */
+  approvedSessions: ManagedApprovalSession[] | null;
   secretBindings: ManagedDevServerSecretBinding[];
   createdAt: Date;
   updatedAt: Date;
@@ -188,8 +186,7 @@ function serverRecord(row: Selectable<ManagedDevServersTable>): ManagedDevServer
       row.approved_workdir === row.workdir &&
       managedDevServerBindingsEqual(row.approved_secret_bindings ?? [], row.secret_bindings),
     approvedBy: row.approved_by_user_id,
-    approvedSessionId: row.approved_session_id,
-    approvedUntil: row.approved_until,
+    approvedSessions: row.approved_sessions,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -248,7 +245,13 @@ interface ManagedApproval {
   /** The device-signed statement for protected secrets; replaced or cleared by every approval. */
   deviceApproval?: unknown;
   /** "Allow once" or "Allow for this session"; absent for an app without these answers. */
-  scope?: { sessionId: string; until: Date | null } | undefined;
+  scope?: ManagedApprovalSession | undefined;
+}
+
+/** One session's answer on the start card: `until` (ms) ends "Allow once"; null has no end. */
+export interface ManagedApprovalSession {
+  sessionId: string;
+  until: number | null;
 }
 
 /** How long "Allow once" covers new starts of a dev server. */
@@ -257,14 +260,17 @@ export const MANAGED_APPROVAL_ONCE_MS = 5 * 60_000;
 /** Whether an approval of exactly this command covers a new start in this session now.
  *  A running server is never stopped by this: it only decides whether a start may begin. */
 export function managedApprovalCovers(
-  entry: Pick<ManagedDevServerRecord, 'approved' | 'approvedSessionId' | 'approvedUntil'>,
+  entry: Pick<ManagedDevServerRecord, 'approved' | 'approvedSessions'>,
   sessionId: string,
   now: number = Date.now(),
 ): boolean {
   return (
     entry.approved &&
-    (entry.approvedSessionId === null || entry.approvedSessionId === sessionId) &&
-    (entry.approvedUntil === null || entry.approvedUntil.getTime() > now)
+    (entry.approvedSessions === null ||
+      entry.approvedSessions.some(
+        (session) =>
+          session.sessionId === sessionId && (session.until === null || session.until > now),
+      ))
   );
 }
 
@@ -471,8 +477,7 @@ export class ManagedDevServerStore {
           approved_by_user_id: null,
           approved_secret_bindings: '[]',
           approved_device_approval: null,
-          approved_session_id: null,
-          approved_until: null,
+          approved_sessions: null,
           updated_at: sql`now()` as unknown as string,
         })
         .where('id', 'in', ids)
@@ -506,6 +511,7 @@ export class ManagedDevServerStore {
     id: string,
     seen: ManagedApproval,
   ): Promise<ManagedDevServerRecord | undefined> {
+    const bindings = JSON.stringify(normalizeManagedDevServerSecretBindings(seen.secretBindings));
     const row = await db
       .updateTable('managed_dev_servers')
       .set({
@@ -513,13 +519,19 @@ export class ManagedDevServerStore {
         approved_by_user_id: seen.approvedBy ?? null,
         approved_command: seen.command,
         approved_workdir: seen.workdir,
-        approved_secret_bindings: JSON.stringify(
-          normalizeManagedDevServerSecretBindings(seen.secretBindings),
-        ),
+        approved_secret_bindings: bindings,
         approved_device_approval:
           seen.deviceApproval === undefined ? null : JSON.stringify(seen.deviceApproval),
-        approved_session_id: seen.scope?.sessionId ?? null,
-        approved_until: seen.scope?.until ?? null,
+        // Another session's answer for the same approval stays; a changed one starts afresh.
+        approved_sessions:
+          seen.scope === undefined
+            ? null
+            : sql<string>`case when approved_sessions is not null
+                and approved_command = ${seen.command} and approved_workdir = ${seen.workdir}
+                and approved_secret_bindings = ${bindings}::jsonb
+              then coalesce((select jsonb_agg(entry) from jsonb_array_elements(approved_sessions) entry
+                where entry->>'sessionId' <> ${seen.scope.sessionId}), '[]'::jsonb)
+              else '[]'::jsonb end || ${JSON.stringify([seen.scope])}::jsonb`,
         updated_at: sql`now()` as unknown as string,
       })
       .where('id', '=', id)
@@ -549,7 +561,7 @@ export class ManagedDevServerStore {
   ): Promise<boolean> {
     const row = await this.db
       .selectFrom('managed_dev_servers')
-      .select(['id', 'approved_session_id', 'approved_until'])
+      .select(['id', 'approved_sessions'])
       .where('id', '=', id)
       .where('approved_command', '=', command)
       .where('approved_workdir', '=', workdir)
@@ -565,11 +577,7 @@ export class ManagedDevServerStore {
     return (
       start === undefined ||
       managedApprovalCovers(
-        {
-          approved: true,
-          approvedSessionId: row.approved_session_id,
-          approvedUntil: row.approved_until,
-        },
+        { approved: true, approvedSessions: row.approved_sessions },
         start.sessionId,
         start.now,
       )

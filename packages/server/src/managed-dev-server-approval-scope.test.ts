@@ -8,6 +8,7 @@ import {
   type ManagedDevServerRuntime,
   type ManagedLocalShares,
 } from './managed-dev-server-manager.js';
+import { signedForOnce } from './managed-dev-server-approval-scope.js';
 
 let ctx: TestDb;
 let manager: ManagedDevServerManager;
@@ -149,4 +150,22 @@ it('keeps an unscoped approval valid in every session until the command changes'
   now += 24 * 3_600_000;
   await run('s2');
   expect((await manager.view('s1'))[0]).toMatchObject({ approved: true });
+});
+
+// The Safe ends a signed approval at its signed end, so Allow once must not sign longer.
+it('accepts Allow once only signed for at most five minutes', () => {
+  const issuedAt = '2026-12-23T10:00:00Z';
+  expect(signedForOnce({ issuedAt, expiresAt: '2026-12-23T10:05:00Z' })).toBe(true);
+  expect(signedForOnce({ issuedAt, expiresAt: '2026-12-23T10:05:01Z' })).toBe(false);
+  expect(signedForOnce({ issuedAt, expiresAt: '2026-12-23T21:59:00Z' })).toBe(false);
+});
+
+// A second session's answer must not take away the first one's.
+it("keeps one session's Allow for this session when another answers Allow once", async () => {
+  await manager.approve('s1', 'Demo', seen, { approvedBy: 'owner', scope: 'session' });
+  await manager.approve('s2', 'Demo', seen, { approvedBy: 'owner', scope: 'once' });
+  now += MANAGED_APPROVAL_ONCE_MS;
+  expect((await manager.view('s1'))[0]).toMatchObject({ approved: true });
+  expect((await manager.view('s2'))[0]).toMatchObject({ approved: false });
+  await run('s1');
 });
