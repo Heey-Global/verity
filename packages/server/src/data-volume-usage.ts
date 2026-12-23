@@ -8,7 +8,7 @@ import {
   checkpoints,
 } from './data-volume-checkpoint.js';
 import { z } from 'zod';
-import type { LoadCheck, MaintenanceLoad } from './maintenance-load.js';
+import { LOAD_REASONS, type MaintenanceLoad } from './maintenance-load.js';
 import { constants } from 'node:fs';
 import { open, type FileHandle, lstat, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -45,15 +45,18 @@ const PROTECTED = [
   'buildStorage',
 ] as const;
 /** How the last run ended. */
-type RunStop = 'budget' | 'interrupted' | 'complete' | 'failed';
+export const RUN_STOPS = ['budget', 'interrupted', 'complete', 'failed', 'shutdown'] as const;
+type RunStop = (typeof RUN_STOPS)[number];
 /** Why the next run follows the regular spacing rather than the quiet one. */
-type RegularReason =
-  | 'no-signal'
-  | 'failed'
-  | 'checkpoint'
-  | 'interrupted'
-  | 'no-progress'
-  | `load-${Extract<LoadCheck, { quiet: false }>['reason']}`;
+export const REGULAR_REASONS = [
+  'no-signal',
+  'failed',
+  'checkpoint',
+  'interrupted',
+  'no-progress',
+  ...LOAD_REASONS.map((reason) => `load-${reason}` as const),
+] as const;
+type RegularReason = (typeof REGULAR_REASONS)[number];
 export type DataVolumeSchedule = {
   mode: 'quiet' | 'regular';
   reason?: RegularReason;
@@ -240,7 +243,7 @@ export class DataVolumeUsage {
       /** 0 disables continuation runs. */
       continueAfterMs?: number;
       /** Load signals; without them every continuation keeps the regular spacing. */
-      load?: Pick<MaintenanceLoad, 'busy' | 'check'>;
+      load?: Pick<MaintenanceLoad, 'busy' | 'check' | 'settle'>;
       quietContinueAfterMs?: number;
       /** Test seams for filesystems and permissions a test cannot create. */
       lstat?: typeof lstat;
@@ -391,8 +394,11 @@ export class DataVolumeUsage {
     else if (last.stop === 'interrupted') reason = 'interrupted';
     else if (last.entries === 0) reason = 'no-progress';
     else {
-      const busy = this.deps.load.check();
-      if (!busy.quiet) reason = `load-${busy.reason}`;
+      // CPU and event loop are judged when the pause ends: now they would
+      // mostly measure this run's own work.
+      const busy = this.deps.load.busy();
+      if (busy) reason = `load-${busy}`;
+      this.deps.load.settle();
     }
     const quiet = Math.min(this.deps.quietContinueAfterMs ?? QUIET_CONTINUE_AFTER_MS, regular);
     return reason === undefined
@@ -547,7 +553,11 @@ export class DataVolumeUsage {
             handles.push(handle);
             const stat = await handle.stat();
             if (i && i < restoredDepth && frame.names) {
-              if (this.shutdown.signal.aborted) return;
+              if (this.shutdown.signal.aborted) {
+                stop = 'shutdown';
+                endRun();
+                return;
+              }
               if (this.deps.lstat) await this.deps.lstat(frame.path);
               if (now() >= deadline) {
                 if (frame.slow) throw new Error('Directory validation timed out');
@@ -645,6 +655,7 @@ export class DataVolumeUsage {
           round.stack.pop();
           continue;
         }
+        if (this.shutdown.signal.aborted) stop = 'shutdown';
         if (
           visited >= budget ||
           now() >= deadline ||

@@ -2,7 +2,8 @@ import { availableParallelism, loadavg } from 'node:os';
 import { performance, type EventLoopUtilization } from 'node:perf_hooks';
 
 /** Why maintenance may not run sooner than its regular schedule. */
-export type LoadReason = 'build' | 'start' | 'cpu' | 'event-loop' | 'unknown';
+export const LOAD_REASONS = ['build', 'start', 'cpu', 'event-loop', 'unknown'] as const;
+export type LoadReason = (typeof LOAD_REASONS)[number];
 export type LoadCheck = { quiet: true } | { quiet: false; reason: LoadReason };
 
 /** Load per CPU (one-minute average) below which the host counts as quiet. */
@@ -54,6 +55,15 @@ export class MaintenanceLoad {
     const start = (this.deps.lastStart ?? (() => lastSessionStart))();
     if (start !== undefined && now - start < START_QUIET_MS) return 'start';
     return undefined;
+  }
+
+  /** Starts the event loop interval the next {@link check} judges, leaving earlier work out. */
+  settle(): void {
+    try {
+      this.utilization = (this.deps.eventLoop ?? ((p) => performance.eventLoopUtilization(p)))();
+    } catch {
+      this.utilization = undefined;
+    }
   }
 
   /** All signals; call it between runs, since the event loop share covers the time since the last call. */

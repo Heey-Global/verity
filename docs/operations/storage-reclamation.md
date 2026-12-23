@@ -210,8 +210,10 @@ waits for this Server's build lease, no session start began or ended in the last
 event loop was busy less than 30% of the time since the last check. A missing
 or failing signal is never quiet. The early continuation also requires that the
 previous run stopped at its budget, made progress, did not fail and wrote its
-checkpoint. Load is checked again when the pause ends; if it returned, the run
-waits out the regular 15 minutes. A quiet run yields at its next safe point once
+checkpoint. When a run ends only builds and starts are checked; load and event loop are
+judged when the pause ends, so the run's own work does not count. If the Server
+is not quiet then, the run waits out the regular 15 minutes. A `quiet` schedule
+in the diagnostics is therefore confirmed only at its next run. A quiet run yields at its next safe point once
 a build or session start begins, and the following run keeps the regular spacing.
 Other maintenance intervals and finished rounds are unaffected.
 `storageReclamation.dataVolume.schedule` shows the spacing (`quiet` or

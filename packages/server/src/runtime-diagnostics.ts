@@ -1,3 +1,4 @@
+import { REGULAR_REASONS, RUN_STOPS } from './data-volume-usage.js';
 import { recoveryResults } from './recovery-witness.js';
 import { unprovenRemovals } from './unproven-dependencies.js';
 import { historySchema } from './storage-history.js';
@@ -358,27 +359,14 @@ const storageReclamationSchema = z.object({
       schedule: z
         .object({
           mode: z.enum(['quiet', 'regular']),
-          reason: z
-            .enum([
-              'no-signal',
-              'failed',
-              'checkpoint',
-              'interrupted',
-              'no-progress',
-              'load-build',
-              'load-start',
-              'load-cpu',
-              'load-event-loop',
-              'load-unknown',
-            ])
-            .optional(),
+          reason: z.enum(REGULAR_REASONS).optional(),
           nextAt: timestamp.nullable(),
           lastRun: z
             .object({
               startedAt: timestamp,
               durationMs: number,
               entries: number,
-              stop: z.enum(['budget', 'interrupted', 'complete', 'failed']),
+              stop: z.enum(RUN_STOPS),
             })
             .nullable(),
         })

@@ -61,6 +61,23 @@ describe('maintenance load', () => {
     expect(busy.check()).toEqual({ quiet: false, reason });
   });
 
+  it('judges only the interval after settle, leaving earlier work out', () => {
+    let total = { active: 0, idle: 0, utilization: 0 };
+    const quiet = load({
+      eventLoop: (previous) => {
+        if (!previous) return total;
+        const active = total.active - previous.active;
+        const idle = total.idle - previous.idle;
+        return { active, idle, utilization: active / (active + idle) };
+      },
+    });
+    // A scan keeps the loop busy, then a quiet pause follows.
+    total = { active: 20_000, idle: 0, utilization: 1 };
+    quiet.settle();
+    total = { active: 23_000, idle: 297_000, utilization: 0 };
+    expect(quiet.check()).toEqual({ quiet: true });
+  });
+
   it('forgets a start after five minutes', () => {
     const quiet = load({ lastStart: () => 1_000_000 - 5 * 60_000 });
     quiet.check();

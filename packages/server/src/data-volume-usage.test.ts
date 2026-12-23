@@ -762,6 +762,7 @@ describe('quiet continuation', () => {
   const MINUTE = 60_000;
   type Signal = { busy?: 'build' | 'start'; quiet: boolean };
   const signals = (state: Signal) => ({
+    settle: () => undefined,
     busy: () => state.busy,
     check: () =>
       state.busy
@@ -816,8 +817,12 @@ describe('quiet continuation', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const { root } = fixture();
     const state: Signal = { quiet: true };
-    const scan = new DataVolumeUsage({ root, entryBudget: 3, load: signals(state) });
+    const load = signals(state);
+    const check = vi.fn(load.check);
+    const scan = new DataVolumeUsage({ root, entryBudget: 3, load: { ...load, check } });
     await scan.runOnce();
+    // CPU and event loop are not judged over the run's own work.
+    expect(check).not.toHaveBeenCalled();
     const quiet = scan.diagnostics().schedule;
     expect(quiet).toMatchObject({
       mode: 'quiet',
@@ -880,7 +885,7 @@ describe('quiet continuation', () => {
       root,
       entryBudget: 3,
       // Quiet when the pause ends, a session start at the run's first safe point.
-      load: { check: load.check, busy: () => (starting ? 'start' : undefined) },
+      load: { ...load, busy: () => (starting ? 'start' : undefined) },
     });
     await scan.runOnce();
     starting = true;
