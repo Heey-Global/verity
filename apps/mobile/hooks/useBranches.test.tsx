@@ -346,6 +346,32 @@ describe('useBranches live updates', () => {
     },
   );
 
+  it('treats a merge without an answer from Core as unconfirmed, not refused', async () => {
+    // Leaving the app mid-request drops the connection; the merge may have gone
+    // through. Showing the transport diagnostics as a refusal would block the button.
+    const slow = deferred<BranchList>();
+    const client = {
+      getBranches: jest.fn().mockResolvedValueOnce(branches()).mockReturnValue(slow.promise),
+      mergePullRequest: jest
+        .fn()
+        .mockRejectedValue(
+          new Error(
+            'Direct Core request failed: Pinned TLS transport failed [NSURLErrorDomain:-1005]',
+          ),
+        ),
+    } as unknown as VerityClient;
+    const hook = await renderHook(() => useBranches(client, 's'));
+    await advance(0);
+    await act(async () => {
+      const result = await hook.result.current.mergePullRequest(42);
+      expect(result).toMatchObject({ ok: false, retryable: true });
+      expect(result.ok ? '' : result.message).not.toMatch(/Direct Core|NSURLErrorDomain/u);
+    });
+    expect(client.getBranches).toHaveBeenCalledTimes(2);
+    await hook.unmount();
+    await act(async () => slow.resolve(branches()));
+  });
+
   it('uses the legacy PR snapshot when the server omits the list', async () => {
     const client = {
       getBranches: jest.fn().mockResolvedValue(branches()),
