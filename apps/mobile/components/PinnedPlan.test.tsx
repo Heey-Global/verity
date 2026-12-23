@@ -323,7 +323,7 @@ it('keeps plain steps readable and reveals multiline details under a short headi
   expect(screen.getByText(/Repeat on device/)).toBeOnTheScreen();
 });
 
-it('copies the exact current Markdown even folded, without answering or approving', async () => {
+it('copies the exact current Markdown after reopening, without answering or approving', async () => {
   const write = jest.mocked(Clipboard.setStringAsync).mockResolvedValue(true);
   const view = await render(<PinnedPlan {...props} markdown={spec} />);
   await fireEvent.press(screen.getByLabelText('Copy plan'));
@@ -333,9 +333,13 @@ it('copies the exact current Markdown even folded, without answering or approvin
   await view.rerender(<PinnedPlan {...props} markdown={next} revision={2} />);
   expect(screen.queryByText('Plan copied')).toBeNull();
   await fireEvent.press(screen.getByLabelText('Collapse plan'));
+  expect(screen.queryByLabelText('Show full plan')).toBeNull();
+  expect(screen.queryByLabelText('Copy plan')).toBeNull();
+  expect(screen.getByLabelText('Cancel plan')).toBeEnabled();
+  expect(screen.getByLabelText('Implement plan')).toBeEnabled();
+  await fireEvent.press(screen.getByLabelText('Expand plan'));
   await fireEvent.press(screen.getByLabelText('Copy plan'));
   expect(write).toHaveBeenLastCalledWith(next);
-  expect(screen.getByLabelText('Expand plan')).toBeOnTheScreen();
   expect(props.onImplement).not.toHaveBeenCalled();
   expect(props.onDismiss).not.toHaveBeenCalled();
   expect(props.onAnswerDecision).not.toHaveBeenCalled();
