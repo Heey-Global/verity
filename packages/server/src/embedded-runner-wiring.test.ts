@@ -372,6 +372,42 @@ describe('buildRunnerConductorWiring (Stage 5c runner cutover)', () => {
     });
   });
 
+  it('tracks a supervised start in flight from startTurn to its end', async () => {
+    const { MaintenanceLoad } = await import('./maintenance-load.js');
+    const probe = new MaintenanceLoad({ builds: () => false, lastStart: () => undefined });
+    const projectId = 'proj-1';
+    const runtime = join(dir, 'runners', projectId);
+    await mkdir(runtime, { recursive: true });
+    const server = createServer((peer) => peer.end(`${JSON.stringify({ ok: true })}\n`));
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(join(runtime, 'supervisor.sock'), resolve));
+    const wiring = buildRunnerConductorWiring({ ...baseDeps(), runnerSupervisor: true });
+    const client = await wiring.runner?.(backend, { sessionId: 's', projectId, worktree: '/wt' });
+    // Creating a client starts nothing in flight (the factory's own recent-start note
+    // is outside this probe, which stubs lastStart).
+    expect(probe.busy()).toBeUndefined();
+    // A start that throws at once ends at once.
+    expect(() => client!.startTurn({ cwd: '/wt' } as never, {})).toThrow(
+      'supervisor transcript persistence requires storeSessionId',
+    );
+    expect(probe.busy()).toBeUndefined();
+    // A start in flight is load until it ends; this supervisor answers nothing usable.
+    const turn = client!.startTurn(
+      {
+        cwd: '/wt',
+        worktree: '/wt',
+        prompt: 'x',
+        turnId: 'turn-1',
+        storeSessionId: 'store-1',
+        store: { append: async () => undefined },
+      } as never,
+      {},
+    );
+    expect(probe.busy()).toBe('start');
+    await turn.result.catch(() => undefined);
+    expect(probe.busy()).toBeUndefined();
+  });
+
   it('fails closed when the supervisor socket is there but nothing listens', async () => {
     // A retired Sandbox generation leaves its socket inode behind, and the Server
     // cannot remove it — the runtime directory belongs to the Runner runtime GID. The

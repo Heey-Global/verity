@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MaintenanceLoad, type LoadReason } from './maintenance-load.js';
+import { MaintenanceLoad, beginSessionStart, type LoadReason } from './maintenance-load.js';
 
 type Deps = Partial<ConstructorParameters<typeof MaintenanceLoad>[0]>;
 
@@ -22,6 +22,7 @@ function load(overrides: Deps = {}) {
       return { active, idle: quiet, utilization: active / (active + quiet) };
     },
     lastStart: () => undefined,
+    inFlight: () => [],
     ...overrides,
   });
 }
@@ -75,6 +76,24 @@ describe('maintenance load', () => {
     quiet.settle();
     total = { active: 23_000, idle: 297_000, utilization: 0 };
     expect(quiet.check()).toEqual({ quiet: true });
+  });
+
+  it('counts a start in flight for longer than five minutes until it ends', () => {
+    const now = 1_000_000;
+    // Process-wide start tracking, with only the last-start window injected away.
+    const probe = load({ inFlight: undefined });
+    const end = beginSessionStart(now - 10 * 60_000);
+    try {
+      expect(probe.busy()).toBe('start');
+      expect(probe.check()).toEqual({ quiet: false, reason: 'start' });
+    } finally {
+      end();
+    }
+    expect(probe.busy()).toBeUndefined();
+    // A start that never reported back stops counting after 30 minutes.
+    const lost = beginSessionStart(now - 31 * 60_000);
+    expect(probe.busy()).toBeUndefined();
+    lost();
   });
 
   it('forgets a start after five minutes', () => {
