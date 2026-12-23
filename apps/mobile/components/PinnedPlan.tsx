@@ -172,17 +172,6 @@ export function PinnedPlan({
           },
   ];
 
-  const tools = (
-    <PlanTools
-      markdown={markdown}
-      revision={revision}
-      full={expanded && details}
-      onToggle={() => {
-        setDetails(!expanded || !details);
-        setExpanded(true);
-      }}
-    />
-  );
   return (
     <View style={styles.pinned}>
       <ApprovalCard
@@ -206,14 +195,11 @@ export function PinnedPlan({
         onExpandedChange={setExpanded}
         actions={actions}
         footer={
-          <>
-            {!expanded ? tools : null}
-            {error !== undefined ? (
-              <Text variant="footnote" tone="attention">
-                {error}
-              </Text>
-            ) : null}
-          </>
+          error !== undefined ? (
+            <Text variant="footnote" tone="attention">
+              {error}
+            </Text>
+          ) : null
         }
       >
         {details ? (
@@ -322,7 +308,12 @@ export function PinnedPlan({
               : `${String(chatOnly)} decisions have no options: answer them in the chat.`}
           </Text>
         ) : null}
-        {tools}
+        <PlanTools
+          markdown={markdown}
+          revision={revision}
+          full={details}
+          onToggle={() => setDetails(!details)}
+        />
       </ApprovalCard>
     </View>
   );
