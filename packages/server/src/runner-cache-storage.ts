@@ -170,6 +170,8 @@ export class RunnerCacheStorage {
   private readonly issues = new Map<string, { reason: string; since: number }>();
   private continueLap = false;
   private issue(project: string, reason: string, now: number) {
+    if (!this.issues.has(project) && this.issues.size >= MAX_RUNTIMES)
+      this.issues.delete(this.issues.keys().next().value!);
     if (this.issues.get(project)?.reason !== reason)
       this.issues.set(project, { reason, since: now });
   }
@@ -273,7 +275,15 @@ export class RunnerCacheStorage {
           at: new Date(retry.after).toISOString(),
         });
       }
-      const issues = [...this.issues].sort((a, b) => a[1].since - b[1].since);
+      // An unreached project may also have an older unresolved failure.
+      const issues = [...this.issues];
+      if (this.lap && this.scope)
+        for (const key of remaining)
+          issues.push([
+            key,
+            { reason: 'not-reached', since: Math.min(startedAt, this.lap.started) },
+          ]);
+      issues.sort((a, b) => a[1].since - b[1].since);
       coverage.outstanding = issues.slice(0, 100).map(([project, { reason, since }]) => ({
         project,
         reason,
@@ -295,14 +305,13 @@ export class RunnerCacheStorage {
         const saved = await restoreRunnerQueue(checkpoint);
         this.nextProject = saved?.next;
         this.lap = saved?.lap;
-        const reached = new Set(this.lap?.reached);
+
         for (const { project, reason, since } of saved?.lap?.issues ?? []) {
-          if (reached.has(project))
-            this.issue(
-              project,
-              restoredReasons.has(reason) ? reason : 'unclassified-failure',
-              Math.min(startedAt, since),
-            );
+          this.issue(
+            project,
+            restoredReasons.has(reason) ? reason : 'unclassified-failure',
+            Math.min(startedAt, since),
+          );
         }
         for (const id of saved?.pending ?? []) this.pendingProjects.add(id);
       } catch {
@@ -354,7 +363,8 @@ export class RunnerCacheStorage {
         const rotated = [...ordered.slice(start), ...ordered.slice(0, start)];
         const present = new Set(ordered.map((runtime) => runtime.projectId));
         const bounded = ordered.length === runtimes.length && ordered.length <= MAX_RUNTIMES;
-        for (const key of this.issues.keys()) if (!remaining.has(key)) this.issues.delete(key);
+        const currentKeys = bounded ? remaining : new Set([...seen].map(evidenceId));
+        for (const key of this.issues.keys()) if (!currentKeys.has(key)) this.issues.delete(key);
         const lap = bounded
           ? (this.lap ?? (automatic ? undefined : { started: startedAt, reached: [] }))
           : undefined;
@@ -425,8 +435,7 @@ export class RunnerCacheStorage {
           }
           const retry = this.retries.get(runtime.projectId);
           if (retry && retry.after > now()) {
-            if (!this.issues.has(key) || this.issues.get(key)?.reason === 'not-reached')
-              this.issue(key, 'retry-deferred', now());
+            if (!this.issues.has(key)) this.issue(key, 'retry-deferred', now());
             coverage.deferred = (coverage.deferred ?? 0) + 1;
             incomplete(
               `Project ${runtime.projectId}: runner cache maintenance retry deferred until ${new Date(retry.after).toISOString()}; caches retained where unverified.`,
@@ -576,10 +585,6 @@ export class RunnerCacheStorage {
         this.lap = lap && remaining.size ? { started: lap.started, reached: done } : undefined;
         // A priority scan can finish just as the deadline expires, leaving the ordinary tail intact.
         this.continueLap = !!this.lap && (done.length > initial || coverage.visited > 0);
-        if (lap)
-          for (const key of remaining)
-            this.issue(key, 'not-reached', Math.min(startedAt, lap.started));
-        if (!bounded) this.issues.clear();
       }
     } catch {
       this.pendingProjects.clear();
@@ -590,10 +595,7 @@ export class RunnerCacheStorage {
     if (checkpoint && this.restored) {
       try {
         const lap = this.lap;
-        const issues = lap?.reached.flatMap((project) => {
-          const issue = this.issues.get(project);
-          return issue ? [{ project, ...issue }] : [];
-        });
+        const issues = [...this.issues].map(([project, issue]) => ({ project, ...issue }));
         await saveRunnerQueue(
           checkpoint,
           this.nextProject,

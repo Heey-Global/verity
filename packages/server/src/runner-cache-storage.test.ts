@@ -1038,3 +1038,37 @@ it('restores unresolved failures and identifies ownership counts without blocker
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it('keeps failure age independent of later coverage gaps and ambiguous owners', async () => {
+  let time = 0;
+  let pass = 0;
+  const storage = new RunnerCacheStorage({
+    now: () => time,
+    listRuntimes: async () =>
+      (++pass === 3 ? ['a', 'b', 'c', 'c'] : ['a', 'b']).map((projectId) => ({
+        projectId,
+        sessionIds: [],
+      })),
+    request: async (id) => {
+      if (id === 'a') {
+        if (pass === 2) time += 60000;
+        return response();
+      }
+      throw Object.assign(new Error(), { runnerCacheFailure: { code: 'runtime-not-idle' } });
+    },
+  });
+  try {
+    await storage.runOnce();
+    time += 5000;
+    await storage.runOnce();
+    const issue = { project: evidenceId('b'), reason: 'runtime-not-idle', ageMs: 65000 };
+    expect(storage.lastReport?.coverage?.outstanding).toEqual([
+      issue,
+      { project: evidenceId('b'), reason: 'not-reached', ageMs: 60000 },
+    ]);
+    await storage.runOnce();
+    expect(storage.lastReport?.coverage?.outstanding).toEqual([issue]);
+  } finally {
+    await storage.stop();
+  }
+});
