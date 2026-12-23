@@ -98,7 +98,8 @@ export function brokeredGrantTarget(
       const sortedMappings = secretMappings
         .filter((mapping) => mapping !== undefined)
         .sort((left, right) => canonicalJson(left).localeCompare(canonicalJson(right)));
-      // Include the whole invocation so options and execution context cannot inherit consent.
+      // Every request field (read from the schema, so a new one is bound too) and the
+      // execution directory, so options and context cannot inherit consent.
       const invocation = Object.fromEntries(
         Object.entries(input).filter(([field]) => TRUSTED_CLI_GRANT_FIELDS.has(field)),
       );

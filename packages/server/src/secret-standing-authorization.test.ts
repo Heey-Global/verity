@@ -1,4 +1,3 @@
-import type { SecretDestinationApprovals } from './secret-destination-approvals.js';
 import { canonicalJson } from '@verity/secret-contracts';
 import {
   brokeredExecutionClaimId,
@@ -23,6 +22,7 @@ import { createBrokeredToolApprovalStore } from './brokered-tool-approval-store.
 import { markInternalConnections } from './internal-listener.js';
 import { createMcpGatewayTokens } from './mcp-gateway-tokens.js';
 import { buildServer } from './server.js';
+import type { SecretDestinationApprovals } from './secret-destination-approvals.js';
 
 let ctx: TestDb;
 beforeAll(async () => {
