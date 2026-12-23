@@ -105,46 +105,50 @@ describe('maintenance load', () => {
 
   describe('pressure during a quiet run', () => {
     type Options = {
-      average?: number | (() => number[]);
-      /** The load when the run began; `average` is reported from then on. */
-      base?: number;
+      /** Share of what the scan leaves that others take, for each window in turn. */
+      foreign?: number[];
+      /** The scan's own share of all CPU time per window. */
+      own?: number;
       cpus?: number;
       p95Ms?: number;
       samples?: number;
+      hostCpu?: Deps['hostCpu'];
       delayMonitor?: Deps['delayMonitor'];
     };
     function watched(options: Options = {}) {
       let clock = 0;
+      let window = 0;
+      const capacity = (options.cpus ?? 4) * 1_000;
+      const own = options.own ?? 0.3;
       const monitor = {
         enabled: false,
         resets: 0,
         enable: () => (monitor.enabled = true),
         disable: () => (monitor.enabled = false),
         reset: () => void monitor.resets++,
-        percentile: () => (options.p95Ms ?? 12) * 1e6,
+        percentile: () => (options.p95Ms ?? 21) * 1e6,
         count: options.samples ?? 50,
       };
-      const { average = 0.4 } = options;
-      let started = false;
+      const share = (i: number) => options.foreign?.[Math.min(i, options.foreign.length - 1)] ?? 0;
       const probe = load({
         now: () => clock,
-        cpus: () => options.cpus ?? 4,
-        loadavg:
-          typeof average === 'function'
-            ? average
-            : () => {
-                const value = started || options.base === undefined ? average : options.base;
-                started = true;
-                return [value, 0.4, 0.4];
-              },
+        hostCpu:
+          options.hostCpu ??
+          (() => {
+            let busy = 0;
+            for (let i = 0; i < window; i++) busy += (own + share(i) * (1 - own)) * capacity;
+            return { busy, total: window * capacity };
+          }),
+        ownCpu: () => own * capacity * window,
         delayMonitor: options.delayMonitor ?? (() => monitor),
       });
       const watch = probe.watch();
       return {
         monitor,
-        // Judged once the window has passed.
+        // One window passes, then pressure is judged.
         pressure: () => {
           clock += 1_000;
+          window++;
           return watch.pressure();
         },
         early: () => watch.pressure(),
@@ -152,45 +156,39 @@ describe('maintenance load', () => {
       };
     }
 
-    it('tolerates the scan’s own load', () => {
-      // 3.2 of 4 CPUs and 20 ms delay: above the quiet start threshold, below pressure.
-      const run = watched({ average: 3.2, p95Ms: 20 });
+    it.each([1, 2, 4])('leaves the scan’s own load out on %i CPUs', (cpus) => {
+      // The scan uses most of the host, others a fifth of the rest, delay as when idle.
+      const run = watched({ cpus, own: 0.85, foreign: [0.21], p95Ms: 24 });
       expect(run.monitor.enabled).toBe(true);
-      expect(run.pressure()).toBeUndefined();
-      expect(run.monitor.resets).toBe(1);
+      for (let i = 0; i < 20; i++) expect(run.pressure()).toBeUndefined();
+      expect(run.monitor.resets).toBe(20);
       run.stop();
       expect(run.monitor.enabled).toBe(false);
     });
 
-    it.each([
-      ['one CPU', 1, 1.8],
-      ['two CPUs', 2, 2.2],
-      ['four CPUs', 4, 3.2],
-    ])('tolerates the most its own threads can add on %s', (_, cpus, average) => {
-      // Started quiet at 0.4 per CPU; its own five runnable threads add up to 1.42.
-      expect(watched({ cpus, base: 0.4 * cpus, average }).pressure()).toBeUndefined();
-    });
-
-    it('needs a full load per CPU even after a large rise', () => {
-      expect(watched({ cpus: 8, base: 0.1, average: 7 }).pressure()).toBeUndefined();
-    });
-
-    it('judges at most once per window', () => {
-      const run = watched({ base: 0.4, average: 8 });
-      expect(run.early()).toBeUndefined();
+    it('pauses on foreign CPU load only once it holds for two windows', () => {
+      // Four CPU-bound processes next to the scan, as measured.
+      const run = watched({ own: 0.3, foreign: [0.85, 0.5, 0.83, 0.93] });
+      expect(run.pressure()).toBeUndefined();
+      expect(run.pressure()).toBeUndefined();
+      expect(run.pressure()).toBeUndefined();
       expect(run.pressure()).toBe('cpu');
     });
 
+    it('judges at most once per window', () => {
+      const run = watched({ p95Ms: 150 });
+      expect(run.early()).toBeUndefined();
+      expect(run.pressure()).toBe('event-loop');
+    });
+
     it.each([
-      ['exceptional CPU load', { base: 0.4, average: 4.4 }, 'cpu'],
-      ['exceptional CPU load on one CPU', { cpus: 1, base: 0.4, average: 2.5 }, 'cpu'],
       ['exceptional event loop delay', { p95Ms: 150 }, 'event-loop'],
       ['a loop too blocked to sample', { samples: 3 }, 'event-loop'],
-      ['no load average', { average: 0 }, 'unknown'],
+      ['no CPU time reported', { hostCpu: () => ({ busy: 0, total: 0 }) }, 'unknown'],
       [
-        'a failing load average',
+        'failing CPU times',
         {
-          average: () => {
+          hostCpu: () => {
             throw new Error('x');
           },
         },
