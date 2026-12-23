@@ -299,7 +299,8 @@ export function buildRunnerConductorWiring(deps: {
         const ephemeralFrames = new Set<string>();
         // A start counts as load from startTurn until the client reports its end,
         // the turn settles or startTurn throws, however long that takes.
-        const startEnds = new Map<string | undefined, () => void>();
+        // Per turn id, oldest attempt first: telemetry ends attempts in order.
+        const startEnds = new Map<string | undefined, (() => void)[]>();
         const supervisorClient: SupervisorRunnerClient = new SupervisorRunnerClient(backend, {
           runtimeDir,
           ...(openCodeConnectionId === undefined
@@ -320,7 +321,7 @@ export function buildRunnerConductorWiring(deps: {
           // `steer`) and matches the other production call sites.
           timeoutMs: 15_000,
           onTelemetry: (telemetry) => {
-            startEnds.get(telemetry.turnId)?.();
+            startEnds.get(telemetry.turnId)?.[0]?.();
             // One line per start, only when it is worth reading: a start that had to be
             // reconciled or retried, one that failed, or one slow enough that the next
             // report of a "hanging" turn should be able to point at a number. A prompt
@@ -500,10 +501,14 @@ export function buildRunnerConductorWiring(deps: {
         supervisorClient.startTurn = (opts, hooks) => {
           const endLoad = beginSessionStart();
           const end = () => {
-            if (startEnds.get(opts.turnId) === end) startEnds.delete(opts.turnId);
+            const pending = startEnds.get(opts.turnId);
+            const index = pending?.indexOf(end) ?? -1;
+            if (index < 0) return;
+            pending!.splice(index, 1);
+            if (pending!.length === 0) startEnds.delete(opts.turnId);
             endLoad();
           };
-          startEnds.set(opts.turnId, end);
+          startEnds.set(opts.turnId, [...(startEnds.get(opts.turnId) ?? []), end]);
           try {
             const turn = startTurn(opts, hooks);
             void turn.result.then(end, end);
