@@ -372,7 +372,7 @@ describe('buildRunnerConductorWiring (Stage 5c runner cutover)', () => {
     });
   });
 
-  it('counts a session start as maintenance load from startTurn to its end, not from client creation', async () => {
+  it('tracks a supervised start in flight from startTurn to its end', async () => {
     const { MaintenanceLoad } = await import('./maintenance-load.js');
     const probe = new MaintenanceLoad({ builds: () => false, lastStart: () => undefined });
     const projectId = 'proj-1';
@@ -383,7 +383,8 @@ describe('buildRunnerConductorWiring (Stage 5c runner cutover)', () => {
     await new Promise<void>((resolve) => server.listen(join(runtime, 'supervisor.sock'), resolve));
     const wiring = buildRunnerConductorWiring({ ...baseDeps(), runnerSupervisor: true });
     const client = await wiring.runner?.(backend, { sessionId: 's', projectId, worktree: '/wt' });
-    // A client built for recovery or a turn aborted before its start is no load.
+    // Creating a client starts nothing in flight (the factory's own recent-start note
+    // is outside this probe, which stubs lastStart).
     expect(probe.busy()).toBeUndefined();
     // A start that throws at once ends at once.
     expect(() => client!.startTurn({ cwd: '/wt' } as never, {})).toThrow(
