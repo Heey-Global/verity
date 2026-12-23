@@ -306,7 +306,7 @@ export class RunnerCacheStorage {
         this.nextProject = saved?.next;
         this.lap = saved?.lap;
 
-        for (const { project, reason, since } of saved?.lap?.issues ?? []) {
+        for (const { project, reason, since } of saved?.issues ?? []) {
           this.issue(
             project,
             restoredReasons.has(reason) ? reason : 'unclassified-failure',
@@ -596,12 +596,7 @@ export class RunnerCacheStorage {
       try {
         const lap = this.lap;
         const issues = [...this.issues].map(([project, issue]) => ({ project, ...issue }));
-        await saveRunnerQueue(
-          checkpoint,
-          this.nextProject,
-          this.pendingProjects,
-          lap && { ...lap, issues },
-        );
+        await saveRunnerQueue(checkpoint, this.nextProject, this.pendingProjects, lap, issues);
         if (this.pendingProjects.size > MAX_RUNTIMES) {
           this.checkpointFailed = true;
           incomplete('Runner cache checkpoint pending list truncated; rotation preserved.');

@@ -8,19 +8,19 @@ const project = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u);
 const queue = z.strictObject({
   lap: z
     .object({
-      issues: z
-        .array(
-          z.object({
-            project: z.string().regex(/^[a-f0-9]{16}$/u),
-            reason: z.string().max(128),
-            since: z.number().int().nonnegative(),
-          }),
-        )
-        .max(1000)
-        .optional(),
       started: z.number().int().nonnegative(),
       reached: z.array(z.string().regex(/^[a-f0-9]{16}$/u)).max(1000),
     })
+    .optional(),
+  issues: z
+    .array(
+      z.object({
+        project: z.string().regex(/^[a-f0-9]{16}$/u),
+        reason: z.string().max(128),
+        since: z.number().int().nonnegative(),
+      }),
+    )
+    .max(1000)
     .optional(),
   version: z.literal(1),
   next: project.optional(),
@@ -42,9 +42,10 @@ export async function saveRunnerQueue(
   next: string | undefined,
   pending: Set<string>,
   lap?: z.infer<typeof queue>['lap'],
+  issues?: z.infer<typeof queue>['issues'],
 ) {
   await atomicJson(
     path,
-    queue.parse({ version: 1, lap, next, pending: [...pending].slice(0, 1000) }),
+    queue.parse({ version: 1, lap, issues, next, pending: [...pending].slice(0, 1000) }),
   );
 }

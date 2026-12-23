@@ -1034,6 +1034,14 @@ it('restores unresolved failures and identifies ownership counts without blocker
       { project: evidenceId('a'), reason: 'runtime-not-idle', ageMs: 5000 },
       { project: evidenceId('b'), reason: 'turn-ownership-unknown', ageMs: 0 },
     ]);
+    const afterRound = create();
+    await afterRound.runOnce();
+    await afterRound.stop();
+    expect(afterRound.lastReport?.coverage?.outstanding).toContainEqual({
+      project: evidenceId('a'),
+      reason: 'runtime-not-idle',
+      ageMs: 65000,
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
