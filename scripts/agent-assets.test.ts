@@ -35,6 +35,8 @@ describe('built-in agent assets', () => {
     );
     expect(limits).toContain('own it or are authorised to test it');
     expect(limits).toContain('Production is checked read-only');
+    // Otherwise a form test on production sends real mail while still looking read-only.
+    expect(limits).toContain('Submitting a form or triggering a mail counts as changing data');
     expect(skill).toContain('never call the app secure, safe or compliant');
     expect(skill).toContain('An unchecked item is not a passed item');
     expect(skill).toContain('This Skill grants no authority');
