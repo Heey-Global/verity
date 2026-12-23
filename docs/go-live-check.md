@@ -54,8 +54,8 @@ migration or as steps for you to apply. A finding that needs a product or
 infrastructure choice is put to you as a decision.
 
 The report also lists every item that could not be checked and why, and
-separately the areas that cannot apply to the app, for example account checks
-for a site without a login. It is not committed to the repository, so that open
+separately the single items that cannot apply to the app, for example reset
+links for a site without a login. It is not committed to the repository, so that open
 gaps are not published there.
 
 ## Limits

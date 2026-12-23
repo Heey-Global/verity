@@ -10,7 +10,7 @@ A go-live check works through a fixed catalogue of the gaps that apps built quic
 ## Fixed limits
 
 - Do not send any request to a deployed app until the user has confirmed in this chat, for each target URL, that they own it or are authorised to test it. A URL found in the repository is not that confirmation.
-- Tests that create, change or delete data run only against a preview or staging deployment. Production is checked read-only. Submitting a form or triggering a mail counts as changing data.
+- Tests that create, change or delete data run only against a preview or staging deployment. Production is checked read-only..
 - No load, denial-of-service or brute-force testing. A handful of requests without a refusal shows only that the limit lies above that number; ask for the configured limit and treat the test as a supplement.
 - Do not read real users' data beyond the minimum that proves a finding, and do not copy it into the report; quote field names and counts instead.
 - Test accounts come only from the project's stored secrets through the brokered secret tools. Never ask the user to paste a password or key into the chat, and never print one.
@@ -120,7 +120,7 @@ Give the report in the reply. Do not commit it to the repository, where it would
 - **Scope:** what was checked, against which targets and code revision, with which methods.
 - **Findings:** ordered by severity (critical, high, medium, low). Mark a finding that is possible in the code but not shown on a deployment as unconfirmed, next to its severity. Each has the catalogue number, the evidence (request and response, or file and line), the consequence in one sentence, and the fix or the commit that fixes it.
 - **Not checked:** every catalogue item that could not be checked, with the reason. An unchecked item is not a passed item.
-- **Not applicable:** sections that cannot apply, with the fact that rules them out, for example no login or no database. Do not use this for items that were merely hard to check.
+- **Not applicable:** single items that cannot apply, each with the fact that rules it out, for example 4.1 without payments or 3.2 without a login. Decide item by item, not by section: a site without a login still has routes, buckets and tables to check. Do not use this for items that were merely hard to check.
 - **Wording:** "checked against the go-live catalogue". Never "secure", "safe" or "compliant".
 
 Rate by consequence: data of other users readable or writable, or a key that can spend money or read the whole database, is critical. Missing headers alone are low.
