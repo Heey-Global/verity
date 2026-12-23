@@ -33,7 +33,7 @@ remains, the code and dependencies, and lists the rest as not checked.
 | Secrets and keys              | Secret keys in the frontend, in the Git history or in public environment variables          |
 | Authentication and sessions   | Rate limits, reset links, cookie attributes, redirects, logout                              |
 | Payments and webhooks         | Signature checks, prices and entitlements decided on the server                             |
-| Input, output and AI features | Injection, server-side requests, uploads, prompt injection, cost limits                     |
+| Input, output and AI features | Injection, server-side requests, uploads, public forms, prompt injection, cost limits       |
 | Configuration and platform    | CORS, security headers, debug output, exposed files                                         |
 | Dependencies and operations   | Known vulnerabilities, logging, backups, certificate expiry, a CI pipeline with checks      |
 | Data protection (GDPR)        | Consent before tracking, third-party requests, data regions, export and deletion            |
@@ -47,12 +47,16 @@ in with the two test accounts. It installs no additional scanner.
 
 A report in the chat with findings ordered by severity, each with its evidence,
 its consequence and a fix. Fixes in the repository arrive as commits on the
-session branch, one per finding; they are pushed only when you ask. Changes to
-a live platform, such as database policies, come as a migration or as steps for
-you to apply.
+session branch, one per finding; they are pushed only when you ask. When the
+check was handed to the session by another agent, it commits fixes only after
+you agree. Changes to a live platform, such as database policies, come as a
+migration or as steps for you to apply. A finding that needs a product or
+infrastructure choice is put to you as a decision.
 
-The report also lists every item that could not be checked and why. It is not
-committed to the repository, so that open gaps are not published there.
+The report also lists every item that could not be checked and why, and
+separately the areas that cannot apply to the app, for example account checks
+for a site without a login. It is not committed to the repository, so that open
+gaps are not published there.
 
 ## Limits
 
@@ -61,7 +65,7 @@ committed to the repository, so that open gaps are not published there.
 - The data-protection items are technical checks. They are not legal advice
   and do not confirm compliance.
 - Tests that change data run only against preview or staging deployments;
-  production is checked read-only. There is no load or denial-of-service
-  testing.
+  production is checked read-only. Submitting a form or triggering a mail
+  counts as changing data. There is no load or denial-of-service testing.
 - The Skill adds no permissions. Secrets, network access and pushes keep their
   usual approvals.
