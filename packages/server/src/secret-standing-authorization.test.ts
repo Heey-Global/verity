@@ -1,3 +1,4 @@
+import type { SecretDestinationApprovals } from './secret-destination-approvals.js';
 import { canonicalJson } from '@verity/secret-contracts';
 import {
   brokeredExecutionClaimId,
@@ -66,7 +67,13 @@ const dopplerSnapshot = (
     ]),
   );
 
-async function harness(toolName: Tool, recordExecution = false, connectionId?: string) {
+async function harness(
+  toolName: Tool,
+  recordExecution = false,
+  connectionId?: string,
+  /** What the Server adds to a live card's input, as in production (ADR 0036). */
+  presented = false,
+) {
   const store = ctx.store;
   await ctx.db
     .insertInto('users')
@@ -170,6 +177,17 @@ async function harness(toolName: Tool, recordExecution = false, connectionId?: s
     eventStore: store,
     bus,
     conductor,
+    ...(presented
+      ? {
+          secretDestinationApprovals: {
+            presentation: async () => ({
+              secretDestination: undefined,
+              secretDelivery: [{ reference: 'TEST_API_KEY', delivery: 'plaintext' }],
+              secretApproval: { projectId: 'p1', secrets: [] },
+            }),
+          } as unknown as SecretDestinationApprovals,
+        }
+      : {}),
     mcpGateway: {
       servedTools: [toolName],
       resolveCaller: async (input) => tokens.resolve(input),
@@ -293,6 +311,20 @@ it.each([
     expect(h.invokeTool).toHaveBeenCalledTimes(
       scope === 'project' && tool === 'verity_http_request' ? 3 : 2,
     );
+  } finally {
+    await h.app.close();
+  }
+});
+
+// The next call's card carries what the Server adds to show it; a card answered later
+// carries only the stored request. The session grant must cover both.
+it('reuses a trusted CLI session grant when the card shows its delivery', async () => {
+  const h = await harness('verity_secret_run', false, undefined, true);
+  try {
+    await h.approve('session');
+    expect((await h.call()).status).not.toBe('awaiting_approval');
+    expect(h.invokeTool).toHaveBeenCalledOnce();
+    expect(await h.approvals.listPending('s1')).toEqual([]);
   } finally {
     await h.app.close();
   }

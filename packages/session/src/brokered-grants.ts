@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 
-import { BROKERED_JWT_DEFAULT_LIFETIME_SECONDS, canonicalJson } from '@verity/secret-contracts';
+import {
+  BROKERED_JWT_DEFAULT_LIFETIME_SECONDS,
+  canonicalJson,
+  trustedCliRequestSchema,
+} from '@verity/secret-contracts';
 
 /** Tools whose permission prompt a standing operator grant may answer (ADR 0011 D2). */
 export type BrokeredGrantToolName = 'verity_http_request' | 'verity_secret_run';
@@ -10,6 +14,17 @@ export function brokeredGrantToolName(toolName: string): BrokeredGrantToolName |
     ? toolName
     : undefined;
 }
+
+/**
+ * The fields a run's consent binds: the request's own fields and the execution
+ * directory the Server adds. Fields the Server adds only to show the card, such as
+ * `secretDelivery` or `secretApproval`, are left out: a card answered later carries the
+ * stored request without them, so including them made a session grant never match.
+ */
+const TRUSTED_CLI_GRANT_FIELDS: ReadonlySet<string> = new Set([
+  ...Object.keys(trustedCliRequestSchema.shape),
+  'cwd',
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -84,8 +99,11 @@ export function brokeredGrantTarget(
         .filter((mapping) => mapping !== undefined)
         .sort((left, right) => canonicalJson(left).localeCompare(canonicalJson(right)));
       // Include the whole invocation so options and execution context cannot inherit consent.
+      const invocation = Object.fromEntries(
+        Object.entries(input).filter(([field]) => TRUSTED_CLI_GRANT_FIELDS.has(field)),
+      );
       const descriptor = createHash('sha256')
-        .update(canonicalJson({ ...input, secrets: sortedMappings }))
+        .update(canonicalJson({ ...invocation, secrets: sortedMappings }))
         .digest('hex');
       return {
         secretAlias: sortedMappings[0]!.secretAlias,

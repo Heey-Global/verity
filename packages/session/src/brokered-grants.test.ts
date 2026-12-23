@@ -23,6 +23,32 @@ describe('CLI invocation grants', () => {
       );
     }
   });
+  it('binds the same consent whether or not the card fields are present', () => {
+    // A card answered later carries the stored request; the next call carries the
+    // fields the Server adds to show it. Both must name the same grant.
+    const run = { ...input, cwd: '/work/s1' };
+    const shown = {
+      ...run,
+      secretDelivery: [{ reference: 'TOKEN', delivery: 'plaintext' }],
+      secretApproval: { projectId: 'p1', secrets: [] },
+      knowledgeFrom: ['p2'],
+    };
+    expect(brokeredGrantTarget('verity_secret_run', shown)?.target).toBe(
+      brokeredGrantTarget('verity_secret_run', run)?.target,
+    );
+    // Grants recorded from a stored request keep their target.
+    const expected = createHash('sha256')
+      .update(
+        canonicalJson({
+          ...run,
+          secrets: input.secrets.map((secret) => ({ ...secret, injection: 'env' })),
+        }),
+      )
+      .digest('hex');
+    expect(brokeredGrantTarget('verity_secret_run', run)?.target).toBe(
+      `v2:/usr/local/bin/kubectl#${expected}`,
+    );
+  });
   it('supports inline code and dynamic entry scripts', () => {
     expect(
       brokeredGrantTarget('verity_secret_run', {
