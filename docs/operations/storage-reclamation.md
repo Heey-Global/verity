@@ -217,8 +217,18 @@ judged when the pause ends, so the run's own work does not count. If the Server
 is not quiet then, the run waits out the regular 15 minutes. A `quiet` schedule
 in the diagnostics is therefore confirmed only at its next run. A quiet run yields at its next safe point (every 256 entries) once a build or
 session start begins, or once that check fails, and the following run keeps the
-regular spacing. CPU load and event loop are not judged during a run, which
-would mostly measure the run itself; the run stays bounded by its 20 seconds.
+regular spacing. A quiet run also pauses at its next safe point, at most once a second, on
+exceptional pressure: a one-minute load average of at least one per CPU, or an
+event loop delay of at least 100 ms at the 95th percentile. Delay rather than
+utilisation is watched because the scan keeps the loop busy but yields between
+entries: measured with a 95,574-entry scan in 20 seconds, the delay stayed at
+11-12 ms (p95) as when idle. The load threshold is twice the quiet start
+threshold, and within 20 seconds the one-minute average takes up only about a
+third of the run's own load, so only load from elsewhere crosses it. A signal
+that cannot be read, or a loop too blocked to sample its delay, also pauses the
+run. Regular runs are not watched. The round and its checkpoint stay as they
+are, and the next run follows the regular spacing; `lastRun.cause` in the
+diagnostics names what paused the run.
 Other maintenance intervals and finished rounds are unaffected.
 `storageReclamation.dataVolume.schedule` shows the spacing (`quiet` or
 `regular` with its reason), the next run and the last run's duration, entry

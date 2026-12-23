@@ -1,4 +1,5 @@
 import { REGULAR_REASONS, RUN_STOPS } from './data-volume-usage.js';
+import { LOAD_REASONS } from './maintenance-load.js';
 import { recoveryResults } from './recovery-witness.js';
 import { unprovenRemovals } from './unproven-dependencies.js';
 import { historySchema } from './storage-history.js';
@@ -367,6 +368,7 @@ const storageReclamationSchema = z.object({
               durationMs: number,
               entries: number,
               stop: z.enum(RUN_STOPS),
+              cause: z.enum(LOAD_REASONS).optional(),
             })
             .nullable(),
         })

@@ -1,5 +1,5 @@
 import { availableParallelism, loadavg } from 'node:os';
-import { performance, type EventLoopUtilization } from 'node:perf_hooks';
+import { monitorEventLoopDelay, performance, type EventLoopUtilization } from 'node:perf_hooks';
 
 /** Why maintenance may not run sooner than its regular schedule. */
 export const LOAD_REASONS = ['build', 'start', 'cpu', 'event-loop', 'unknown'] as const;
@@ -10,6 +10,36 @@ export type LoadCheck = { quiet: true } | { quiet: false; reason: LoadReason };
 const CPU_QUIET = 0.5;
 /** Share of time the event loop may be busy between checks. */
 const EVENT_LOOP_QUIET = 0.3;
+/**
+ * During a quiet run, the load per CPU (one-minute average) that pauses it. The
+ * run only starts below CPU_QUIET, and in its 20 seconds the one-minute average
+ * takes up at most about a third of the run's own load (1 - e^(-20/60)); even a
+ * scan keeping every libuv thread and the main thread runnable on a single CPU
+ * stays below this, so only load from elsewhere crosses it.
+ */
+const CPU_PRESSURE = 1.0;
+/**
+ * During a quiet run, the event loop delay (95th percentile) that pauses it.
+ * Delay, not utilisation: the scan keeps the loop busy but yields between
+ * entries. Measured with a scan of 95,574 entries in 20 s, p95 stayed at
+ * 11-12 ms and p99 at 18 ms, as when idle; 100 ms is five times that and still
+ * below what a person notices in a reply.
+ */
+const EVENT_LOOP_PRESSURE_MS = 100;
+/** Pressure is judged at most this often, over the delay sampled since the last judgement. */
+const PRESSURE_WINDOW_MS = 1_000;
+/** Delay samples a judgement needs; the monitor samples every 20 ms. */
+const PRESSURE_MIN_SAMPLES = 10;
+
+/** Event loop delay since the last reset, in nanoseconds; see `monitorEventLoopDelay`. */
+export type DelayMonitor = {
+  enable(): unknown;
+  disable(): unknown;
+  reset(): void;
+  percentile(percentile: number): number;
+  readonly count: number;
+};
+
 /** How long a session start keeps the host from counting as quiet. */
 const START_QUIET_MS = 5 * 60_000;
 
@@ -62,6 +92,7 @@ export class MaintenanceLoad {
       lastStart?: () => number | undefined;
       /** Begin times of starts still in flight. */
       inFlight?: ((now: number) => number[]) | undefined;
+      delayMonitor?: () => DelayMonitor;
     },
   ) {}
 
@@ -88,6 +119,53 @@ export class MaintenanceLoad {
     } catch {
       this.utilization = undefined;
     }
+  }
+
+  /**
+   * Pressure while a quiet run works: exceptional CPU load or event loop delay,
+   * judged at most once per {@link PRESSURE_WINDOW_MS}. A signal that cannot be
+   * read counts as pressure, so the run pauses rather than continues blind.
+   * Call `stop` when the run ends.
+   */
+  watch(): { pressure(): LoadReason | undefined; stop(): void } {
+    const now = this.deps.now ?? Date.now;
+    let monitor: DelayMonitor | undefined;
+    try {
+      monitor = (this.deps.delayMonitor ?? (() => monitorEventLoopDelay({ resolution: 20 })))();
+      monitor.enable();
+    } catch {
+      monitor = undefined;
+    }
+    let judged = now();
+    return {
+      pressure: () => {
+        if (now() - judged < PRESSURE_WINDOW_MS) return undefined;
+        judged = now();
+        try {
+          const average = (this.deps.loadavg ?? loadavg)()[0];
+          const cpus = (this.deps.cpus ?? availableParallelism)();
+          if (average === undefined || !(average > 0) || !(cpus > 0)) return 'unknown';
+          if (average / cpus >= CPU_PRESSURE) return 'cpu';
+          if (!monitor) return 'unknown';
+          // Too few samples means the loop could not even run the sampling timer.
+          if (monitor.count < PRESSURE_MIN_SAMPLES) return 'event-loop';
+          const p95 = monitor.percentile(95) / 1e6;
+          monitor.reset();
+          if (!Number.isFinite(p95)) return 'unknown';
+          if (p95 >= EVENT_LOOP_PRESSURE_MS) return 'event-loop';
+        } catch {
+          return 'unknown';
+        }
+        return undefined;
+      },
+      stop: () => {
+        try {
+          monitor?.disable();
+        } catch {
+          /* nothing left to release */
+        }
+      },
+    };
   }
 
   /** All signals; call it between runs, since the event loop share covers the time since the last call. */

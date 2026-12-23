@@ -102,4 +102,85 @@ describe('maintenance load', () => {
     expect(quiet.check()).toEqual({ quiet: true });
     expect(quiet.busy()).toBeUndefined();
   });
+
+  describe('pressure during a quiet run', () => {
+    type Options = {
+      average?: number | (() => number[]);
+      p95Ms?: number;
+      samples?: number;
+      delayMonitor?: Deps['delayMonitor'];
+    };
+    function watched(options: Options = {}) {
+      let clock = 0;
+      const monitor = {
+        enabled: false,
+        resets: 0,
+        enable: () => (monitor.enabled = true),
+        disable: () => (monitor.enabled = false),
+        reset: () => void monitor.resets++,
+        percentile: () => (options.p95Ms ?? 12) * 1e6,
+        count: options.samples ?? 50,
+      };
+      const { average = 0.4 } = options;
+      const probe = load({
+        now: () => clock,
+        loadavg: typeof average === 'function' ? average : () => [average, 0.4, 0.4],
+        delayMonitor: options.delayMonitor ?? (() => monitor),
+      });
+      const watch = probe.watch();
+      return {
+        monitor,
+        // Judged once the window has passed.
+        pressure: () => {
+          clock += 1_000;
+          return watch.pressure();
+        },
+        early: () => watch.pressure(),
+        stop: () => watch.stop(),
+      };
+    }
+
+    it('tolerates the scan’s own load', () => {
+      // 3.2 of 4 CPUs and 20 ms delay: above the quiet start threshold, below pressure.
+      const run = watched({ average: 3.2, p95Ms: 20 });
+      expect(run.monitor.enabled).toBe(true);
+      expect(run.pressure()).toBeUndefined();
+      expect(run.monitor.resets).toBe(1);
+      run.stop();
+      expect(run.monitor.enabled).toBe(false);
+    });
+
+    it('judges at most once per window', () => {
+      const run = watched({ average: 8 });
+      expect(run.early()).toBeUndefined();
+      expect(run.pressure()).toBe('cpu');
+    });
+
+    it.each([
+      ['exceptional CPU load', { average: 4 }, 'cpu'],
+      ['exceptional event loop delay', { p95Ms: 150 }, 'event-loop'],
+      ['a loop too blocked to sample', { samples: 3 }, 'event-loop'],
+      ['no load average', { average: 0 }, 'unknown'],
+      [
+        'a failing load average',
+        {
+          average: () => {
+            throw new Error('x');
+          },
+        },
+        'unknown',
+      ],
+      [
+        'no delay monitor',
+        {
+          delayMonitor: () => {
+            throw new Error('x');
+          },
+        },
+        'unknown',
+      ],
+    ] as [string, Options, LoadReason][])('reports %s', (_, options, reason) => {
+      expect(watched(options).pressure()).toBe(reason);
+    });
+  });
 });
