@@ -1,4 +1,4 @@
-import { availableParallelism, cpus as cpuInfo, loadavg } from 'node:os';
+import { cpus as cpuInfo, loadavg } from 'node:os';
 import { monitorEventLoopDelay, performance, type EventLoopUtilization } from 'node:perf_hooks';
 
 /** Why maintenance may not run sooner than its regular schedule. */
@@ -6,8 +6,10 @@ export const LOAD_REASONS = ['build', 'start', 'cpu', 'event-loop', 'unknown'] a
 export type LoadReason = (typeof LOAD_REASONS)[number];
 export type LoadCheck = { quiet: true } | { quiet: false; reason: LoadReason };
 
-/** Load per CPU (one-minute average) below which the host counts as quiet. */
-const CPU_QUIET = 0.5;
+// Linux load includes tasks waiting for I/O. Allow the observed 5.69 on four
+// CPUs, but defer at 6. Use the host CPU inventory alongside host load, since
+// availableParallelism can be limited by process affinity or container quotas.
+const CPU_QUIET = 1.5;
 /** Share of time the event loop may be busy between checks. */
 const EVENT_LOOP_QUIET = 0.3;
 /**
@@ -78,32 +80,16 @@ export type DelayMonitor = {
   readonly count: number;
 };
 
-/** How long a session start keeps the host from counting as quiet. */
-const START_QUIET_MS = 5 * 60_000;
-
-let lastSessionStart: number | undefined;
-/**
- * A session start began or ended. Process-wide: the Runner wiring that sees
- * starts is composed apart from storage maintenance, and a start seen by any
- * Server in the process only delays maintenance.
- */
-export function noteSessionStart(at = Date.now()): void {
-  lastSessionStart = at;
-}
 /** Starts begun and not yet ended, by begin time. */
 const startsInFlight = new Map<symbol, number>();
 /** A start this old is treated as ended: one that never reported back must not hold maintenance forever. */
 const START_STALE_MS = 30 * 60_000;
-/**
- * A start that counts as load until the returned function is called, however
- * long it takes; its end counts as a start of its own.
- */
+/** Process-wide across runner wiring and storage maintenance. Release as soon as setup ends. */
 export function beginSessionStart(at = Date.now()): () => void {
-  noteSessionStart(at);
   const key = Symbol('start');
   startsInFlight.set(key, at);
   return () => {
-    if (startsInFlight.delete(key)) noteSessionStart();
+    startsInFlight.delete(key);
   };
 }
 function liveStarts(now: number): number[] {
@@ -127,7 +113,6 @@ export class MaintenanceLoad {
       loadavg?: () => number[];
       cpus?: () => number;
       eventLoop?: (previous?: EventLoopUtilization) => EventLoopUtilization;
-      lastStart?: () => number | undefined;
       /** Begin times of starts still in flight. */
       inFlight?: ((now: number) => number[]) | undefined;
       delayMonitor?: () => DelayMonitor;
@@ -142,13 +127,11 @@ export class MaintenanceLoad {
       const active = this.deps.builds();
       if (active === undefined) return 'unknown';
       if (active) return 'build';
+      const now = (this.deps.now ?? Date.now)();
+      if ((this.deps.inFlight ?? liveStarts)(now).length > 0) return 'start';
     } catch {
       return 'unknown';
     }
-    const now = (this.deps.now ?? Date.now)();
-    const start = (this.deps.lastStart ?? (() => lastSessionStart))();
-    if (start !== undefined && now - start < START_QUIET_MS) return 'start';
-    if ((this.deps.inFlight ?? liveStarts)(now).length > 0) return 'start';
     return undefined;
   }
 
@@ -241,9 +224,15 @@ export class MaintenanceLoad {
     if (busy) return { quiet: false, reason: busy };
     try {
       const average = (this.deps.loadavg ?? loadavg)()[0];
-      const cpus = (this.deps.cpus ?? availableParallelism)();
+      const cpus = this.deps.cpus ? this.deps.cpus() : cpuInfo().length;
       // A platform without load averages reports zeros: no signal, not idle.
-      if (average === undefined || !(average > 0) || !(cpus > 0))
+      if (
+        average === undefined ||
+        !Number.isFinite(average) ||
+        average <= 0 ||
+        !Number.isInteger(cpus) ||
+        cpus <= 0
+      )
         return { quiet: false, reason: 'unknown' };
       if (average / cpus >= CPU_QUIET) return { quiet: false, reason: 'cpu' };
       const measure =

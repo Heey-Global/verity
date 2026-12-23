@@ -21,7 +21,6 @@ function load(overrides: Deps = {}) {
       const quiet = total.idle - previous.idle;
       return { active, idle: quiet, utilization: active / (active + quiet) };
     },
-    lastStart: () => undefined,
     inFlight: () => [],
     ...overrides,
   });
@@ -46,9 +45,11 @@ describe('maintenance load', () => {
       'unknown',
     ],
     ['an active build', { builds: () => true }, 'build'],
-    ['a recent start', { lastStart: () => 1_000_000 - 60_000 }, 'start'],
+    ['no CPUs', { cpus: () => 0 }, 'unknown'],
+    ['invalid CPU count', { cpus: () => Infinity }, 'unknown'],
+    ['invalid load', { loadavg: () => [Infinity] }, 'unknown'],
     ['no load average', { loadavg: () => [0, 0, 0] }, 'unknown'],
-    ['high load', { loadavg: () => [2, 2, 2] }, 'cpu'],
+    ['high load', { loadavg: () => [6, 2, 2] }, 'cpu'],
     [
       'a busy event loop',
       { eventLoop: () => ({ active: 1, idle: 1, utilization: 0.5 }) },
@@ -80,7 +81,6 @@ describe('maintenance load', () => {
 
   it('counts a start in flight for longer than five minutes until it ends', () => {
     const now = 1_000_000;
-    // Process-wide start tracking, with only the last-start window injected away.
     const probe = load({ inFlight: undefined });
     const end = beginSessionStart(now - 10 * 60_000);
     try {
@@ -96,11 +96,12 @@ describe('maintenance load', () => {
     lost();
   });
 
-  it('forgets a start after five minutes', () => {
-    const quiet = load({ lastStart: () => 1_000_000 - 5 * 60_000 });
-    quiet.check();
-    expect(quiet.check()).toEqual({ quiet: true });
-    expect(quiet.busy()).toBeUndefined();
+  it.each([3.78, 5.69])('allows load %s on four CPUs immediately after a start ends', (average) => {
+    const probe = load({ inFlight: undefined, loadavg: () => [average] });
+    probe.settle();
+    const end = beginSessionStart(1_000_000);
+    end();
+    expect(probe.check()).toEqual({ quiet: true });
   });
 
   describe('pressure during a quiet run', () => {

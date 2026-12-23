@@ -1024,30 +1024,33 @@ describe('quiet continuation', () => {
     await scan.stop();
   });
 
-  it('yields a quiet run to a starting session at its next entry and falls back', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    const { root } = fixture();
-    const state: Signal = { quiet: true };
-    const load = signals(state);
-    let starting = false;
-    const scan = new DataVolumeUsage({
-      root,
-      entryBudget: 3,
-      // Quiet when the pause ends, a session start at the run's first safe point.
-      load: { ...load, busy: () => (starting ? 'start' : undefined) },
-    });
-    await scan.runOnce();
-    starting = true;
-    await advance(scan, 5);
-    expect(scan.progress()?.entries).toBe(3);
-    expect(scan.diagnostics().schedule).toMatchObject({
-      mode: 'regular',
-      reason: 'interrupted',
-      lastRun: { entries: 0, stop: 'interrupted' },
-    });
-    expect(scan.lastComplete).toBeUndefined();
-    await scan.stop();
-  });
+  it.each(['start', 'build'] as const)(
+    'yields a quiet run to %s at its next entry and falls back',
+    async (cause) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      const { root } = fixture();
+      const state: Signal = { quiet: true };
+      const load = signals(state);
+      let busy = false;
+      const scan = new DataVolumeUsage({
+        root,
+        entryBudget: 3,
+        // Quiet when the pause ends, busy at the run's first safe point.
+        load: { ...load, busy: () => (busy ? cause : undefined) },
+      });
+      await scan.runOnce();
+      busy = true;
+      await advance(scan, 5);
+      expect(scan.progress()?.entries).toBe(3);
+      expect(scan.diagnostics().schedule).toMatchObject({
+        mode: 'regular',
+        reason: 'interrupted',
+        lastRun: { entries: 0, stop: 'interrupted', cause },
+      });
+      expect(scan.lastComplete).toBeUndefined();
+      await scan.stop();
+    },
+  );
 
   it('never overlaps runs and keeps an interrupted round partial', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
