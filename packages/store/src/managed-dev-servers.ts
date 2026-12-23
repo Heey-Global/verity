@@ -512,6 +512,10 @@ export class ManagedDevServerStore {
     seen: ManagedApproval,
   ): Promise<ManagedDevServerRecord | undefined> {
     const bindings = JSON.stringify(normalizeManagedDevServerSecretBindings(seen.secretBindings));
+    // The stored approval is a scoped one for exactly what is approved now.
+    const sameApproval = sql<boolean>`(approved_sessions is not null
+      and approved_command = ${seen.command} and approved_workdir = ${seen.workdir}
+      and approved_secret_bindings = ${bindings}::jsonb)`;
     const row = await db
       .updateTable('managed_dev_servers')
       .set({
@@ -520,15 +524,22 @@ export class ManagedDevServerStore {
         approved_command: seen.command,
         approved_workdir: seen.workdir,
         approved_secret_bindings: bindings,
+        // Sessions share one signed statement; another session's shorter answer for the same
+        // approval keeps the longer one, while the Server still limits that session's starts.
         approved_device_approval:
-          seen.deviceApproval === undefined ? null : JSON.stringify(seen.deviceApproval),
+          seen.deviceApproval === undefined
+            ? null
+            : seen.scope === undefined
+              ? JSON.stringify(seen.deviceApproval)
+              : sql<string>`case when ${sameApproval}
+                and (approved_device_approval->'statement'->>'expiresAt')::timestamptz
+                  > (${JSON.stringify(seen.deviceApproval)}::jsonb->'statement'->>'expiresAt')::timestamptz
+              then approved_device_approval else ${JSON.stringify(seen.deviceApproval)}::jsonb end`,
         // Another session's answer for the same approval stays; a changed one starts afresh.
         approved_sessions:
           seen.scope === undefined
             ? null
-            : sql<string>`case when approved_sessions is not null
-                and approved_command = ${seen.command} and approved_workdir = ${seen.workdir}
-                and approved_secret_bindings = ${bindings}::jsonb
+            : sql<string>`case when ${sameApproval}
               then coalesce((select jsonb_agg(entry) from jsonb_array_elements(approved_sessions) entry
                 where entry->>'sessionId' <> ${seen.scope.sessionId}), '[]'::jsonb)
               else '[]'::jsonb end || ${JSON.stringify([seen.scope])}::jsonb`,

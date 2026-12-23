@@ -136,6 +136,26 @@ describe('managed dev server entries', () => {
     // What already runs is checked without a start and keeps its approval.
     expect(await servers().isApproved(demo.id, 'npm run dev', '.')).toBe(true);
     expect(managedApprovalCovers(record!, 's1')).toBe(true);
+    // Sessions share one signed statement: a shorter one for the same approval keeps the
+    // longer one, so the first session's 12 hours survive the second one's Allow once.
+    const signed = (approvalId: string, expiresAt: string) => ({
+      statement: { approvalId, issuedAt: '2026-12-23T10:00:00Z', expiresAt },
+      signature: 'sig',
+    });
+    const long = signed('long', '2026-12-23T22:00:00Z');
+    await servers().approve(demo.id, {
+      command: 'npm run dev',
+      workdir: '.',
+      deviceApproval: long,
+      scope: { sessionId: 's1', until: null },
+    });
+    await servers().approve(demo.id, {
+      command: 'npm run dev',
+      workdir: '.',
+      deviceApproval: signed('short', '2026-12-23T10:05:00Z'),
+      scope: { sessionId: 's2', until },
+    });
+    expect(await servers().approvedDeviceApproval(demo.id)).toEqual(long);
     // A session answering again replaces only its own answer.
     await approve({ sessionId: 's1', until });
     expect(await start('s1', until)).toBe(false);
@@ -151,5 +171,213 @@ describe('managed dev server entries', () => {
     expect(
       await servers().isApproved(demo.id, 'npm run start', '.', [], { sessionId: 's3', now: 0 }),
     ).toBe(true);
+  });
+});
+
+describe('managed dev server instances', () => {
+  it('gives each session its own sandbox port and keeps it', async () => {
+    const demo = await add('Demo');
+    const ports = [4100, 4101, 4102];
+    const first = await servers().ensureInstance({
+      serverId: demo.id,
+      sessionId: 's1',
+      sandboxPorts: ports,
+    });
+    const second = await servers().ensureInstance({
+      serverId: demo.id,
+      sessionId: 's2',
+      sandboxPorts: ports,
+    });
+    expect(first.sandboxPort).not.toBe(second.sandboxPort);
+    const again = await servers().ensureInstance({
+      serverId: demo.id,
+      sessionId: 's1',
+      sandboxPorts: ports,
+    });
+    expect(again).toMatchObject({ id: first.id, sandboxPort: first.sandboxPort });
+    const moved = await servers().moveSandboxPort(first.id, ports, new Set([first.sandboxPort]));
+    expect(moved?.sandboxPort).toBe(4102);
+  });
+
+  it('keeps a network port reserved across stops and skips ports held elsewhere', async () => {
+    const demo = await add('Demo');
+    const instance = await servers().ensureInstance({
+      serverId: demo.id,
+      sessionId: 's1',
+      sandboxPorts: [4100],
+    });
+    const options = { protect: new Set<string>(), externallyUsed: new Set([8100]) };
+    const { port } = await servers().reserveNetworkPort(instance.id, [8100, 8101], options);
+    expect(port).toBe(8101);
+    await servers().updateInstance(instance.id, { desired: 'stopped', state: 'stopped' });
+    expect((await servers().reserveNetworkPort(instance.id, [8100, 8101], options)).port).toBe(
+      8101,
+    );
+  });
+
+  // A full range evicts the stopped pair that ran least recently, never a running
+  // one and never one with a live public link, and says so when nothing can go.
+  it('evicts only idle pairs, oldest first, and fails when none can go', async () => {
+    const [a, b, c] = await Promise.all(['A', 'B', 'C'].map((name) => add(name)));
+    const range = [8100, 8101];
+    const none = { protect: new Set<string>(), externallyUsed: new Set<number>() };
+    const ia = await servers().ensureInstance({
+      serverId: a!.id,
+      sessionId: 's1',
+      sandboxPorts: [4100, 4101, 4102],
+    });
+    const ib = await servers().ensureInstance({
+      serverId: b!.id,
+      sessionId: 's1',
+      sandboxPorts: [4100, 4101, 4102],
+    });
+    const ic = await servers().ensureInstance({
+      serverId: c!.id,
+      sessionId: 's1',
+      sandboxPorts: [4100, 4101, 4102],
+    });
+    await servers().reserveNetworkPort(ia.id, range, none);
+    await servers().reserveNetworkPort(ib.id, range, none);
+    await servers().updateInstance(ia.id, { state: 'stopped', lastRanAt: new Date('2026-10-01') });
+    await servers().updateInstance(ib.id, { state: 'stopped', lastRanAt: new Date('2026-10-02') });
+
+    const protectedA = await servers()
+      .reserveNetworkPort(ic.id, range, { protect: new Set([ia.id]), externallyUsed: new Set() })
+      .then((result) => result);
+    expect(protectedA.evictedInstanceId).toBe(ib.id);
+    expect((await servers().getInstance(ib.id))?.networkPort).toBeNull();
+
+    await servers().updateInstance(ia.id, { desired: 'running', state: 'running' });
+    await servers().updateInstance(ic.id, { desired: 'running', state: 'starting' });
+    await expect(servers().reserveNetworkPort(ib.id, range, none)).rejects.toBeInstanceOf(
+      ManagedDevServerPortsFullError,
+    );
+  });
+
+  it('drops instances with their session and their entry', async () => {
+    const demo = await add('Demo');
+    await servers().ensureInstance({
+      serverId: demo.id,
+      sessionId: 's1',
+      sandboxPorts: [4100, 4101],
+    });
+    await servers().ensureInstance({
+      serverId: demo.id,
+      sessionId: 's2',
+      sandboxPorts: [4100, 4101],
+    });
+    await ctx.store.deleteSession('s1');
+    expect(await servers().listInstances({ serverId: demo.id })).toHaveLength(1);
+    await servers().delete(demo.id);
+    expect(await servers().listInstances({ projectId: 'p1' })).toHaveLength(0);
+  });
+});
+
+it('protects a stopped pair with a live public link from eviction and publication failure', async () => {
+  const entry = await add('Protected');
+  const first = await servers().ensureInstance({
+    serverId: entry.id,
+    sessionId: 's1',
+    sandboxPorts: [4100, 4101],
+  });
+  const second = await servers().ensureInstance({
+    serverId: entry.id,
+    sessionId: 's2',
+    sandboxPorts: [4100, 4101],
+  });
+  const options = { protect: new Set<string>(), externallyUsed: new Set<number>() };
+  await servers().reserveNetworkPort(first.id, [8100], options);
+  const share = await ctx.store.createPublicPreviewShare({
+    id: 'public-link',
+    projectId: 'p1',
+    devServerId: null,
+    managedInstanceId: first.id,
+    sessionId: 's1',
+    containerGeneration: 'g1',
+    targetPort: first.sandboxPort,
+    publicOrigin: 'https://preview.example',
+    edgeUrl: 'wss://preview.example/connector',
+    pin: '123456',
+    pinHash: 'hash',
+    connectorToken: 'token',
+    sessionSecret: 'secret',
+    connectorContainerName: 'connector',
+    expiresAt: new Date(Date.now() + 60_000),
+  });
+  expect((await ctx.store.getPublicPreviewShare(share.id))?.managedInstanceId).toBe(first.id);
+  await servers().releaseNetworkPort(first.id);
+  expect((await servers().getInstance(first.id))?.networkPort).toBe(8100);
+  await expect(servers().reserveNetworkPort(second.id, [8100], options)).rejects.toBeInstanceOf(
+    ManagedDevServerPortsFullError,
+  );
+  await ctx.store.transitionPublicPreviewShare(share.id, ['creating'], 'revoked');
+  expect((await servers().reserveNetworkPort(second.id, [8100], options)).evictedInstanceId).toBe(
+    first.id,
+  );
+});
+
+describe('managed server secret bindings', () => {
+  it('persists only normalized alias metadata and binds approval to the displayed mapping', async () => {
+    const bindings = [{ secretAlias: 'ATTENDEE_API_KEY', env: 'ATTENDEE_API_KEY' }];
+    const entry = await servers().create({
+      projectId: 'p1',
+      name: 'api',
+      command: 'node server.mjs',
+      secretBindings: bindings,
+    });
+    expect(entry.secretBindings).toEqual(bindings);
+    expect(entry.approved).toBe(false);
+    // An older client that never displayed bindings must not silently approve secrets.
+    expect(
+      await servers().approve(entry.id, { command: entry.command, workdir: '.' }),
+    ).toBeUndefined();
+    expect(
+      (
+        await servers().approve(entry.id, {
+          command: entry.command,
+          workdir: '.',
+          secretBindings: bindings,
+        })
+      )?.approved,
+    ).toBe(true);
+    const changed = [{ secretAlias: 'ATTENDEE_API_KEY', env: 'PROVIDER_KEY' }];
+    expect((await servers().update(entry.id, { secretBindings: changed }))?.approved).toBe(false);
+    expect(await servers().isApproved(entry.id, entry.command, '.', bindings)).toBe(true);
+    expect(await servers().isApproved(entry.id, entry.command, '.', changed)).toBe(false);
+    const instance = await servers().ensureInstance({
+      serverId: entry.id,
+      sessionId: 's1',
+      sandboxPorts: [41000],
+    });
+    await servers().updateInstance(instance.id, { lastRunSecretBindings: bindings });
+    expect((await servers().getInstance(instance.id))?.lastRunSecretBindings).toEqual(bindings);
+  });
+
+  it.each(['NODE_OPTIONS', 'LD_PRELOAD', 'PATH', 'PORT', 'VERITY_SESSION_ID', 'DOPPLER_TOKEN'])(
+    'rejects secret bindings that alter execution controls: %s',
+    async (env) => {
+      await expect(
+        servers().create({
+          projectId: 'p1',
+          name: 'api',
+          command: 'node server.mjs',
+          secretBindings: [{ secretAlias: 'ATTENDEE_API_KEY', env }],
+        }),
+      ).rejects.toBeInstanceOf(ManagedDevServerInputError);
+    },
+  );
+
+  it('rejects duplicate destinations and accidental secret value fields', async () => {
+    const binding = { secretAlias: 'ATTENDEE_API_KEY', env: 'PROVIDER_KEY' };
+    for (const secretBindings of [[binding, binding], [{ ...binding, value: 'synthetic-value' }]]) {
+      await expect(
+        servers().create({
+          projectId: 'p1',
+          name: 'api',
+          command: 'node server.mjs',
+          secretBindings,
+        }),
+      ).rejects.toBeInstanceOf(ManagedDevServerInputError);
+    }
   });
 });
