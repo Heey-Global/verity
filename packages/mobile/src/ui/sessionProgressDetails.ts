@@ -129,6 +129,22 @@ function reviewDetail(
   state: ProgressPhaseState,
   current: ProgressPullRequest | undefined,
 ): ProgressDetail {
+  // A cleared review of an earlier head does not clear the head the pull request
+  // shows now: the lane waits on Review, and so does its tab.
+  if (state === 'waiting' && current?.phase === 'open' && current.reviewHead === 'missing') {
+    return {
+      status: 'Review missing',
+      items: [],
+      facts: [
+        {
+          label: 'Head',
+          value: current.headSha
+            ? `${current.headSha.slice(0, 7)} has no Verity review`
+            : 'No Verity review',
+        },
+      ],
+    };
+  }
   const review = input.review;
   // The bar ignores a review once the pull request is merged or closed.
   const shown = review && !(current && current.phase !== 'open');

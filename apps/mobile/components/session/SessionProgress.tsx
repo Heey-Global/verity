@@ -166,11 +166,7 @@ export function SessionProgress({
             <SessionProgressDetails
               phase={selected}
               detail={details[selected.id]}
-              onOpenLink={(url) =>
-                void actions.confirmHint().then((proceed) => {
-                  if (proceed) void Linking.openURL(url).catch(() => undefined);
-                })
-              }
+              onOpenLink={(url) => openLink(url, actions.confirmHint)}
             />
           ) : null}
           {selected && pulls > 0 ? (
@@ -319,10 +315,15 @@ function Lane({
   );
 }
 
-function openPullRequest(pr: BranchPullRequest, confirmHint: () => Promise<boolean>) {
+/** Every link to the code host goes through the same hint first. */
+function openLink(url: string, confirmHint: () => Promise<boolean>) {
   void confirmHint().then((proceed) => {
-    if (proceed) void Linking.openURL(pr.url).catch(() => undefined);
+    if (proceed) void Linking.openURL(url).catch(() => undefined);
   });
+}
+
+function openPullRequest(pr: BranchPullRequest, confirmHint: () => Promise<boolean>) {
+  openLink(pr.url, confirmHint);
 }
 
 function PullRequestRow({

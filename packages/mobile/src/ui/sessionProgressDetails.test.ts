@@ -163,4 +163,25 @@ describe('sessionProgressDetails', () => {
       { label: 'Findings', value: '2 findings · 1 blocking' },
     ]);
   });
+
+  it('says a review is missing when only an earlier head passed', () => {
+    const earlier: ProgressReview = {
+      state: 'passed',
+      round: 1,
+      roundLimit: 3,
+      findings: [],
+      error: null,
+    };
+    const { details: d, view } = details({
+      pullRequests: [pr({ reviewHead: 'missing' })],
+      branchPullRequest: 42,
+      review: earlier,
+    });
+    // The lane waits on Review; the tab must not say the receipt passed.
+    expect(view.phases.find((phase) => phase.id === 'review')?.state).toBe('waiting');
+    expect(d.review).toMatchObject({
+      status: 'Review missing',
+      facts: [{ label: 'Head', value: 'a1c9e04 has no Verity review' }],
+    });
+  });
 });
