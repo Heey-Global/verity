@@ -13,6 +13,7 @@ const workflow = parse(readFileSync('.github/workflows/project-egress-boot.yml',
 
 describe('project egress boot workflow', () => {
   it('reports the existing KVM jobs and runs the independent checks after classification', () => {
+    expect(workflow.on.pull_request).toBeDefined();
     expect(workflow.on.pull_request?.paths).toBeUndefined();
     expect(workflow.on.workflow_dispatch).toBeDefined();
     for (const [job, output] of [
