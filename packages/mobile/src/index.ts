@@ -1014,6 +1014,14 @@ export {
   type ProgressReview,
   type SessionProgressView,
 } from './ui/sessionProgress.js';
+export {
+  currentProgressPhase,
+  sessionProgressDetails,
+  type ProgressDetail,
+  type ProgressDetailsInput,
+  type ProgressFact,
+  type ProgressItem,
+} from './ui/sessionProgressDetails.js';
 
 export { projectEgressPolicySchema, type ProjectEgressPolicy } from './projectEgress.js';
 export type {

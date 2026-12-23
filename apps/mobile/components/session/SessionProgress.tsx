@@ -4,15 +4,18 @@ import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import {
   PULL_REQUEST_PHASES,
+  currentProgressPhase,
   fixPrompt,
   reviewPrompt,
   progressPullRequestLabel,
   providerName,
   pullRequestPhases,
   pullRequestProgressStatus,
+  type ProgressDetail,
   type ProgressGlyph,
   type ProgressNeed,
   type ProgressPhase,
+  type ProgressPhaseId,
   type ProgressTone,
   type SessionProgressView,
 } from '@verity/mobile';
@@ -20,6 +23,7 @@ import type { BranchPullRequest, UseBranches } from '../../hooks/useBranches';
 import { CodeHostIcon } from '../CodeHostIcon';
 import { Icon, type IconName } from '../Icon';
 import { Sheet } from '../ui/Sheet';
+import { SessionProgressDetails } from './SessionProgressDetails';
 import { SessionBar } from '../ui/SessionBar';
 import { Text } from '../ui/Text';
 import { tint } from '../ui/tint';
@@ -84,17 +88,28 @@ export interface SessionProgressActions {
 
 /**
  * The session's progress above the composer (docs/session-progress.md): the
- * lane shows what the agent is doing and carries no buttons; the line above it
+ * lane shows what the agent is doing and carries no actions; the line above it
  * appears only when the person has to act or know something, most urgent first,
- * and holds every action — Merge included.
+ * and holds every action — Merge included. A tapped step unfolds the bar upwards
+ * to that step's details; the lane then works as tabs between the steps.
  */
 export function SessionProgress({
   view,
+  details,
+  openStep = null,
   ...actions
-}: SessionProgressActions & { view: SessionProgressView<BranchPullRequest> }) {
+}: SessionProgressActions & {
+  view: SessionProgressView<BranchPullRequest>;
+  /** Every step's details; without them the bar does not unfold. */
+  details?: Record<ProgressPhaseId, ProgressDetail> | undefined;
+  /** The step the bar first shows unfolded; folded by default. */
+  openStep?: ProgressPhaseId | null;
+}) {
   const { theme } = useUnistyles();
   const c = theme.colors;
   const [sheet, setSheet] = useState<'pulls' | 'needs' | null>(null);
+  const [open, setOpen] = useState<ProgressPhaseId | null>(openStep);
+  const selected = details && open ? view.phases.find((phase) => phase.id === open) : undefined;
   const states = useMergeStates();
   const needs = view.needs.filter(
     (need) => (need.kind !== 'fix' && need.kind !== 'review') || actions.onFix !== undefined,
@@ -122,17 +137,20 @@ export function SessionProgress({
         />
       ) : null}
       <SessionBar>
-        <Pressable
-          style={styles.body}
-          onPress={pulls > 0 ? () => setSheet('pulls') : undefined}
-          disabled={pulls === 0}
-          accessibilityRole={pulls > 0 ? 'button' : undefined}
-          accessibilityLabel={`${view.title}${view.meta ? `, ${view.meta}` : ''}. ${view.phases
-            .map((phase) => `${phase.label} ${phase.state.replace('earlier-', 'earlier ')}`)
-            .join(', ')}${pulls > 0 ? '. Show pull requests' : ''}`}
-        >
-          <LightTrail accent={accent} />
-          <View style={styles.head}>
+        <View style={styles.body}>
+          {selected ? null : <LightTrail accent={accent} />}
+          <Pressable
+            style={styles.head}
+            onPress={
+              details ? () => setOpen(open ? null : currentProgressPhase(view.phases)) : undefined
+            }
+            disabled={!details}
+            accessibilityRole={details ? 'button' : undefined}
+            accessibilityState={details ? { expanded: selected !== undefined } : undefined}
+            accessibilityLabel={`${view.title}${view.meta ? `, ${view.meta}` : ''}. ${view.phases
+              .map((phase) => `${phase.label} ${phase.state.replace('earlier-', 'earlier ')}`)
+              .join(', ')}${details ? (selected ? '. Hide progress' : '. Show progress') : ''}`}
+          >
             <Icon name={glyph} size={16} color={accent} />
             <Text variant="bodySmall" style={styles.title} numberOfLines={1}>
               {view.title}
@@ -140,38 +158,74 @@ export function SessionProgress({
             <Text variant="footnote" tone="muted" numberOfLines={1} style={styles.flex}>
               {view.meta}
             </Text>
-            {pulls > 0 ? <Icon name="chevron-up" size={15} color={c.textMuted} /> : null}
-          </View>
-          <Lane phases={view.phases} />
-        </Pressable>
+            {details ? (
+              <Icon name={selected ? 'chevron-down' : 'chevron-up'} size={15} color={c.textMuted} />
+            ) : null}
+          </Pressable>
+          {selected && details ? (
+            <SessionProgressDetails
+              phase={selected}
+              detail={details[selected.id]}
+              onOpenLink={(url) =>
+                void actions.confirmHint().then((proceed) => {
+                  if (proceed) void Linking.openURL(url).catch(() => undefined);
+                })
+              }
+            />
+          ) : null}
+          {selected && pulls > 0 ? (
+            <Pressable
+              onPress={() => setSheet('pulls')}
+              accessibilityRole="button"
+              accessibilityLabel={`Show pull requests, ${String(pulls)}`}
+              style={styles.pulls}
+            >
+              <Icon name="git-pull-request" size={13} color={c.textMuted} />
+              <Text variant="footnote" tone="muted" numberOfLines={1} style={styles.flex}>
+                {view.pullRequest
+                  ? `${progressPullRequestLabel(view.pullRequest)} · ${view.pullRequest.title}`
+                  : 'Pull requests'}
+                {pulls > 1 ? ` · ${String(pulls)} total` : ''}
+              </Text>
+              <Icon name="chevron-right" size={14} color={c.textMuted} />
+            </Pressable>
+          ) : null}
+          <Lane
+            phases={view.phases}
+            selected={selected?.id}
+            onSelect={details ? setOpen : undefined}
+          />
+        </View>
       </SessionBar>
       <Sheet
         visible={sheet === 'pulls' && pulls > 0}
         title="Pull requests"
         onClose={() => setSheet(null)}
       >
-        {view.groups.map((group) => (
-          <View key={group.id} style={styles.group}>
-            <Text variant="eyebrow" tone="muted">
-              {group.title}
-            </Text>
-            {group.pullRequests.map((pr) => (
-              <PullRequestRow
-                key={pr.url}
-                pullRequest={pr}
-                actions={actions}
-                onDismiss={
-                  pr.phase !== 'open'
-                    ? () =>
-                        void actions.confirmHint().then((proceed) => {
-                          if (proceed) actions.onDismiss(pr);
-                        })
-                    : undefined
-                }
-              />
-            ))}
-          </View>
-        ))}
+        <View testID="pull-request-list">
+          {view.groups.map((group) => (
+            <View key={group.id} style={styles.group}>
+              <Text variant="eyebrow" tone="muted">
+                {group.title}
+              </Text>
+              {group.pullRequests.map((pr) => (
+                <PullRequestRow
+                  key={pr.url}
+                  pullRequest={pr}
+                  actions={actions}
+                  onDismiss={
+                    pr.phase !== 'open'
+                      ? () =>
+                          void actions.confirmHint().then((proceed) => {
+                            if (proceed) actions.onDismiss(pr);
+                          })
+                      : undefined
+                  }
+                />
+              ))}
+            </View>
+          ))}
+        </View>
       </Sheet>
       <Sheet
         visible={sheet === 'needs' && needs.length > 1}
@@ -192,18 +246,31 @@ export function SessionProgress({
   );
 }
 
-function Lane({ phases, compact = false }: { phases: ProgressPhase[]; compact?: boolean }) {
+function Lane({
+  phases,
+  compact = false,
+  selected,
+  onSelect,
+}: {
+  phases: ProgressPhase[];
+  compact?: boolean;
+  /** The unfolded step, set on a quiet fill. */
+  selected?: ProgressPhaseId | undefined;
+  /** Makes every step a tab that unfolds the bar to it. */
+  onSelect?: ((id: ProgressPhaseId) => void) | undefined;
+}) {
   const { theme } = useUnistyles();
   return (
-    <View style={styles.lane}>
+    <View style={styles.lane} testID={compact ? undefined : 'progress-lane'}>
       {phases.flatMap((phase) => {
         const color = phaseColor(phase, theme.colors);
         const faint = phase.state === 'skipped';
         const earlier = phase.state === 'earlier-done' || phase.state === 'earlier-failed';
         const emphasized = phase.state === 'active' || phase.state === 'failed';
-        const strong = emphasized || phase.state === 'ready';
-        const step = (
-          <View key={phase.id} style={[styles.step, faint && styles.skipped]}>
+        const isSelected = phase.id === selected;
+        const strong = emphasized || isSelected || phase.state === 'ready';
+        const content = (
+          <>
             <View
               testID={`progress-segment-${phase.id}`}
               style={[styles.segment, { backgroundColor: color }, earlier && styles.earlier]}
@@ -216,7 +283,7 @@ function Lane({ phases, compact = false }: { phases: ProgressPhase[]; compact?: 
                 {
                   color: emphasized
                     ? color
-                    : phase.state === 'done'
+                    : isSelected || phase.state === 'done'
                       ? theme.colors.text
                       : theme.colors.textMuted,
                 },
@@ -224,6 +291,24 @@ function Lane({ phases, compact = false }: { phases: ProgressPhase[]; compact?: 
             >
               {phase.label}
             </Text>
+          </>
+        );
+        const style = [styles.step, faint && styles.skipped, isSelected && styles.selected];
+        const step = onSelect ? (
+          <Pressable
+            key={phase.id}
+            style={style}
+            onPress={() => onSelect(phase.id)}
+            hitSlop={{ top: 8, bottom: 8 }}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: isSelected }}
+            accessibilityLabel={`${phase.label}, ${phase.state.replace('earlier-', 'earlier ')}`}
+          >
+            {content}
+          </Pressable>
+        ) : (
+          <View key={phase.id} style={style}>
+            {content}
           </View>
         );
         return !compact && phase.id === PULL_REQUEST_PHASES[0]
@@ -666,16 +751,34 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: theme.spacing.xxs + 1,
-    paddingBottom: theme.spacing.sm,
+    paddingBottom: theme.spacing.xs,
   },
-  step: { flex: 1, alignItems: 'center', gap: theme.spacing.xxs + 1 },
+  step: {
+    flex: 1,
+    alignItems: 'center',
+    gap: theme.spacing.xxs + 1,
+    paddingTop: theme.spacing.xs,
+    paddingBottom: theme.spacing.xxs,
+    paddingHorizontal: theme.spacing.xxs,
+    borderRadius: theme.radius.sm,
+  },
+  selected: { backgroundColor: tint(theme.colors.text, 'neutral') },
+  pulls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs + theme.spacing.xxs,
+    paddingVertical: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.xs,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
+  },
   segment: { height: 3, width: '100%', borderRadius: theme.radius.sm },
   earlier: { opacity: 0.35 },
   skipped: { opacity: 0.42 },
   divider: {
     width: 1,
     height: 16,
-    marginTop: -theme.spacing.xs,
+    marginTop: 0,
     marginHorizontal: theme.spacing.xxs + 1,
     backgroundColor: theme.colors.border,
   },
