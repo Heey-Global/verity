@@ -588,13 +588,25 @@ describe('buildRunnerConductorWiring (Stage 5c runner cutover)', () => {
     await new Promise<void>((resolve) => server.listen(join(runtime, 'supervisor.sock'), resolve));
 
     const wiring = buildRunnerConductorWiring({ ...baseDeps(), runnerSupervisor: true });
-    const projectClient = await wiring.runner?.(nonSupervisorBackend, {
-      sessionId: 's',
-      projectId,
-      worktree: '/wt',
-    });
+    const run = vi.fn<Backend['run']>(() => new Promise(() => {}));
+    const projectClient = await wiring.runner?.(
+      { ...nonSupervisorBackend, run },
+      {
+        sessionId: 's',
+        projectId,
+        worktree: '/wt',
+      },
+    );
 
     expect(projectClient).toBeInstanceOf(LoopbackRunnerClient);
+    const { MaintenanceLoad } = await import('./maintenance-load.js');
+    const probe = new MaintenanceLoad({ builds: () => false });
+    const onSession = vi.fn();
+    projectClient!.startTurn({} as never, { onSession });
+    expect(probe.busy()).toBe('start');
+    await run.mock.calls[0]![0].onSession?.('ready');
+    expect(onSession).toHaveBeenCalledWith('ready');
+    expect(probe.busy()).toBeUndefined();
   });
 
   it('degrades to the transport/default posture when dataVolumeRoot is absent', () => {
