@@ -444,6 +444,25 @@ it.each(['corrupt', 'symlink', 'future'])('rejects a %s volume checkpoint', asyn
   expect(scan.diagnostics().checkpointIssue).toBe('invalid');
   expect(scan.progress()?.entries).toBe(1);
   expect((await lstat(join(outside, 'huge.bin'))).size).toBe(1024 * 1024);
+  const reason = { corrupt: 'syntax', symlink: 'ELOOP', future: 'schema' }[kind];
+  expect(scan.diagnostics().checkpointProblem).toMatchObject({ kind: 'restore', reason });
+  // The cause outlives the pass that saw it; the validity flag does not.
+  await scan.runOnce();
+  expect(scan.diagnostics().checkpointIssue).toBeUndefined();
+  expect(scan.diagnostics().checkpointProblem).toMatchObject({ kind: 'restore', reason });
+  expect(scan.diagnostics().checkpointWrittenAt).toEqual(expect.any(String));
+});
+it('names an oversized volume checkpoint as such', async () => {
+  const { root } = fixture();
+  const { truncate } = await import('node:fs/promises');
+  writeFileSync(join(root, 'volume-scan.json'), '');
+  await truncate(join(root, 'volume-scan.json'), 16 * 1024 * 1024 + 1);
+  const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 1, continueAfterMs: 0 });
+  await scan.runOnce();
+  expect(scan.diagnostics().checkpointProblem).toMatchObject({
+    kind: 'restore',
+    reason: 'oversized',
+  });
 });
 
 it('rejects a checkpoint copied to another volume root', async () => {
@@ -462,6 +481,10 @@ it('rejects a checkpoint copied to another volume root', async () => {
   await next.runOnce();
   expect(next.progress()?.entries).toBe(1);
   expect(next.diagnostics().checkpointIssue).toBe('invalid');
+  expect(next.diagnostics().checkpointProblem).toMatchObject({
+    kind: 'root-changed',
+    reason: expect.stringContaining('inode'),
+  });
 });
 it('keeps the previous checkpoint across an interrupted write and permits rollback', async () => {
   const { root } = fixture();
@@ -483,10 +506,14 @@ it('discards only the failed write and clears the fault after recovery', async (
   const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 2, continueAfterMs: 0 });
   await scan.runOnce();
   expect(scan.diagnostics().checkpointIssue).toBe('write');
+  expect(scan.diagnostics().checkpointProblem?.kind).toBe('write');
+  expect(scan.diagnostics().checkpointWrittenAt).toBeUndefined();
   expect(readdirSync(root).filter((n) => n.endsWith('.tmp'))).toEqual([]);
   rmSync(file, { recursive: true });
   await scan.runOnce();
   expect(scan.diagnostics().checkpointIssue).toBeUndefined();
+  expect(scan.diagnostics().checkpointProblem?.kind).toBe('write');
+  expect(scan.diagnostics().checkpointWrittenAt).toEqual(expect.any(String));
 });
 
 it('matches owner directories, caps each ranking and keeps one hardlink allocation across restarts', async () => {

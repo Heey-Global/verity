@@ -6,6 +6,8 @@ import { atomicJson } from './preserved-dependencies.js';
 import type { Round } from './data-volume-usage.js';
 
 const limit = 16 * 1024 * 1024;
+/** A checkpoint beyond the size limit: on write it is not taken, on restore not read. */
+export class CheckpointCapacityError extends Error {}
 const count = z.number().int().nonnegative();
 const name = z
   .string()
@@ -60,6 +62,9 @@ export async function restoreVolume(
     throw err;
   });
   if (raw === null) return;
+  // readBoundedJson yields nothing for an oversized or non-regular file.
+  if (raw === undefined)
+    throw new CheckpointCapacityError('Volume checkpoint unreadable or oversized');
   const data = schema.parse(raw);
   for (const key of Object.keys(categories) as (keyof typeof categories)[])
     categories[key] = count.parse(data.categories[key]);
@@ -121,7 +126,7 @@ export async function saveVolume(root: string, round?: Round) {
   const file = join(root, volumeFile);
   if (!round) return atomicJson(file, null);
   const oversized = (): never => {
-    throw new Error('Volume checkpoint exceeds capacity');
+    throw new CheckpointCapacityError('Volume checkpoint exceeds capacity');
   };
   if (
     round.unknown.size > 50000 ||

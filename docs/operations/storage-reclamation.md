@@ -228,7 +228,13 @@ approximate. The totals are estimates of a tree that changes while it is
 measured. They cover only the data volume: Docker images, containerd, native
 BuildKit and host paths such as Egress staging or host CI runners are not part
 of it. Runtime diagnostics expose the latest breakdown and the progress of the
-current round as `storageReclamation.dataVolume`.
+current round as `storageReclamation.dataVolume`. The round is checkpointed on
+the volume after every run and resumed after a restart. `checkpointWrittenAt`
+is the last successful checkpoint; `checkpointProblem` keeps the latest fault
+with its time, kind (`restore`, `root-changed` or `write`) and cause, such as
+`oversized`, `schema` or the changed root identity (`device`, `inode`,
+`birth`), until a later fault replaces it. `checkpointIssue` marks only the
+current pass.
 
 A refused build and the low-disk warning add one sentence with the regenerable,
 protected and unattributed bytes and the time of the breakdown. When the
