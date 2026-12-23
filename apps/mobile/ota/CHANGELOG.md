@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.103.2](https://github.com/Heey-Global/verity/compare/mobile-v1.103.1...mobile-v1.103.2) (2026-12-23)
+
+
+### Features
+
+* **agent:** add go-live check Skill ([#3676](https://github.com/Heey-Global/verity/issues/3676)) ([5a055eb](https://github.com/Heey-Global/verity/commit/5a055ebd6df35ab792fce257962ac1eba3ebfcdf))
+* dev-server start cards answer Deny, Allow once and Allow for this session ([#3678](https://github.com/Heey-Global/verity/issues/3678)) ([51587ef](https://github.com/Heey-Global/verity/commit/51587ef55a741d68b4f921ee39f37fdb2d32f39d))
+* keep mockups in the plan and start the code from their review ([#3650](https://github.com/Heey-Global/verity/issues/3650)) ([f03c177](https://github.com/Heey-Global/verity/commit/f03c17757581682e5069481241b7308baf8746ca))
+* **mobile:** unfold the session progress bar to each step's details ([#3675](https://github.com/Heey-Global/verity/issues/3675)) ([052a292](https://github.com/Heey-Global/verity/commit/052a2929e4231015e07a58b7b66c548308c01fd2))
+* one access decision bar for secrets, Docker and network requests ([#3658](https://github.com/Heey-Global/verity/issues/3658)) ([a75a93a](https://github.com/Heey-Global/verity/commit/a75a93a8edf9b333f1c058b76eeb1214348e7bc1))
+* **review:** show a missing review before merging ([#3659](https://github.com/Heey-Global/verity/issues/3659)) ([26250bf](https://github.com/Heey-Global/verity/commit/26250bff68255fc2be0fecd8633709ba762225c9))
+* **sandbox:** show update progress and protect running replacements ([#3649](https://github.com/Heey-Global/verity/issues/3649)) ([d0bae69](https://github.com/Heey-Global/verity/commit/d0bae69ab81760460a9647752c6c963b5322c729))
+
+
+### Bug Fixes
+
+* **assistant:** show handoff destination and delivery status ([#3653](https://github.com/Heey-Global/verity/issues/3653)) ([a08adaf](https://github.com/Heey-Global/verity/commit/a08adafabed2abe7a0e4e18866e7f39d4a5a1358))
+* **control:** use session model selection and provider accounts ([#3655](https://github.com/Heey-Global/verity/issues/3655)) ([08ead15](https://github.com/Heey-Global/verity/commit/08ead15de24e491c9dd916caf3e32cb4341fa87b))
+* **deps:** update dependency @noble/curves to v2.5.1 ([#3666](https://github.com/Heey-Global/verity/issues/3666)) ([7c8bec2](https://github.com/Heey-Global/verity/commit/7c8bec2ce7614dab478ffa5420c566461051fb99))
+* **deps:** update dependency minimatch to v11.0.19 ([#3608](https://github.com/Heey-Global/verity/issues/3608)) ([9058fe2](https://github.com/Heey-Global/verity/commit/9058fe227d20bdf5eec8eb29f6dfcca398905df6))
+* **deps:** update dependency ws to v8.23.4 ([#3667](https://github.com/Heey-Global/verity/issues/3667)) ([fc249dd](https://github.com/Heey-Global/verity/commit/fc249dd9b7cbacb7337b3a4f15853f2d5568a216))
+* **mobile:** clarify pull request progress colors ([#3660](https://github.com/Heey-Global/verity/issues/3660)) ([5865820](https://github.com/Heey-Global/verity/commit/5865820de039718093154c442a49e3d2eda2346c))
+* **mobile:** hide secondary plan actions when collapsed ([#3673](https://github.com/Heey-Global/verity/issues/3673)) ([268964d](https://github.com/Heey-Global/verity/commit/268964d43e0e4535bef31c8ee3e09cad1aadb83f))
+* **mobile:** resolve SVG selectors with patched domutils ([#3679](https://github.com/Heey-Global/verity/issues/3679)) ([a83699d](https://github.com/Heey-Global/verity/commit/a83699d0203b6f35166cfe02664434d45e55bd54))
+* **mobile:** show a loading state and prioritize the mockup screen in view ([#3677](https://github.com/Heey-Global/verity/issues/3677)) ([ada0dfc](https://github.com/Heey-Global/verity/commit/ada0dfc463a76dea26884683ae23b117a867d6d4))
+* **mobile:** treat a merge without an answer from Core as unconfirmed ([#3674](https://github.com/Heey-Global/verity/issues/3674)) ([bbeb670](https://github.com/Heey-Global/verity/commit/bbeb6706526f1bedd58c8d06919fb8581d1870fc))
+* **server:** refuse late Implement plan taps and let the agent skip a plan's mockups ([#3656](https://github.com/Heey-Global/verity/issues/3656)) ([eee4da1](https://github.com/Heey-Global/verity/commit/eee4da10f20033e127fc710cc341a352013cd78a))
+
 ## [1.103.1](https://github.com/Heey-Global/verity/compare/mobile-v1.103.0...mobile-v1.103.1) (2026-12-21)
 
 
