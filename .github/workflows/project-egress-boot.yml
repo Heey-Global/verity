@@ -1,29 +1,8 @@
 name: project-egress-boot
 
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/project-egress-boot.yml'
-      - 'scripts/probes/project-egress/boot-vm.py'
-      - 'scripts/probes/project-egress/vm-pins.env'
-      - 'scripts/probes/project-egress/test_boot_vm.py'
-      - 'scripts/probes/project-egress/test_boot_database.py'
-      - 'deploy/docker-compose.yml'
-      - 'scripts/probes/project-egress/boot-*'
-      - 'scripts/probes/project-egress/build-boot-assets.mjs'
-      - 'scripts/probes/project-egress/BootRunner.Dockerfile'
-      - 'packages/server/src/embedded.ts'
-      - 'deploy/egress/**'
-      - 'scripts/project-egress-managed.py'
-      - 'scripts/project-egress-install.py'
-      - 'scripts/build-project-egress-release.mjs'
-      - 'deploy/host/verity-egress-provision'
-      - 'scripts/probes/project-egress/test_native_profile.py'
-      - 'scripts/probes/project-egress/test_staging_assessment.py'
-      - 'scripts/probes/project-egress/test_staging_wrapper.py'
-      - 'scripts/probes/project-egress/collect-native-candidate.py'
-      - 'scripts/probes/project-egress/test_native_candidate.py'
-      - 'packages/server/src/project-egress-host-*.ts'
+  # Route inside the workflow so path skips still report a check for each job.
+  pull_request: {}
   workflow_dispatch: {}
 
 permissions:
@@ -34,7 +13,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changed-inputs:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      evidence: ${{ steps.paths.outputs.evidence }}
+      preflight: ${{ steps.paths.outputs.preflight }}
+      topology: ${{ steps.paths.outputs.topology }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: paths
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/probes/project-egress/boot-changed-inputs.sh
+
+  boot-evidence-tests:
+    needs: changed-inputs
+    if: ${{ !cancelled() && needs.changed-inputs.outputs.evidence != 'false' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reject incomplete boot evidence
+        run: |
+          python3 -m unittest discover -s scripts/probes/project-egress -p test_boot_workflow.py -v
+          python3 -m unittest discover -s scripts/probes/project-egress -p test_boot_vm.py -v
+          python3 -m unittest discover -s scripts/probes/project-egress -p test_native_candidate.py -v
+          python3 -m unittest discover -s scripts/probes/project-egress -p test_native_profile.py -v
+          python3 -m unittest discover -s scripts/probes/project-egress -p test_boot_database.py -v
+          python3 -m unittest discover -s scripts/probes/project-egress -p test_staging_assessment.py -v
+          python3 -m unittest discover -s scripts/probes/project-egress -p test_staging_wrapper.py -v
+
   boot-vm-preflight:
+    needs: changed-inputs
+    if: ${{ !cancelled() && needs.changed-inputs.outputs.preflight != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -57,22 +75,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils acl
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
-      - name: Reject incomplete boot evidence
-        run: |
-          python3 -m unittest discover -s scripts/probes/project-egress -p test_boot_vm.py -v
-          python3 -m unittest discover -s scripts/probes/project-egress -p test_native_candidate.py -v
-          python3 -m unittest discover -s scripts/probes/project-egress -p test_boot_database.py -v
-          python3 -m unittest discover -s scripts/probes/project-egress -p test_staging_assessment.py -v
-          python3 -m unittest discover -s scripts/probes/project-egress -p test_staging_wrapper.py -v
-      - name: Verify pinned guest and execute an actual kernel reboot
+      # renovate: datasource=github-actions depName=actions/cache
+      - name: Cache pinned guest image
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/egress-base.img
+          key: project-egress-guest-v1-${{ runner.arch }}-${{ hashFiles('scripts/probes/project-egress/vm-pins.env') }}
+      - name: Verify or download the pinned guest image
+        run: bash scripts/probes/project-egress/boot-download-image.sh
+      - name: Execute an actual kernel reboot
         env:
           PROBE_EVIDENCE: ${{ runner.temp }}/project-egress-boot-evidence
         run: |
           set -euo pipefail
-          source scripts/probes/project-egress/vm-pins.env
           mkdir -p "$PROBE_EVIDENCE"
-          curl --fail --location --retry 3 "$EGRESS_VM_URL" -o "$RUNNER_TEMP/egress-base.img"
-          printf '%s  %s\n' "$EGRESS_VM_SHA256" "$RUNNER_TEMP/egress-base.img" | sha256sum --check
           cp scripts/probes/project-egress/vm-pins.env "$PROBE_EVIDENCE/"
           qemu-system-x86_64 --version > "$PROBE_EVIDENCE/qemu-version.txt"
           python3 scripts/probes/project-egress/boot-vm.py "$RUNNER_TEMP/egress-base.img" "$PROBE_EVIDENCE"
@@ -86,7 +102,8 @@ jobs:
           retention-days: 7
 
   boot-retained-topology:
-    needs: boot-vm-preflight
+    needs: changed-inputs
+    if: ${{ !cancelled() && needs.changed-inputs.outputs.topology != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
@@ -94,13 +111,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
         with:
           node-version: '26.15.1'
           cache: npm
       - uses: ./.github/actions/reclaim-runner-disk
         with:
           minimum-free-gib: '40'
-      - name: Prepare actual source and native guest assets
+      - name: Prepare disposable KVM guest tooling
         env:
           PROBE_EVIDENCE: ${{ runner.temp }}/project-egress-boot-proof
         run: |
@@ -110,9 +128,36 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils acl
           sudo setfacl -m "u:$(id -u):rw" /dev/kvm
-          npm ci --ignore-scripts
-          npx tsc -b packages/server
-          bash scripts/probes/project-egress/boot-build.sh
+      - name: Install npm dependencies
+        run: npm ci --ignore-scripts
+      - name: Fingerprint TypeScript build inputs
+        id: typescript-inputs
+        run: |
+          set -euo pipefail
+          digest="$(git ls-tree HEAD -- packages features apps/mobile/package.json package.json package-lock.json .npmrc tsconfig.base.json tsconfig.json | sha256sum)"
+          echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
+      # renovate: datasource=github-actions depName=actions/cache
+      - name: Cache compiled TypeScript output
+        id: typescript-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/*/dist
+          key: project-egress-tsc-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.node-version }}-${{ steps.typescript-inputs.outputs.digest }}
+      - name: Compile server and referenced packages
+        if: steps.typescript-cache.outputs.cache-hit != 'true'
+        run: npx tsc -b packages/server
+      - name: Prepare actual source and native guest assets
+        env:
+          PROBE_EVIDENCE: ${{ runner.temp }}/project-egress-boot-proof
+        run: bash scripts/probes/project-egress/boot-build.sh
+      # renovate: datasource=github-actions depName=actions/cache
+      - name: Cache pinned guest image
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/egress-base.img
+          key: project-egress-guest-v1-${{ runner.arch }}-${{ hashFiles('scripts/probes/project-egress/vm-pins.env') }}
+      - name: Verify or download the pinned guest image
+        run: bash scripts/probes/project-egress/boot-download-image.sh
       - uses: ./.github/actions/reclaim-runner-disk
         with:
           minimum-free-gib: '36'
@@ -121,9 +166,6 @@ jobs:
           PROBE_EVIDENCE: ${{ runner.temp }}/project-egress-boot-proof
         run: |
           set -euo pipefail
-          source scripts/probes/project-egress/vm-pins.env
-          curl --fail --location --retry 3 "$EGRESS_VM_URL" -o "$RUNNER_TEMP/egress-base.img"
-          printf '%s  %s\n' "$EGRESS_VM_SHA256" "$RUNNER_TEMP/egress-base.img" | sha256sum --check
           cp scripts/probes/project-egress/vm-pins.env "$PROBE_EVIDENCE/"
           python3 scripts/probes/project-egress/boot-proof.py "$RUNNER_TEMP/egress-base.img" "$RUNNER_TEMP/verity-boot-assets.tar" "$PROBE_EVIDENCE"
           python3 scripts/probes/project-egress/boot-proof.py verify "$PROBE_EVIDENCE"

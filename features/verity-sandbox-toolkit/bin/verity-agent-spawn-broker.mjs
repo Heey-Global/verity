@@ -1,5 +1,41 @@
 #!/usr/bin/env node
 
+// features/verity-sandbox-toolkit/src/spawn-broker/codex-model-catalog.mjs
+function restrictedCodexModelCatalog(model) {
+  if (typeof model !== "string" || !/^codex\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(model) || model === "codex/default")
+    throw new Error("Native tool isolation requires a concrete Codex model");
+  const slug = model.slice("codex/".length);
+  return {
+    models: [
+      {
+        slug,
+        display_name: slug,
+        description: "Verity tool isolation",
+        base_instructions: "You are Verity. Complete the supplied assignment using only the provided Verity tools.",
+        default_reasoning_level: "medium",
+        supported_reasoning_levels: ["minimal", "low", "medium", "high", "xhigh"].map((effort) => ({
+          effort,
+          description: effort
+        })),
+        shell_type: "disabled",
+        visibility: "list",
+        supported_in_api: true,
+        priority: 0,
+        support_verbosity: false,
+        apply_patch_tool_type: null,
+        truncation_policy: { mode: "bytes", limit: 1e4 },
+        experimental_supported_tools: [],
+        tool_mode: null,
+        input_modalities: ["text"],
+        node_repl_disabled: true,
+        include_skills_usage_instructions: false,
+        include_plugin_usage_instructions: false,
+        include_apps_usage_instructions: false
+      }
+    ]
+  };
+}
+
 // features/verity-sandbox-toolkit/src/spawn-broker/capacity-leases.mjs
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
@@ -2003,40 +2039,6 @@ function planningRuntimeRoots(request, options) {
       options.enforceRoot === false ? join4(options.runtimeDir, "opencode-state") : OPENCODE_STATE_DIR
     ];
   return [];
-}
-function restrictedCodexModelCatalog(model) {
-  if (typeof model !== "string" || !/^codex\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(model) || model === "codex/default")
-    throw new Error("Native tool isolation requires a concrete Codex model");
-  const slug = model.slice("codex/".length);
-  return {
-    models: [
-      {
-        slug,
-        display_name: slug,
-        description: "Verity tool isolation",
-        base_instructions: "You are Verity. Complete the supplied assignment using only the provided Verity tools.",
-        default_reasoning_level: "medium",
-        supported_reasoning_levels: ["minimal", "low", "medium", "high", "xhigh"].map((effort) => ({
-          effort,
-          description: effort
-        })),
-        shell_type: "disabled",
-        visibility: "list",
-        supported_in_api: true,
-        priority: 0,
-        support_verbosity: false,
-        apply_patch_tool_type: null,
-        truncation_policy: { mode: "bytes", limit: 1e4 },
-        experimental_supported_tools: [],
-        tool_mode: null,
-        input_modalities: ["text"],
-        node_repl_disabled: true,
-        include_skills_usage_instructions: false,
-        include_plugin_usage_instructions: false,
-        include_apps_usage_instructions: false
-      }
-    ]
-  };
 }
 function restrictedOpenCodePermissions() {
   return [

@@ -1,3 +1,4 @@
+export { restrictedCodexModelCatalog } from './codex-model-catalog.mjs';
 export { capacityLeaseRequest, ensureCapacityLeaseRoot } from './capacity-leases.mjs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,7 +37,6 @@ export {
   prepareSessionHome,
   reclaimPackageCaches,
   reclaimPackageCachesOffline,
-  restrictedCodexModelCatalog,
   restrictedOpenCodePermissions,
   restrictedOpenCodePolicies,
   validateAgentSignalTraceLease,
