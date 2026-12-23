@@ -2,9 +2,17 @@ import { getNativeHost } from '../../__tests__/support/nativeHosts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 let mockSource: { uri: string } | undefined;
+let mockDownloadFailed = false;
 jest.mock('../../hooks/useAttachmentImageSource', () => ({
   // A real source by default, so the full-size viewer (which needs one) renders.
-  useAttachmentImageSource: () => mockSource,
+  useAttachmentImageSource: (_attachment: unknown, onError?: () => void) => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { useEffect } = require('react') as typeof import('react');
+    useEffect(() => {
+      if (mockDownloadFailed) onError?.();
+    }, []);
+    return mockSource;
+  },
 }));
 
 jest.mock('./HtmlMockupPreview', () => ({ HtmlMockupPreview: () => null }));
@@ -48,6 +56,7 @@ function measuredMenus() {
 beforeEach(() => {
   jest.clearAllMocks();
   mockSource = { uri: 'https://verity.test/attachments/a' };
+  mockDownloadFailed = false;
 });
 
 it('marks the current screen and takes the mark back on a second tap', async () => {
@@ -239,4 +248,26 @@ it('does not enlarge a screen whose image has no source yet', async () => {
   await render(<MockupReviewSheet {...props} />);
   await fireEvent.press(screen.getByLabelText('Enlarge Home'));
   expect(screen.queryByLabelText('Close image')).toBeNull();
+});
+
+it('shows a spinner on the stage until the screen has loaded', async () => {
+  // A dark empty frame while the download runs reads as a broken review.
+  mockSource = undefined;
+  const view = await render(<MockupReviewSheet {...props} />);
+  expect(screen.getByLabelText('Loading Home')).toBeTruthy();
+  mockSource = { uri: 'https://verity.test/attachments/a' };
+  await view.rerender(<MockupReviewSheet {...props} />);
+  expect(screen.getByLabelText('Loading Home')).toBeTruthy();
+  await fireEvent(screen.getByLabelText('Home mockup'), 'load', {
+    nativeEvent: { source: { width: 390, height: 844 } },
+  });
+  expect(screen.queryByLabelText('Loading Home')).toBeNull();
+});
+
+it('says so when a screen cannot be downloaded instead of spinning forever', async () => {
+  mockSource = undefined;
+  mockDownloadFailed = true;
+  await render(<MockupReviewSheet {...props} />);
+  expect(screen.getByText('Could not load this screen')).toBeTruthy();
+  expect(screen.queryByLabelText('Loading Home')).toBeNull();
 });

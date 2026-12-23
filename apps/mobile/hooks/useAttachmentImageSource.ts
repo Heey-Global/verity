@@ -43,14 +43,17 @@ const pendingImages = new Map<string, Promise<string>>();
 /** Resolve stored images through the same native public-key-pinned downloader as
  * API requests. Passing their HTTPS URL directly to expo-image would use its own
  * URLSession and therefore reject the installer's self-signed certificate. */
-export function useAttachmentImageSource(a: {
-  id?: string;
-  data?: string;
-  uri?: string;
-  mediaType: string;
-}): ImageSource | undefined {
+export function useAttachmentImageSource(
+  a: {
+    id?: string;
+    data?: string;
+    uri?: string;
+    mediaType: string;
+  },
+  onError?: () => void,
+): ImageSource | undefined {
   const immediate = useMemo(() => attachmentSource(a), [a.data, a.id, a.uri, a.mediaType]);
-  return usePinnedImageSource(immediate, a.id);
+  return usePinnedImageSource(immediate, a.id, onError);
 }
 
 /** Load a server-hosted image source (`immediate`) through the pinned downloader
