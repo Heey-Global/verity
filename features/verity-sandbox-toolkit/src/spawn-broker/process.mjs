@@ -553,6 +553,7 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
             ok: true,
             protocolVersion: AGENT_SPAWN_PROTOCOL_VERSION,
             managedAgentConfig: true,
+            controlProviderAccounts: true,
             gatewayToolsOnlyVersion: 1,
             persistentSessionHomes: true,
             cacheMaintenanceVersion: 2,

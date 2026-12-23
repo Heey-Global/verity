@@ -426,12 +426,15 @@ async function supervisorBrokerBudgetMs(): Promise<number> {
   const start = source.indexOf('async function brokerStorageRequest(');
   expect(start).toBeGreaterThan(-1);
   const body = source.slice(start, source.indexOf('\n}\n', start));
-  // Numeric separators are allowed, so `30_000` must not read as `30`.
-  const budgets = [...body.matchAll(/socket\.setTimeout\(\s*(\d[\d_]*)\s*,/gu)].map((match) =>
-    Number(match[1]!.replaceAll('_', '')),
+  // Delete requests use the helper's default. Status probes can pass a
+  // shorter timeout without reducing the time allowed for deletion.
+  const signature = body.match(
+    /^async function brokerStorageRequest\(request, (\w+) = ([\d_]+)\)/u,
   );
-  expect(budgets).toHaveLength(1);
-  return budgets[0]!;
+  expect(signature).not.toBeNull();
+  const [, parameter, budget] = signature!;
+  expect(body).toContain(`socket.setTimeout(${parameter},`);
+  return Number(budget!.replaceAll('_', ''));
 }
 
 it('waits for a supervisor that is still deleting for its whole broker budget', async () => {

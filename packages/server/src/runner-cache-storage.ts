@@ -394,6 +394,9 @@ export class RunnerCacheStorage {
               sharedBytes: project.sharedBytes,
               legacyBytes: project.legacyBytes,
               observedAt: project.observedAt,
+              ...(project.unownedHomeUsage === undefined
+                ? {}
+                : { unownedHomes: project.unownedHomeUsage }),
               complete:
                 !response.maintenancePending &&
                 project.usageComplete &&

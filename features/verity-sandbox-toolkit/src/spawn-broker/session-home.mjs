@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
   chmod,
   chown,
@@ -21,7 +21,6 @@ import {
   DEFAULT_RUNTIME_DIR,
   OPENCODE_STATE_DIR,
   SESSION_HOME_BUSY,
-  TURN_CAPABILITY_PATTERN,
   activeSessionHomes,
   isLocalConnectorUrl,
   isObject,
@@ -35,6 +34,11 @@ import {
   validateImmutablePath,
   waitForSessionHome,
 } from './request.mjs';
+import {
+  openCodeProviderNames,
+  openCodeTurnProviders,
+  selectControlOpenCodeProvider,
+} from './opencode-providers.mjs';
 import { validateRunnerRuntimeStats } from './process.mjs';
 
 async function packageCacheDirectory(options) {
@@ -126,11 +130,18 @@ export async function acquireRuntimeAdmissionLease(options, exclusive = false) {
 /** Caller must independently prove that every runtime consumer supports exclusion or is stopped. */
 export async function reclaimPackageCachesOffline(request, options) {
   const lease = await acquireRuntimeAdmissionLease(options, true);
+  let reclaimed;
   try {
-    return await reclaimPackageCaches(request, { ...options, runtimeAdmissionLockFd: lease.fd });
+    reclaimed = await reclaimThenMeasure(request, {
+      ...options,
+      runtimeAdmissionLockFd: lease.fd,
+    });
   } finally {
     await lease.close();
   }
+  // Read-only, so it runs after the exclusive admission lease is released.
+  reclaimed.report.unownedHomeUsage = await reclaimed.measure();
+  return reclaimed.report;
 }
 
 export async function packageCacheMaintenanceMain(runtimeDir) {
@@ -371,8 +382,259 @@ export async function packageCacheLeafMain() {
   return true;
 }
 
+/** Entries and time one pass spends measuring unowned homes, after reclamation. */
+const HOME_USAGE_ENTRIES = 100_000;
+const HOME_USAGE_MS = 5_000;
+/** A home unchanged this long counts as idle in the usage report. */
+const HOME_IDLE_MS = 30 * 24 * 60 * 60_000;
+/** Homes one runtime reports; more are counted but not measured. */
+const HOME_USAGE_MAX_NAMES = 10_000;
+/** Where the next pass starts measuring, per session homes directory. A fresh
+ *  process, such as the offline helper, starts at a random home instead. */
+const homeUsageOffsets = new Map();
+
+/** Allocated bytes and newest modification of one home, never following links.
+ *  Undefined when the budget ends first: a partial home is not reported. */
+async function measureHome(home, budget) {
+  const seen = new Set();
+  const result = { bytes: 0, cacheBytes: 0, newest: 0 };
+  const stack = [{ path: home, cache: false }];
+  while (stack.length > 0) {
+    if (--budget.entries < 0 || Date.now() > budget.deadline) return undefined;
+    const { path, cache } = stack.pop();
+    const stats = await lstat(path);
+    result.newest = Math.max(result.newest, stats.mtimeMs);
+    if (stats.nlink > 1 && !stats.isDirectory()) {
+      const key = `${stats.dev}:${stats.ino}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    const bytes = stats.blocks * 512;
+    result.bytes += bytes;
+    if (cache) result.cacheBytes += bytes;
+    if (!stats.isDirectory()) continue;
+    const directory = await opendir(path);
+    for await (const entry of directory)
+      stack.push({
+        path: join(path, entry.name),
+        cache: cache || (path === home && entry.name === 'cache'),
+      });
+  }
+  return result;
+}
+
+/**
+ * Read-only size and age of the named homes, from `start` on, wrapping around.
+ * Nothing here removes or changes a home. Returns where the next pass starts.
+ */
+async function measureHomes(
+  directory,
+  names,
+  start,
+  deadline,
+  entries = HOME_USAGE_ENTRIES,
+  now = Date.now(),
+) {
+  const usage = {
+    measured: 0,
+    oversized: 0,
+    bytes: 0,
+    cacheBytes: 0,
+    idleHomes: 0,
+    idleBytes: 0,
+    oldestChange: null,
+    newestChange: null,
+    complete: true,
+  };
+  const sorted = [...names].sort();
+  const budget = { entries, deadline };
+  let next = start;
+  for (let index = 0; index < sorted.length; index++) {
+    const position = (start + index) % sorted.length;
+    let home;
+    try {
+      home = await measureHome(join(directory, sorted[position]), budget);
+    } catch {
+      // A home removed or unreadable meanwhile stays unmeasured.
+      usage.complete = false;
+      next = (position + 1) % sorted.length;
+      continue;
+    }
+    if (home === undefined) {
+      usage.complete = false;
+      // Only a first home that used up the whole entry budget is too large for
+      // any pass; one cut short by time, for example after a long reclamation,
+      // is retried first next time.
+      if (index === 0 && budget.entries < 0) {
+        usage.oversized++;
+        next = (position + 1) % sorted.length;
+      } else next = position;
+      break;
+    }
+    usage.measured++;
+    usage.bytes += home.bytes;
+    usage.cacheBytes += home.cacheBytes;
+    if (now - home.newest >= HOME_IDLE_MS) {
+      usage.idleHomes++;
+      usage.idleBytes += home.bytes;
+    }
+    // An agent can set any modification time; only plain four-digit years compare as text.
+    const at = new Date(home.newest);
+    const changed =
+      at.getUTCFullYear() >= 1970 && at.getUTCFullYear() <= 9999 ? at.toISOString() : null;
+    if (changed !== null) {
+      if (usage.oldestChange === null || changed < usage.oldestChange) usage.oldestChange = changed;
+      if (usage.newestChange === null || changed > usage.newestChange) usage.newestChange = changed;
+    }
+    next = (position + 1) % sorted.length;
+  }
+  return { usage, next };
+}
+
+/** Runs {@link measureHomes} as the agent identity that owns the homes' contents. */
+async function measureHomesAsOwner(directory, names, start, deadline, options) {
+  const { uid, gid } = validateIdentity(options);
+  if (uid === process.getuid() && gid === process.getgid())
+    return await measureHomes(directory, names, start, deadline);
+  const durationMs = Math.max(1, deadline - Date.now());
+  return await new Promise((resolveResult, rejectResult) => {
+    const child = spawn(
+      options.setprivPath ?? '/usr/bin/setpriv',
+      [
+        `--reuid=${uid}`,
+        `--regid=${gid}`,
+        '--clear-groups',
+        process.execPath,
+        fileURLToPath(import.meta.url),
+        '--home-usage-leaf',
+      ],
+      { stdio: ['pipe', 'pipe', 'ignore'], env: { PATH: '/usr/local/bin:/usr/bin:/bin' } },
+    );
+    let output = '';
+    const timer = setTimeout(() => child.kill('SIGKILL'), durationMs + 1_000);
+    child.stdout.on('data', (chunk) => {
+      output += chunk.toString();
+      if (output.length > 4096) child.kill('SIGKILL');
+    });
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      rejectResult(error);
+    });
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0 || output.length > 4096)
+        return rejectResult(new Error('session home usage could not be measured'));
+      try {
+        resolveResult(JSON.parse(output));
+      } catch {
+        rejectResult(new Error('invalid session home usage result'));
+      }
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify({ directory, names, start, durationMs }));
+  });
+}
+
+export async function homeUsageLeafMain() {
+  let input = '';
+  for await (const chunk of process.stdin) {
+    input += chunk.toString();
+    if (input.length > 1_000_000) throw new Error('invalid session home usage request');
+  }
+  const value = JSON.parse(input);
+  if (
+    typeof value.directory !== 'string' ||
+    !isAbsolute(value.directory) ||
+    !Array.isArray(value.names) ||
+    value.names.length > HOME_USAGE_MAX_NAMES ||
+    !value.names.every((name) => typeof name === 'string' && /^[a-f0-9]{64}$/u.test(name)) ||
+    !Number.isSafeInteger(value.start) ||
+    value.start < 0 ||
+    (value.names.length > 0 && value.start >= value.names.length) ||
+    !Number.isSafeInteger(value.durationMs) ||
+    value.durationMs < 1 ||
+    value.durationMs > HOME_USAGE_MS ||
+    (value.entries !== undefined &&
+      (!Number.isSafeInteger(value.entries) ||
+        value.entries < 1 ||
+        value.entries > HOME_USAGE_ENTRIES))
+  )
+    throw new Error('invalid session home usage request');
+  const result = await measureHomes(
+    value.directory,
+    value.names,
+    value.start,
+    Date.now() + value.durationMs,
+    value.entries,
+  );
+  process.stdout.write(JSON.stringify(result));
+  return true;
+}
+
+/**
+ * Read-only size and age of session homes no requested session owns. The walk
+ * is bounded and starts where the previous pass stopped, so a runtime with many
+ * homes is covered across passes.
+ */
+async function measureUnownedHomes(directory, names, markers, ends, options) {
+  const measured = names.slice(0, HOME_USAGE_MAX_NAMES);
+  const stored = homeUsageOffsets.get(directory);
+  const start =
+    measured.length === 0
+      ? 0
+      : stored === undefined
+        ? Math.floor(Math.random() * measured.length)
+        : stored % measured.length;
+  const deadline = Math.min(Date.now() + HOME_USAGE_MS, ends);
+  const { usage, next } = await measureHomesAsOwner(directory, measured, start, deadline, options);
+  if (
+    !usage ||
+    !Number.isSafeInteger(next) ||
+    next < 0 ||
+    next >= Math.max(1, measured.length) ||
+    ![
+      usage.measured,
+      usage.oversized,
+      usage.bytes,
+      usage.cacheBytes,
+      usage.idleHomes,
+      usage.idleBytes,
+    ].every((value) => Number.isSafeInteger(value) && value >= 0) ||
+    typeof usage.complete !== 'boolean'
+  )
+    throw new Error('invalid session home usage result');
+  homeUsageOffsets.set(directory, next);
+  // The helper runs as the agent: take only known fields, and only plain
+  // timestamps, since an agent can set any modification time.
+  const plainTime = (value) =>
+    typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u.test(value)
+      ? value
+      : null;
+  return {
+    homes: names.length,
+    measured: usage.measured,
+    oversized: usage.oversized,
+    bytes: usage.bytes,
+    cacheBytes: usage.cacheBytes,
+    idleHomes: usage.idleHomes,
+    idleBytes: usage.idleBytes,
+    oldestChange: plainTime(usage.oldestChange),
+    newestChange: plainTime(usage.newestChange),
+    complete: usage.complete && measured.length === names.length,
+    withDeletedMarker: names.filter((name) => markers.has(name)).length,
+    deletedMarkers: markers.size,
+  };
+}
+
 /** Only the broker can exclude actual child starts; a server activity snapshot cannot. */
 export async function reclaimPackageCaches(request, options) {
+  const { report, measure } = await reclaimThenMeasure(request, options);
+  report.unownedHomeUsage = await measure();
+  return report;
+}
+
+/** Reclamation, and the read-only measurement of unowned homes to run after it. */
+async function reclaimThenMeasure(request, options) {
   if (
     !Array.isArray(request.sessionIds) ||
     request.sessionIds.length > 1000 ||
@@ -402,8 +664,10 @@ export async function reclaimPackageCaches(request, options) {
   let safeHomes = true;
   // One blocker per pass, not one identical line per retained home.
   let unownedHomes = 0;
+  const unownedNames = [];
+  const deletedMarkers = new Set();
+  const directory = join(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, 'session-homes');
   try {
-    const directory = join(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, 'session-homes');
     const metadata = await lstat(directory).catch((error) => {
       if (error.code === 'ENOENT') return undefined;
       throw error;
@@ -422,8 +686,12 @@ export async function reclaimPackageCaches(request, options) {
       for await (const entry of entries) {
         if (++budget.entries > 100_000 || Date.now() > budget.deadline)
           throw new Error('package cache inventory limit');
-        if (/^[a-f0-9]{64}$/u.test(entry.name) && !owned.has(join(directory, entry.name)))
+        if (/^[a-f0-9]{64}$/u.test(entry.name) && !owned.has(join(directory, entry.name))) {
           unownedHomes++;
+          unownedNames.push(entry.name);
+        }
+        if (/^[a-f0-9]{64}\.deleted$/u.test(entry.name))
+          deletedMarkers.add(entry.name.slice(0, 64));
       }
     }
   } catch (error) {
@@ -487,7 +755,20 @@ export async function reclaimPackageCaches(request, options) {
   } finally {
     await lease?.close();
   }
-  return report;
+  // Measured after reclamation, on its own budget: it never delays a removal.
+  const measure = async () =>
+    safeHomes
+      ? await measureUnownedHomes(
+          directory,
+          unownedNames,
+          deletedMarkers,
+          // Ends within the reclamation budget plus its own, however long reclamation took:
+          // the offline helper stops the broker after 25 s.
+          budget.deadline + HOME_USAGE_MS,
+          options,
+        ).catch(() => null)
+      : null;
+  return { report, measure };
 }
 
 async function claimSessionHome(request, options) {
@@ -686,12 +967,14 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
     );
     if (request.command === 'opencode-acp') {
       const configPath = options.env?.OPENCODE_CONFIG;
-      if (typeof configPath !== 'string')
+      const selection = selectControlOpenCodeProvider(request, options.env);
+      if (selection === undefined && typeof configPath !== 'string')
         throw new Error('Wiki isolation requires configured OpenCode models');
-      const config = JSON.parse(await readFile(configPath, 'utf8'));
+      const config = selection === undefined ? JSON.parse(await readFile(configPath, 'utf8')) : {};
       const provider = Object.fromEntries(
         [...openCodeTurnProviders(config, request, options.env)].map(([name, apiKey]) => {
-          const { models } = config.provider[name];
+          const models =
+            selection === undefined ? config.provider[name].models : { [selection.model]: {} };
           if (!models || typeof models !== 'object' || Array.isArray(models))
             throw new Error('Invalid OpenCode model gateway configuration');
           return [
@@ -876,43 +1159,6 @@ export function restrictedOpenCodePermissions() {
     { action: '*', resource: '*', effect: 'deny' },
     { action: 'verity_*', resource: '*', effect: 'allow' },
   ];
-}
-
-function openCodeProviderNames(config) {
-  return Object.keys(config?.provider ?? {}).filter(
-    (name) =>
-      name === 'verity' || /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name),
-  );
-}
-
-export function openCodeTurnProviders(config, request, env) {
-  const placeholder = 'verity-opencode-gateway-placeholder-v1';
-  const names = openCodeProviderNames(config);
-  const scoped = new Map(
-    names
-      .filter((name) => name !== 'verity')
-      .map((name) => [name, `${placeholder}.${name.slice('verity-'.length)}`]),
-  );
-  const scopedKeys = new Set(scoped.values());
-  const providers = new Map();
-  const turnCapability = request.turnCapability;
-  const allowScoped =
-    typeof turnCapability === 'string' &&
-    TURN_CAPABILITY_PATTERN.test(turnCapability) &&
-    env?.VERITY_CONTROL_MEMORY_URL === undefined;
-  const turnBadge = allowScoped
-    ? createHash('sha256').update(`verity.opencode-turn.v1\0${turnCapability}`).digest('base64url')
-    : undefined;
-  for (const name of names) {
-    const key = name === 'verity' ? config.provider.verity?.options?.apiKey : scoped.get(name);
-    if (typeof key === 'string' && key.startsWith(`${placeholder}.`)) {
-      if (turnBadge !== undefined && scopedKeys.has(key))
-        providers.set(name, `${key}.${turnBadge}`);
-    } else if (name === 'verity') {
-      providers.set(name, placeholder);
-    }
-  }
-  return providers;
 }
 
 export function restrictedOpenCodePolicies(providers = ['verity']) {

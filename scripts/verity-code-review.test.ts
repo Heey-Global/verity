@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { deriveOpenCodeTurnBadge } from '../packages/vault/src/opencode-turn-grants.js';
 import { CLAUDE_EGRESS_PLACEHOLDER } from '../packages/vault/src/claude-egress-policy.js';
 
 const review = fileURLToPath(new URL('../agent-seed/bin/verity-code-review', import.meta.url));
@@ -495,6 +496,59 @@ describe('verity-code-review session backend', () => {
     expect(result.stderr).toContain('via codex');
   });
 
+  it.each(['stop', 'length'])(
+    'reviews a Control OpenCode turn through its own grant (completion %s)',
+    async (finishReason) => {
+      const { bin, repo } = fixture();
+      const account = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
+      const provider = `verity-${account}`;
+      const model = 'review-model';
+      const capability = 'A'.repeat(43);
+      const base = await serve({
+        '/opencode/chat/completions': {
+          status: 200,
+          body: JSON.stringify({
+            choices: [
+              { finish_reason: finishReason, message: { content: 'No findings from OpenCode.' } },
+            ],
+          }),
+        },
+      });
+      const configPath = join(repo, 'opencode.json');
+      writeFileSync(
+        configPath,
+        JSON.stringify({
+          provider: {
+            [provider]: {
+              options: {
+                baseURL: `${base}/opencode`,
+                apiKey: `verity-opencode-gateway-placeholder-v1.${account}.${deriveOpenCodeTurnBadge(capability)}`,
+              },
+              models: { [model]: {} },
+            },
+          },
+        }),
+      );
+      executable(join(bin, 'codex'), 'exit 99');
+
+      const result = run(repo, bin, {
+        OPENCODE_CONFIG: configPath,
+        VERITY_SESSION_BACKEND: 'opencode',
+        VERITY_OPENCODE_CONTROL_REVIEW: '1',
+        VERITY_SESSION_MODEL: `${provider}/${model}`,
+        VERITY_TURN_CAPABILITY: capability,
+      });
+      if (finishReason === 'stop') {
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain('No findings from OpenCode.');
+      } else {
+        expect(result.status, result.stderr).toBe(1);
+        expect(result.stderr).toContain('the isolated opencode reviewer failed');
+        expect(existsSync(join(repo, '.agents', '.last-code-review-sha'))).toBe(false);
+      }
+    },
+  );
+
   describe('Claude egress placeholder', () => {
     function reviewerToken(env: NodeJS.ProcessEnv): string {
       const { bin, repo } = fixture();
@@ -547,6 +601,24 @@ describe('verity-code-review session backend', () => {
         }),
       ).toBe(`${CLAUDE_EGRESS_PLACEHOLDER}.${account}`);
     });
+
+    it.each([undefined, '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e'])(
+      'retains the Control turn grant for the reviewer (account %s)',
+      async (account) => {
+        const base = await connector();
+        const capability = 'A'.repeat(43);
+        expect(
+          reviewerToken({
+            VERITY_CLAUDE_EGRESS: 'turn',
+            ANTHROPIC_BASE_URL: base,
+            VERITY_SESSION_ACCOUNT: account,
+            VERITY_TURN_CAPABILITY: capability,
+          }),
+        ).toBe(
+          `${CLAUDE_EGRESS_PLACEHOLDER}.${account ?? 'instance'}.${deriveOpenCodeTurnBadge(capability)}`,
+        );
+      },
+    );
 
     it('re-supplies it on a Sandbox image that predates the marker', async () => {
       const base = await connector();

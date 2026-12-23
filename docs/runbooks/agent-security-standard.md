@@ -105,3 +105,14 @@ AMD64; native execution requires an ARM64 test host. Full upstream inference,
 container recreation and deployment must be verified in the target environment.
 OpenCode V2 migration and rollback are documented in
 [the migration runbook](opencode-v2-migration.md).
+
+## Verity Control provider accounts
+
+Control uses the dedicated Control Runner. The Agent Gateway accepts model
+requests from that Runner only with a live turn grant for the selected provider
+and account, including when a turn uses an instance account. A named OpenCode
+provider is configured only in the turn's broker-owned home. The gateway checks
+the current account assignment before serving a request. The model catalog
+requires both the Control Runner and the Agent Gateway to report support for
+these grants. Update the Server, Agent Gateway and Control Runner together when
+deploying this change.

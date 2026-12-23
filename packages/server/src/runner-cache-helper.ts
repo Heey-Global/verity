@@ -1,6 +1,24 @@
 import { z } from 'zod';
 
 const bytes = z.number().safe().nonnegative();
+const timestamp = z.iso.datetime({ offset: true });
+/** Homes no requested session owns, measured read-only by a bounded pass. */
+export const runnerHomeUsage = z.object({
+  homes: bytes,
+  measured: bytes,
+  /** Homes skipped because one alone exceeded a pass's budget. */
+  oversized: bytes,
+  bytes,
+  cacheBytes: bytes,
+  withDeletedMarker: bytes,
+  deletedMarkers: bytes,
+  idleHomes: bytes,
+  idleBytes: bytes,
+  // Agent-settable times: an unexpected value must not fail the whole response.
+  oldestChange: timestamp.nullable().catch(null),
+  newestChange: timestamp.nullable().catch(null),
+  complete: z.boolean(),
+});
 export const cacheMaintenanceResponse = z.object({
   ok: z.literal(true),
   maintenancePending: z.boolean().optional(),
@@ -14,6 +32,8 @@ export const cacheMaintenanceResponse = z.object({
     usageComplete: z.boolean(),
     blockers: z.array(z.string().max(500)).max(100),
     unownedSessionHomes: bytes.max(1_000_000).optional(),
+    /** Null when the homes were not safe to list; older brokers omit it. */
+    unownedHomeUsage: runnerHomeUsage.nullable().optional(),
     turnOwnershipCounts: z
       .object({
         missingState: bytes.max(1_000_000),

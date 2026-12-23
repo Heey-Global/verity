@@ -12,6 +12,7 @@ import {
 import { createPersonalProviderCredentials } from './personal-provider-credentials.js';
 import { installSharedOpenCode } from './shared-opencode-routes.js';
 import { registerProviderConnectionRoutes } from './provider-connection-routes.js';
+import { createServerModels } from './server-models.js';
 import { modelAccounts, sharedProjectPeople } from './server-people.js';
 import { personalTurnRefusal, resolveTurnAccount } from './turn-sandbox.js';
 import { legacyAdministratorId } from './view-state-routes.js';
@@ -214,6 +215,27 @@ it.each([false, true])(
     }
   },
 );
+
+it('selects the named OpenCode account for a member in a shared Control session', async () => {
+  const account = await shareWith('lena');
+  await db.store.upsertProject({
+    id: 'verity-control',
+    kind: 'control_plane',
+    owner: 'verity',
+    repo: 'control',
+    containerName: 'verity-control',
+    state: 'active',
+  });
+  const session = { sessionId: 's1', projectId: 'verity-control', model: 'verity/or/a' };
+  const ctx = { deps: { eventStore: db.store } } as never;
+  const list = vi.spyOn(db.store, 'listProjectUserIds').mockResolvedValue(['lena', ADMIN]);
+  try {
+    const { personSessionModel } = sharedProjectPeople(ctx, createServerModels(ctx));
+    await expect(personSessionModel(session, 'lena')).resolves.toBe(`verity-${account}/or/a`);
+  } finally {
+    list.mockRestore();
+  }
+});
 
 function harness(beforeWrite?: () => Promise<void>) {
   const bus = new InMemoryEventBus();

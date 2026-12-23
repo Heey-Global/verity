@@ -1,4 +1,4 @@
-import { parseConnectionPlaceholder } from './provider-connection-placeholder.js';
+import { parseProviderTurnPlaceholder } from './provider-connection-placeholder.js';
 import type { CodexGatewayCredential } from './codex-credential-authority.js';
 
 export const CODEX_EGRESS_ORIGIN = 'https://chatgpt.com';
@@ -35,6 +35,7 @@ export interface ValidatedCodexEgress {
   redirect: 'manual';
   /** The account the sandbox's bearer names; absent for its person's default. */
   connectionId?: string;
+  turnBadge?: string;
 }
 
 /** Validate every sandbox-controlled field before resolving the real OAuth credential. */
@@ -54,13 +55,13 @@ export function validateCodexEgress(input: {
     throw new CodexEgressPolicyError('Codex egress route is not allowed');
   }
   const headers = new Headers();
-  let placeholder: { connectionId?: string } | undefined;
+  let placeholder: { connectionId?: string; turnBadge?: string } | undefined;
   for (const [rawName, value] of Object.entries(input.headers)) {
     const name = rawName.toLowerCase();
     if (/[\r\n]/u.test(value)) throw new CodexEgressPolicyError('Codex egress header is invalid');
     if (name === 'authorization') {
       placeholder = value.startsWith('Bearer ')
-        ? parseConnectionPlaceholder(CODEX_EGRESS_PLACEHOLDER, value.slice('Bearer '.length))
+        ? parseProviderTurnPlaceholder(CODEX_EGRESS_PLACEHOLDER, value.slice('Bearer '.length))
         : undefined;
       if (placeholder === undefined) {
         throw new CodexEgressPolicyError('Codex egress placeholder credential is invalid');

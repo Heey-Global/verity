@@ -39,8 +39,8 @@ import {
   planningRuntimeRoots,
   restrictedOpenCodePermissions,
   restrictedOpenCodePolicies,
-  openCodeTurnProviders,
 } from './session-home.mjs';
+import { openCodeTurnProviders } from './opencode-providers.mjs';
 
 function claudePolicyRoots(command) {
   if (command !== 'claude-agent-acp') return [];

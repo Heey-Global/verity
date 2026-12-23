@@ -1,4 +1,9 @@
-import { hasOpenCodeTurnGrant, openCodeTurnGrantSocketPath } from './opencode-turn-grants.js';
+import {
+  controlProviderTurnUser,
+  hasOpenCodeTurnGrant,
+  openCodeTurnGrantSocketPath,
+  type ControlProvider,
+} from './opencode-turn-grants.js';
 import { createServer, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
 
@@ -117,9 +122,34 @@ export async function startAgentGatewayRuntime(options: {
     (spillKey) =>
       `${codexSpillPath}.p-${createHash('sha256').update(spillKey, 'utf8').digest('hex').slice(0, 16)}`,
   );
-  /** The person behind an authenticated peer; see {@link AgentGatewayPersonalCredentials}. */
-  const peerUser = (socket: Socket): string | null | undefined =>
-    identifyClaudeEgressPeer(socket, peerBindings)?.userId;
+  const controlGrantSocket = openCodeTurnGrantSocketPath(options.controlSocketPath);
+  const controlUser = (
+    provider: ControlProvider,
+    connectionId: string | undefined,
+    badge: string | undefined,
+  ): Promise<string | null | undefined> =>
+    connectionId === undefined || badge === undefined
+      ? Promise.resolve(undefined)
+      : controlProviderTurnUser(controlGrantSocket, {
+          projectId: CONTROL_PLANE_GATEWAY_PROJECT_ID,
+          provider,
+          connectionId,
+          badge,
+        });
+  const providerAccount = async (
+    socket: Socket,
+    provider: ControlProvider,
+    connectionId: string | undefined,
+    badge: string | undefined,
+  ) => {
+    const peer = identifyClaudeEgressPeer(socket, peerBindings);
+    if (peer?.projectId !== CONTROL_PLANE_GATEWAY_PROJECT_ID)
+      return badge === undefined ? { userId: peer?.userId, connectionId } : undefined;
+    const userId = await controlUser(provider, connectionId, badge);
+    return userId === undefined
+      ? undefined
+      : { userId, connectionId: connectionId === 'instance' ? undefined : connectionId };
+  };
   const placeholders = createPlaceholderGatewayController({
     port: options.placeholderPort,
     ...(options.placeholderHost === undefined ? {} : { host: options.placeholderHost }),
@@ -156,6 +186,7 @@ export async function startAgentGatewayRuntime(options: {
         }),
     perUserCredentials: true,
     perConnectionCredentials: true,
+    controlProviderAccounts: true,
     ...placeholders.status(),
   });
   const control = await startAgentGatewayControlServer({
@@ -271,8 +302,12 @@ export async function startAgentGatewayRuntime(options: {
             tls: next.claude.tls,
             authenticatePeer: (socket): string | undefined =>
               authenticateClaudeEgressPeer(socket, peerBindings),
-            accessToken: (_projectId, socket, connectionId): Promise<string> => {
-              const choice = personal.claude(peerUser(socket), connectionId);
+            accessToken: async (_projectId, socket, connectionId, badge): Promise<string> => {
+              const account = await providerAccount(socket, 'claude', connectionId, badge);
+              const choice =
+                account === undefined
+                  ? ({ kind: 'none' } as const)
+                  : personal.claude(account.userId, account.connectionId);
               if (choice.kind === 'own') return Promise.resolve(choice.value);
               if (choice.kind === 'none') {
                 return Promise.reject(
@@ -311,8 +346,12 @@ export async function startAgentGatewayRuntime(options: {
             tls: claudeEgressMtlsServerOptions(next.claude.tls),
             authenticatePeer: (socket): string | undefined =>
               authenticateClaudeEgressPeer(socket, peerBindings),
-            credential: (socket, connectionId) => {
-              const choice = personal.codex(peerUser(socket), connectionId);
+            credential: async (socket, connectionId, badge) => {
+              const account = await providerAccount(socket, 'codex', connectionId, badge);
+              const choice =
+                account === undefined
+                  ? ({ kind: 'none' } as const)
+                  : personal.codex(account.userId, account.connectionId);
               if (choice.kind === 'own') return choice.value.resolve();
               if (choice.kind === 'none') {
                 return Promise.reject(
@@ -326,8 +365,12 @@ export async function startAgentGatewayRuntime(options: {
               }
               return codexAuthority.resolve();
             },
-            refreshAfterUnauthorized: (previousAccessToken, socket, connectionId) => {
-              const choice = personal.codex(peerUser(socket), connectionId);
+            refreshAfterUnauthorized: async (previousAccessToken, socket, connectionId, badge) => {
+              const account = await providerAccount(socket, 'codex', connectionId, badge);
+              const choice =
+                account === undefined
+                  ? ({ kind: 'none' } as const)
+                  : personal.codex(account.userId, account.connectionId);
               if (choice.kind === 'own')
                 return choice.value.refreshAfterUnauthorized(previousAccessToken);
               if (choice.kind === 'none') return Promise.resolve();
@@ -337,8 +380,13 @@ export async function startAgentGatewayRuntime(options: {
             },
             opencodeCredential: async (socket, connectionId, turnBadge) => {
               const peer = identifyClaudeEgressPeer(socket, peerBindings);
-              if (peer?.projectId === CONTROL_PLANE_GATEWAY_PROJECT_ID)
-                return connectionId === undefined ? opencodeCredential : undefined;
+              if (peer?.projectId === CONTROL_PLANE_GATEWAY_PROJECT_ID) {
+                const userId = await controlUser('opencode', connectionId, turnBadge);
+                if (userId === undefined) return undefined;
+                if (userId === null) return opencodeCredential;
+                const choice = personal.opencode(userId, connectionId);
+                return choice.kind === 'own' ? choice.value : undefined;
+              }
               if (peer === undefined) return undefined;
               if (connectionId === undefined)
                 return personal.servesInstance(peer.userId) ? opencodeCredential : undefined;

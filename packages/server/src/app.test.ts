@@ -251,6 +251,9 @@ describe('buildControlPlane', () => {
   });
 
   it('injects durable Verity Control capabilities for project and legacy Concierge sessions', async () => {
+    await ctx.store.updateVeritySettings({
+      claudeCodeOauthCredentialsJson: '{"claudeAiOauth":{"accessToken":"claude-fixture"}}',
+    });
     const projectWorktree = mkdtempSync(join(tmpdir(), 'verity-project-control-'));
     const legacyWorktree = mkdtempSync(join(tmpdir(), 'verity-legacy-control-'));
     await ctx.store.upsertProject({
@@ -313,6 +316,9 @@ describe('buildControlPlane', () => {
   });
 
   it('routes a background turn failure to the extra onTurnError sink', async () => {
+    await ctx.store.updateVeritySettings({
+      claudeCodeOauthCredentialsJson: '{"claudeAiOauth":{"accessToken":"claude-fixture"}}',
+    });
     // A real existing dir so the conductor's worktree pre-flight passes and the
     // turn is accepted (202); the failure under test happens in the background.
     await ctx.store.createSession({ sessionId: 's1', worktree: process.cwd(), model: 'm' });
@@ -346,6 +352,9 @@ describe('buildControlPlane', () => {
   });
 
   it('without an extra sink, still logs and releases the lock (default sink)', async () => {
+    await ctx.store.updateVeritySettings({
+      claudeCodeOauthCredentialsJson: '{"claudeAiOauth":{"accessToken":"claude-fixture"}}',
+    });
     // A real existing dir so the conductor's worktree pre-flight passes and the
     // turn is accepted (202); the failure under test happens in the background.
     await ctx.store.createSession({ sessionId: 's1', worktree: process.cwd(), model: 'm' });

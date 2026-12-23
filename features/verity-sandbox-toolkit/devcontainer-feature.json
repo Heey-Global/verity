@@ -23,7 +23,7 @@
     },
     "claudeCodeVersion": {
       "type": "string",
-      "default": "2.1.352",
+      "default": "2.1.353",
       "description": "Exact @anthropic-ai/claude-code npm version to pin."
     },
     "claudeAcpVersion": {
@@ -53,7 +53,7 @@
     },
     "opencodeVersion": {
       "type": "string",
-      "default": "2.6.3",
+      "default": "2.6.5",
       "description": "Exact @opencode/cli npm version to pin."
     },
     "installRunnerSupervisor": {
