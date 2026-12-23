@@ -206,12 +206,16 @@ function mergeDetail(
   else if (state === 'ready') status = 'Ready to merge';
   else {
     const button = pullRequestMergeButton(pr, { merging: false, mergeRejected: false });
+    // A pull request the code host would merge but the lane holds back is one
+    // the agent is reworking: the merge waits for that round, not for CI.
     status =
       button.kind === 'blocked'
         ? button.label
         : button.kind === 'refresh'
           ? 'Status unavailable'
-          : 'Waiting for CI';
+          : button.kind === 'merge'
+            ? 'Waiting for the current round'
+            : 'Waiting for CI';
   }
   return { status, items: [], facts, link: openLink(pr) };
 }

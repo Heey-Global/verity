@@ -121,6 +121,8 @@ describe('sessionProgressDetails', () => {
     });
     expect(d.ci.status).toBe('Passed earlier');
     expect(d.ci.facts).toContainEqual({ label: 'Note', value: 'Result of the previous round' });
+    // Not "Waiting for CI" beside a CI that passed: the merge waits for the rework.
+    expect(d.merge.status).toBe('Waiting for the current round');
   });
 
   it('explains why a merge is not offered', () => {
