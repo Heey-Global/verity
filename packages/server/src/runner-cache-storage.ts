@@ -102,9 +102,11 @@ const safeBlockers = new Set([
   'Retained non-cacache npm cache entries have unknown allocation',
   'Runner sessions have unsettled turns; their legacy package caches were retained',
 ]);
+const withheld = '[unclassified-cache-blocker] Details withheld';
 // A journal can supply scheduling hints, never arbitrary diagnostic text.
 const restoredReasons = new Set([
   ...safeBlockers,
+  withheld,
   ...maintenanceFailure.shape.code.options,
   'scan-pending',
   'session-limit',
@@ -121,7 +123,7 @@ const restoredReasons = new Set([
   'image-preparation-cancelled',
 ]);
 function safeBlocker(blocker: string): string {
-  return safeBlockers.has(blocker) ? blocker : '[unclassified-cache-blocker] Details withheld';
+  return safeBlockers.has(blocker) ? blocker : withheld;
 }
 
 /** An unset environment value leaves the embedded default in force. */
@@ -389,10 +391,13 @@ export class RunnerCacheStorage {
         this.prioritize = !priority;
         this.nextProject = rotated[0]?.projectId;
         const queue = priority ? [priority, ...rotated.filter((r) => r !== priority)] : rotated;
-        // A timer services only unfinished work. Never start a fresh sweep on expiry.
+        // Without a bounded lap, keep alternating live scans with ordinary rotation.
+        // A targeted retry alone must never move that rotation past skipped projects.
+        const rotateOverflow = !bounded && this.pendingProjects.size > 0;
         const work = queue.filter(({ projectId }) => {
           const retry = this.retries.get(projectId);
           return (
+            rotateOverflow ||
             (!automatic && !initial) ||
             (lap && remaining.has(evidenceId(projectId))) ||
             this.pendingProjects.has(projectId) ||
@@ -417,7 +422,10 @@ export class RunnerCacheStorage {
             }
             this.credits--;
           }
-          if (runtime !== priority || runtime === rotated[0])
+          if (
+            (!automatic || lap || rotateOverflow) &&
+            (runtime !== priority || runtime === rotated[0])
+          )
             this.nextProject = rotated[(rotated.indexOf(runtime) + 1) % rotated.length]?.projectId;
           const key = evidenceId(runtime.projectId);
           // Coverage records a scheduling decision, independent of cleanup success.

@@ -1080,3 +1080,30 @@ it('keeps failure age independent of later coverage gaps and ambiguous owners', 
     await storage.stop();
   }
 });
+
+it('alternates sustained broker continuations with ordinary work above the lap limit', async () => {
+  vi.useFakeTimers();
+  let time = 0;
+  const seen: string[] = [];
+  const storage = new RunnerCacheStorage({
+    now: () => time,
+    listRuntimes: async () =>
+      Array.from({ length: 1001 }, (_, i) => ({
+        projectId: String(i).padStart(4, '0'),
+        sessionIds: [],
+      })),
+    request: async (id) => {
+      seen.push(id);
+      time += 60000;
+      return { ...response(), maintenancePending: id === '0000' };
+    },
+  });
+  try {
+    await storage.runOnce();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(seen).toEqual(['0000', '0000', '0001', '0000', '0002']);
+  } finally {
+    await storage.stop();
+    vi.useRealTimers();
+  }
+});
