@@ -23,6 +23,7 @@ import {
 } from './server-fixture.test-helper.js';
 import {
   buildServer,
+  DEFAULT_MODEL,
   isAttachmentBase64SizeAllowed,
   isAttachmentBase64TotalSizeAllowed,
 } from './server.js';
@@ -73,6 +74,8 @@ describe('POST /sessions/:id/turns', () => {
     await ctx.store.createSession({
       sessionId: 's-shared',
       worktree: '/wt/s-shared',
+      // A superseded default: it must stay this session's model for its creator,
+      // not be swapped for the current default once a newer model ships.
       model: 'claude-opus-5-5',
       projectId: 'p-shared',
     });
@@ -576,7 +579,7 @@ describe('POST /sessions/:id/turns', () => {
         expect(catalog.statusCode, catalog.body).toBe(200);
         const { models } = catalog.json<{ models: string[] }>();
         expect(models).toEqual(
-          expect.arrayContaining(['claude-opus-5-5', 'codex/gpt-5.5', model, sharedModel]),
+          expect.arrayContaining([DEFAULT_MODEL, 'codex/gpt-5.5', model, sharedModel]),
         );
         expect(models).not.toContain('verity/personal-model');
         const unsupported = await server.inject({

@@ -589,7 +589,7 @@ export function publicProjectSettings(
 
 /**
  * The Claude models the picker always offers (ADR 0001 / #143): BARE ids (no `/`) so
- * the conductor routes them to the Claude Code backend, with `claude-opus-5-5` first as
+ * the conductor routes them to the Claude Code backend, with `claude-opus-5-6` first as
  * the spawn default. These are the canonical ids the rest of the store/tests use; the
  * Claude CLI itself supports more, but the picker surfaces this curated set.
  *
@@ -598,18 +598,29 @@ export function publicProjectSettings(
  * assumes a 200K context window, so a session on a 1M-token model would auto-compact at a
  * fifth of its real window with nothing failing. Adding a model on release day therefore
  * waits for the CLI pin; `scripts/agent-cli-pins.test.ts` holds that floor.
+ *
+ * A superseded model stays listed (behind "More models") rather than being dropped:
+ * sessions, automations and saved preferences store the bare id, and every model check
+ * reads this catalog, so removing it would pause those automations and move those
+ * sessions to someone else's default.
  */
 export const CLAUDE_MODELS = [
-  'claude-opus-5-5',
+  'claude-opus-5-6',
   'claude-fable-5-2',
-  'claude-sonnet-5-5',
+  'claude-sonnet-5-6',
   'claude-haiku-5-5',
+  'claude-opus-5-5',
+  'claude-sonnet-5-5',
 ] as const;
 
 /** The curated Claude ids the picker tucks behind the "More models" disclosure: still
  * selectable, but not among the rows a fresh session shows first. Always a subset of
  * {@link CLAUDE_MODELS} — `/models` only nominates the ones it actually lists. */
-export const CLAUDE_MORE_MODELS: readonly (typeof CLAUDE_MODELS)[number][] = ['claude-haiku-5-5'];
+export const CLAUDE_MORE_MODELS: readonly (typeof CLAUDE_MODELS)[number][] = [
+  'claude-haiku-5-5',
+  'claude-opus-5-5',
+  'claude-sonnet-5-5',
+];
 
 /** The default model a fresh spawn uses when the operator doesn't pick one — a
  * Claude id (routes to the subscription-billed Claude Code backend). */

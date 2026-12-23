@@ -45,7 +45,7 @@ export const SHOWCASE_PROJECTS = [
   { id: 'showcase-app', repo: 'Northwind App' },
 ] as const;
 
-const CLAUDE = 'claude-opus-5-5';
+const CLAUDE = 'claude-opus-5-6';
 const CODEX = 'codex/gpt-6.1-sol';
 const OPENCODE = 'verity/Qwen3.8-Max';
 
@@ -56,7 +56,7 @@ export const SHOWCASE_DEFAULT_MODEL = CLAUDE;
 export const SHOWCASE_MODELS = [
   'claude-fable-5-2',
   CLAUDE,
-  'claude-sonnet-5-5',
+  'claude-sonnet-5-6',
   CODEX,
   'codex/gpt-6-astra',
   'codex/gpt-6-sol',
