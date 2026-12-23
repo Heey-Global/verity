@@ -1,4 +1,4 @@
-import { sessionProgress } from '@verity/mobile';
+import { sessionProgress, sessionProgressDetails } from '@verity/mobile';
 import { View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 import { SessionProgress } from '../../components/session/SessionProgress';
@@ -45,19 +45,21 @@ export default function PullRequestProgressMockup() {
         style={{ width: '100%', maxWidth: 450, padding: theme.spacing.md, gap: theme.spacing.lg }}
       >
         {examples.map((pr) => {
-          const view = sessionProgress({
+          const input = {
             pullRequests: [pr],
-            planning: 'implemented',
+            planning: 'implemented' as const,
             planWaiting: false,
             mockups: undefined,
             todo: null,
             working: false,
             branchPullRequest: pr.number,
-          });
+          };
+          const view = sessionProgress(input);
           return view ? (
             <SessionProgress
               key={pr.pipeline}
               view={view}
+              details={sessionProgressDetails(input, view)}
               confirmHint={async () => true}
               onMerge={async () => ({ ok: true })}
               onRefresh={() => undefined}

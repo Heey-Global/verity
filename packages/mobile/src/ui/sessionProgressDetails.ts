@@ -215,7 +215,10 @@ function mergeDetail(
           ? 'Status unavailable'
           : button.kind === 'merge'
             ? 'Waiting for the current round'
-            : 'Waiting for CI';
+            : // Checks passed but the code host has not decided yet whether it merges.
+              pr.pipeline === 'success'
+              ? 'Checking mergeability'
+              : 'Waiting for CI';
   }
   return { status, items: [], facts, link: openLink(pr) };
 }

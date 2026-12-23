@@ -134,6 +134,15 @@ describe('sessionProgressDetails', () => {
       status: 'Merge conflict',
       facts: [{ label: 'Into', value: 'main' }],
     });
+    // After a push the code host may still be working out mergeability; CI has passed.
+    const deciding = details({ pullRequests: [pr({ mergeable: null })], branchPullRequest: 42 });
+    expect(deciding.details.ci.status).toBe('Passed');
+    expect(deciding.details.merge.status).toBe('Checking mergeability');
+    const running = details({
+      pullRequests: [pr({ pipeline: 'running', mergeable: null, checks: checks(1, 3) })],
+      branchPullRequest: 42,
+    });
+    expect(running.details.merge.status).toBe('Waiting for CI');
     const ready = details({ pullRequests: [pr()], branchPullRequest: 42 });
     expect(ready.details.merge.status).toBe('Ready to merge');
     expect(currentProgressPhase(ready.view.phases)).toBe('merge');
