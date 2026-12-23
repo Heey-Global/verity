@@ -512,10 +512,16 @@ export class ManagedDevServerStore {
     seen: ManagedApproval,
   ): Promise<ManagedDevServerRecord | undefined> {
     const bindings = JSON.stringify(normalizeManagedDevServerSecretBindings(seen.secretBindings));
-    // The stored approval is a scoped one for exactly what is approved now.
-    const sameApproval = sql<boolean>`(approved_sessions is not null
-      and approved_command = ${seen.command} and approved_workdir = ${seen.workdir}
-      and approved_secret_bindings = ${bindings}::jsonb)`;
+    // Answers of several sessions stand side by side only for the same person and exactly
+    // this approval, and never with a signed statement: one signature per server, and a
+    // person's removal clears what they approved. Otherwise the new answer replaces all.
+    const sameApproval =
+      seen.deviceApproval === undefined
+        ? sql<boolean>`(approved_sessions is not null and approved_device_approval is null
+            and approved_by_user_id is not distinct from ${seen.approvedBy ?? null}
+            and approved_command = ${seen.command} and approved_workdir = ${seen.workdir}
+            and approved_secret_bindings = ${bindings}::jsonb)`
+        : sql<boolean>`false`;
     const row = await db
       .updateTable('managed_dev_servers')
       .set({
@@ -524,17 +530,8 @@ export class ManagedDevServerStore {
         approved_command: seen.command,
         approved_workdir: seen.workdir,
         approved_secret_bindings: bindings,
-        // Sessions share one signed statement; another session's shorter answer for the same
-        // approval keeps the longer one, while the Server still limits that session's starts.
         approved_device_approval:
-          seen.deviceApproval === undefined
-            ? null
-            : seen.scope === undefined
-              ? JSON.stringify(seen.deviceApproval)
-              : sql<string>`case when ${sameApproval}
-                and (approved_device_approval->'statement'->>'expiresAt')::timestamptz
-                  > (${JSON.stringify(seen.deviceApproval)}::jsonb->'statement'->>'expiresAt')::timestamptz
-              then approved_device_approval else ${JSON.stringify(seen.deviceApproval)}::jsonb end`,
+          seen.deviceApproval === undefined ? null : JSON.stringify(seen.deviceApproval),
         // Another session's answer for the same approval stays; a changed one starts afresh.
         approved_sessions:
           seen.scope === undefined

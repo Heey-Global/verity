@@ -136,28 +136,37 @@ describe('managed dev server entries', () => {
     // What already runs is checked without a start and keeps its approval.
     expect(await servers().isApproved(demo.id, 'npm run dev', '.')).toBe(true);
     expect(managedApprovalCovers(record!, 's1')).toBe(true);
-    // Sessions share one signed statement: a shorter one for the same approval keeps the
-    // longer one, so the first session's 12 hours survive the second one's Allow once.
-    const signed = (approvalId: string, expiresAt: string) => ({
-      statement: { approvalId, issuedAt: '2026-12-23T10:00:00Z', expiresAt },
-      signature: 'sig',
-    });
-    const long = signed('long', '2026-12-23T22:00:00Z');
+    // With a signed statement, or from another person, the new answer replaces all others.
+    const signed = { statement: { approvalId: 'short' }, signature: 'sig' };
     await servers().approve(demo.id, {
       command: 'npm run dev',
       workdir: '.',
-      deviceApproval: long,
-      scope: { sessionId: 's1', until: null },
+      deviceApproval: signed,
+      scope: { sessionId: 's1', until },
     });
+    expect(await servers().approvedDeviceApproval(demo.id)).toEqual(signed);
+    expect(await start('s2', until - 1)).toBe(false);
     await servers().approve(demo.id, {
       command: 'npm run dev',
       workdir: '.',
-      deviceApproval: signed('short', '2026-12-23T10:05:00Z'),
+      approvedBy: 'lena',
       scope: { sessionId: 's2', until },
     });
-    expect(await servers().approvedDeviceApproval(demo.id)).toEqual(long);
+    expect(await start('s1', until - 1)).toBe(false);
+    await servers().approve(demo.id, {
+      command: 'npm run dev',
+      workdir: '.',
+      approvedBy: 'lena',
+      scope: { sessionId: 's1', until: null },
+    });
+    expect(await start('s2', until - 1)).toBe(true);
     // A session answering again replaces only its own answer.
-    await approve({ sessionId: 's1', until });
+    await servers().approve(demo.id, {
+      command: 'npm run dev',
+      workdir: '.',
+      approvedBy: 'lena',
+      scope: { sessionId: 's1', until },
+    });
     expect(await start('s1', until)).toBe(false);
     expect(await start('s2', until - 1)).toBe(true);
     // A changed command drops every earlier session's answer.
