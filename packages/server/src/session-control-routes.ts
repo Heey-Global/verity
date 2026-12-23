@@ -68,7 +68,8 @@ export interface SessionControlRouteDeps {
     ): Promise<SignedDecisionCheck>;
     hold: Pick<SignedApprovalHold, 'hold' | 'drop'>;
   };
-  /** Where "Allow read-only Docker this session" is recorded (ADR 0006 Amendment 2). */
+  /** Where a Docker "Allow for this session" is recorded: read-only access, or exactly the
+   *  approved change (ADR 0006 Amendment 2). */
   dockerSessionGrants?: Pick<DockerSessionGrants, 'offered' | 'grant'> | undefined;
   decidePendingLinkedMessage?: (
     sessionId: string,

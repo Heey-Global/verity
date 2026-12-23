@@ -93,7 +93,8 @@ export function reusableSecretConsent(toolName: string): boolean {
 }
 
 /** Whether an approval's snapshot string lets a command receive plaintext. Such an
- *  approval is single-use and confirmed by the app that showed the warning. */
+ *  approval is confirmed by the app that showed the warning and reaches at most the
+ *  approving session, for exactly the same plaintext set (ADR 0036 Amendment 1). */
 export function snapshotHasPlaintext(snapshot: string | undefined): boolean {
   return (
     snapshot !== undefined && snapshotPlaintext(tryParseBrokeredDopplerBinding(snapshot)).length > 0

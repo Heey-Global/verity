@@ -72,7 +72,8 @@ beforeEach(() => {
 it('allows a protected secret once, signed for the request the card shows', async () => {
   readiness.mockResolvedValue({ state: 'ready' });
   const { decide, allow } = await renderCard();
-  expect(screen.queryByRole('button', { name: 'Allow this session' })).toBeNull();
+  // A protected secret is signed for one use: no session grant may be offered.
+  expect(screen.queryByRole('button', { name: /this session/ })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Allow in project for 30 days' })).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Allow once with Face ID' }));
   await act(async () => undefined);
