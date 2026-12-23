@@ -1,4 +1,4 @@
-import { controlOpenCodeModelRefusal, parseOpenCodeModel } from './opencode-access.js';
+import { parseOpenCodeModel } from './opencode-access.js';
 import { personModelRefusal } from './turn-sandbox.js';
 import { installOverviewEvents } from './live/overview-events.js';
 import { installSessionProjectAudit } from './session-project-audit.js';
@@ -58,6 +58,7 @@ import { createServerAutomations } from './server-automations.js';
 import { createServerModels } from './server-models.js';
 import { createServerScheduling } from './server-scheduling.js';
 import { type FastifyInstance } from 'fastify';
+import { refreshReviewHeads } from './code-review/review-refresh.js';
 import { createServerSessionOverview } from './server-session-overview.js';
 import { createServerInquiryTool, installProjectInquiries } from './server-project-inquiries.js';
 import { installConnections } from './server-connections.js';
@@ -166,18 +167,20 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
         session.planningModel ?? (shared ? await personSessionModel(session, userId) : undefined);
       if (shared && selection === undefined) return null;
       const model = selection ?? session.model;
-      if (
-        (await controlOpenCodeModelRefusal(deps.eventStore, model, session.projectId, userId)) !==
-        undefined
-      )
-        return null;
-      if (parseOpenCodeModel(model)?.connectionId !== undefined) {
-        if (deps.turnCredentials?.namedOpenCodeEnabled === false) return null;
+      const project =
+        session.projectId === null
+          ? undefined
+          : await deps.eventStore.getProject(session.projectId);
+      const control =
+        session.projectId === null || (project !== undefined && isControlPlaneProject(project));
+      if (control || parseOpenCodeModel(model)?.connectionId !== undefined) {
         if (
-          session.projectId !== null &&
-          ((await projectAgentRejection(model, session.projectId)) !== undefined ||
-            (await personModelRefusal(deps.eventStore, session.projectId, userId, model)) !==
-              undefined)
+          !(await isConfiguredProjectSessionModel(model, userId, control)) ||
+          (session.projectId !== null &&
+            ((await projectAgentRejection(model, session.projectId)) !== undefined ||
+              (parseOpenCodeModel(model)?.connectionId !== undefined &&
+                (await personModelRefusal(deps.eventStore, session.projectId, userId, model)) !==
+                  undefined)))
         )
           return null;
       }
@@ -326,6 +329,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     invalidatePrSummaryAction,
     invalidateBranchCache,
     resolvePullRequests,
+    withSessionReviewHeads,
   } = createServerSessionOverview({
     conductor,
     deps,
@@ -373,7 +377,18 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     availableModels: () => availableModels(),
   });
   installRepositoryTools(app, ctx, branchesForSession);
-  installCodeReview(app, ctx);
+  const refreshSessionReviewHeads = refreshReviewHeads({
+    getSession: (sessionId) => deps.eventStore.getSession(sessionId),
+    invalidate: (path) => ctx.resources.invalidate(path),
+    invalidateStatus: (session) => invalidatePrSummaryAction(session, true),
+    readStatus: (session) => sessionPrCache.get(session, { fresh: true }),
+  });
+  installCodeReview(app, ctx, {
+    // A passed or overridden review clears the head: Merge comes back without a restart.
+    receiptChanged: (sessionId) => {
+      void refreshSessionReviewHeads(sessionId).catch(() => undefined);
+    },
+  });
   installUserContext(app, ctx);
   installPeople(ctx, { agentLogin, persistPersonal, administratorAccounts, managedAccounts });
   if (deps.safeSecrets !== undefined) {
@@ -465,8 +480,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     worktrees,
     advancedModeEnabled,
     ensureVerityControlProject,
-    availableModels: (...args) => availableModels(...args),
-    isConfiguredProjectSessionModel: (...args) => isConfiguredProjectSessionModel(...args),
+    resolveControlModel: (...args) => resolveControlModel(...args),
   });
 
   const models = createServerModels(ctx);
@@ -475,6 +489,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     projectAgentRejection,
     projectDefaultModel,
     isConfiguredProjectSessionModel,
+    resolveControlModel,
   } = models;
 
   const {
@@ -494,6 +509,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       sessionResumable,
     },
     availableModels,
+    resolveControlModel,
     personSessionModel,
     projectPeopleNames,
     personalModelRefusal,
@@ -548,6 +564,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     beginProjectSpawn,
     settleBackgroundProvision,
     availableModels,
+    resolveControlModel,
     presentProject,
   });
   const projectInquiries = installProjectInquiries(app, ctx, {
@@ -627,6 +644,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       invalidatePrSummaryAction,
       invalidateBranchCache,
       resolvePullRequests,
+      withSessionReviewHeads,
     },
     beginProjectSpawn,
     pushFirePoints,

@@ -8,7 +8,7 @@ import { createSealableSecretCipher, type ProjectRecord } from '@verity/store';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocalPreviewManager } from './local-preview-manager.js';
 import {
   app,
@@ -31,6 +31,13 @@ const ownStar = async () =>
   (await ctx.store.viewState.sessionView(legacyAdministratorId, 's1')).favorite;
 
 describe('PATCH /sessions/:id (rename + switch engine)', () => {
+  beforeEach(async () => {
+    await ctx.store.updateVeritySettings({
+      claudeCodeOauthCredentialsJson: '{"claudeAiOauth":{"accessToken":"claude-fixture"}}',
+      codexAuthJson: '{"tokens":{"access_token":"codex-fixture"}}',
+    });
+  });
+
   it('renames a session and echoes the new name', async () => {
     await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
     const res = await app.inject({

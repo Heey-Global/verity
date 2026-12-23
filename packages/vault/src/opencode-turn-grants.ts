@@ -48,3 +48,48 @@ export async function hasOpenCodeTurnGrant(
     socket.once('data', (data) => finish(data.toString('utf8') === '1'));
   });
 }
+
+export type ControlProvider = 'claude' | 'codex' | 'opencode';
+
+export interface ControlProviderTurnGrant {
+  digest: string;
+  projectId: string;
+  provider: ControlProvider;
+  connectionId: string;
+}
+
+/** Resolve the identity assigned by Server to the turn on an authenticated Control peer. */
+export async function controlProviderTurnUser(
+  path: string,
+  request: Omit<ControlProviderTurnGrant, 'digest'> & { badge: string },
+): Promise<string | null | undefined> {
+  const { badge, ...identity } = request;
+  return new Promise((resolve) => {
+    const socket = createConnection(path);
+    let response = '';
+    const finish = (userId?: string | null) => {
+      socket.destroy();
+      resolve(userId);
+    };
+    socket.setEncoding('utf8');
+    socket.setTimeout(1_000);
+    socket.once('error', () => finish());
+    socket.once('timeout', () => finish());
+    socket.once('close', () => finish());
+    socket.once('connect', () =>
+      socket.write(JSON.stringify({ ...identity, digest: openCodeTurnBadgeDigest(badge) }) + '\n'),
+    );
+    socket.on('data', (chunk: string) => {
+      response += chunk;
+      if (response.length > 4_096) finish();
+    });
+    socket.once('end', () => {
+      try {
+        const reply: unknown = JSON.parse(response);
+        finish(typeof reply === 'string' || reply === null ? reply : undefined);
+      } catch {
+        finish();
+      }
+    });
+  });
+}

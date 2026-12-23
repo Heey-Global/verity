@@ -187,6 +187,24 @@ describe('planning routes', () => {
     },
   );
 
+  it('runs an approved plan in renamed Control on the instance owner’s Codex account', async () => {
+    await store.createSession({
+      sessionId: 'control-plan',
+      worktree: '/wt/control-plan',
+      model: 'codex/default',
+    });
+    await store.renameSession('control-plan', 'Renamed Control');
+    const planning = createSessionPlanning({ eventStore: store, dispatchTurn });
+    await planning.start('control-plan');
+    const revision = await planning.present('control-plan', 'Approved work');
+    if (revision === undefined) throw new Error('Control plan was not presented');
+
+    await expect(
+      planning.implement('control-plan', revision, undefined, undefined, true),
+    ).resolves.toBe(true);
+    expect(dispatchTurn.mock.calls[0]?.[3].initiatedBy).toEqual({ userId: legacyAdministratorId });
+  });
+
   it('keeps the qualified OpenCode model with the plan revision', async () => {
     const model = 'verity-00000000-0000-4000-8000-000000000002/test-model';
     const planning = createSessionPlanning({ eventStore: store, dispatchTurn });

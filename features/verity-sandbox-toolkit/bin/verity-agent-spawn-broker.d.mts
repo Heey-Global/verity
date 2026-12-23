@@ -31,6 +31,22 @@ export function reclaimPackageCaches(
   blockers: string[];
   /** Homes retained because no requested session owns them; reported once per pass. */
   unownedSessionHomes?: number;
+  /** Read-only usage of homes no requested session owns, measured after
+   *  reclamation; null when the homes were not safe to list. */
+  unownedHomeUsage?: {
+    homes: number;
+    measured: number;
+    oversized: number;
+    bytes: number;
+    cacheBytes: number;
+    withDeletedMarker: number;
+    deletedMarkers: number;
+    idleHomes: number;
+    idleBytes: number;
+    oldestChange: string | null;
+    newestChange: string | null;
+    complete: boolean;
+  } | null;
 }>;
 export const SCRIPT_ISOLATION_UNAVAILABLE_ERROR: string;
 export type ScriptSandboxProbe = { available: true } | { available: false; reason: string };

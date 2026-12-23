@@ -41,18 +41,15 @@ export function parseOpenCodeModel(
     : undefined;
 }
 
-export const CONTROL_OPEN_CODE_MODEL_ERROR =
-  'Choose a model configured for the Verity Control runner.';
-export const CONTROL_OPEN_CODE_OWNER_ERROR =
-  'Only the instance owner can use OpenCode in Verity Control.';
+const CONTROL_OPEN_CODE_OWNER_ERROR =
+  'Only the instance owner can use the instance OpenCode account in Verity Control.';
 
 export function controlOpenCodeSelectionRefusal(
   model: string | undefined,
   viewer?: string,
 ): string | undefined {
   const openCode = parseOpenCodeModel(model);
-  if (openCode === undefined) return undefined;
-  if (openCode.connectionId !== undefined) return CONTROL_OPEN_CODE_MODEL_ERROR;
+  if (openCode === undefined || openCode.connectionId !== undefined) return undefined;
   if (viewer !== undefined && viewer !== legacyAdministratorId)
     return CONTROL_OPEN_CODE_OWNER_ERROR;
   return undefined;
@@ -174,10 +171,11 @@ export function interactiveTurnUser(
   localUserId: string | null | undefined,
   model: string | undefined,
   authEnabled: boolean,
+  control = false,
 ): string | undefined {
   return (
     localUserId ??
-    (!authEnabled && parseOpenCodeModel(model)?.connectionId !== undefined
+    (!authEnabled && (control || parseOpenCodeModel(model)?.connectionId !== undefined)
       ? legacyAdministratorId
       : undefined)
   );

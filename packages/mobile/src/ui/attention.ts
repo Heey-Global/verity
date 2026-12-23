@@ -20,6 +20,7 @@ export type AttentionKind =
   | 'merge_conflict'
   | 'ci_failed'
   | 'merge_blocked'
+  | 'review_missing'
   | 'merge_ready'
   | 'merge_checking'
   | 'pr_unknown'
@@ -47,6 +48,7 @@ const FLAGS: Record<AttentionKind, Omit<AttentionFlag, 'kind'>> = {
   merge_conflict: { tone: 'danger', label: 'Merge conflicts', blocking: true },
   ci_failed: { tone: 'danger', label: 'CI failed', blocking: true },
   merge_blocked: { tone: 'danger', label: 'Merge blocked', blocking: true },
+  review_missing: { tone: 'attention', label: 'Review missing', blocking: true },
   merge_ready: { tone: 'done', label: 'Ready to merge', blocking: false },
   merge_checking: { tone: 'idle', label: 'Checking mergeability', blocking: false },
   pr_unknown: { tone: 'attention', label: 'PR status unavailable', blocking: false },
@@ -66,6 +68,8 @@ const ORDER: readonly AttentionKind[] = [
   // until the conflict is gone.
   'merge_conflict',
   'ci_failed',
+  // Above `merge_blocked`: the person can resolve it in one tap.
+  'review_missing',
   'merge_blocked',
   'merge_ready',
   'merge_checking',
@@ -116,6 +120,7 @@ export function sessionAttention(input: AttentionInput): AttentionFlag[] {
         if (pr.pipeline === 'failure') kinds.add('ci_failed');
         if (pr.pipeline === 'pending' || pr.pipeline === 'running') kinds.add('ci_running');
       } else if (button.reason === 'ci_failed') kinds.add('ci_failed');
+      else if (button.reason === 'review_missing') kinds.add('review_missing');
       else kinds.add('merge_blocked');
     } else if (button.kind === 'refresh') kinds.add('pr_unknown');
     else if (pr.pipeline === 'pending' || pr.pipeline === 'running') kinds.add('ci_running');

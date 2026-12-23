@@ -1,5 +1,4 @@
 import { turnProviderOf } from './turn-sandbox.js';
-import { controlOpenCodeSelectionRefusal } from './opencode-access.js';
 import type { FastifyInstance } from 'fastify';
 import type { ServerContext } from './server-context.js';
 import type { createServerModels } from './server-models.js';
@@ -12,7 +11,6 @@ import { registerSessionSeenRoute } from './session-seen-route.js';
 import { registerViewStateRoutes } from './view-state-routes.js';
 import { registerSessionCreateRoute, type SessionCreateRouteDeps } from './session-create-route.js';
 import { registerVulnerabilityFixRoute } from './vulnerability-fix.js';
-import { resolveProjectDefaultModel } from './project-agent-policy.js';
 import {
   DEFAULT_MODEL,
   PROJECT_MODEL_ERROR,
@@ -33,6 +31,7 @@ type CreationWiring = Pick<
   | 'beginProjectSpawn'
   | 'settleBackgroundProvision'
   | 'availableModels'
+  | 'resolveControlModel'
 > &
   Pick<ReturnType<typeof createServerVulnerabilities>, 'presentProject'>;
 
@@ -40,16 +39,11 @@ export function installControlSession(
   app: FastifyInstance,
   ctx: ServerContext,
   wiring: Pick<CreationWiring, 'worktrees' | 'advancedModeEnabled' | 'ensureVerityControlProject'> &
-    Pick<Models, 'availableModels' | 'isConfiguredProjectSessionModel'>,
+    Pick<Models, 'resolveControlModel'>,
 ): void {
   const { deps } = ctx;
-  const {
-    worktrees,
-    advancedModeEnabled,
-    ensureVerityControlProject,
-    availableModels,
-    isConfiguredProjectSessionModel,
-  } = wiring;
+  const { worktrees, advancedModeEnabled, ensureVerityControlProject, resolveControlModel } =
+    wiring;
   registerVerityControlSessionRoute(app, {
     defaultModel: DEFAULT_MODEL,
     eventStore: deps.eventStore,
@@ -58,38 +52,7 @@ export function installControlSession(
     deleteSessionEverywhere: ctx.deleteSession,
     advancedModeEnabled,
     ensureControlProject: ensureVerityControlProject,
-    resolveProjectModel: async (projectId, viewer) => {
-      const settings = await projectSettingsStore(deps.eventStore).getProjectSettings(projectId);
-      // Each person's own default (migration 0217 retired the project-wide one);
-      // a project that restricts agents still decides which of them it allows.
-      const preferred = await deps.eventStore.userProviderConnections.projectDefaultModel(
-        viewer,
-        projectId,
-      );
-      // The control runner has the instance configuration, not a person's project sandbox.
-      const own =
-        controlOpenCodeSelectionRefusal(preferred ?? undefined, viewer) === undefined
-          ? preferred
-          : null;
-      const model =
-        settings?.allowedAgents == null
-          ? (own ?? DEFAULT_MODEL)
-          : resolveProjectDefaultModel(
-              await availableModels({
-                allowLegacyCodexFallback: true,
-                viewer,
-                instanceControl: true,
-              }),
-              { ...settings, defaultModel: own },
-              (candidate) =>
-                isProjectSessionModel(candidate) &&
-                controlOpenCodeSelectionRefusal(candidate, viewer) === undefined,
-            );
-      return controlOpenCodeSelectionRefusal(model, viewer) === undefined &&
-        (await isConfiguredProjectSessionModel(model))
-        ? model
-        : undefined;
-    },
+    resolveModel: resolveControlModel,
   });
 }
 
@@ -174,6 +137,7 @@ export function installSessionCreation(
     beginProjectSpawn,
     settleBackgroundProvision,
     availableModels,
+    resolveControlModel,
     presentProject,
   } = wiring;
   const sessionCreate = registerSessionCreateRoute(app, {
@@ -206,6 +170,7 @@ export function installSessionCreation(
     makeBranch,
     isProjectSessionModel,
     availableModels,
+    resolveControlModel,
     deleteSessionEverywhere: ctx.deleteSession,
     PROJECT_MODEL_ERROR,
     isSleepLifecycleState,

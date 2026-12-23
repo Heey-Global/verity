@@ -94,7 +94,10 @@ describe('POST /sessions with project field (#174)', () => {
   });
 
   it('creates Verity Control sessions without multi-repo provisioning', async () => {
-    await ctx.store.updateVeritySettings({ advancedModeEnabled: true });
+    await ctx.store.updateVeritySettings({
+      advancedModeEnabled: true,
+      codexAuthJson: '{"tokens":{"access_token":"codex-fixture"}}',
+    });
 
     const res = await app.inject({
       method: 'POST',

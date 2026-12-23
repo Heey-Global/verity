@@ -1,5 +1,5 @@
 import {
-  controlOpenCodeModelRefusal,
+  controlOpenCodeSelectionRefusal,
   interactiveTurnUser,
   parseOpenCodeModel,
 } from './opencode-access.js';
@@ -95,6 +95,7 @@ export interface SessionRoutesWiring {
     | 'invalidatePrSummaryAction'
     | 'invalidateBranchCache'
     | 'resolvePullRequests'
+    | 'withSessionReviewHeads'
   >;
   beginProjectSpawn: (projectId: string) => () => void;
   pushFirePoints: PushFirePoints | undefined;
@@ -103,7 +104,7 @@ export interface SessionRoutesWiring {
   cancelMeetingJobs: (sessionId: string) => boolean;
   decidePendingLinkedMessage: ReturnType<typeof registerServerMcpRoutes>;
   projectAgentRejection: (model: string, projectId: string) => Promise<string | undefined>;
-  isConfiguredProjectSessionModel: (model: string | undefined, viewer?: string) => Promise<boolean>;
+  isConfiguredProjectSessionModel: import('./server-models.js').ServerModels['isConfiguredProjectSessionModel'];
   /** Whether anyone besides the administrator may work in the project (ADR 0023). */
   sharedProject: (projectId: string | null) => Promise<boolean>;
   /** The model a person's turns in a shared session run on; undefined elsewhere. */
@@ -151,6 +152,7 @@ export function installSessionRoutes(
     invalidatePrSummaryAction,
     invalidateBranchCache,
     resolvePullRequests,
+    withSessionReviewHeads,
   } = sessionOverview;
   const repositoryPRReads = new Map<
     string,
@@ -243,6 +245,19 @@ export function installSessionRoutes(
         session = await deps.eventStore.getSession(id);
       }
       const viewer = request.localUserId ?? legacyAdministratorId;
+      const project =
+        session?.projectId != null
+          ? await deps.eventStore.getProject(session.projectId)
+          : undefined;
+      const controlRunner =
+        session?.projectId === null || (project !== undefined && isControlPlaneProject(project));
+      if (
+        controlRunner &&
+        (await deps.turnCredentials?.controlProviderAccountsAvailable?.()) === false
+      )
+        return reply
+          .code(503)
+          .send({ error: 'The Verity Control Runner is not ready to run this agent.' });
       // In a shared session a turn runs on its sender's own model, served by their
       // own accounts. Without one it is refused, never run on the session's model,
       // which another person's account may be what serves.
@@ -261,19 +276,16 @@ export function installSessionRoutes(
         if (turnModel === session.model && body.model === undefined) turnModel = undefined;
       }
       const requestedModel = turnModel ?? session?.model;
-      if (session?.projectId != null) {
-        const controlRunner =
-          parseOpenCodeModel(requestedModel) !== undefined &&
-          (await deps.eventStore.getProject(session.projectId))?.kind === 'control_plane';
-        if (
-          !(await isConfiguredProjectSessionModel(
-            requestedModel,
-            controlRunner ? undefined : viewer,
-          ))
-        ) {
-          reply.code(400);
-          return { error: PROJECT_MODEL_ERROR };
-        }
+      if (controlRunner) {
+        const refusal = controlOpenCodeSelectionRefusal(requestedModel, viewer);
+        if (refusal !== undefined) return reply.code(400).send({ error: refusal });
+      }
+      if (
+        session !== undefined &&
+        !(await isConfiguredProjectSessionModel(requestedModel, viewer, controlRunner))
+      ) {
+        reply.code(400);
+        return { error: PROJECT_MODEL_ERROR };
       }
       // Existing sessions keep their model, but a turn override is new work on its chosen agent.
       if (turnModel !== undefined && turnModel !== session?.model && session?.projectId != null) {
@@ -282,15 +294,6 @@ export function installSessionRoutes(
           reply.code(400);
           return { error: rejection };
         }
-      }
-      if (session !== undefined) {
-        const refusal = await controlOpenCodeModelRefusal(
-          deps.eventStore,
-          turnModel ?? session.model,
-          session.projectId,
-          viewer,
-        );
-        if (refusal !== undefined) return reply.code(400).send({ error: refusal });
       }
       // Recorded only once every check above accepted it.
       if (shared && body.model !== undefined)
@@ -302,20 +305,17 @@ export function installSessionRoutes(
       // their automatic wake before attempting container work.
       // Mirrors the session-spawn route's `state !== 'active'` gate. An unknown
       // session is left to dispatchTurn's 404 below.
-      if (session?.projectId != null) {
-        const project = await deps.eventStore.getProject(session.projectId);
-        if (
-          project !== undefined &&
-          !isControlPlaneProject(project) &&
-          project.state !== 'active' &&
-          project.state !== 'sleeping' &&
-          project.state !== 'waking'
-        ) {
-          reply.code(409);
-          return {
-            error: `project ${project.id} sandbox is not active (${project.state}) — repair it and retry`,
-          };
-        }
+      if (
+        project !== undefined &&
+        !controlRunner &&
+        project.state !== 'active' &&
+        project.state !== 'sleeping' &&
+        project.state !== 'waking'
+      ) {
+        reply.code(409);
+        return {
+          error: `project ${project.id} sandbox is not active (${project.state}) — repair it and retry`,
+        };
       }
       let vulnerabilityDisplayPrompt: string | undefined;
       if (body.vulnerabilityFix) {
@@ -369,6 +369,7 @@ export function installSessionRoutes(
           request.localUserId,
           requestedModel,
           deps.authRegistry?.isEnabled() === true,
+          controlRunner,
         );
         const dispatchOpts = {
           ...(vulnerabilityDisplayPrompt ? { displayPrompt: vulnerabilityDisplayPrompt } : {}),
@@ -825,7 +826,9 @@ export function installSessionRoutes(
         ...(pullRequests === undefined
           ? {}
           : {
-              pullRequests: pullRequests ? sessionPullRequestBarStatuses(pullRequests) : null,
+              pullRequests: pullRequests
+                ? await withSessionReviewHeads(session, sessionPullRequestBarStatuses(pullRequests))
+                : null,
             }),
         ...(identity !== null ? { owner: identity.owner, repo: identity.repo } : {}),
         ...(forgeHost !== null && forgeHost !== 'unknown'

@@ -287,6 +287,7 @@ describe('standalone agent gateway runtime', () => {
       listenerReady: false,
       perUserCredentials: true,
       perConnectionCredentials: true,
+      controlProviderAccounts: true,
       placeholderReady: false,
     });
     await configureAgentGateway(socketPath, {
@@ -311,6 +312,7 @@ describe('standalone agent gateway runtime', () => {
       claudePort: 9443,
       perUserCredentials: true,
       perConnectionCredentials: true,
+      controlProviderAccounts: true,
       placeholderReady: false,
     });
     expect(startClaudeGateway).toHaveBeenCalledOnce();
@@ -375,6 +377,8 @@ describe('standalone agent gateway runtime', () => {
       baseUrl: 'https://shared.example/v1',
       apiKey: 'shared-open-code',
     };
+    const claudeAccount = '00000000-0000-0000-0000-000000000003';
+    const codexAccount = '00000000-0000-0000-0000-000000000004';
     const lenaCodex = JSON.stringify({
       tokens: {
         access_token: 'lena-codex',
@@ -401,8 +405,12 @@ describe('standalone agent gateway runtime', () => {
         people: [
           {
             userId: 'lena',
-            claude: { accessToken: 'lena-token' },
-            codex: { sourceRevision: 'a'.repeat(64), authJson: lenaCodex },
+            claude: { accessToken: 'lena-token', connectionId: claudeAccount },
+            codex: {
+              sourceRevision: 'a'.repeat(64),
+              authJson: lenaCodex,
+              connectionId: codexAccount,
+            },
             opencode: { baseUrl: 'https://lena.example/v1', apiKey: 'lena-oc' },
             openCodeAccounts: [namedOpenCode],
           },
@@ -440,6 +448,19 @@ describe('standalone agent gateway runtime', () => {
     await expect(
       codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
     ).resolves.toBeUndefined();
+    const claudeBadge = 'c'.repeat(43);
+    const codexBadge = 'd'.repeat(43);
+    const controlInstanceBadge = 'b'.repeat(43);
+    const controlGrants = [
+      ['opencode', namedOpenCode.connectionId, badge],
+      ['claude', claudeAccount, claudeBadge],
+      ['codex', codexAccount, codexBadge],
+    ].map(([provider, connectionId, badge]) => ({
+      projectId: CONTROL_PLANE_GATEWAY_PROJECT_ID,
+      provider,
+      digest: openCodeTurnBadgeDigest(badge!),
+      connectionId,
+    }));
     const grantServer = createServer((socket) => {
       socket.setEncoding('utf8');
       let request = '';
@@ -447,9 +468,24 @@ describe('standalone agent gateway runtime', () => {
         request += chunk;
         if (!request.endsWith('\n')) return;
         const candidate = JSON.parse(request) as Record<string, unknown>;
-        socket.end(
-          Object.entries(grant).every(([key, value]) => candidate[key] === value) ? '1' : '0',
-        );
+        if (
+          controlGrants.some((grant) =>
+            Object.entries(grant).every(([key, value]) => candidate[key] === value),
+          )
+        ) {
+          socket.end(JSON.stringify('lena'));
+        } else if (
+          candidate.projectId === CONTROL_PLANE_GATEWAY_PROJECT_ID &&
+          candidate.provider === 'opencode' &&
+          candidate.connectionId === 'instance' &&
+          candidate.digest === openCodeTurnBadgeDigest(controlInstanceBadge)
+        ) {
+          socket.end('null');
+        } else {
+          socket.end(
+            Object.entries(grant).every(([key, value]) => candidate[key] === value) ? '1' : '0',
+          );
+        }
       });
     });
     await new Promise<void>((resolve, reject) => {
@@ -471,8 +507,27 @@ describe('standalone agent gateway runtime', () => {
       ).resolves.toBeUndefined();
       await expect(
         codex?.opencodeCredential?.(control, namedOpenCode.connectionId, badge),
+      ).resolves.toEqual(namedCredential);
+      await expect(codex?.opencodeCredential?.(control)).resolves.toBeUndefined();
+      await expect(
+        codex?.opencodeCredential?.(control, 'instance', badge),
       ).resolves.toBeUndefined();
-      await expect(codex?.opencodeCredential?.(control)).resolves.toEqual(base.opencode);
+      await expect(
+        codex?.opencodeCredential?.(control, 'instance', controlInstanceBadge),
+      ).resolves.toEqual(base.opencode);
+      await expect(claude?.accessToken(CONTROL_PLANE_GATEWAY_PROJECT_ID, control)).rejects.toThrow(
+        'no login',
+      );
+      await expect(
+        claude?.accessToken(CONTROL_PLANE_GATEWAY_PROJECT_ID, control, claudeAccount, claudeBadge),
+      ).resolves.toBe('lena-token');
+      await expect(codex?.credential(control, codexAccount, claudeBadge)).rejects.toThrow(
+        'no login',
+      );
+      await expect(codex?.credential(control, codexAccount, codexBadge)).resolves.toEqual({
+        accessToken: 'lena-codex',
+        accountId: 'acct-lena',
+      });
       await expect(
         codex?.opencodeCredential?.(admin, '00000000-0000-0000-0000-000000000002', badge),
       ).resolves.toBeUndefined();

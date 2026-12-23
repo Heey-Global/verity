@@ -198,7 +198,7 @@ import {
   runsUnderGvisor
 } from "./verity-memory-guard.mjs";
 import { stopTaggedManagedPids } from "./verity-managed-secret-servers.mjs";
-import { createHash as createHash3, randomUUID as randomUUID4 } from "node:crypto";
+import { createHash as createHash2, randomUUID as randomUUID4 } from "node:crypto";
 import { createConnection as createConnection2 } from "node:net";
 import {
   chmod as chmod5,
@@ -326,7 +326,7 @@ function trustedCliEgressProxyEnv(proxy) {
 
 // features/verity-sandbox-toolkit/src/spawn-broker/launch.mjs
 import { spawn as spawn4 } from "node:child_process";
-import { createHash as createHash2 } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   chmod as chmod4,
   chown as chown3,
@@ -346,7 +346,7 @@ import { basename, join as join5, resolve as resolve2 } from "node:path";
 
 // features/verity-sandbox-toolkit/src/spawn-broker/session-home.mjs
 import { spawn as spawn3 } from "node:child_process";
-import { createHash, randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import {
   chmod as chmod3,
   chown as chown2,
@@ -364,6 +364,49 @@ import {
 import { constants as constants2, lstatSync } from "node:fs";
 import { isAbsolute as isAbsolute2, join as join4 } from "node:path";
 import { fileURLToPath, URL } from "node:url";
+
+// features/verity-sandbox-toolkit/src/spawn-broker/opencode-providers.mjs
+function openCodeProviderNames(config) {
+  return Object.keys(config?.provider ?? {}).filter(
+    (name) => name === "verity" || /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name)
+  );
+}
+function selectControlOpenCodeProvider(request, env) {
+  if (env?.VERITY_CONTROL_MEMORY_URL === void 0) return void 0;
+  const model = request.sessionEnv?.VERITY_SESSION_MODEL;
+  if (typeof model !== "string" || !model.startsWith("verity-")) return void 0;
+  const selected = /^verity-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(.+)$/u.exec(model);
+  if (selected === null) throw new Error("Invalid Control OpenCode model");
+  return { account: selected[1], model: selected[2] };
+}
+function openCodeTurnProviders(config, request, env) {
+  const placeholder = "verity-opencode-gateway-placeholder-v1";
+  if (env?.VERITY_CONTROL_MEMORY_URL !== void 0) {
+    const selection = selectControlOpenCodeProvider(request, env);
+    const account = selection?.account;
+    const provider = account === void 0 ? "verity" : `verity-${account}`;
+    return selection !== void 0 || openCodeProviderNames(config).includes(provider) ? /* @__PURE__ */ new Map([
+      [provider, controlProviderPlaceholder(placeholder, account, request.turnCapability)]
+    ]) : /* @__PURE__ */ new Map();
+  }
+  const names = openCodeProviderNames(config);
+  const scoped = new Map(
+    names.filter((name) => name !== "verity").map((name) => [name, `${placeholder}.${name.slice("verity-".length)}`])
+  );
+  const scopedKeys = new Set(scoped.values());
+  const providers = /* @__PURE__ */ new Map();
+  const turnBadge = providerTurnBadge(request.turnCapability);
+  for (const name of names) {
+    const key = name === "verity" ? config.provider.verity?.options?.apiKey : scoped.get(name);
+    if (typeof key === "string" && key.startsWith(`${placeholder}.`)) {
+      if (turnBadge !== void 0 && scopedKeys.has(key))
+        providers.set(name, `${key}.${turnBadge}`);
+    } else if (name === "verity") {
+      providers.set(name, placeholder);
+    }
+  }
+  return providers;
+}
 
 // features/verity-sandbox-toolkit/src/spawn-broker/process.mjs
 import { spawn as spawn2 } from "node:child_process";
@@ -702,6 +745,7 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
             ok: true,
             protocolVersion: AGENT_SPAWN_PROTOCOL_VERSION,
             managedAgentConfig: true,
+            controlProviderAccounts: true,
             gatewayToolsOnlyVersion: 1,
             persistentSessionHomes: true,
             cacheMaintenanceVersion: 2,
@@ -1160,11 +1204,17 @@ async function acquireRuntimeAdmissionLease(options, exclusive = false) {
 }
 async function reclaimPackageCachesOffline(request, options) {
   const lease = await acquireRuntimeAdmissionLease(options, true);
+  let reclaimed;
   try {
-    return await reclaimPackageCaches(request, { ...options, runtimeAdmissionLockFd: lease.fd });
+    reclaimed = await reclaimThenMeasure(request, {
+      ...options,
+      runtimeAdmissionLockFd: lease.fd
+    });
   } finally {
     await lease.close();
   }
+  reclaimed.report.unownedHomeUsage = await reclaimed.measure();
+  return reclaimed.report;
 }
 async function packageCacheMaintenanceMain(runtimeDir) {
   let input = "";
@@ -1364,7 +1414,188 @@ async function packageCacheLeafMain() {
   process.stdout.write(JSON.stringify(result));
   return true;
 }
+var HOME_USAGE_ENTRIES = 1e5;
+var HOME_USAGE_MS = 5e3;
+var HOME_IDLE_MS = 30 * 24 * 60 * 6e4;
+var HOME_USAGE_MAX_NAMES = 1e4;
+var homeUsageOffsets = /* @__PURE__ */ new Map();
+async function measureHome(home, budget) {
+  const seen = /* @__PURE__ */ new Set();
+  const result = { bytes: 0, cacheBytes: 0, newest: 0 };
+  const stack = [{ path: home, cache: false }];
+  while (stack.length > 0) {
+    if (--budget.entries < 0 || Date.now() > budget.deadline) return void 0;
+    const { path, cache } = stack.pop();
+    const stats = await lstat3(path);
+    result.newest = Math.max(result.newest, stats.mtimeMs);
+    if (stats.nlink > 1 && !stats.isDirectory()) {
+      const key = `${stats.dev}:${stats.ino}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    const bytes = stats.blocks * 512;
+    result.bytes += bytes;
+    if (cache) result.cacheBytes += bytes;
+    if (!stats.isDirectory()) continue;
+    const directory = await opendir(path);
+    for await (const entry of directory)
+      stack.push({
+        path: join4(path, entry.name),
+        cache: cache || path === home && entry.name === "cache"
+      });
+  }
+  return result;
+}
+async function measureHomes(directory, names, start, deadline, entries = HOME_USAGE_ENTRIES, now = Date.now()) {
+  const usage = {
+    measured: 0,
+    oversized: 0,
+    bytes: 0,
+    cacheBytes: 0,
+    idleHomes: 0,
+    idleBytes: 0,
+    oldestChange: null,
+    newestChange: null,
+    complete: true
+  };
+  const sorted = [...names].sort();
+  const budget = { entries, deadline };
+  let next = start;
+  for (let index = 0; index < sorted.length; index++) {
+    const position = (start + index) % sorted.length;
+    let home;
+    try {
+      home = await measureHome(join4(directory, sorted[position]), budget);
+    } catch {
+      usage.complete = false;
+      next = (position + 1) % sorted.length;
+      continue;
+    }
+    if (home === void 0) {
+      usage.complete = false;
+      if (index === 0 && budget.entries < 0) {
+        usage.oversized++;
+        next = (position + 1) % sorted.length;
+      } else next = position;
+      break;
+    }
+    usage.measured++;
+    usage.bytes += home.bytes;
+    usage.cacheBytes += home.cacheBytes;
+    if (now - home.newest >= HOME_IDLE_MS) {
+      usage.idleHomes++;
+      usage.idleBytes += home.bytes;
+    }
+    const at = new Date(home.newest);
+    const changed = at.getUTCFullYear() >= 1970 && at.getUTCFullYear() <= 9999 ? at.toISOString() : null;
+    if (changed !== null) {
+      if (usage.oldestChange === null || changed < usage.oldestChange) usage.oldestChange = changed;
+      if (usage.newestChange === null || changed > usage.newestChange) usage.newestChange = changed;
+    }
+    next = (position + 1) % sorted.length;
+  }
+  return { usage, next };
+}
+async function measureHomesAsOwner(directory, names, start, deadline, options) {
+  const { uid, gid } = validateIdentity(options);
+  if (uid === process.getuid() && gid === process.getgid())
+    return await measureHomes(directory, names, start, deadline);
+  const durationMs = Math.max(1, deadline - Date.now());
+  return await new Promise((resolveResult, rejectResult) => {
+    const child = spawn3(
+      options.setprivPath ?? "/usr/bin/setpriv",
+      [
+        `--reuid=${uid}`,
+        `--regid=${gid}`,
+        "--clear-groups",
+        process.execPath,
+        fileURLToPath(import.meta.url),
+        "--home-usage-leaf"
+      ],
+      { stdio: ["pipe", "pipe", "ignore"], env: { PATH: "/usr/local/bin:/usr/bin:/bin" } }
+    );
+    let output = "";
+    const timer = setTimeout(() => child.kill("SIGKILL"), durationMs + 1e3);
+    child.stdout.on("data", (chunk) => {
+      output += chunk.toString();
+      if (output.length > 4096) child.kill("SIGKILL");
+    });
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      rejectResult(error);
+    });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0 || output.length > 4096)
+        return rejectResult(new Error("session home usage could not be measured"));
+      try {
+        resolveResult(JSON.parse(output));
+      } catch {
+        rejectResult(new Error("invalid session home usage result"));
+      }
+    });
+    child.stdin.on("error", () => {
+    });
+    child.stdin.end(JSON.stringify({ directory, names, start, durationMs }));
+  });
+}
+async function homeUsageLeafMain() {
+  let input = "";
+  for await (const chunk of process.stdin) {
+    input += chunk.toString();
+    if (input.length > 1e6) throw new Error("invalid session home usage request");
+  }
+  const value = JSON.parse(input);
+  if (typeof value.directory !== "string" || !isAbsolute2(value.directory) || !Array.isArray(value.names) || value.names.length > HOME_USAGE_MAX_NAMES || !value.names.every((name) => typeof name === "string" && /^[a-f0-9]{64}$/u.test(name)) || !Number.isSafeInteger(value.start) || value.start < 0 || value.names.length > 0 && value.start >= value.names.length || !Number.isSafeInteger(value.durationMs) || value.durationMs < 1 || value.durationMs > HOME_USAGE_MS || value.entries !== void 0 && (!Number.isSafeInteger(value.entries) || value.entries < 1 || value.entries > HOME_USAGE_ENTRIES))
+    throw new Error("invalid session home usage request");
+  const result = await measureHomes(
+    value.directory,
+    value.names,
+    value.start,
+    Date.now() + value.durationMs,
+    value.entries
+  );
+  process.stdout.write(JSON.stringify(result));
+  return true;
+}
+async function measureUnownedHomes(directory, names, markers, ends, options) {
+  const measured = names.slice(0, HOME_USAGE_MAX_NAMES);
+  const stored = homeUsageOffsets.get(directory);
+  const start = measured.length === 0 ? 0 : stored === void 0 ? Math.floor(Math.random() * measured.length) : stored % measured.length;
+  const deadline = Math.min(Date.now() + HOME_USAGE_MS, ends);
+  const { usage, next } = await measureHomesAsOwner(directory, measured, start, deadline, options);
+  if (!usage || !Number.isSafeInteger(next) || next < 0 || next >= Math.max(1, measured.length) || ![
+    usage.measured,
+    usage.oversized,
+    usage.bytes,
+    usage.cacheBytes,
+    usage.idleHomes,
+    usage.idleBytes
+  ].every((value) => Number.isSafeInteger(value) && value >= 0) || typeof usage.complete !== "boolean")
+    throw new Error("invalid session home usage result");
+  homeUsageOffsets.set(directory, next);
+  const plainTime = (value) => typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u.test(value) ? value : null;
+  return {
+    homes: names.length,
+    measured: usage.measured,
+    oversized: usage.oversized,
+    bytes: usage.bytes,
+    cacheBytes: usage.cacheBytes,
+    idleHomes: usage.idleHomes,
+    idleBytes: usage.idleBytes,
+    oldestChange: plainTime(usage.oldestChange),
+    newestChange: plainTime(usage.newestChange),
+    complete: usage.complete && measured.length === names.length,
+    withDeletedMarker: names.filter((name) => markers.has(name)).length,
+    deletedMarkers: markers.size
+  };
+}
 async function reclaimPackageCaches(request, options) {
+  const { report, measure } = await reclaimThenMeasure(request, options);
+  report.unownedHomeUsage = await measure();
+  return report;
+}
+async function reclaimThenMeasure(request, options) {
   if (!Array.isArray(request.sessionIds) || request.sessionIds.length > 1e3 || new Set(request.sessionIds).size !== request.sessionIds.length || !Number.isSafeInteger(request.maxBytes) || request.maxBytes <= 0)
     throw new Error("invalid package cache reclamation request");
   const homes = request.sessionIds.map(
@@ -1387,8 +1618,10 @@ async function reclaimPackageCaches(request, options) {
   const budget = { entries: 0, deadline: Date.now() + 15e3 };
   let safeHomes = true;
   let unownedHomes = 0;
+  const unownedNames = [];
+  const deletedMarkers = /* @__PURE__ */ new Set();
+  const directory = join4(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, "session-homes");
   try {
-    const directory = join4(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, "session-homes");
     const metadata2 = await lstat3(directory).catch((error) => {
       if (error.code === "ENOENT") return void 0;
       throw error;
@@ -1401,8 +1634,12 @@ async function reclaimPackageCaches(request, options) {
       for await (const entry of entries) {
         if (++budget.entries > 1e5 || Date.now() > budget.deadline)
           throw new Error("package cache inventory limit");
-        if (/^[a-f0-9]{64}$/u.test(entry.name) && !owned.has(join4(directory, entry.name)))
+        if (/^[a-f0-9]{64}$/u.test(entry.name) && !owned.has(join4(directory, entry.name))) {
           unownedHomes++;
+          unownedNames.push(entry.name);
+        }
+        if (/^[a-f0-9]{64}\.deleted$/u.test(entry.name))
+          deletedMarkers.add(entry.name.slice(0, 64));
       }
     }
   } catch (error) {
@@ -1461,7 +1698,16 @@ async function reclaimPackageCaches(request, options) {
   } finally {
     await lease?.close();
   }
-  return report;
+  const measure = async () => safeHomes ? await measureUnownedHomes(
+    directory,
+    unownedNames,
+    deletedMarkers,
+    // Ends within the reclamation budget plus its own, however long reclamation took:
+    // the offline helper stops the broker after 25 s.
+    budget.deadline + HOME_USAGE_MS,
+    options
+  ).catch(() => null) : null;
+  return { report, measure };
 }
 async function claimSessionHome(request, options) {
   const sessionId = request.sessionEnv?.VERITY_SESSION_ID;
@@ -1630,12 +1876,13 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
     );
     if (request.command === "opencode-acp") {
       const configPath = options.env?.OPENCODE_CONFIG;
-      if (typeof configPath !== "string")
+      const selection = selectControlOpenCodeProvider(request, options.env);
+      if (selection === void 0 && typeof configPath !== "string")
         throw new Error("Wiki isolation requires configured OpenCode models");
-      const config = JSON.parse(await readFile3(configPath, "utf8"));
+      const config = selection === void 0 ? JSON.parse(await readFile3(configPath, "utf8")) : {};
       const provider = Object.fromEntries(
         [...openCodeTurnProviders(config, request, options.env)].map(([name, apiKey]) => {
-          const { models } = config.provider[name];
+          const models = selection === void 0 ? config.provider[name].models : { [selection.model]: {} };
           if (!models || typeof models !== "object" || Array.isArray(models))
             throw new Error("Invalid OpenCode model gateway configuration");
           return [
@@ -1796,33 +2043,6 @@ function restrictedOpenCodePermissions() {
     { action: "*", resource: "*", effect: "deny" },
     { action: "verity_*", resource: "*", effect: "allow" }
   ];
-}
-function openCodeProviderNames(config) {
-  return Object.keys(config?.provider ?? {}).filter(
-    (name) => name === "verity" || /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name)
-  );
-}
-function openCodeTurnProviders(config, request, env) {
-  const placeholder = "verity-opencode-gateway-placeholder-v1";
-  const names = openCodeProviderNames(config);
-  const scoped = new Map(
-    names.filter((name) => name !== "verity").map((name) => [name, `${placeholder}.${name.slice("verity-".length)}`])
-  );
-  const scopedKeys = new Set(scoped.values());
-  const providers = /* @__PURE__ */ new Map();
-  const turnCapability = request.turnCapability;
-  const allowScoped = typeof turnCapability === "string" && TURN_CAPABILITY_PATTERN.test(turnCapability) && env?.VERITY_CONTROL_MEMORY_URL === void 0;
-  const turnBadge = allowScoped ? createHash("sha256").update(`verity.opencode-turn.v1\0${turnCapability}`).digest("base64url") : void 0;
-  for (const name of names) {
-    const key = name === "verity" ? config.provider.verity?.options?.apiKey : scoped.get(name);
-    if (typeof key === "string" && key.startsWith(`${placeholder}.`)) {
-      if (turnBadge !== void 0 && scopedKeys.has(key))
-        providers.set(name, `${key}.${turnBadge}`);
-    } else if (name === "verity") {
-      providers.set(name, placeholder);
-    }
-  }
-  return providers;
 }
 function restrictedOpenCodePolicies(providers = ["verity"]) {
   return [
@@ -2872,7 +3092,7 @@ async function materializeTrustedCliEntryScript(request, options) {
     throw new Error("trusted CLI entry script is not at the attested argument position");
   }
   const bytes = await agentWorkspaceRead("readEntry", request.entryScript.path, options);
-  const digest = createHash2("sha256").update(bytes).digest("hex");
+  const digest = createHash("sha256").update(bytes).digest("hex");
   if (digest !== request.entryScript.sha256) {
     throw new Error("trusted CLI entry script content hash changed after approval");
   }
@@ -3051,7 +3271,7 @@ async function runnerStackHealth(options = {}) {
       const stat = read(`/proc/${pid}/stat`);
       if (stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/u)[19] !== startTime || !read(`/proc/${pid}/cmdline`).includes("/usr/local/bin/verity-egress-connector"))
         throw new Error("stale identity");
-      const hash = createHash3("sha256");
+      const hash = createHash2("sha256");
       for (const name of [
         "VERITY_CLAUDE_EGRESS_URL",
         "VERITY_CLAUDE_EGRESS_AUTHORITY",
@@ -3067,7 +3287,7 @@ async function runnerStackHealth(options = {}) {
       ]) {
         const path = env[name];
         if (!path || !isAbsolute3(path)) throw new Error("missing configuration");
-        hash.update(`${createHash3("sha256").update(read(path)).digest("hex")}  ${path}
+        hash.update(`${createHash2("sha256").update(read(path)).digest("hex")}  ${path}
 `);
       }
       if (fingerprint !== hash.digest("hex")) throw new Error("configuration changed");
@@ -3183,6 +3403,14 @@ var MAX_ARGS_BYTES = 2 * 1024 * 1024;
 var SAFE_CORRELATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 var SPAWNABLE_AGENT_COMMANDS = /* @__PURE__ */ new Set(["claude-agent-acp", "codex-acp", "opencode-acp"]);
 var TURN_CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+function providerTurnBadge(capability) {
+  return typeof capability === "string" && TURN_CAPABILITY_PATTERN.test(capability) ? createHash2("sha256").update(`verity.opencode-turn.v1\0${capability}`).digest("base64url") : void 0;
+}
+function controlProviderPlaceholder(base, account, capability) {
+  const badge = providerTurnBadge(capability);
+  if (badge === void 0) throw new Error("Control model access requires a turn capability");
+  return `${base}.${account ?? "instance"}.${badge}`;
+}
 function unsignedCommitsConfig(source) {
   const raw = source.GIT_CONFIG_COUNT;
   const count = raw !== void 0 && /^\d{1,3}$/u.test(raw) ? Number(raw) : 0;
@@ -3506,7 +3734,7 @@ async function validateSpawnRequest(raw, options) {
       }
       const entry = await agentWorkspaceRead("lstat", canonical, options);
       if (!entry.isFile()) throw new Error("trusted CLI entry script must be a regular file");
-      const digest = createHash3("sha256").update(await agentWorkspaceRead("readEntry", canonical, options)).digest("hex");
+      const digest = createHash2("sha256").update(await agentWorkspaceRead("readEntry", canonical, options)).digest("hex");
       if (digest !== raw.entryScript.sha256) {
         throw new Error("trusted CLI entry script content hash changed after approval");
       }
@@ -3614,7 +3842,11 @@ function childEnvironment(command, source = process.env, sessionEnv = void 0, tu
   const account = runtimeContext.VERITY_SESSION_ACCOUNT;
   if (account !== void 0 && !SESSION_ENV_VALUE_SHAPES.VERITY_SESSION_ACCOUNT.test(account))
     throw new Error("invalid agent session account");
-  const accountPlaceholder = (base) => account === void 0 ? base : `${base}.${account}`;
+  const accountPlaceholder = (base) => {
+    if (source.VERITY_CONTROL_MEMORY_URL !== void 0)
+      return controlProviderPlaceholder(base, account, turnCapability);
+    return account === void 0 ? base : `${base}.${account}`;
+  };
   const connectorUrl = source.VERITY_CLAUDE_CONNECTOR_URL;
   const isClaude = command === "claude-agent-acp";
   const connectorEnv = isClaude && isLocalConnectorUrl(connectorUrl) ? {
@@ -3627,7 +3859,7 @@ function childEnvironment(command, source = process.env, sessionEnv = void 0, tu
     // has to re-supply it (`verity-code-review`'s isolated reviewer) would
     // otherwise have to guess from ANTHROPIC_BASE_URL looking loopback, which
     // is also true of an unrelated local Anthropic-compatible proxy.
-    VERITY_CLAUDE_EGRESS: "1"
+    VERITY_CLAUDE_EGRESS: source.VERITY_CONTROL_MEMORY_URL === void 0 ? "1" : "turn"
   } : {};
   return {
     // First, so every fixed key below wins over anything a request supplied.
@@ -3696,6 +3928,7 @@ function childEnvironment(command, source = process.env, sessionEnv = void 0, tu
     ...command === "opencode-acp" ? {
       ...copy("XDG_CONFIG_HOME"),
       ...copy("OPENCODE_CONFIG"),
+      ...source.VERITY_CONTROL_MEMORY_URL === void 0 ? {} : { VERITY_OPENCODE_CONTROL_REVIEW: "1" },
       // Repository config is executable policy: it can redefine the plan
       // agent, replace providers/MCP servers and load local tools. These
       // flags must be fixed here, never inherited from the container or turn.
@@ -3760,7 +3993,7 @@ async function waitForSessionHome(home) {
 function sessionHomePath(runtimeDir, sessionId) {
   if (typeof sessionId !== "string" || !sessionId || sessionId.length > 256 || hasControlCharacter(sessionId))
     throw new Error("invalid session id");
-  return join6(runtimeDir, "session-homes", createHash3("sha256").update(sessionId).digest("hex"));
+  return join6(runtimeDir, "session-homes", createHash2("sha256").update(sessionId).digest("hex"));
 }
 async function policyWrite(path, content, options = {}) {
   const temporary = `${path}.${randomUUID4()}.tmp`;
@@ -3825,7 +4058,7 @@ if (invokedPath === fileURLToPath2(import.meta.url)) {
   const runtimeDir = process.env.VERITY_RUNNER_RUNTIME ?? DEFAULT_RUNTIME_DIR;
   const controlDir = process.env.VERITY_AGENT_BROKER_RUNTIME ?? DEFAULT_CONTROL_DIR;
   const sharedSessionRoot = process.env.VERITY_AGENT_SHARED_SESSION_ROOT === "1" || process.env.VERITY_AGENT_SHARED_SESSION_ROOT === "true" ? SHARED_SESSION_ROOT : void 0;
-  const launch = process.argv[2] === "--reclaim-package-caches-maintenance" ? packageCacheMaintenanceMain(runtimeDir) : process.argv[2] === "--package-cache-leaf" ? packageCacheLeafMain() : process.argv[2] === "--probe" ? probeAgentSpawnBroker(controlDir) : runAgentSpawnBroker({
+  const launch = process.argv[2] === "--reclaim-package-caches-maintenance" ? packageCacheMaintenanceMain(runtimeDir) : process.argv[2] === "--package-cache-leaf" ? packageCacheLeafMain() : process.argv[2] === "--home-usage-leaf" ? homeUsageLeafMain() : process.argv[2] === "--probe" ? probeAgentSpawnBroker(controlDir) : runAgentSpawnBroker({
     runtimeDir,
     controlDir,
     ...sharedSessionRoot === void 0 ? {} : { sharedSessionRoot },

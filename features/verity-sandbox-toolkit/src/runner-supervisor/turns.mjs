@@ -793,7 +793,7 @@ export async function sessionHomeRequest(kind, sessionId, migration = {}) {
   });
 }
 
-export async function brokerStorageRequest(request) {
+export async function brokerStorageRequest(request, timeoutMs = 30_000) {
   return await new Promise((resolve, reject) => {
     const socket = createConnection(
       process.env.VERITY_AGENT_SPAWN_BROKER_SOCKET ??
@@ -808,7 +808,7 @@ export async function brokerStorageRequest(request) {
       if (error) reject(error);
       else resolve(response ?? { ok: true });
     };
-    socket.setTimeout(30000, () => finish(new Error('runner storage request timed out')));
+    socket.setTimeout(timeoutMs, () => finish(new Error('runner storage request timed out')));
     socket.once('error', finish);
     socket.once('connect', () => socket.write(JSON.stringify(request) + '\n'));
     socket.on('data', (chunk) => {

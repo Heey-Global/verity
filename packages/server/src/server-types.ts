@@ -298,6 +298,8 @@ export interface SessionPrSummary {
    * no checks at all, so `pipeline`/`mergeable` alone can't tell it apart from a PR
    * whose CI simply hasn't started. */
   mergeState?: PullRequestStatus['mergeState'];
+  /** The review lock's verdict on the head, so Home offers no Merge Verity refuses. */
+  reviewHead?: PullRequestStatus['reviewHead'];
 }
 
 export interface SessionSummary extends SessionRecord {

@@ -267,7 +267,19 @@ const SPAWNABLE_AGENT_COMMANDS = new Set(['claude-agent-acp', 'codex-acp', 'open
  * route can tell which turn, and so whose turn, is calling. It travels as its own
  * request field rather than in `sessionEnv`, whose key list older brokers enforce.
  */
-export const TURN_CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+const TURN_CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+
+export function providerTurnBadge(capability) {
+  return typeof capability === 'string' && TURN_CAPABILITY_PATTERN.test(capability)
+    ? createHash('sha256').update(`verity.opencode-turn.v1\0${capability}`).digest('base64url')
+    : undefined;
+}
+
+export function controlProviderPlaceholder(base, account, capability) {
+  const badge = providerTurnBadge(capability);
+  if (badge === undefined) throw new Error('Control model access requires a turn capability');
+  return `${base}.${account ?? 'instance'}.${badge}`;
+}
 
 /**
  * The person a turn's commits are authored by (see packages/session/src/git-author.ts,
@@ -966,7 +978,11 @@ export function childEnvironment(
   if (account !== undefined && !SESSION_ENV_VALUE_SHAPES.VERITY_SESSION_ACCOUNT.test(account))
     // Never the default instead: the turn was started on this account.
     throw new Error('invalid agent session account');
-  const accountPlaceholder = (base) => (account === undefined ? base : `${base}.${account}`);
+  const accountPlaceholder = (base) => {
+    if (source.VERITY_CONTROL_MEMORY_URL !== undefined)
+      return controlProviderPlaceholder(base, account, turnCapability);
+    return account === undefined ? base : `${base}.${account}`;
+  };
   const connectorUrl = source.VERITY_CLAUDE_CONNECTOR_URL;
   const isClaude = command === 'claude-agent-acp';
   const connectorEnv =
@@ -981,7 +997,7 @@ export function childEnvironment(
           // has to re-supply it (`verity-code-review`'s isolated reviewer) would
           // otherwise have to guess from ANTHROPIC_BASE_URL looking loopback, which
           // is also true of an unrelated local Anthropic-compatible proxy.
-          VERITY_CLAUDE_EGRESS: '1',
+          VERITY_CLAUDE_EGRESS: source.VERITY_CONTROL_MEMORY_URL === undefined ? '1' : 'turn',
         }
       : {};
   return {
@@ -1056,6 +1072,9 @@ export function childEnvironment(
       ? {
           ...copy('XDG_CONFIG_HOME'),
           ...copy('OPENCODE_CONFIG'),
+          ...(source.VERITY_CONTROL_MEMORY_URL === undefined
+            ? {}
+            : { VERITY_OPENCODE_CONTROL_REVIEW: '1' }),
           // Repository config is executable policy: it can redefine the plan
           // agent, replace providers/MCP servers and load local tools. These
           // flags must be fixed here, never inherited from the container or turn.

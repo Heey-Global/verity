@@ -34,7 +34,7 @@ export interface UseModels {
 export function useModels(
   client: VerityClient,
   enabled = true,
-  /** Narrows the list to the project's allowed agents. */
+  /** A project id narrows the catalog. Null selects projectless Verity Control. */
   projectId?: string | null,
 ): UseModels {
   const [models, setModels] = useState<string[]>([]);
@@ -72,15 +72,12 @@ export function useModels(
         mounted.current && id === reqId.current && !controller.signal.aborted;
       setLoading(true);
       try {
-        const res = await client.listModels(projectId ?? undefined, controller.signal);
+        const res = await client.listModels(projectId, controller.signal);
         if (!fresh()) return;
-        const supported = (model: string) => projectId !== null || !model.startsWith('verity-');
-        setModels(res.models.filter(supported));
-        setModelOrder((res.modelOrder ?? res.models).filter(supported));
-        setMoreModels((res.moreModels ?? []).filter(supported));
-        setDefaultModel(
-          res.default !== undefined && supported(res.default) ? res.default : undefined,
-        );
+        setModels(res.models);
+        setModelOrder(res.modelOrder ?? res.models);
+        setMoreModels(res.moreModels ?? []);
+        setDefaultModel(res.default);
         setAllowedAgents(res.allowedAgents);
         setError(undefined);
       } catch (caught) {

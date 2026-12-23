@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
 // The spawn broker builds every agent's environment in `childEnvironment`. A
@@ -11,6 +12,7 @@ const load = async () =>
       command: string,
       source: NodeJS.ProcessEnv,
       sessionEnv?: Record<string, string>,
+      capability?: string,
     ) => Record<string, string | undefined>;
   };
 
@@ -42,6 +44,38 @@ describe('agent account placeholder', () => {
       expect(() =>
         childEnvironment('claude-agent-acp', source, { VERITY_SESSION_ACCOUNT: account }),
       ).toThrow('invalid agent session account');
+    },
+  );
+});
+
+describe('Control account placeholder', () => {
+  const control = {
+    ...source,
+    VERITY_CONTROL_MEMORY_URL: 'http://verity/internal/control-plane/memory',
+  };
+  const capability = 'A'.repeat(43);
+  const proof = createHash('sha256')
+    .update(`verity.opencode-turn.v1\0${capability}`)
+    .digest('base64url');
+
+  const claudePlaceholder = 'verity-claude-egress-placeholder-v1';
+  const codexPlaceholder = 'verity-codex-gateway-placeholder-v1';
+  it.each([
+    ['claude-agent-acp', 'CLAUDE_CODE_OAUTH_TOKEN', claudePlaceholder],
+    ['codex-acp', 'VERITY_CODEX_PLACEHOLDER', codexPlaceholder],
+  ])(
+    'binds %s credentials, including the instance account, to the turn',
+    async (command, key, base) => {
+      const { childEnvironment } = await load();
+      expect(
+        childEnvironment(command, control, { VERITY_SESSION_ACCOUNT: ACCOUNT }, capability)[key],
+      ).toBe(`${base}.${ACCOUNT}.${proof}`);
+      expect(childEnvironment(command, control, undefined, capability)[key]).toBe(
+        `${base}.instance.${proof}`,
+      );
+      expect(() => childEnvironment(command, control)).toThrow(
+        'Control model access requires a turn capability',
+      );
     },
   );
 });

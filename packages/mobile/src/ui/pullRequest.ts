@@ -76,7 +76,7 @@ export function pullRequestStatusText(pr: PullRequestStatusView): string {
 }
 
 export type PullRequestBlockReason =
-  'permission' | 'rejected' | 'conflict' | 'ci_failed' | 'blocked';
+  'permission' | 'rejected' | 'conflict' | 'ci_failed' | 'review_missing' | 'blocked';
 
 /**
  * What the merge button shows. `waiting` covers every state that resolves on its
@@ -98,6 +98,7 @@ const BLOCK_LABELS: Record<PullRequestBlockReason, string> = {
   rejected: 'Blocked',
   conflict: 'Conflict',
   ci_failed: 'CI failed',
+  review_missing: 'Review missing',
   blocked: 'Blocked',
 };
 
@@ -135,6 +136,9 @@ export function pullRequestMergeButton(
     return blocked('blocked');
   }
   if (pr.mergeable === true) {
+    // The code host would merge it, but Verity's review lock refuses this head
+    // (docs/code-review-receipts.md): no Merge the Server would refuse.
+    if (pr.reviewHead === 'missing') return blocked('review_missing');
     if (pr.viewerCanMerge === false) return blocked('permission');
     return { kind: 'merge', label: 'Merge' };
   }

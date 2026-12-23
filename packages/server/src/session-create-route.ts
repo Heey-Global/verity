@@ -1,8 +1,4 @@
-import {
-  CONTROL_OPEN_CODE_MODEL_ERROR,
-  controlOpenCodeSelectionRefusal,
-  parseOpenCodeModel,
-} from './opencode-access.js';
+import { controlOpenCodeSelectionRefusal } from './opencode-access.js';
 import { parseSpawnRequestBody, type SpawnBody } from './session-create-schema.js';
 import { isLocalProject } from '@verity/store';
 import { randomUUID } from 'node:crypto';
@@ -12,6 +8,7 @@ import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { parseOwnerRepo } from './canonical.js';
 import {
   CONTROL_PLANE_PROJECT_OWNER,
+  CONTROL_PLANE_PROJECT_ID,
   CONTROL_PLANE_PROJECT_REPO,
 } from './control-plane-project.js';
 import { createGitWorktreeProvisioner, type WorktreeProvisioner } from './worktree.js';
@@ -50,7 +47,8 @@ export interface SessionCreateRouteDeps extends Pick<
   };
   worktrees: WorktreeProvisioner;
   /** Whether `model` is usable for a project session of `viewer`, on their own accounts. */
-  isConfiguredProjectSessionModel: (model: string | undefined, viewer?: string) => Promise<boolean>;
+  isConfiguredProjectSessionModel: import('./server-models.js').ServerModels['isConfiguredProjectSessionModel'];
+  resolveControlModel: (projectId: string | null, viewer: string) => Promise<string | undefined>;
   advancedModeEnabled: () => Promise<boolean>;
   ensureVerityControlProject: () => Promise<ProjectRecord>;
   projectsBeingDeleted: ReadonlySet<string>;
@@ -143,15 +141,7 @@ export function registerSessionCreateRoute(
     let projectSettings: ProjectSettingsRecord | undefined;
     let projectWorktrees: WorktreeProvisioner | undefined;
     let effectiveModel = body.model;
-    let controlRunner = body.projectId === undefined && body.project === undefined;
-    if (
-      body.projectId === undefined &&
-      body.project === undefined &&
-      parseOpenCodeModel(effectiveModel)?.connectionId !== undefined
-    ) {
-      reply.code(400);
-      return { error: CONTROL_OPEN_CODE_MODEL_ERROR };
-    }
+    let controlRunner = false;
     // Models come from the accounts that serve this person's own turns.
     const viewer = request.localUserId ?? legacyAdministratorId;
     // Every session belongs to a project. The one exception, Verity Control
@@ -169,48 +159,52 @@ export function registerSessionCreateRoute(
         return { error: 'invalid project' };
       }
       if (
-        parsed !== undefined &&
-        parsed.owner.toLowerCase() === CONTROL_PLANE_PROJECT_OWNER &&
-        parsed.repo.toLowerCase() === CONTROL_PLANE_PROJECT_REPO
+        body.projectId === CONTROL_PLANE_PROJECT_ID ||
+        (parsed !== undefined &&
+          parsed.owner.toLowerCase() === CONTROL_PLANE_PROJECT_OWNER &&
+          parsed.repo.toLowerCase() === CONTROL_PLANE_PROJECT_REPO)
       ) {
+        controlRunner = true;
         if (!(await deps.advancedModeEnabled())) {
           reply.code(404);
-          return { error: `project ${body.project} is not in the fleet registry` };
+          return {
+            error: `project ${body.projectId ?? body.project ?? ''} is not in the fleet registry`,
+          };
         }
-        controlRunner = true;
         const project = await deps.ensureVerityControlProject();
+        if (deps.mayStartIn !== undefined) {
+          const allowed = await deps.mayStartIn(viewer, project.id);
+          if (allowed !== 'allow') {
+            reply.code(allowed === 'not_found' ? 404 : 403);
+            return allowed === 'not_found'
+              ? {
+                  error: `project ${body.projectId ?? body.project ?? ''} is not in the fleet registry`,
+                }
+              : { error: 'You may not start sessions in this project.' };
+          }
+        }
         projectSettings = await deps.projectSettingsStore().getProjectSettings(project.id);
-        effectiveModel = body.model ?? projectSettings?.defaultModel ?? undefined;
+        effectiveModel = body.model ?? (await deps.resolveControlModel(project.id, viewer));
         if (body.model !== undefined && !isModelAllowedForProject(body.model, projectSettings)) {
           reply.code(400);
           return { error: new ProjectAgentNotAllowedError(body.model).message };
         }
         const allowedAgents = projectSettings?.allowedAgents ?? null;
-        if (allowedAgents !== null) {
-          effectiveModel =
-            body.model ??
-            resolveProjectDefaultModel(
-              await deps.availableModels({
-                allowLegacyCodexFallback: true,
-                viewer,
-                instanceControl: true,
-              }),
-              projectSettings,
-              (model) =>
-                deps.isProjectSessionModel(model) &&
-                controlOpenCodeSelectionRefusal(model, viewer) === undefined,
-            );
-          if (effectiveModel === undefined) {
-            reply.code(400);
-            return { error: new NoAllowedAgentError(allowedAgents).message };
-          }
+        if (effectiveModel === undefined) {
+          reply.code(400);
+          return {
+            error:
+              allowedAgents === null
+                ? 'No model is available for Verity Control.'
+                : new NoAllowedAgentError(allowedAgents).message,
+          };
         }
         const refusal = controlOpenCodeSelectionRefusal(effectiveModel, viewer);
         if (refusal !== undefined) {
           reply.code(400);
           return { error: refusal };
         }
-        if (!(await deps.isConfiguredProjectSessionModel(effectiveModel))) {
+        if (!(await deps.isConfiguredProjectSessionModel(effectiveModel, viewer, true))) {
           reply.code(400);
           return { error: deps.PROJECT_MODEL_ERROR };
         }
@@ -288,10 +282,7 @@ export function registerSessionCreateRoute(
         controlRunner = project.kind === 'control_plane';
         if (
           body.model !== undefined &&
-          !(await deps.isConfiguredProjectSessionModel(
-            body.model,
-            controlRunner ? undefined : viewer,
-          ))
+          !(await deps.isConfiguredProjectSessionModel(body.model, viewer, controlRunner))
         ) {
           reply.code(400);
           return { error: deps.PROJECT_MODEL_ERROR };
@@ -321,12 +312,7 @@ export function registerSessionCreateRoute(
               isModelAllowedForProject(model, settings),
           );
         }
-        if (
-          !(await deps.isConfiguredProjectSessionModel(
-            effectiveModel,
-            controlRunner ? undefined : viewer,
-          ))
-        ) {
+        if (!(await deps.isConfiguredProjectSessionModel(effectiveModel, viewer, controlRunner))) {
           reply.code(400);
           return { error: deps.PROJECT_MODEL_ERROR };
         }
@@ -368,6 +354,10 @@ export function registerSessionCreateRoute(
           }
         }
         if (controlRunner) {
+          if (effectiveModel === undefined) {
+            reply.code(400);
+            return { error: 'No model is available for Verity Control.' };
+          }
           const refusal = controlOpenCodeSelectionRefusal(effectiveModel, viewer);
           if (refusal !== undefined) {
             reply.code(400);
@@ -474,11 +464,10 @@ export function registerSessionCreateRoute(
     if (projectWorktree !== undefined && projectWorktrees !== undefined) {
       allocatedWorktree = projectWorktrees;
     }
-    if (effectiveModel === undefined) {
+    if (effectiveModel === undefined && !controlRunner) {
       const available = await deps.availableModels({
         allowLegacyCodexFallback: true,
         viewer,
-        instanceControl: controlRunner,
       });
       const remembered = await deps.eventStore.getLastCreatedSessionModel(projectId ?? null);
       const lastUsed =
@@ -489,13 +478,6 @@ export function registerSessionCreateRoute(
         (projectId === undefined || deps.isProjectSessionModel(candidate))
       ) {
         effectiveModel = candidate;
-      }
-    }
-    if (controlRunner) {
-      const refusal = controlOpenCodeSelectionRefusal(effectiveModel, viewer);
-      if (refusal !== undefined) {
-        reply.code(400);
-        return { error: refusal };
       }
     }
     // A client-minted id (see `spawnBody.sessionId`) is used verbatim — the app has

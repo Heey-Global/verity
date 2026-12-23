@@ -7,13 +7,16 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   acquirePackageCacheLease,
@@ -414,6 +417,105 @@ describe('broker package caches', () => {
     expect(report).toMatchObject({ legacyBytes: null, removedBytes: 0, usageComplete: false });
     expect(report.blockers).toContain('session home ownership is unknown');
     expect((await lstat(path)).isDirectory()).toBe(true);
+  });
+
+  it('measures unowned homes read-only: size, cache share, age and deletion markers', async () => {
+    const idle = await legacy('stranger-idle');
+    const fresh = await legacy('stranger-fresh');
+    await writeFile(join(idle.home, 'state', 'transcript'), 'agent transcript');
+    // Old enough to count as idle: every entry of the home unchanged for 40 days.
+    const old = new Date(Date.now() - 40 * 24 * 60 * 60_000);
+    const age = async (path: string): Promise<void> => {
+      const stats = await lstat(path);
+      if (stats.isDirectory()) for (const name of await readdir(path)) await age(join(path, name));
+      await utimes(path, old, old);
+    };
+    await age(idle.home);
+    // An agent can set any time; a year beyond 9999 is left out of the range.
+    await utimes(join(fresh.home, 'tmp'), new Date(8.64e15), new Date(8.64e15));
+    await writeFile(`${fresh.home}.deleted`, '{}');
+    const owned = await legacy('owned');
+    const report = await reclaimPackageCaches({ sessionIds: ['owned'], maxBytes: cap }, options);
+    expect(report.unownedHomeUsage).toMatchObject({
+      homes: 2,
+      measured: 2,
+      withDeletedMarker: 1,
+      deletedMarkers: 1,
+      idleHomes: 1,
+      complete: true,
+    });
+    const unowned = report.unownedHomeUsage!;
+    expect(unowned.cacheBytes).toBeGreaterThan(0);
+    expect(unowned.bytes).toBeGreaterThan(unowned.cacheBytes);
+    expect(unowned.idleBytes).toBeGreaterThan(0);
+    expect(unowned.idleBytes).toBeLessThan(unowned.bytes);
+    expect(unowned.oldestChange).toMatch(/^\d{4}-/u);
+    expect(unowned.newestChange === null || unowned.newestChange.startsWith('+')).toBe(false);
+    // Nothing of an unowned home is touched.
+    for (const home of [idle, fresh]) expect((await lstat(home.path)).isDirectory()).toBe(true);
+    expect(await readFile(join(idle.home, 'state', 'transcript'), 'utf8')).toBe('agent transcript');
+    // The requested home's idle cache is reclaimed as before.
+    await expect(lstat(owned.path)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('skips a home that exceeds a whole pass and resumes after it in the owner helper', async () => {
+    const names: string[] = [];
+    for (const id of ['first', 'second', 'third']) {
+      const { home } = await legacy(id);
+      names.push(basename(home));
+    }
+    names.sort();
+    const big = join(root, 'session-homes', names[0]!, 'state');
+    for (let index = 0; index < 60; index++) await writeFile(join(big, `file-${index}`), 'x');
+    const leaf = (start: number, durationMs = 5_000) => {
+      const result = spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL(
+              '../../../features/verity-sandbox-toolkit/bin/verity-agent-spawn-broker.mjs',
+              import.meta.url,
+            ),
+          ),
+          '--home-usage-leaf',
+        ],
+        {
+          input: JSON.stringify({
+            directory: join(root, 'session-homes'),
+            names,
+            start,
+            durationMs,
+            entries: 40,
+          }),
+        },
+      );
+      expect(result.status).toBe(0);
+      return JSON.parse(result.stdout.toString()) as {
+        usage: { measured: number; oversized: number; complete: boolean };
+        next: number;
+      };
+    };
+    // The oversized home is first: it is counted and the next pass starts after it.
+    const first = leaf(0);
+    expect(first.usage).toMatchObject({ measured: 0, oversized: 1, complete: false });
+    expect(first.next).toBe(1);
+    // Cut short by time rather than entries, a home is retried, not skipped.
+    const late = leaf(1, 1);
+    expect(late.usage.oversized).toBe(0);
+    const second = leaf(first.next);
+    expect(second.usage).toMatchObject({ measured: 2, oversized: 0 });
+    expect(second.next).toBe(0);
+  });
+
+  it('reports no unowned home usage when every home belongs to a requested session', async () => {
+    await legacy('owned');
+    const report = await reclaimPackageCaches({ sessionIds: ['owned'], maxBytes: cap }, options);
+    expect(report.unownedHomeUsage).toMatchObject({
+      homes: 0,
+      measured: 0,
+      bytes: 0,
+      complete: true,
+    });
   });
 
   it('reclaims idle requested homes, retains a home whose lock a live child holds, and reports unowned homes once', async () => {

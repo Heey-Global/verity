@@ -124,6 +124,35 @@ describe('pullRequestMergeButton', () => {
   const idle = { merging: false, mergeRejected: false };
   const green = { completed: 3, total: 3, successful: 3, failed: 0, pending: 0 };
 
+  it('holds a head Verity has no review for, after conflicts and failed CI', () => {
+    const ready = { pipeline: 'success' as const, checks: green, mergeable: true };
+    expect(pullRequestMergeButton(pr({ ...ready, reviewHead: 'missing' }), idle)).toEqual({
+      kind: 'blocked',
+      reason: 'review_missing',
+      label: 'Review missing',
+    });
+    expect(pullRequestMergeButton(pr({ ...ready, reviewHead: 'cleared' }), idle)).toEqual({
+      kind: 'merge',
+      label: 'Merge',
+    });
+    expect(
+      pullRequestMergeButton(
+        pr({ ...ready, pipeline: 'failure', mergeable: false, reviewHead: 'missing' }),
+        idle,
+      ),
+    ).toMatchObject({ reason: 'ci_failed' });
+    // Running CI and a draft come first: only a head the code host would merge is held.
+    expect(
+      pullRequestMergeButton(
+        pr({ ...ready, pipeline: 'running', mergeable: null, reviewHead: 'missing' }),
+        idle,
+      ),
+    ).toMatchObject({ kind: 'waiting' });
+    expect(
+      pullRequestMergeButton(pr({ ...ready, mergeState: 'draft', reviewHead: 'missing' }), idle),
+    ).toMatchObject({ reason: 'blocked' });
+  });
+
   it('offers refresh after a transient preflight while a ready snapshot remains cached', () => {
     expect(
       pullRequestMergeButton(pr({ pipeline: 'success', checks: green, mergeable: true }), {

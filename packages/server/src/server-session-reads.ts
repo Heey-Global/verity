@@ -1,4 +1,5 @@
-import { controlOpenCodeSelectionRefusal, parseOpenCodeModel } from './opencode-access.js';
+import { legacyAdministratorId } from './view-state-routes.js';
+import { parseOpenCodeModel } from './opencode-access.js';
 import { registerAttachmentRoute } from './attachment-route.js';
 import { diskSpaceAt } from './disk-space.js';
 import type { FastifyInstance } from 'fastify';
@@ -255,6 +256,7 @@ export interface SessionReadsWiring {
     | 'sessionResumable'
   >;
   availableModels: Parameters<typeof peopleDirectQueries>[1];
+  resolveControlModel: import('./server-models.js').ServerModels['resolveControlModel'];
   personSessionModel: SharedProjectPeople['personSessionModel'];
   projectPeopleNames: SharedProjectPeople['projectPeopleNames'];
   personalModelRefusal: SharedProjectPeople['personalModelRefusal'];
@@ -268,6 +270,7 @@ export function installSessionReads(
     hasMeetingJob,
     sessionOverview,
     availableModels,
+    resolveControlModel,
     personSessionModel,
     projectPeopleNames,
     personalModelRefusal,
@@ -294,9 +297,12 @@ export function installSessionReads(
       deps.authRegistry?.isEnabled() !== true ||
       (await deps.eventStore.isActiveAdministrator(viewer)) ||
       deps.eventStore.hasProjectPermission(viewer, projectId, 'execute'),
-    listModels: async (projectId, viewer) => {
+    listModels: async (projectId, viewer, projectlessControl) => {
       if (projectId === undefined) {
-        const { default: model, ...catalog } = await availableModels({ viewer });
+        const available = await availableModels({ viewer, instanceControl: projectlessControl });
+        if (projectlessControl)
+          return filterModelListForProject(available, undefined, isProjectSessionModel);
+        const { default: model, ...catalog } = available;
         return model !== undefined && parseOpenCodeModel(model) === undefined
           ? { ...catalog, default: model }
           : catalog;
@@ -305,23 +311,19 @@ export function installSessionReads(
       const available = await availableModels({ viewer, instanceControl: controlPlane });
       const settings = await projectSettingsStore(deps.eventStore).getProjectSettings(projectId);
       // The default offered is the person's own for this project, within its agent rule.
-      const own =
-        viewer === undefined
+      const own = controlPlane
+        ? ((await resolveControlModel(projectId, viewer ?? legacyAdministratorId, available)) ??
+          null)
+        : viewer === undefined
           ? null
           : await deps.eventStore.userProviderConnections.projectDefaultModel(viewer, projectId);
       return filterModelListForProject(
         available,
-        settings === undefined || settings === null
-          ? settings
-          : {
-              ...settings,
-              defaultModel:
-                controlPlane &&
-                controlOpenCodeSelectionRefusal(own ?? undefined, viewer) !== undefined
-                  ? null
-                  : own,
-            },
-        isProjectSessionModel,
+        controlPlane || settings != null
+          ? { allowedAgents: settings?.allowedAgents ?? null, defaultModel: own }
+          : settings,
+        (model) =>
+          isProjectSessionModel(model) && (!controlPlane || available.models.includes(model)),
       );
     },
     getSession: async (id, viewer): Promise<SessionDetail | undefined> => {

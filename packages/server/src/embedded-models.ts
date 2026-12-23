@@ -101,7 +101,8 @@ export async function createEmbeddedModels({
     return selectedOpenCodeModels(settings).map((model) => `verity/${model}`);
   };
 
-  const bindings: Pick<ServerDeps, 'listModels'> = {
+  const bindings: Pick<ServerDeps, 'listModels' | 'codexEnabled'> = {
+    codexEnabled: config.codexEnabled === true,
     listModels: async () => [
       ...(codexModelCatalog?.list() ?? configuredCodexModels),
       ...(await openCodeModels()),

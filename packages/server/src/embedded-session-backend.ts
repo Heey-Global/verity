@@ -10,6 +10,11 @@ import {
   type RunnerSupervisorBackend,
 } from '@verity/session';
 import type { FastifyBaseLogger } from 'fastify';
+import {
+  ControlProviderBackend,
+  controlTurnProvider,
+  resolveControlProvider,
+} from './control-provider-account.js';
 import type { EmbeddedServerConfig } from './embedded-types.js';
 import type { DockerClient } from './docker.js';
 import {
@@ -45,12 +50,14 @@ import { ensureProjectSandboxReadyForTurn } from './project-auto-wake.js';
 import { waitForSandboxTurnReadiness, type SandboxEgressProbe } from './sandbox-turn-readiness.js';
 import { DockerExecBackend } from './project-backend.js';
 import { projectSettingsEnv } from './project-settings-env.js';
+import { controlProviderAccountsAvailable } from './control-runner-provider-status.js';
 
 type IdentityOptions = Parameters<typeof prepareControlPlaneRunnerForTurn>[0];
 type Dependencies = ReturnType<typeof createEmbeddedSandboxTurnPreparation> & {
   config: Pick<
     EmbeddedServerConfig,
     | 'controlPlaneRunner'
+    | 'agentGatewayControlSocket'
     | 'dataVolumeRoot'
     | 'runnerSupervisor'
     | 'dockerBaseUrl'
@@ -138,15 +145,41 @@ export function createEmbeddedSessionBackend(
     const controlPlaneRunnerTurn = async (
       backend: RunnerSupervisorBackend,
     ): Promise<typeof sessionSelected> => {
-      if (parseOpenCodeModel(session.model ?? undefined)?.connectionId !== undefined)
-        throw new Error('Choose a model configured for the Verity Control runner.');
       if (!(await prepareControlPlaneRunner())) {
         throw new Error(
           `${runnerSupervisorBackendLabel(backend)} control-plane turns require the dedicated control-plane runner.`,
         );
       }
+      if (!(await controlProviderAccountsAvailable(config))) {
+        throw new Error(
+          'The Verity Control runner must be updated before it can start an AI turn.',
+        );
+      }
+      const userId = preparation.initiatedBy?.userId;
+      const store = createStore();
+      const account = await resolveControlProvider(
+        store,
+        controlTurnProvider[backend],
+        preparation.sessionId,
+        session.model ?? undefined,
+        userId,
+      );
+      if (account.connectionId !== 'instance') await refreshAgentGatewayCredential();
       await synchronizeAgentGatewayForTurn();
-      return sessionSelected;
+      return account.connectionId === 'instance'
+        ? sessionSelected
+        : new ControlProviderBackend(
+            sessionSelected,
+            account.connectionId,
+            trackSharedOpenCode(
+              store,
+              runtime.log,
+              account.sharedOpenCode,
+              userId,
+              preparation.sessionId,
+              session.model,
+            ),
+          );
     };
     const acpControlPlaneBackend = isRunnerSupervisorBackend(selected.runnerSupervisorBackend)
       ? selected.runnerSupervisorBackend
@@ -368,31 +401,16 @@ export function createEmbeddedSessionBackend(
         // route the turn would run on whatever login the agent finds instead.
         if (turnAccount.connectionId !== undefined && isClaudeSession && !egressRouted)
           throw new Error(SESSION_ACCOUNT_UNAVAILABLE);
-        const accessId = turnAccount.sharedOpenCode;
         return new DockerExecBackend({
           openCodeConnectionId: turnAccount.openCodeConnectionId,
-          beforeTurnDispatch:
-            accessId === undefined
-              ? undefined
-              : async (turnId) => {
-                  const shared = store.sharedOpenCode;
-                  try {
-                    await shared.recordTurn({
-                      turnId,
-                      accessId,
-                      userId: turnSandbox.userId,
-                      sessionId: preparation.sessionId,
-                      model: parseOpenCodeModel(session.model ?? undefined)?.model ?? '',
-                    });
-                    return () =>
-                      shared.discardUnlaunchedTurn(turnId).catch((error: unknown) => {
-                        runtime.log.warn({ err: error }, 'Could not discard shared OpenCode turn');
-                      });
-                  } catch (error) {
-                    runtime.log.warn({ err: error }, 'Could not record shared OpenCode turn');
-                    return undefined;
-                  }
-                },
+          beforeTurnDispatch: trackSharedOpenCode(
+            store,
+            runtime.log,
+            turnAccount.sharedOpenCode,
+            turnSandbox.userId,
+            preparation.sessionId,
+            session.model,
+          ),
           containerName: sandbox.containerName,
           hostProjectRoot: projectClonePath(hostCloneRoot, project),
           dockerBaseUrl,
@@ -413,5 +431,35 @@ export function createEmbeddedSessionBackend(
         });
       },
     );
+  };
+}
+
+function trackSharedOpenCode(
+  store: EventStore,
+  log: FastifyBaseLogger,
+  accessId: string | undefined,
+  userId: string | undefined,
+  sessionId: string,
+  model: string | null,
+) {
+  if (accessId === undefined || userId === undefined) return undefined;
+  return async (turnId: string) => {
+    const shared = store.sharedOpenCode;
+    try {
+      await shared.recordTurn({
+        turnId,
+        accessId,
+        userId,
+        sessionId,
+        model: parseOpenCodeModel(model ?? undefined)?.model ?? '',
+      });
+      return () =>
+        shared.discardUnlaunchedTurn(turnId).catch((error: unknown) => {
+          log.warn({ err: error }, 'Could not discard shared OpenCode turn');
+        });
+    } catch (error) {
+      log.warn({ err: error }, 'Could not record shared OpenCode turn');
+      return undefined;
+    }
   };
 }

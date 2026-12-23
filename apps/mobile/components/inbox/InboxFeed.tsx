@@ -490,6 +490,8 @@ export function replyFor(action: InboxAction): PushReplyAction | null {
       };
     case 'resume':
       return { type: 'send-turn', sessionId: action.sessionId, prompt: RESUME_PROMPT };
+    case 'request_review':
+      return { type: 'send-turn', sessionId: action.sessionId, prompt: action.prompt };
     case 'merge':
       return {
         type: 'merge-pull-request',

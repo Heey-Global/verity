@@ -11,6 +11,7 @@ import {
   planAcceptanceDisplay,
   planningToolName,
 } from '@verity/events';
+import { CONTROL_PLANE_PROJECT_ID } from './control-plane-project.js';
 import { interactiveTurnUser, parseOpenCodeModel } from './opencode-access.js';
 import { legacyAdministratorId } from './view-state-routes.js';
 import type { DispatchTurnOptions, TurnOptions } from '@verity/session';
@@ -138,6 +139,7 @@ export async function approverTurn(
     initiatedBy?.userId,
     model ?? session.model,
     !useInstanceOwner,
+    session.projectId === null || session.projectId === CONTROL_PLANE_PROJECT_ID,
   );
   return { model, turnUser };
 }
