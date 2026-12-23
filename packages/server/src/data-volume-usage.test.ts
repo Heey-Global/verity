@@ -898,6 +898,39 @@ describe('quiet continuation', () => {
     },
   );
 
+  it('watches pressure only in quiet runs and stops watching when each ends', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { root } = fixture();
+    const state: Signal = { quiet: true };
+    const load = signals(state);
+    let started = 0;
+    let stopped = 0;
+    const scan = new DataVolumeUsage({
+      root,
+      entryBudget: 3,
+      load: {
+        ...load,
+        watch: () => {
+          started++;
+          return { pressure: () => state.pressure, stop: () => void stopped++ };
+        },
+      },
+    });
+    // A run the maintenance pass starts is a regular one.
+    await scan.runOnce();
+    expect(started).toBe(0);
+    await advance(scan, 5);
+    expect({ started, stopped }).toEqual({ started: 1, stopped: 1 });
+    state.pressure = 'event-loop';
+    await advance(scan, 5);
+    expect({ started, stopped }).toEqual({ started: 2, stopped: 2 });
+    // The regular run after the pause is not watched.
+    await advance(scan, 15);
+    expect(scan.progress()?.entries).toBe(9);
+    expect({ started, stopped }).toEqual({ started: 2, stopped: 2 });
+    await scan.stop();
+  });
+
   it('returns from quiet to regular spacing on the same checkpointed round', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const { root } = fixture();

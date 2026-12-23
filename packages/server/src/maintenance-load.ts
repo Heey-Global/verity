@@ -15,13 +15,15 @@ const EVENT_LOOP_QUIET = 0.3;
  * takes, and that pauses the run once it holds for FOREIGN_CPU_WINDOWS windows in
  * a row. Host CPU time minus this process's own, so the scan's own load never
  * counts however few CPUs the host has; the one-minute load average is too slow
- * to react within a 20-second run. Measured on four CPUs over 20 one-second
- * windows in a gVisor sandbox: one scan alone left at most 0.21 to others, while
- * four CPU-bound processes took 0.83-0.93 of what the scan left. Under gVisor
- * the sandbox kernel's work for a scan of many small files is not charged to the
- * process and reads as foreign, enough to pause a scan with nothing else running;
- * there the load average reads zero, so no quiet run starts. A wrong pause only
- * falls back to the regular spacing, which `lastRun.cause` shows.
+ * to react within a 20-second run. The threshold sits just below what four
+ * CPU-bound processes took next to a scan on four CPUs (0.83-0.93 of what the
+ * scan left, per one-second window). The scan's own reading could not be
+ * calibrated here: in a gVisor sandbox the sandbox kernel's work for the scan is
+ * not charged to the process, and a scan alone read anywhere from 0.21 to above
+ * the threshold. There the load average reads zero, so no quiet run starts; on a
+ * host whose kernel charges that work to the process it must be confirmed in
+ * operation. A wrong pause only falls back to the regular spacing, which
+ * `lastRun.cause` shows.
  */
 const FOREIGN_CPU_PRESSURE = 0.8;
 const FOREIGN_CPU_WINDOWS = 2;
