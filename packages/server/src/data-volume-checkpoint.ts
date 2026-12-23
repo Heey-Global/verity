@@ -1,4 +1,5 @@
 import { VolumeAttribution, attributionCheckpoint } from './data-volume-attribution.js';
+import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { readBoundedJson } from './dependency-recovery.js';
@@ -8,6 +9,7 @@ import type { Round } from './data-volume-usage.js';
 const limit = 16 * 1024 * 1024;
 /** A checkpoint beyond the size limit: on write it is not taken, on restore not read. */
 export class CheckpointCapacityError extends Error {}
+export class CheckpointNotFileError extends Error {}
 const count = z.number().int().nonnegative();
 const name = z
   .string()
@@ -63,8 +65,11 @@ export async function restoreVolume(
   });
   if (raw === null) return;
   // readBoundedJson yields nothing for an oversized or non-regular file.
-  if (raw === undefined)
-    throw new CheckpointCapacityError('Volume checkpoint unreadable or oversized');
+  if (raw === undefined) {
+    if ((await lstat(join(root, volumeFile))).isFile())
+      throw new CheckpointCapacityError('Volume checkpoint oversized');
+    throw new CheckpointNotFileError('Volume checkpoint is not a regular file');
+  }
   const data = schema.parse(raw);
   for (const key of Object.keys(categories) as (keyof typeof categories)[])
     categories[key] = count.parse(data.categories[key]);

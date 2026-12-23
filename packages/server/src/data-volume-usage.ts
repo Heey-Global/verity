@@ -2,6 +2,7 @@ import { evidenceId } from './storage-evidence.js';
 import { VolumeAttribution, type Attribution } from './data-volume-attribution.js';
 import {
   CheckpointCapacityError,
+  CheckpointNotFileError,
   restoreVolume,
   saveVolume,
   checkpoints,
@@ -359,13 +360,15 @@ export class DataVolumeUsage {
           'restore',
           error instanceof CheckpointCapacityError
             ? 'oversized'
-            : error instanceof z.ZodError
-              ? 'schema'
-              : error instanceof SyntaxError
-                ? 'syntax'
-                : error instanceof Error && !('code' in error)
-                  ? 'inconsistent'
-                  : errorReason(error),
+            : error instanceof CheckpointNotFileError
+              ? 'not-file'
+              : error instanceof z.ZodError
+                ? 'schema'
+                : error instanceof SyntaxError
+                  ? 'syntax'
+                  : error instanceof Error && !('code' in error)
+                    ? 'inconsistent'
+                    : errorReason(error),
         );
       }
     }

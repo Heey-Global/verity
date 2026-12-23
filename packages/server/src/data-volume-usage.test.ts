@@ -464,6 +464,14 @@ it('names an oversized volume checkpoint as such', async () => {
     reason: 'oversized',
   });
 });
+it.each(['directory', 'fifo'])('names a %s volume checkpoint as not a file', async (kind) => {
+  const { root } = fixture();
+  const file = join(root, 'volume-scan.json');
+  if (kind === 'directory') mkdirSync(file);
+  else execFileSync('mkfifo', [file]);
+  const { restoreVolume, CheckpointNotFileError } = await import('./data-volume-checkpoint.js');
+  await expect(restoreVolume(root, {} as never, 1)).rejects.toBeInstanceOf(CheckpointNotFileError);
+});
 
 it('rejects a checkpoint copied to another volume root', async () => {
   const { root } = fixture();
