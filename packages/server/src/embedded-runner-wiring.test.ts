@@ -390,6 +390,21 @@ describe('buildRunnerConductorWiring (Stage 5c runner cutover)', () => {
       'supervisor transcript persistence requires storeSessionId',
     );
     expect(probe.busy()).toBeUndefined();
+    // A start in flight is load until it ends; this supervisor answers nothing usable.
+    const turn = client!.startTurn(
+      {
+        cwd: '/wt',
+        worktree: '/wt',
+        prompt: 'x',
+        turnId: 'turn-1',
+        storeSessionId: 'store-1',
+        store: { append: async () => undefined },
+      } as never,
+      {},
+    );
+    expect(probe.busy()).toBe('start');
+    await turn.result.catch(() => undefined);
+    expect(probe.busy()).toBeUndefined();
   });
 
   it('fails closed when the supervisor socket is there but nothing listens', async () => {
