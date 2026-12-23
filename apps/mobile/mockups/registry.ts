@@ -1,3 +1,4 @@
+import { devServerAccessSpec } from './dev-server-access';
 import { compactApprovalsSpec } from './compact-approvals';
 import { assistantHandoffResultsSpec } from './assistant-handoff-results';
 import { assistantHandoffApprovalSpec } from './assistant-handoff-approval';
@@ -59,6 +60,7 @@ import { knowledgeAnswersSpec } from './knowledge-answers';
 
 /** Every spec with mockups. A new spec folder is added here. */
 export const MOCKUP_SPECS: readonly MockupSpec[] = [
+  devServerAccessSpec,
   projectDeleteSpec,
   approvalCardsSpec,
   prProgressSpec,

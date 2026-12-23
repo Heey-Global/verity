@@ -317,6 +317,33 @@ describe('Preview sheet routes', () => {
       { local: undefined, approvedBy: legacyAdministratorId },
     );
   });
+
+  // The app offers Allow once and Allow for this session only to a Server that says so.
+  it('passes the start card answer on and tells the app which answers it takes', async () => {
+    const app = Fastify();
+    apps.push(app);
+    const approve = vi.fn(async () => [{ id: 'srv' }]);
+    const view = vi.fn(async () => [{ id: 'srv' }]);
+    registerManagedDevServerRoutes(app, {
+      manager: { approve, view } as unknown as ManagedDevServerManager,
+    });
+    const url = '/sessions/s1/managed-dev-servers/srv/approve';
+    const seen = { command: 'node server.mjs', workdir: '.' };
+    const answer = await app.inject({ method: 'POST', url, payload: { ...seen, scope: 'once' } });
+    expect(answer.json()).toEqual({ servers: [{ id: 'srv', allowOnce: true }] });
+    expect(approve).toHaveBeenCalledWith(
+      's1',
+      'srv',
+      seen,
+      expect.objectContaining({ scope: 'once' }),
+    );
+    expect(
+      (await app.inject({ method: 'POST', url, payload: { ...seen, scope: 'forever' } }))
+        .statusCode,
+    ).toBe(400);
+    const list = await app.inject({ method: 'GET', url: '/sessions/s1/managed-dev-servers' });
+    expect(list.json()).toEqual({ servers: [{ id: 'srv', allowOnce: true }] });
+  });
 });
 
 it('forwards alias-only registration metadata and rejects accidental value fields', async () => {
@@ -330,6 +357,8 @@ it('forwards alias-only registration metadata and rejects accidental value field
     workdir: '.',
     approved: false,
     approvedBy: null,
+    approvedSessionId: null,
+    approvedUntil: null,
     secretBindings,
     createdAt: new Date(),
     updatedAt: new Date(),

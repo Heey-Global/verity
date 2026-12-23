@@ -5,6 +5,7 @@ import {
   ManagedDevServerPortsFullError,
   managedDevServerNameKey,
   normalizeManagedDevServerWorkdir,
+  managedApprovalCovers,
 } from './managed-dev-servers.js';
 import { createTestDb, truncateAll, type TestDb } from './testing.js';
 
@@ -105,6 +106,29 @@ describe('managed dev server entries', () => {
     expect(await servers().approvedDeviceApproval(demo.id)).toEqual(signed);
     await servers().update(demo.id, { command: 'npm run start' });
     expect(await servers().approvedDeviceApproval(demo.id)).toBeUndefined();
+  });
+
+  // Allow once and Allow for this session name the session and, for once, the end.
+  it('stores the session and end of a scoped approval and checks a start against them', async () => {
+    const demo = await add('Scoped', 'npm run dev');
+    const until = new Date('2026-12-23T10:05:00Z');
+    const record = await servers().approve(demo.id, {
+      command: 'npm run dev',
+      workdir: '.',
+      scope: { sessionId: 's1', until },
+    });
+    expect(record).toMatchObject({ approved: true, approvedSessionId: 's1', approvedUntil: until });
+    const start = (sessionId: string, now: number) =>
+      servers().isApproved(demo.id, 'npm run dev', '.', [], { sessionId, now });
+    expect(await start('s1', until.getTime() - 1)).toBe(true);
+    expect(await start('s1', until.getTime())).toBe(false);
+    expect(await start('s2', until.getTime() - 1)).toBe(false);
+    // What already runs is checked without a start and keeps its approval.
+    expect(await servers().isApproved(demo.id, 'npm run dev', '.')).toBe(true);
+    expect(managedApprovalCovers({ ...record!, approvedUntil: null }, 's1')).toBe(true);
+    // An approval without a scope, as older apps send it, covers every session.
+    await servers().approve(demo.id, { command: 'npm run dev', workdir: '.' });
+    expect(await start('s2', Date.parse('2030-01-01'))).toBe(true);
   });
 });
 

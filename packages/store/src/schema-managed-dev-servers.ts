@@ -20,6 +20,10 @@ export interface ManagedDevServersTable {
   approved_device_approval: ColumnType<unknown, string | null | undefined, string | null>;
   /** Who approved the current command; null for approvals before people (ADR 0023). */
   approved_by_user_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** The session the approval covers starts in; null for approvals before scopes. */
+  approved_session_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** When an "Allow once" approval stops covering starts; null when it has no end. */
+  approved_until: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   approved_secret_bindings: ColumnType<
     ManagedDevServerSecretBinding[] | null,
     string | null | undefined,

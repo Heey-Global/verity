@@ -1018,3 +1018,18 @@ migrations['0281_session_mockup_implemented'] = {
 };
 
 migrations['0282_plaintext_session_grants'] = plaintextSessionGrantMigration;
+
+// A dev-server approval names the session it covers and, for "Allow once", when it ends.
+// Rows without either keep the earlier meaning: approved until the command changes.
+migrations['0283_managed_dev_server_approval_scope'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table managed_dev_servers
+      add column approved_session_id text,
+      add column approved_until timestamptz`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table managed_dev_servers
+      drop column approved_session_id,
+      drop column approved_until`.execute(db);
+  },
+};
