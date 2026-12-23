@@ -138,6 +138,8 @@ export function buildRunnerConductorWiring(deps: {
           : { controlPlaneProjectId: deps.controlPlaneProjectId }),
       }),
       runner: async (backend, context) => {
+        // Every turn start, loopback or supervised; storage maintenance waits behind it.
+        noteSessionStart();
         // Every supervised backend is an ACP one and vice versa (see
         // `RUNNER_SUPERVISOR_BACKENDS`), so ask the closed set rather than restating
         // its members here — a third and fourth agent were exactly the drift this
@@ -295,8 +297,6 @@ export function buildRunnerConductorWiring(deps: {
         }
         let ephemeralSeq = 0;
         const ephemeralFrames = new Set<string>();
-        // A client exists for one turn start; storage maintenance waits behind it.
-        noteSessionStart();
         const supervisorClient: SupervisorRunnerClient = new SupervisorRunnerClient(backend, {
           runtimeDir,
           ...(openCodeConnectionId === undefined

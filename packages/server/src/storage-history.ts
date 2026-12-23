@@ -563,8 +563,8 @@ export function trackStorage(
           root,
           persist: true,
           listProjects,
-          // Only this Server's build queue: without one there is no build signal.
-          load: new MaintenanceLoad({ builds: () => build?.queueState() }),
+          // Only this Server's builds: without build storage there is no build signal.
+          load: new MaintenanceLoad({ builds: () => build?.buildActive() }),
         })
       : undefined;
   return {

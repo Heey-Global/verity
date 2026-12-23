@@ -7,7 +7,7 @@ function load(overrides: Deps = {}) {
   let busy = 0;
   let idle = 0;
   return new MaintenanceLoad({
-    builds: () => ({ waiting: 0 }),
+    builds: () => false,
     now: () => 1_000_000,
     loadavg: () => [0.2, 0.2, 0.2],
     cpus: () => 4,
@@ -44,8 +44,7 @@ describe('maintenance load', () => {
       },
       'unknown',
     ],
-    ['a running build', { builds: () => ({ holder: {}, waiting: 0 }) }, 'build'],
-    ['a waiting build', { builds: () => ({ waiting: 1 }) }, 'build'],
+    ['an active build', { builds: () => true }, 'build'],
     ['a recent start', { lastStart: () => 1_000_000 - 60_000 }, 'start'],
     ['no load average', { loadavg: () => [0, 0, 0] }, 'unknown'],
     ['high load', { loadavg: () => [2, 2, 2] }, 'cpu'],

@@ -297,7 +297,9 @@ describe('build queue', () => {
   it('serves waiting builds in arrival order instead of refusing them', async () => {
     const f = fixture();
     const storage = f.manager();
+    expect(storage.buildActive()).toBe(false);
     const first = await storage.admitInTurn();
+    expect(storage.buildActive()).toBe(true);
     expect(() => storage.acquire()).toThrow('Build storage busy');
     const order: string[] = [];
     const queued: number[] = [];
@@ -326,6 +328,7 @@ describe('build queue', () => {
     (await third).dispose();
     (await fourth).dispose();
     expect(order).toEqual(['second', 'third', 'fourth']);
+    expect(storage.buildActive()).toBe(false);
     storage.acquire().dispose();
   });
 
@@ -1036,8 +1039,11 @@ describe('host maintenance admission', () => {
     });
     await setTimeout(150);
     expect(admitted).toBe(false);
+    // Waiting out maintenance outside the queue still counts as build activity.
+    expect(patient.buildActive()).toBe(true);
     await release();
     (await waiting).dispose();
+    expect(patient.buildActive()).toBe(false);
 
     const bounded = new BuildStorage(f.root, f.report, f.policy, () => f.local, gate, {
       timeoutMs: 100,

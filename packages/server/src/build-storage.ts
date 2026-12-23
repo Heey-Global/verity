@@ -251,6 +251,8 @@ export class BuildStorage {
   private held = false;
   private activeEstimate = 0;
   private unmanagedCount = 0;
+  /** Admissions in progress, including those waiting out builder maintenance. */
+  private admitting = 0;
   private dependencyReservations?: () => { bytes: number; inodes: number };
 
   /** A synchronous snapshot includes provisional reservations before durable writes await. */
@@ -494,27 +496,32 @@ export class BuildStorage {
     // retries share that one budget, so the wait stays bounded overall.
     let deadline: number | undefined;
     let waitingSince: number | undefined;
-    for (;;) {
-      try {
-        signal?.throwIfAborted();
-        const lease = await this.admitInTurnOnce(onQueued, owner, signal);
-        if (waitingSince !== undefined)
-          console.log(
-            `Builder maintenance ended; ${owner.label} admitted after waiting ${String(Math.round((Date.now() - waitingSince) / 1000))}s.`,
-          );
-        return lease;
-      } catch (error) {
-        if (!(error instanceof BuilderMaintenanceError)) throw error;
-        deadline ??= Date.now() + this.maintenanceWait.timeoutMs;
-        if (Date.now() >= deadline) throw error;
-        if (waitingSince === undefined) {
-          waitingSince = Date.now();
-          console.warn(
-            `Builder maintenance is in progress; ${owner.label} waits up to ${String(Math.round(this.maintenanceWait.timeoutMs / 1000))}s for it to finish.`,
-          );
+    this.admitting++;
+    try {
+      for (;;) {
+        try {
+          signal?.throwIfAborted();
+          const lease = await this.admitInTurnOnce(onQueued, owner, signal);
+          if (waitingSince !== undefined)
+            console.log(
+              `Builder maintenance ended; ${owner.label} admitted after waiting ${String(Math.round((Date.now() - waitingSince) / 1000))}s.`,
+            );
+          return lease;
+        } catch (error) {
+          if (!(error instanceof BuilderMaintenanceError)) throw error;
+          deadline ??= Date.now() + this.maintenanceWait.timeoutMs;
+          if (Date.now() >= deadline) throw error;
+          if (waitingSince === undefined) {
+            waitingSince = Date.now();
+            console.warn(
+              `Builder maintenance is in progress; ${owner.label} waits up to ${String(Math.round(this.maintenanceWait.timeoutMs / 1000))}s for it to finish.`,
+            );
+          }
+          await delay(Math.min(this.maintenanceWait.pollMs, Math.max(0, deadline - Date.now())));
         }
-        await delay(Math.min(this.maintenanceWait.pollMs, Math.max(0, deadline - Date.now())));
       }
+    } finally {
+      this.admitting--;
     }
   }
 
@@ -892,6 +899,17 @@ export class BuildStorage {
       ...(this.held && this.holder ? { holder: { ...this.holder } } : {}),
       waiting: this.waiting.length,
     };
+  }
+
+  /** Whether any build of this Server holds, awaits or is being granted build storage. */
+  buildActive(): boolean {
+    return (
+      this.held ||
+      this.handingOver ||
+      this.waiting.length > 0 ||
+      this.unmanagedCount > 0 ||
+      this.admitting > 0
+    );
   }
 
   storagePressure() {

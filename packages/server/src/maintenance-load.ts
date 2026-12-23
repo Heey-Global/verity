@@ -32,8 +32,8 @@ export class MaintenanceLoad {
 
   constructor(
     private readonly deps: {
-      /** The build queue of this Server; undefined when it has none to report. */
-      builds: () => { holder?: unknown; waiting: number } | undefined;
+      /** Whether a build of this Server is active; undefined when it has no build storage. */
+      builds: () => boolean | undefined;
       now?: () => number;
       loadavg?: () => number[];
       cpus?: () => number;
@@ -45,9 +45,9 @@ export class MaintenanceLoad {
   /** Builds and starts only: cheap, and blind to the caller's own work. */
   busy(): LoadReason | undefined {
     try {
-      const builds = this.deps.builds();
-      if (!builds) return 'unknown';
-      if (builds.holder !== undefined || builds.waiting > 0) return 'build';
+      const active = this.deps.builds();
+      if (active === undefined) return 'unknown';
+      if (active) return 'build';
     } catch {
       return 'unknown';
     }
