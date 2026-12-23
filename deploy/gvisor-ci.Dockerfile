@@ -4,7 +4,7 @@
 # and the two records deploy/host/verity-host-runtime writes beside them, so the managed
 # installer this image hosts in CI takes the directory as installed instead of fetching it again.
 # renovate: datasource=docker depName=docker
-FROM docker:29.10.1-dind@sha256:637dfe00c0d4978768f4037864ecf8cb35f7a7ca6125f588fda21846f324141f
+FROM docker:29.10.2-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
 
 COPY deploy/gvisor/versions.env /tmp/versions.env
 
