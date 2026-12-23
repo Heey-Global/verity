@@ -42,29 +42,37 @@ beforeEach(async () => {
     });
   const alive = new Set<string>();
   const runtime: ManagedDevServerRuntime = {
-    startManagedServer: vi.fn(async (_project, input) => {
-      started.push(input);
-      alive.add(input.instanceId);
-      return { ok: true as const };
-    }),
-    stopManagedServer: vi.fn(async (_project, instanceId) => {
-      alive.delete(instanceId);
-      listeners.splice(
-        0,
-        listeners.length,
-        ...listeners.filter((l) => l.instanceId !== instanceId),
-      );
-    }),
-    managedServerStatus: vi.fn(async (_project, instanceId) => ({
-      alive: alive.has(instanceId),
-      exitCode: null,
-    })),
-    managedServerLogs: vi.fn(async () => ''),
-    listListeningProcesses: vi.fn(async () => [...listeners]),
+    startManagedServer: vi.fn<ManagedDevServerRuntime['startManagedServer']>(
+      async (_project, input) => {
+        started.push(input);
+        alive.add(input.instanceId);
+        return { ok: true as const };
+      },
+    ),
+    stopManagedServer: vi.fn<ManagedDevServerRuntime['stopManagedServer']>(
+      async (_project, instanceId) => {
+        alive.delete(instanceId);
+        listeners.splice(
+          0,
+          listeners.length,
+          ...listeners.filter((l) => l.instanceId !== instanceId),
+        );
+      },
+    ),
+    managedServerStatus: vi.fn<ManagedDevServerRuntime['managedServerStatus']>(
+      async (_project, instanceId) => ({
+        alive: alive.has(instanceId),
+        exitCode: null,
+      }),
+    ),
+    managedServerLogs: vi.fn<ManagedDevServerRuntime['managedServerLogs']>(async () => ''),
+    listListeningProcesses: vi.fn<ManagedDevServerRuntime['listListeningProcesses']>(async () => [
+      ...listeners,
+    ]),
   };
   const ports = new Map<string, number>();
   const local: ManagedLocalShares = {
-    create: vi.fn(async (sessionId, input) => {
+    create: vi.fn<ManagedLocalShares['create']>(async (sessionId, input) => {
       const share = {
         id: `local-${String(input.networkPort)}`,
         url: `http://verity.local:${String(input.networkPort)}`,
