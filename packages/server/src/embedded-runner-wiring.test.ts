@@ -372,6 +372,26 @@ describe('buildRunnerConductorWiring (Stage 5c runner cutover)', () => {
     });
   });
 
+  it('counts a session start as maintenance load from startTurn to its end, not from client creation', async () => {
+    const { MaintenanceLoad } = await import('./maintenance-load.js');
+    const probe = new MaintenanceLoad({ builds: () => false, lastStart: () => undefined });
+    const projectId = 'proj-1';
+    const runtime = join(dir, 'runners', projectId);
+    await mkdir(runtime, { recursive: true });
+    const server = createServer((peer) => peer.end(`${JSON.stringify({ ok: true })}\n`));
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(join(runtime, 'supervisor.sock'), resolve));
+    const wiring = buildRunnerConductorWiring({ ...baseDeps(), runnerSupervisor: true });
+    const client = await wiring.runner?.(backend, { sessionId: 's', projectId, worktree: '/wt' });
+    // A client built for recovery or a turn aborted before its start is no load.
+    expect(probe.busy()).toBeUndefined();
+    // A start that throws at once ends at once.
+    expect(() => client!.startTurn({ cwd: '/wt' } as never, {})).toThrow(
+      'supervisor transcript persistence requires storeSessionId',
+    );
+    expect(probe.busy()).toBeUndefined();
+  });
+
   it('fails closed when the supervisor socket is there but nothing listens', async () => {
     // A retired Sandbox generation leaves its socket inode behind, and the Server
     // cannot remove it — the runtime directory belongs to the Runner runtime GID. The

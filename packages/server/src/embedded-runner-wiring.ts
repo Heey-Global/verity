@@ -297,8 +297,9 @@ export function buildRunnerConductorWiring(deps: {
         }
         let ephemeralSeq = 0;
         const ephemeralFrames = new Set<string>();
-        // Load until the client reports the start's end, however long it takes.
-        const endStart = beginSessionStart();
+        // A start counts as load from startTurn until the client reports its end,
+        // the turn settles or startTurn throws, however long that takes.
+        let endStart: (() => void) | undefined;
         const supervisorClient: SupervisorRunnerClient = new SupervisorRunnerClient(backend, {
           runtimeDir,
           ...(openCodeConnectionId === undefined
@@ -319,7 +320,7 @@ export function buildRunnerConductorWiring(deps: {
           // `steer`) and matches the other production call sites.
           timeoutMs: 15_000,
           onTelemetry: (telemetry) => {
-            endStart();
+            endStart?.();
             // One line per start, only when it is worth reading: a start that had to be
             // reconciled or retried, one that failed, or one slow enough that the next
             // report of a "hanging" turn should be able to point at a number. A prompt
@@ -495,6 +496,19 @@ export function buildRunnerConductorWiring(deps: {
                 },
               }),
         });
+        const startTurn = supervisorClient.startTurn.bind(supervisorClient);
+        supervisorClient.startTurn = (opts, hooks) => {
+          const end = beginSessionStart();
+          endStart = end;
+          try {
+            const turn = startTurn(opts, hooks);
+            void turn.result.then(end, end);
+            return turn;
+          } catch (error) {
+            end();
+            throw error;
+          }
+        };
         if (!ephemeral) return supervisorClient;
         const ephemeralClient: RunnerClient = {
           startTurn: (opts, hooks) => {
