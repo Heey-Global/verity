@@ -1,5 +1,9 @@
 import { BuildQueue } from './build-queue.js';
-import { remoteOperationEnded } from './remote-operation-ended.js';
+import {
+  REMOTE_OPERATIONS,
+  remoteOperationEnded,
+  type RemoteOperation,
+} from './remote-operation-ended.js';
 export { remoteOperationEnded } from './remote-operation-ended.js';
 import { createUnmanagedBuildLease } from './unmanaged-build-storage.js';
 import {
@@ -65,7 +69,7 @@ const protectedBuildReference = protectedBuildRequest.pick({ projectId: true, at
 type ProtectedBuildReference = z.infer<typeof protectedBuildReference>;
 const remoteRecordSchema = z.object({
   version: z.literal(1),
-  operation: z.enum(['build-export', 'image-import', 'protected-build']),
+  operation: z.enum(REMOTE_OPERATIONS),
   protectedBuild: protectedBuildReference.optional(),
   hostBootId: z.uuid(),
   hostIdentity: z.string().regex(/^[a-f0-9]{64}$/),
@@ -73,7 +77,6 @@ const remoteRecordSchema = z.object({
   /** What the attempt was admitted for; an unresolved record reserves this much. */
   estimateBytes: z.number().int().nonnegative().optional(),
 });
-type RemoteOperation = z.infer<typeof remoteRecordSchema>['operation'];
 /** Bounds for waiting out host builder maintenance before refusing a build. A
  *  builder update restarts BuildKit in a few minutes; this leaves headroom for a
  *  slow image pull without turning a stuck maintenance run into a hung build. */

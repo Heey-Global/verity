@@ -1,5 +1,6 @@
 /** The remote operations a build attempt records; see build-storage.ts. */
-export type RemoteOperation = 'build-export' | 'image-import' | 'protected-build';
+export const REMOTE_OPERATIONS = ['build-export', 'image-import', 'protected-build'] as const;
+export type RemoteOperation = (typeof REMOTE_OPERATIONS)[number];
 // A failing transport is not an answer from the remote side: the work may still run.
 const TRANSPORT_FAILURE =
   /rpc error|\b(?:Unavailable|Canceled|DeadlineExceeded|Unknown|Internal|Aborted):|deadline exceeded|connection (?:reset|refused|lost|closed|closing)|broken pipe|transport is closing|error reading from server|context canceled|i\/o timeout|EOF\s*$/i;
