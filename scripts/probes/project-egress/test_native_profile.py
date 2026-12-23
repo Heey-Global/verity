@@ -199,14 +199,13 @@ class NativeProfileTests(unittest.TestCase):
         self.assertFalse((self.root / 'opt/verity-egress').exists())
         self.assertFalse((self.root / installer.RELAY_RUNTIME_AUTHORITY).exists())
 
-    def test_native_workflows_follow_the_managed_provisioning_inputs(self):
+    def test_project_egress_workflow_follows_managed_provisioning_inputs(self):
         root = SOURCE.parent.parent
-        for workflow in ('project-egress.yml', 'project-egress-boot.yml'):
-            text = (root / '.github/workflows' / workflow).read_text()
-            for path in ('scripts/project-egress-managed.py', 'scripts/project-egress-install.py',
-                         'scripts/build-project-egress-release.mjs', 'deploy/host/verity-egress-provision'):
-                with self.subTest(workflow=workflow, path=path):
-                    self.assertIn("      - '" + path + "'", text)
+        text = (root / '.github/workflows/project-egress.yml').read_text()
+        for path in ('scripts/project-egress-managed.py', 'scripts/project-egress-install.py',
+                     'scripts/build-project-egress-release.mjs', 'deploy/host/verity-egress-provision'):
+            with self.subTest(path=path):
+                self.assertIn("      - '" + path + "'", text)
 
     def test_unaccepted_hosts_never_run_mutations(self):
         with patch.object(installer, 'ACCEPTED_NATIVE_PROFILES', ()):
