@@ -24,6 +24,24 @@ describe('built-in agent assets', () => {
     expect(skill).toContain('Do not mark a failed or interrupted review');
   });
 
+  it('keeps the go-live check behind owner confirmation and away from a safety verdict', () => {
+    // Losing either rule fails silently: the Skill would still load and produce a report,
+    // but an agent could probe a deployment nobody authorised, or hand the owner a
+    // "secure" verdict that a catalogue check cannot support.
+    const skill = readFileSync('agent/skills/go-live-check/SKILL.md', 'utf8');
+    const limits = skill.slice(skill.indexOf('## Fixed limits'), skill.indexOf('## Procedure'));
+    expect(limits).toMatch(
+      /Do not send any request to a deployed app until the user has confirmed/,
+    );
+    expect(limits).toContain('own it or are authorised to test it');
+    expect(limits).toContain('Production is checked read-only');
+    expect(skill).toContain('never call the app secure, safe or compliant');
+    expect(skill).toContain('An unchecked item is not a passed item');
+    expect(skill).toContain('This Skill grants no authority');
+    // Without redaction the scanner prints what it finds, and the secret lands in the transcript.
+    expect(skill).toMatch(/`gitleaks` with `--redact`/);
+  });
+
   it('installs every helper dispatched by the canonical CLI', () => {
     const cli = readFileSync('agent/cli/verity', 'utf8');
     const installer = readFileSync('features/verity-sandbox-toolkit/install.sh', 'utf8');

@@ -17,6 +17,8 @@ Pick the section that matches what you want to do.
 - [Google Calendar](google-calendar.md) and
   [live meetings](attendee-live-meetings.md): calendar access and meeting
   transcripts.
+- [Go-live check](go-live-check.md): letting an agent check an app for common
+  security and data-protection gaps before it goes live.
 - [Snapshot import](snapshot-import.md): bringing an existing source snapshot
   into a project.
 
