@@ -43,8 +43,9 @@ const native = {
   // jest-expo's default resolver plus the react-native-worklets `.native` shim
   // reanimated needs under jest — see the comments in jest.resolver.js.
   resolver: '<rootDir>/jest.resolver.js',
+  // react-native-svg reaches css-select 7 and its ESM dependencies through its CSS entry.
   transformIgnorePatterns: [
-    'node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@unimodules/.*|unimodules|sentry-expo|native-base|react-native-svg|react-native-unistyles|react-native-nitro-modules|react-native-edge-to-edge|@shopify/flash-list|react-native-safe-area-context|react-native-gesture-handler|react-native-reanimated|react-native-worklets|react-native-keyboard-controller|react-native-screens|react-native-uitextview|@noble/.*))',
+    'node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@unimodules/.*|unimodules|sentry-expo|native-base|react-native-svg|(?:css-select|css-what|domutils|domhandler|domelementtype|dom-serializer|entities|nth-check|boolbase)/|react-native-unistyles|react-native-nitro-modules|react-native-edge-to-edge|@shopify/flash-list|react-native-safe-area-context|react-native-gesture-handler|react-native-reanimated|react-native-worklets|react-native-keyboard-controller|react-native-screens|react-native-uitextview|@noble/.*))',
   ],
 };
 

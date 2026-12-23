@@ -35,6 +35,9 @@
     "babel-plugin-istanbul": {
       "test-exclude": "8.0.0"
     },
+    "react-native-svg": {
+      "css-select": "7.0.0"
+    },
     "react-native-reanimated": "4.7.1",
     "react-native-worklets": "0.13.0",
     "react-native-nitro-modules": "0.37.1"
