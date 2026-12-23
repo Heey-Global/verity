@@ -100,7 +100,7 @@ it('distinguishes a completed CI step from a merge that still needs to happen', 
   await render(<Progress />);
 
   const bar = within(screen.getByTestId('progress-lane'));
-  expect(bar.getByTestId('progress-segment-ci')).toHaveStyle({ backgroundColor: colors?.action });
+  expect(bar.getByTestId('progress-segment-ci')).toHaveStyle({ backgroundColor: colors?.success });
   expect(bar.getByTestId('progress-segment-merge')).toHaveStyle({
     backgroundColor: colors?.border,
   });

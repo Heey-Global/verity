@@ -12,14 +12,14 @@ import { tint } from '../ui/tint';
 
 type Colors = ReturnType<typeof useUnistyles>['theme']['colors'];
 
-/** The status chip follows the lane: running magenta, finished blue, failed red. */
+/** The status chip follows the lane: running magenta, finished green, failed red. */
 function stateColor(state: ProgressPhaseState, c: Colors): string {
   switch (state) {
     case 'active':
       return c.signature;
     case 'done':
     case 'earlier-done':
-      return c.action;
+      return c.success;
     case 'failed':
     case 'earlier-failed':
       return c.attention;
@@ -29,7 +29,7 @@ function stateColor(state: ProgressPhaseState, c: Colors): string {
 }
 
 const ITEM_ICON: Record<ProgressItem['state'], { icon: IconName; color: keyof Colors }> = {
-  done: { icon: 'check-circle', color: 'action' },
+  done: { icon: 'check-circle', color: 'success' },
   running: { icon: 'loader', color: 'signature' },
   failed: { icon: 'x-circle', color: 'attention' },
   open: { icon: 'circle', color: 'textMuted' },

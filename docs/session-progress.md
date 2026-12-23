@@ -23,11 +23,13 @@ that does not apply — no plan for a small fix, no Actions after a merge — st
 in place and is drawn faint, so the lane keeps its shape in every session.
 Mockups are part of Plan.
 
-The lane uses few colors so the running phase stands out: magenta for the phase
-in progress, Verity blue for finished phases, the warning color for a failure,
-and one neutral gray for every phase still to come — a merge that is ready
-included, which only its bold label sets apart. The status line keeps its icon
-neutral unless something failed.
+The lane follows the color roles of docs/design-system.md and uses few of them so
+the running phase stands out: `signature` (magenta) for the phase in progress,
+like the mark of a working session; `success` (green) for finished phases;
+`attention` for a failure; and one neutral gray for every phase still to come —
+a merge that is ready included, which only its bold label sets apart. `action`
+(cyan) stays with what can be tapped, such as the link of an unfolded step. The
+status line keeps its icon neutral unless something failed.
 
 The lane follows the pull request of the branch the session works on. Without
 one, an open task list means the agent works on something new and the lane shows

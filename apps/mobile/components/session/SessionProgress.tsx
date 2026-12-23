@@ -60,7 +60,7 @@ function phaseColor(phase: ProgressPhase, c: Colors): string {
   switch (phase.state) {
     case 'done':
     case 'earlier-done':
-      return c.action;
+      return c.success;
     case 'failed':
     case 'earlier-failed':
       return c.attention;
