@@ -84,7 +84,11 @@ export async function confirmAndApproveManagedServer(
   });
 }
 
-export async function submitUnsignedServerApproval(request: DevServerApprovalRequest) {
+/** Approves what the card showed; `scope` only goes to a Server that offers these answers. */
+export async function submitUnsignedServerApproval(
+  request: DevServerApprovalRequest,
+  scope?: 'once' | 'session',
+) {
   const { server, client, sessionId, seen, approve, delivery } = request;
   try {
     await submitDevServerApproval(request, async () => {
@@ -94,6 +98,7 @@ export async function submitUnsignedServerApproval(request: DevServerApprovalReq
       return client.approveManagedDevServer(sessionId, server.id, seen, {
         ...approve,
         ...(plaintext ? { plaintextAcknowledged: true as const } : {}),
+        ...(scope !== undefined && server.allowOnce === true ? { scope } : {}),
       });
     });
   } catch (error) {

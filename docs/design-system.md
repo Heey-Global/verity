@@ -577,6 +577,12 @@ named `…ApprovalCard`, `…ApprovalPrompt`, `PinnedPlan` or `…InquiryCards`.
   `access.wider: 'project'`, and the third answer reads `Allow for this project`,
   a permanent rule on the exact target. The history shows `Denied`, `Allowed
   once`, `Allowed this session` or `Allowed for this project` (`ACCESS_OUTCOMES`).
+- **Dev-server start cards** use the same bar: Allow once covers starts in the
+  next five minutes, Allow for this session covers starts and restarts until
+  the session ends or the command changes (with Face ID for at most 12 hours).
+  A row on the card says so; the Face ID card adds "Both answers to allow ask
+  for Face ID." and, for placeholders, that they stop working after Allow once.
+  A Server without `allowOnce` keeps the earlier Cancel and Start buttons.
 - **Pinned above the composer:** at most 60 % of the session column (the plan
   card measures the window above the keyboard instead); the content scrolls
   inside, head and decisions stay in view. A tap on the head folds the card to

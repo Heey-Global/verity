@@ -1,3 +1,4 @@
+import { devServerAccessSpec } from './dev-server-access';
 import { compactApprovalsSpec } from './compact-approvals';
 import { assistantHandoffResultsSpec } from './assistant-handoff-results';
 import { assistantHandoffApprovalSpec } from './assistant-handoff-approval';
@@ -8,6 +9,7 @@ import { sandboxUpdatesSpec } from './sandbox-updates';
 import { updateFlowSpec } from './update-flow';
 import { serverMonitoringSpec } from './server-monitoring';
 import { approvalCardsSpec } from './approval-cards';
+import { sessionProgressDetailsSpec } from './session-progress-details';
 import { prProgressSpec } from './pr-progress';
 import { accountSignInSpec } from './account-sign-in';
 import { aiAccountsSpec } from './ai-accounts';
@@ -59,8 +61,10 @@ import { knowledgeAnswersSpec } from './knowledge-answers';
 
 /** Every spec with mockups. A new spec folder is added here. */
 export const MOCKUP_SPECS: readonly MockupSpec[] = [
+  devServerAccessSpec,
   projectDeleteSpec,
   approvalCardsSpec,
+  sessionProgressDetailsSpec,
   prProgressSpec,
   compactApprovalsSpec,
   chatSecretPasteSpec,

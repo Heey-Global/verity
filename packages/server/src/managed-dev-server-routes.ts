@@ -13,6 +13,7 @@ import {
   type ManagedServerView,
 } from './managed-dev-server-manager.js';
 import { MANAGED_PLAINTEXT_AUTHORITY_PREFIX } from './managed-dev-server-secrets.js';
+import { signedForOnce } from './managed-dev-server-approval-scope.js';
 
 const sessionParams = z.object({ sessionId: z.string().min(1) });
 /** Start from Shared online leaves Local off; absent keeps what the instance had. */
@@ -30,6 +31,9 @@ async function respond<T>(reply: FastifyReply, operation: () => Promise<T>): Pro
   }
 }
 
+/** Each server tells the app it may answer Allow once or Allow for this session. */
+const answers = <T extends object>(server: T) => ({ ...server, allowOnce: true as const });
+
 /** The Preview sheet's view of the agent-configured servers (concept 2.6). */
 export function registerManagedDevServerRoutes(
   app: FastifyInstance,
@@ -46,7 +50,7 @@ export function registerManagedDevServerRoutes(
     const m = manager(reply);
     if (!m) return;
     return respond(reply, async () => ({
-      servers: await m.view(sessionParams.parse(request.params).sessionId),
+      servers: (await m.view(sessionParams.parse(request.params).sessionId)).map(answers),
     }));
   });
   const lifecycle =
@@ -72,7 +76,7 @@ export function registerManagedDevServerRoutes(
                   local: startBody.parse(request.body ?? {}).local,
                   person: viewerId(request),
                 });
-        return { server };
+        return { server: answers(server) };
       });
     };
   app.post('/sessions/:sessionId/managed-dev-servers/:serverId/local', async (request, reply) => {
@@ -81,7 +85,7 @@ export function registerManagedDevServerRoutes(
     return respond(reply, async () => {
       const { sessionId, serverId } = serverParams.parse(request.params);
       const { on } = z.object({ on: z.boolean() }).strict().parse(request.body);
-      return { server: await m.setLocal(sessionId, serverId, on, viewerId(request)) };
+      return { server: answers(await m.setLocal(sessionId, serverId, on, viewerId(request))) };
     });
   });
   // Spelled out: the route-scope scan reads literal paths only.
@@ -93,7 +97,7 @@ export function registerManagedDevServerRoutes(
     if (!m) return;
     return respond(reply, async () => {
       const { sessionId, serverId } = serverParams.parse(request.params);
-      const { local, plaintextAcknowledged, deviceApproval, ...seen } = z
+      const { local, plaintextAcknowledged, deviceApproval, scope, ...seen } = z
         .object({
           command: z.string().min(1),
           workdir: z.string().min(1),
@@ -116,11 +120,16 @@ export function registerManagedDevServerRoutes(
           plaintextAcknowledged: z.literal(true).optional(),
           /** A statement signed on a registered device, for protected secrets (ADR 0038). */
           deviceApproval: deviceSignedApprovalSchema.optional(),
+          /** Allow once (five minutes) or Allow for this session; absent from older apps. */
+          scope: z.enum(['once', 'session']).optional(),
         })
         .strict()
         .parse(request.body);
       // An authority naming plaintext is approved only by an app that warned about it; the
       // manager refuses any other authority than the current one.
+      // Allow once is signed for the five minutes it covers, so the Safe ends it too.
+      if (scope === 'once' && deviceApproval && !signedForOnce(deviceApproval.statement))
+        return reply.code(400).send({ error: 'Allow once must be signed for five minutes.' });
       if (
         seen.providerSnapshot?.authority?.startsWith(MANAGED_PLAINTEXT_AUTHORITY_PREFIX) &&
         plaintextAcknowledged !== true
@@ -130,11 +139,14 @@ export function registerManagedDevServerRoutes(
           error: 'Update the app to allow plaintext. Nothing was approved.',
         });
       return {
-        servers: await m.approve(sessionId, serverId, seen, {
-          local,
-          approvedBy: viewerId(request),
-          deviceApproval,
-        }),
+        servers: (
+          await m.approve(sessionId, serverId, seen, {
+            local,
+            approvedBy: viewerId(request),
+            deviceApproval,
+            scope,
+          })
+        ).map(answers),
       };
     });
   });
@@ -164,7 +176,7 @@ export function registerManagedDevServerRoutes(
         const { sessionId, instanceId } = sessionParams
           .extend({ instanceId: z.string().min(1) })
           .parse(request.params);
-        return { servers: await m.stopElsewhere(sessionId, instanceId) };
+        return { servers: (await m.stopElsewhere(sessionId, instanceId)).map(answers) };
       });
     },
   );

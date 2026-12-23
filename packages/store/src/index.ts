@@ -161,6 +161,8 @@ export {
   normalizeManagedDevServerWorkdir,
   normalizeManagedDevServerSecretBindings,
   managedDevServerBindingsEqual,
+  managedApprovalCovers,
+  MANAGED_APPROVAL_ONCE_MS,
   type ManagedDevServerSecretBinding,
   type ManagedDevServerRecord,
   type ManagedDevServerInstanceRecord,

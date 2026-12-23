@@ -5,6 +5,7 @@ import {
   ManagedDevServerPortsFullError,
   managedDevServerNameKey,
   normalizeManagedDevServerWorkdir,
+  managedApprovalCovers,
 } from './managed-dev-servers.js';
 import { createTestDb, truncateAll, type TestDb } from './testing.js';
 
@@ -105,6 +106,80 @@ describe('managed dev server entries', () => {
     expect(await servers().approvedDeviceApproval(demo.id)).toEqual(signed);
     await servers().update(demo.id, { command: 'npm run start' });
     expect(await servers().approvedDeviceApproval(demo.id)).toBeUndefined();
+  });
+
+  // Allow once and Allow for this session name the session and, for once, the end; the
+  // answers of different sessions stand side by side.
+  it("keeps each session's answer and checks a start against its own", async () => {
+    const demo = await add('Scoped', 'npm run dev');
+    const until = Date.parse('2026-12-23T10:05:00Z');
+    const approve = (
+      scope?: { sessionId: string; until: number | null },
+      command = 'npm run dev',
+    ) => servers().approve(demo.id, { command, workdir: '.', ...(scope ? { scope } : {}) });
+    await approve({ sessionId: 's1', until: null });
+    const record = await approve({ sessionId: 's2', until });
+    expect(record).toMatchObject({
+      approved: true,
+      approvedSessions: [
+        { sessionId: 's1', until: null },
+        { sessionId: 's2', until },
+      ],
+    });
+    const start = (sessionId: string, now: number) =>
+      servers().isApproved(demo.id, 'npm run dev', '.', [], { sessionId, now });
+    expect(await start('s2', until - 1)).toBe(true);
+    expect(await start('s2', until)).toBe(false);
+    // The second session's Allow once leaves the first one's session answer in place.
+    expect(await start('s1', until + 86_400_000)).toBe(true);
+    expect(await start('s3', until - 1)).toBe(false);
+    // What already runs is checked without a start and keeps its approval.
+    expect(await servers().isApproved(demo.id, 'npm run dev', '.')).toBe(true);
+    expect(managedApprovalCovers(record!, 's1')).toBe(true);
+    // With a signed statement, or from another person, the new answer replaces all others.
+    const signed = { statement: { approvalId: 'short' }, signature: 'sig' };
+    await servers().approve(demo.id, {
+      command: 'npm run dev',
+      workdir: '.',
+      deviceApproval: signed,
+      scope: { sessionId: 's1', until },
+    });
+    expect(await servers().approvedDeviceApproval(demo.id)).toEqual(signed);
+    expect(await start('s2', until - 1)).toBe(false);
+    await servers().approve(demo.id, {
+      command: 'npm run dev',
+      workdir: '.',
+      approvedBy: 'lena',
+      scope: { sessionId: 's2', until },
+    });
+    expect(await start('s1', until - 1)).toBe(false);
+    await servers().approve(demo.id, {
+      command: 'npm run dev',
+      workdir: '.',
+      approvedBy: 'lena',
+      scope: { sessionId: 's1', until: null },
+    });
+    expect(await start('s2', until - 1)).toBe(true);
+    // A session answering again replaces only its own answer.
+    await servers().approve(demo.id, {
+      command: 'npm run dev',
+      workdir: '.',
+      approvedBy: 'lena',
+      scope: { sessionId: 's1', until },
+    });
+    expect(await start('s1', until)).toBe(false);
+    expect(await start('s2', until - 1)).toBe(true);
+    // A changed command drops every earlier session's answer.
+    await servers().update(demo.id, { command: 'npm run start' });
+    await approve({ sessionId: 's2', until: null }, 'npm run start');
+    expect(
+      await servers().isApproved(demo.id, 'npm run start', '.', [], { sessionId: 's1', now: 0 }),
+    ).toBe(false);
+    // An approval without a scope, as older apps send it, covers every session.
+    await approve(undefined, 'npm run start');
+    expect(
+      await servers().isApproved(demo.id, 'npm run start', '.', [], { sessionId: 's3', now: 0 }),
+    ).toBe(true);
   });
 });
 

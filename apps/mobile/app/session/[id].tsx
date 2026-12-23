@@ -3267,7 +3267,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
   const progress = useSessionProgress(
     loadedTranscriptData,
     visiblePullRequests,
-    branches.pullRequest?.number,
+    { pullRequest: branches.pullRequest?.number, name: effectiveBranch },
     { planning, planningPlan, answeredPlan, mockupReview, working, review: codeReview.review },
   );
   // Home's Review opens the session with its review in front, once, as soon as
@@ -4397,7 +4397,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
       {progress ? (
         <SessionProgress
           key={sessionId}
-          view={progress}
+          {...progress}
           confirmHint={() => featureHint.confirm('review-and-pull-requests')}
           onMerge={access.code ? onMergePullRequest : access.known ? undefined : null}
           onRefresh={branchesRefresh}

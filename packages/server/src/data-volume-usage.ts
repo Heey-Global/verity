@@ -1,6 +1,13 @@
 import { evidenceId } from './storage-evidence.js';
 import { VolumeAttribution, type Attribution } from './data-volume-attribution.js';
-import { restoreVolume, saveVolume, checkpoints } from './data-volume-checkpoint.js';
+import {
+  CheckpointCapacityError,
+  CheckpointNotFileError,
+  restoreVolume,
+  saveVolume,
+  checkpoints,
+} from './data-volume-checkpoint.js';
+import { z } from 'zod';
 import { constants } from 'node:fs';
 import { open, type FileHandle, lstat, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -36,6 +43,17 @@ const PROTECTED = [
   'backups',
   'buildStorage',
 ] as const;
+/** Why the last checkpoint was not restored, not used or not written. */
+export type CheckpointProblem = {
+  at: string;
+  kind: 'restore' | 'root-changed' | 'write';
+  reason: string;
+};
+/** An errno code such as `EACCES`, never a message that could carry a path. */
+function errorReason(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === 'string' && /^E[A-Z0-9]{1,15}$/.test(code) ? code : 'failed';
+}
 type Category = (typeof REGENERABLE)[number] | (typeof PROTECTED)[number] | 'unknown';
 
 /** Most entries one run visits, independent of its time budget. */
@@ -173,6 +191,12 @@ export class DataVolumeUsage {
   private restored = false;
   lastPassFailed = false;
   private checkpointIssue: 'invalid' | 'write' | undefined;
+  /** The latest checkpoint fault with its cause; outlives the pass that saw it. */
+  private checkpointProblem: CheckpointProblem | undefined;
+  private checkpointWrittenAt: number | undefined;
+  private noteProblem(kind: CheckpointProblem['kind'], reason: string): void {
+    this.checkpointProblem = { at: new Date().toISOString(), kind, reason };
+  }
   private round: Round | undefined;
   private flight: Promise<void> | undefined;
   private continuation: ReturnType<typeof setTimeout> | undefined;
@@ -229,9 +253,14 @@ export class DataVolumeUsage {
               }
             }
             this.checkpointBytes = bytes;
-          } catch {
+            this.checkpointWrittenAt = Date.now();
+          } catch (error) {
             this.checkpointBytes = undefined;
             this.checkpointIssue = 'write';
+            this.noteProblem(
+              'write',
+              error instanceof CheckpointCapacityError ? 'oversized' : errorReason(error),
+            );
           }
         }
       })
@@ -262,12 +291,18 @@ export class DataVolumeUsage {
   diagnostics(): {
     checkpointBytes?: number;
     checkpointIssue?: 'invalid' | 'write';
+    checkpointProblem?: CheckpointProblem;
+    checkpointWrittenAt?: string;
     complete: DataVolumeBreakdown | null;
     round: { startedAt: string; entries: number } | null;
   } {
     return {
       ...(this.checkpointBytes !== undefined ? { checkpointBytes: this.checkpointBytes } : {}),
       ...(this.checkpointIssue ? { checkpointIssue: this.checkpointIssue } : {}),
+      ...(this.checkpointProblem ? { checkpointProblem: this.checkpointProblem } : {}),
+      ...(this.checkpointWrittenAt !== undefined
+        ? { checkpointWrittenAt: new Date(this.checkpointWrittenAt).toISOString() }
+        : {}),
       complete: this.lastComplete ?? null,
       round: this.progress(),
     };
@@ -319,13 +354,35 @@ export class DataVolumeUsage {
           emptyCategories(),
           this.deps.linkedLimit ?? LINKED_LIMIT,
         );
-      } catch {
+      } catch (error) {
         this.checkpointIssue = 'invalid';
+        this.noteProblem(
+          'restore',
+          error instanceof CheckpointCapacityError
+            ? 'oversized'
+            : error instanceof CheckpointNotFileError
+              ? 'not-file'
+              : error instanceof z.ZodError
+                ? 'schema'
+                : error instanceof SyntaxError
+                  ? 'syntax'
+                  : error instanceof Error && !('code' in error)
+                    ? 'inconsistent'
+                    : errorReason(error),
+        );
       }
     }
     if (this.round && !this.sameRoot(root)) {
+      const changed = [
+        ...(root.dev !== this.round.device ? ['device'] : []),
+        ...(root.ino !== this.round.inode ? ['inode'] : []),
+        ...(root.birthtimeMs !== this.round.born ? ['birth'] : []),
+      ];
       this.round = undefined;
-      if (this.deps.persist) this.checkpointIssue = 'invalid';
+      if (this.deps.persist) {
+        this.checkpointIssue = 'invalid';
+        this.noteProblem('root-changed', changed.join(','));
+      }
     }
     if (this.round === undefined) {
       this.round = {

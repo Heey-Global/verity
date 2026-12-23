@@ -804,3 +804,21 @@ it('retains storage pinning reasons through the diagnostics schema', async () =>
   })({});
   expect(result.storageReclamation).toEqual(storage);
 });
+
+it('keeps the cause and time of data volume checkpoint faults', () => {
+  const dataVolume = {
+    checkpointIssue: 'invalid',
+    checkpointProblem: { at: new Date(0).toISOString(), kind: 'root-changed', reason: 'device' },
+    checkpointWrittenAt: new Date(0).toISOString(),
+    complete: null,
+    round: null,
+  };
+  const schema = runtimeDiagnosticSnapshotSchema.shape.storageReclamation.unwrap().shape.dataVolume;
+  expect(schema.parse(dataVolume)).toEqual(dataVolume);
+  expect(() =>
+    schema.parse({
+      ...dataVolume,
+      checkpointProblem: { ...dataVolume.checkpointProblem, reason: '/x' },
+    }),
+  ).toThrow();
+});

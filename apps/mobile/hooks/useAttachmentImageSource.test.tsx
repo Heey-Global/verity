@@ -101,6 +101,33 @@ describe('content-addressed images over a pinned connection', () => {
     expect(mockDownload).toHaveBeenCalledTimes(1);
   });
 
+  it('moves a download another view queued to the front once the image is in view', async () => {
+    // Home's thumbnails start the download in the background; the review that
+    // opens next shares it and must not wait behind the rest of the queue.
+    let priority!: { urgent: boolean; promote?: () => void };
+    let finish!: () => void;
+    mockDownload.mockImplementationOnce(
+      (input: { destination: string; priority?: typeof priority }) =>
+        new Promise((resolve) => {
+          priority = input.priority!;
+          finish = () => {
+            mockFiles.add(input.destination);
+            resolve(input.destination);
+          };
+        }),
+    );
+    const promote = jest.fn();
+    await renderHook(() => useAttachmentImageSource(image));
+    expect(priority.urgent).toBe(false);
+    priority.promote = promote;
+    const review = await renderHook(() => useAttachmentImageSource(image, { urgent: true }));
+    expect(mockDownload).toHaveBeenCalledTimes(1);
+    expect(priority.urgent).toBe(true);
+    expect(promote).toHaveBeenCalledTimes(1);
+    finish();
+    await waitFor(() => expect(review.result.current?.uri).toMatch(/aaaa$/u));
+  });
+
   // Kept images belong to the server's sessions; forgetting the server's
   // credentials must not leave them on the device.
   it('forgets the kept images with the server', async () => {

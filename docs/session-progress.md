@@ -23,6 +23,14 @@ that does not apply — no plan for a small fix, no Actions after a merge — st
 in place and is drawn faint, so the lane keeps its shape in every session.
 Mockups are part of Plan.
 
+The lane follows the color roles of docs/design-system.md and uses few of them so
+the running phase stands out: `signature` (magenta) for the phase in progress,
+like the mark of a working session; `success` (green) for finished phases;
+`attention` for a failure; and one neutral gray for every phase still to come —
+a merge that is ready included, which only its bold label sets apart. `action`
+(cyan) stays with what can be tapped, such as the link of an unfolded step. The
+status line keeps its icon neutral unless something failed.
+
 The lane follows the pull request of the branch the session works on. Without
 one, an open task list means the agent works on something new and the lane shows
 no pull request; otherwise it keeps the newest open pull request of the project's
@@ -38,10 +46,34 @@ Task 2 of 3", "CI running · #3583 · 26/41", "Merge conflict · #3584 · main")
 The task count comes from the agent's latest open task list. A session without a
 pull request, plan, mockups or open task list shows no bar.
 
-The lane never carries a button. Tapping it opens the session's pull requests,
-grouped by who has to act: **For you**, **Needs fixing**, **Running** and
-**Done**. Each pull request shows its own CI · Merge · Release lane and opens on
-the code host; merged and closed ones can be hidden from the session.
+The lane carries no action. Its phases are tabs: tapping one unfolds the bar
+upwards to that phase's details, and tapping another switches to it, so only one
+phase is unfolded at a time. The chevron in the status line unfolds the bar at
+the current phase — the first one running, failed, ready or waiting for the
+person, else the last one finished — and folds it again. The selected phase sits
+on a quiet fill and keeps its lane color.
+
+Each phase shows a short status in the lane's color and only what the app
+already knows:
+
+| Phase   | Details                                                                  |
+| ------- | ------------------------------------------------------------------------ |
+| Plan    | the plan's title and the number and review state of its mockups          |
+| Code    | the agent's open task list with each task's state, the branch, the pull request or "None yet" |
+| Review  | the Server review's round, findings and blocking count, or that the pushed head passed the pre-push gate |
+| CI      | passed, failed and running checks of the pull request's head and its commit; a result kept from the previous round says so |
+| Merge   | ready, merged, conflict or why the merge waits or is blocked, and the base branch |
+| Release | the counts of the Actions that ran on the merge commit                   |
+
+The pull request phases link to the pull request on the code host. The CI phase
+never shows the counts of a merged pull request: those describe the merge
+commit's Actions and belong to Release.
+
+While the bar is unfolded and the session has pull requests, a row above the
+lane opens all of them, grouped by who has to act: **For you**, **Needs
+fixing**, **Running** and **Done**. Each pull request shows its own CI · Merge ·
+Release lane and opens on the code host; merged and closed ones can be hidden
+from the session.
 
 ## For you
 
@@ -85,7 +117,7 @@ rest ("+2"), which open as a list:
   is decided on the pinned review card above the composer, shown to people with
   Code. Without a Server review, a pushed head counts as reviewed, because
   every push passes the pre-push review gate.
-- Release shows the Actions of the merge commit as a whole. Individual workflow
-  names and failed steps are not yet reported to the app.
+- CI and Release show counts only. Individual check and workflow names, their
+  durations and failed steps are not yet reported to the app.
 - Blocked pull requests are not yet handed to the agent automatically; *Fix*
   is the manual way until they are.

@@ -11,6 +11,7 @@ import {
   secretApprovalOf,
   secretProtectionStatement,
   secretUseStatement,
+  DEV_SERVER_ONCE_MS,
   secretValueStatement,
   shownRequest,
   type SecretApprovalCard,
@@ -149,6 +150,13 @@ describe('statements for one use of protected secrets (ADR 0038)', () => {
     expect(deviceApprovalStatementSchema.parse(statement)).toEqual(statement);
     expect(statement).toMatchObject({ kind: 'dev-server', expiresAt: '2026-12-12T21:59:00Z' });
     expect((statement as { requestSha256: string }).requestSha256).toBe(VECTORS.devServer);
+    // Allow once covers starts for five minutes, so its signature ends with them.
+    const once = secretUseStatement(
+      card,
+      { kind: 'dev-server', request: start, once: true },
+      context,
+    );
+    expect(Date.parse(once.expiresAt) - Date.parse(once.issuedAt)).toBe(DEV_SERVER_ONCE_MS);
   });
 
   it('refuses a statement that would leave out a secret the request names', () => {

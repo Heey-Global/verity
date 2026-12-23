@@ -65,7 +65,8 @@ export interface StatementContext {
 export type SecretUse =
   | { kind: 'http'; request: unknown }
   | { kind: 'cli'; request: unknown; delivery: readonly SecretApprovalDelivery[] }
-  | { kind: 'dev-server'; request: DevServerStart };
+  /** `once`: Allow once, signed for the five minutes it covers starts. */
+  | { kind: 'dev-server'; request: DevServerStart; once?: boolean };
 
 /** A managed dev server's start as its view shows it, with each secret's delivery. */
 export interface DevServerStart {
@@ -125,6 +126,9 @@ export function devServerApprovalRequest(start: DevServerStart) {
   };
 }
 
+/** "Allow once" on a dev server covers its starts for five minutes, as the Server does. */
+export const DEV_SERVER_ONCE_MS = 5 * 60_000;
+
 /**
  * The statement to sign for `use`, valid for the longest time its kind allows minus a
  * minute, so a slow biometric check still reaches the Safe in time. Throws when the card
@@ -135,7 +139,10 @@ export function secretUseStatement(
   use: SecretUse,
   context: StatementContext,
 ): DeviceApprovalStatement {
-  const lifetime = (DEVICE_APPROVAL_MAX_SECONDS[use.kind] - 60) * 1000;
+  const lifetime =
+    use.kind === 'dev-server' && use.once === true
+      ? DEV_SERVER_ONCE_MS
+      : (DEVICE_APPROVAL_MAX_SECONDS[use.kind] - 60) * 1000;
   const common = {
     v: 1 as const,
     safe: context.safe,

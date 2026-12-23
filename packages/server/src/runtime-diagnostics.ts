@@ -346,6 +346,14 @@ const storageReclamationSchema = z.object({
     .object({
       checkpointBytes: number.optional(),
       checkpointIssue: z.enum(['invalid', 'write']).optional(),
+      checkpointProblem: z
+        .object({
+          at: timestamp,
+          kind: z.enum(['restore', 'root-changed', 'write']),
+          reason: z.string().regex(/^[a-z0-9A-Z,-]{1,40}$/),
+        })
+        .optional(),
+      checkpointWrittenAt: timestamp.optional(),
       complete: z
         .object({
           startedAt: timestamp,
