@@ -100,9 +100,10 @@ class GuestImageTests(unittest.TestCase):
                 'EGRESS_VM_URL=https://example.invalid/guest.img\n'
                 f'EGRESS_VM_SHA256={hashlib.sha256(valid_bytes).hexdigest()}\n'
             )
-            curl = root / 'curl'
-            curl.write_text('#!/bin/bash\ncp -- "$TEST_DOWNLOAD" "${@: -1}"\ntouch -- downloaded\n')
-            curl.chmod(0o755)
+            shell_env = root / 'mock-curl.sh'
+            shell_env.write_text(
+                'curl() { cp -- "$TEST_DOWNLOAD" "${@: -1}" && touch -- downloaded; }\n'
+            )
             download = root / 'source.img'
             download.write_bytes(valid_bytes)
             image = root / 'egress-base.img'
@@ -113,7 +114,7 @@ class GuestImageTests(unittest.TestCase):
                     ['bash', SCRIPTS / 'boot-download-image.sh'], cwd=root, capture_output=True,
                     env={
                         **os.environ, 'RUNNER_TEMP': temporary, 'TEST_DOWNLOAD': str(download),
-                        'PATH': f'{temporary}:{os.environ["PATH"]}',
+                        'BASH_ENV': str(shell_env),
                     },
                 )
 
