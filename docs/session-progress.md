@@ -58,8 +58,17 @@ rest ("+2"), which open as a list:
    request the lane shows. A pull request that only a maintainer may merge,
    that the code host blocks, or whose status cannot be read shows "No merge
    access", "Blocked" or "Refresh" in the same place. A refused merge stays
-   visible until the pull request changes.
-4. **Merge conflict / CI failed** on a pull request the agent is not working
+   visible until the pull request changes, on a line of its own under the
+   title.
+4. **Review missing** — the code host would merge the pull request, but its
+   newest commit has no Verity review, so Verity will not
+   (docs/code-review-receipts.md). The lane reads *Review missing* with the
+   commit, and the Review phase is open, not green. *Request review* sends the
+   agent a fixed message to review that commit; someone who may only read the
+   session does not get it. While the Server reviews, the lane says
+   *Reviewing* and the line asks nothing. A conflict or failed CI comes first:
+   those are the agent's to fix.
+5. **Merge conflict / CI failed** on a pull request the agent is not working
    on. *Fix* sends the agent a message naming the pull request and the problem;
    someone who may only read the session does not get it.
 

@@ -78,6 +78,7 @@ const STATE_TAGS: Record<PullRequestState, { intent: StatusIntent; label: string
   failing: { intent: 'needsSetup', label: 'Failing' },
   running: { intent: 'transient', label: 'Running' },
   ready: { intent: 'ready', label: 'Ready' },
+  unreviewed: { intent: 'needsSetup', label: 'Review missing' },
   blocked: { intent: 'optional', label: 'Blocked' },
   unknown: { intent: 'unknown', label: 'Unknown' },
 };

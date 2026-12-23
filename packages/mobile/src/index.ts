@@ -995,6 +995,7 @@ export {
   PROGRESS_PHASES,
   PULL_REQUEST_PHASES,
   fixPrompt,
+  reviewPrompt,
   openTaskList,
   progressPullRequestLabel,
   pullRequestPhases,

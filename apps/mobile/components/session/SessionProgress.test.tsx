@@ -283,3 +283,37 @@ it('asks the agent once per pull request state', async () => {
   expect(handlers.onFix).toHaveBeenCalledTimes(1);
   expect(handlers.onFix).toHaveBeenCalledWith(expect.stringContaining('conflicts with'));
 });
+
+it('asks the agent to review a head Verity has no review for, once, instead of offering Merge', async () => {
+  const held = pull('app', 42, { headSha: 'd6e900ca392dc170', reviewHead: 'missing' });
+  const handlers = actions();
+  await render(<SessionProgress view={view({ pullRequests: [held] })} {...handlers} />);
+  expect(screen.getByText('#42 · Review missing')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Merge pull request 42 in app' })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Ask the agent to review #42' }));
+  await screen.findByRole('button', { name: 'The agent was asked to review #42', disabled: true });
+  await fireEvent.press(screen.getByRole('button', { name: 'The agent was asked to review #42' }));
+  expect(handlers.onFix).toHaveBeenCalledTimes(1);
+  expect(handlers.onFix).toHaveBeenCalledWith(expect.stringContaining('verity review run'));
+});
+
+it('shows a merge the review lock refused as Review missing, not as an error beside the title', async () => {
+  const onMerge = jest.fn().mockResolvedValue({
+    ok: false,
+    reviewMissing: true,
+    message: 'The pull request head has no passed Verity review.',
+  });
+  await render(
+    <SessionProgress
+      view={view({ pullRequests: [pull('app', 42, { headSha: 'd6e900c' })] })}
+      {...actions({ onMerge })}
+    />,
+  );
+  await fireEvent.press(screen.getByRole('button', { name: 'Merge pull request 42 in app' }));
+  expect(
+    await screen.findByRole('button', {
+      name: 'Merge held because pull request 42 in app has no Verity review',
+    }),
+  ).toBeTruthy();
+  expect(screen.queryByText('The pull request head has no passed Verity review.')).toBeNull();
+});

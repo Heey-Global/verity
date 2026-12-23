@@ -434,6 +434,26 @@ describe('inboxItems', () => {
       now: NOW,
     });
     expect(ready[0]).toMatchObject({ kind: 'merge_ready', context: 'acme/website · PR #2031' });
+    // The same pull request whose head Verity has no review for asks the agent instead.
+    const held = inboxItems({
+      sessions: [
+        session('pr', {
+          pr: { phase: 'open', pipeline: 'success', mergeable: true, reviewHead: 'missing' },
+          pullRequest: { ...readyPr, reviewHead: 'missing' },
+        }),
+      ],
+      projects: [project()],
+      now: NOW,
+    });
+    expect(held.map((item) => item.kind)).toEqual(['review_missing']);
+    expect(held[0]).toMatchObject({ tag: 'Review missing', tone: 'attention' });
+    expect(held[0]?.actions.map((action) => action.kind)).toEqual([
+      'request_review',
+      'open_session',
+    ]);
+    expect(held[0]?.actions[0]).toMatchObject({ sessionId: 'pr', number: 2031 });
+    expect((held[0]?.actions[0] as { prompt: string }).prompt).toContain('verity review run');
+    expect(inboxSummary(held)).toBe('1 review missing');
     expect(ready[0]?.actions[0]).toEqual({
       kind: 'merge',
       label: 'Merge',

@@ -134,6 +134,7 @@ export function withPullRequest(
         ? {}
         : { viewerCanMerge: pullRequest.viewerCanMerge }),
       ...(pullRequest.mergeState === undefined ? {} : { mergeState: pullRequest.mergeState }),
+      ...(pullRequest.reviewHead === undefined ? {} : { reviewHead: pullRequest.reviewHead }),
     },
   };
 }

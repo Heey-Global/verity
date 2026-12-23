@@ -367,6 +367,9 @@ export interface PullRequestStatus {
   completedAt?: string;
   /** Head commit SHA for the PR branch, used to dedupe per-commit automation. */
   headSha?: string;
+  /** Whether Verity's review lock clears `headSha` for a merge (docs/code-review-receipts.md):
+   * set by the Server for an open pull request of a locked repository, absent elsewhere. */
+  reviewHead?: 'cleared' | 'missing';
   /** Merge commit whose workflow runs back the post-merge status. Kept separate from
    * `headSha`: the latter is the old PR branch tip and cannot identify the commit on
    * the base branch whose Actions Verity is reporting. */

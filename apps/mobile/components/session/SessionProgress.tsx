@@ -5,6 +5,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import {
   PULL_REQUEST_PHASES,
   fixPrompt,
+  reviewPrompt,
   progressPullRequestLabel,
   providerName,
   pullRequestPhases,
@@ -95,7 +96,9 @@ export function SessionProgress({
   const c = theme.colors;
   const [sheet, setSheet] = useState<'pulls' | 'needs' | null>(null);
   const states = useMergeStates();
-  const needs = view.needs.filter((need) => need.kind !== 'fix' || actions.onFix !== undefined);
+  const needs = view.needs.filter(
+    (need) => (need.kind !== 'fix' && need.kind !== 'review') || actions.onFix !== undefined,
+  );
   const accent = view.tone === 'attention' ? c.attention : c.textMuted;
   const pulls = view.groups.reduce((sum, group) => sum + group.pullRequests.length, 0);
   const [first, ...rest] = needs;
@@ -316,6 +319,13 @@ function needText(need: ProgressNeed<BranchPullRequest>): NeedText {
         title: `${progressPullRequestLabel(need.pullRequest)} · Ready to merge`,
         note: need.pullRequest.title,
       };
+    case 'review':
+      return {
+        icon: 'shield',
+        tone: 'attention',
+        title: `${progressPullRequestLabel(need.pullRequest)} · Review missing`,
+        note: 'Newest commit has no Verity review',
+      };
     case 'fix':
       return {
         icon: 'alert-circle',
@@ -430,7 +440,34 @@ function NeedButton({
         onPress={after(() => openPullRequest(need.pullRequest, actions.confirmHint))}
       />
     );
-  return <FixButton need={need} actions={actions} states={states} onDone={onDone} />;
+  if (need.kind === 'review')
+    return (
+      <AskAgentButton
+        pullRequest={need.pullRequest}
+        label="Request review"
+        sentLabel="Requested"
+        accessibilityLabel={`Ask the agent to review ${progressPullRequestLabel(need.pullRequest)}`}
+        sentAccessibilityLabel={`The agent was asked to review ${progressPullRequestLabel(need.pullRequest)}`}
+        prompt={reviewPrompt(need.pullRequest)}
+        actions={actions}
+        states={states}
+        onDone={onDone}
+      />
+    );
+  const label = progressPullRequestLabel(need.pullRequest);
+  return (
+    <AskAgentButton
+      pullRequest={need.pullRequest}
+      label="Fix"
+      sentLabel="Sent"
+      accessibilityLabel={`Ask the agent to fix ${label}`}
+      sentAccessibilityLabel={`The agent was asked to fix ${label}`}
+      prompt={fixPrompt(need.pullRequest, need.reason)}
+      actions={actions}
+      states={states}
+      onDone={onDone}
+    />
+  );
 }
 
 /** The state of a blocked pull request the agent was asked about: a new head
@@ -439,27 +476,34 @@ function fixState(pr: BranchPullRequest): string {
   return [pr.headSha ?? pr.updatedAt ?? '', pr.pipeline, pr.mergeState ?? ''].join(':');
 }
 
-function FixButton({
-  need,
+/** Hands a pull request to the agent as a fixed chat message, once per state. */
+function AskAgentButton({
+  pullRequest: pr,
+  label,
+  sentLabel,
+  accessibilityLabel,
+  sentAccessibilityLabel,
+  prompt,
   actions,
   states,
   onDone,
 }: {
-  need: Extract<ProgressNeed<BranchPullRequest>, { kind: 'fix' }>;
+  pullRequest: BranchPullRequest;
+  label: string;
+  sentLabel: string;
+  accessibilityLabel: string;
+  sentAccessibilityLabel: string;
+  prompt: string;
   actions: SessionProgressActions;
   states: MergeStates;
   onDone?: (() => void) | undefined;
 }) {
-  const pr = need.pullRequest;
   const sent = states.entry(pr.url).fixSentFor === fixState(pr);
-  const label = progressPullRequestLabel(pr);
   return (
     <ActionButton
-      label={sent ? 'Sent' : 'Fix'}
+      label={sent ? sentLabel : label}
       disabled={sent}
-      accessibilityLabel={
-        sent ? `The agent was asked to fix ${label}` : `Ask the agent to fix ${label}`
-      }
+      accessibilityLabel={sent ? sentAccessibilityLabel : accessibilityLabel}
       onPress={() => {
         if (sent || actions.onFix === undefined) return;
         const { onFix } = actions;
@@ -470,7 +514,7 @@ function FixButton({
         void actions.confirmHint().then((proceed) => {
           if (!proceed) return retry();
           onDone?.();
-          return onFix(fixPrompt(pr, need.reason)).then((delivered) => {
+          return onFix(prompt).then((delivered) => {
             if (!delivered) retry();
           }, retry);
         }, retry);
@@ -497,13 +541,10 @@ function MergeButton({
     confirmHint: actions.confirmHint,
   });
   const { button } = merge;
+  // The reason gets a line of its own under the title (the row wraps), so it never
+  // squeezes the title beside the button.
   return (
-    <View style={styles.mergeColumn}>
-      {merge.error ? (
-        <Text variant="footnote" tone="attention">
-          {merge.error}
-        </Text>
-      ) : null}
+    <>
       <ActionButton
         label={'label' in button ? button.label : ''}
         filled={button.kind === 'merge' || button.kind === 'merging' ? 'success' : undefined}
@@ -513,7 +554,12 @@ function MergeButton({
         accessibilityLabel={merge.accessibilityLabel}
         onPress={merge.press}
       />
-    </View>
+      {merge.error ? (
+        <Text variant="footnote" tone="attention" style={styles.mergeError}>
+          {merge.error}
+        </Text>
+      ) : null}
+    </>
   );
 }
 
@@ -636,6 +682,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingLeft: theme.spacing.md,
     paddingRight: theme.spacing.xs + theme.spacing.xxs,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: theme.spacing.sm,
     borderWidth: 1,
@@ -672,10 +719,11 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: tint(theme.colors.text, 'neutral'),
   },
   pressed: { opacity: 0.8 },
-  mergeColumn: { alignItems: 'flex-end', gap: theme.spacing.xxs, maxWidth: '50%' },
+  mergeError: { flexBasis: '100%', paddingBottom: theme.spacing.xs },
   group: { paddingTop: theme.spacing.sm, gap: theme.spacing.xxs },
   card: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: theme.spacing.sm,
     paddingVertical: theme.spacing.md,

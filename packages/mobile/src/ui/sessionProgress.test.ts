@@ -5,6 +5,7 @@ import type { Row } from './transcriptRows.js';
 import {
   fixPrompt,
   openTaskList,
+  reviewPrompt,
   pullRequestPhases,
   pullRequestProgressStatus,
   sessionProgress,
@@ -564,5 +565,65 @@ describe('the Server review in the bar', () => {
     const view = sessionProgress(input({ review: review('secrets_found'), working: true }))!;
     expect(view).toMatchObject({ title: 'Removing the secret', tone: 'busy' });
     expect(lane(view)).toMatchObject({ code: 'active', review: 'earlier-failed' });
+  });
+});
+
+describe('a head without a Verity review', () => {
+  const held = (over: Partial<ProgressPullRequest> = {}) =>
+    pr({ headSha: 'd6e900ca392dc170a016f7944439aad2f9addd18', reviewHead: 'missing', ...over });
+  const receipt = (state: 'running' | 'passed') => ({
+    state,
+    round: 1,
+    roundLimit: 3,
+    findings: [],
+    error: null,
+  });
+
+  it('says Review missing instead of Ready to merge and asks the agent, not for a merge', () => {
+    const missing = held();
+    const view = sessionProgress(input({ pullRequests: [missing], planning: 'implemented' }))!;
+    expect(view).toMatchObject({
+      glyph: 'review',
+      tone: 'attention',
+      title: 'Review missing',
+      meta: '#3583 · d6e900c has no Verity review',
+    });
+    expect(lane(view)).toMatchObject({ review: 'waiting', ci: 'done', merge: 'pending' });
+    expect(view.needs).toEqual([{ kind: 'review', pullRequest: missing }]);
+    expect(view.groups.map((group) => group.id)).toEqual(['for-you']);
+  });
+
+  it('offers Merge again once the head is cleared, and for an older server without the field', () => {
+    for (const ready of [held({ reviewHead: 'cleared' }), held({ reviewHead: undefined })]) {
+      const view = sessionProgress(input({ pullRequests: [ready] }))!;
+      expect(view.title).toBe('Ready to merge');
+      expect(view.needs).toEqual([{ kind: 'merge', pullRequest: ready }]);
+    }
+  });
+
+  it('keeps the review phase open when an earlier head passed', () => {
+    const view = sessionProgress(input({ pullRequests: [held()], review: receipt('passed') }))!;
+    expect(view.title).toBe('Review missing');
+    expect(lane(view).review).toBe('waiting');
+  });
+
+  it('shows the running review and asks nothing while it runs', () => {
+    const view = sessionProgress(input({ pullRequests: [held()], review: receipt('running') }))!;
+    expect(view.title).toBe('Reviewing');
+    expect(view.needs).toEqual([]);
+  });
+
+  it("leaves a conflict or failed CI first: those are the agent's to fix", () => {
+    const failing = held({ pipeline: 'failure', mergeable: false, checks: checks(41, 41, 2) });
+    const view = sessionProgress(input({ pullRequests: [failing] }))!;
+    expect(view.title).toBe('CI failed');
+    expect(view.needs).toEqual([{ kind: 'fix', pullRequest: failing, reason: 'ci_failed' }]);
+  });
+
+  it('asks the agent to review exactly that head, with no command for the person to pass on', () => {
+    const prompt = reviewPrompt(held());
+    expect(prompt).toContain('#3583');
+    expect(prompt).toContain('d6e900ca3');
+    expect(prompt).toContain('verity review run');
   });
 });

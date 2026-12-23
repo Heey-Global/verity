@@ -95,6 +95,7 @@ export interface SessionRoutesWiring {
     | 'invalidatePrSummaryAction'
     | 'invalidateBranchCache'
     | 'resolvePullRequests'
+    | 'withSessionReviewHeads'
   >;
   beginProjectSpawn: (projectId: string) => () => void;
   pushFirePoints: PushFirePoints | undefined;
@@ -151,6 +152,7 @@ export function installSessionRoutes(
     invalidatePrSummaryAction,
     invalidateBranchCache,
     resolvePullRequests,
+    withSessionReviewHeads,
   } = sessionOverview;
   const repositoryPRReads = new Map<
     string,
@@ -825,7 +827,9 @@ export function installSessionRoutes(
         ...(pullRequests === undefined
           ? {}
           : {
-              pullRequests: pullRequests ? sessionPullRequestBarStatuses(pullRequests) : null,
+              pullRequests: pullRequests
+                ? await withSessionReviewHeads(session, sessionPullRequestBarStatuses(pullRequests))
+                : null,
             }),
         ...(identity !== null ? { owner: identity.owner, repo: identity.repo } : {}),
         ...(forgeHost !== null && forgeHost !== 'unknown'

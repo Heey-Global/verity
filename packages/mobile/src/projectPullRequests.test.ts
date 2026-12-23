@@ -51,4 +51,11 @@ describe('pullRequestAction', () => {
     expect(pullRequestAction(pull('running'))).toBeNull();
     expect(pullRequestAction(pull('blocked'))).toBeNull();
   });
+
+  it('offers no merge for a head Verity has no review for, whoever opened it', () => {
+    expect(pullRequestAction(pull('unreviewed'))).toBeNull();
+    expect(
+      pullRequestAction(pull('unreviewed', { kind: 'session', sessionId: 's', name: null })),
+    ).toBeNull();
+  });
 });
