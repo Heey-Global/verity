@@ -6,6 +6,24 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.138.0](https://github.com/Heey-Global/verity/compare/v4.137.0...v4.138.0) (2026-12-23)
+
+
+### Features
+
+* **models:** add Claude Opus 5.6 and Claude Sonnet 5.6 ([#3690](https://github.com/Heey-Global/verity/issues/3690)) ([9d5856e](https://github.com/Heey-Global/verity/commit/9d5856e279353657d97b61bc819dfffb39ebfb11))
+
+
+### Bug Fixes
+
+* **agent:** cover public forms and inapplicable items in the go-live check ([#3685](https://github.com/Heey-Global/verity/issues/3685)) ([4f8d1f2](https://github.com/Heey-Global/verity/commit/4f8d1f23b86aac3c2e6a1485bf6ecac9bc46861f))
+* **deps:** update dependency @noble/hashes to v2.5.1 ([#3670](https://github.com/Heey-Global/verity/issues/3670)) ([341dd40](https://github.com/Heey-Global/verity/commit/341dd402339b4461f3d80592e71566143f2e1f5c))
+* **secrets:** let a session grant cover the next trusted CLI run ([#3686](https://github.com/Heey-Global/verity/issues/3686)) ([eaace23](https://github.com/Heey-Global/verity/commit/eaace232da1c69b39195bd51138bba3632491b28))
+* **storage:** continue the data volume inventory after five quiet minutes ([#3684](https://github.com/Heey-Global/verity/issues/3684)) ([c8d4ca0](https://github.com/Heey-Global/verity/commit/c8d4ca05c0fce8dba53a2e54cfa3dbb6b5e659af))
+* **storage:** hold quiet continuation behind starts still in flight ([#3688](https://github.com/Heey-Global/verity/issues/3688)) ([418fc9d](https://github.com/Heey-Global/verity/commit/418fc9d6a294bdbe4be60d9836ccad197b64896d))
+* **storage:** keep the cause of data volume checkpoint faults in diagnostics ([#3683](https://github.com/Heey-Global/verity/issues/3683)) ([0f823fb](https://github.com/Heey-Global/verity/commit/0f823fbef760e7215c97850464963907e72a92d6))
+* **storage:** pause a quiet inventory run on exceptional CPU load or event loop delay ([#3689](https://github.com/Heey-Global/verity/issues/3689)) ([a8aa7fc](https://github.com/Heey-Global/verity/commit/a8aa7fc1974aa0ffb2748962609264a05ea506fe))
+
 ## [4.137.0](https://github.com/Heey-Global/verity/compare/v4.136.2...v4.137.0) (2026-12-23)
 
 
