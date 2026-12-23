@@ -760,9 +760,15 @@ it('does not credit a checkpoint-named directory as skipped', async () => {
 
 describe('quiet continuation', () => {
   const MINUTE = 60_000;
-  type Signal = { busy?: 'build' | 'start'; quiet: boolean };
+  type Signal = {
+    busy?: 'build' | 'start';
+    quiet: boolean;
+    pressure?: 'cpu' | 'event-loop' | 'unknown';
+  };
   const signals = (state: Signal) => ({
     settle: () => undefined,
+    // Pressure while a quiet run works; the scan's own load reports none.
+    watch: () => ({ pressure: () => state.pressure, stop: () => undefined }),
     busy: () => state.busy,
     check: () =>
       state.busy
@@ -851,6 +857,77 @@ describe('quiet continuation', () => {
       reason: 'interrupted',
       lastRun: { entries: 0, stop: 'interrupted' },
     });
+    await scan.stop();
+  });
+
+  it.each(['cpu', 'event-loop', 'unknown'] as const)(
+    'pauses a quiet run on %s pressure and keeps the round for the regular run',
+    async (pressure) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      const { root } = fixture();
+      const state: Signal = { quiet: true };
+      const options = { root, persist: true, entryBudget: 3 };
+      const scan = new DataVolumeUsage({ ...options, load: signals(state) });
+      // The scan's own load during the first quiet run is no pressure.
+      await scan.runOnce();
+      await advance(scan, 5);
+      expect(scan.diagnostics().schedule).toMatchObject({
+        mode: 'quiet',
+        lastRun: { entries: 3, stop: 'budget' },
+      });
+      const started = scan.progress()!.startedAt;
+      state.pressure = pressure;
+      await advance(scan, 5);
+      expect(scan.progress()).toEqual({ startedAt: started, entries: 6 });
+      expect(scan.diagnostics().schedule).toMatchObject({
+        mode: 'regular',
+        reason: 'interrupted',
+        lastRun: { entries: 0, stop: 'interrupted', cause: pressure },
+      });
+      // Regular runs neither watch pressure nor count anything twice.
+      await advance(scan, 14);
+      expect(scan.progress()?.entries).toBe(6);
+      await advance(scan, 1);
+      expect(scan.progress()).toEqual({ startedAt: started, entries: 9 });
+      expect(scan.diagnostics().schedule.lastRun).toMatchObject({ entries: 3, stop: 'budget' });
+      await scan.stop();
+      const resumed = new DataVolumeUsage(options);
+      await resumed.runOnce();
+      expect(resumed.progress()).toEqual({ startedAt: started, entries: 12 });
+      await resumed.stop();
+    },
+  );
+
+  it('watches pressure only in quiet runs and stops watching when each ends', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { root } = fixture();
+    const state: Signal = { quiet: true };
+    const load = signals(state);
+    let started = 0;
+    let stopped = 0;
+    const scan = new DataVolumeUsage({
+      root,
+      entryBudget: 3,
+      load: {
+        ...load,
+        watch: () => {
+          started++;
+          return { pressure: () => state.pressure, stop: () => void stopped++ };
+        },
+      },
+    });
+    // A run the maintenance pass starts is a regular one.
+    await scan.runOnce();
+    expect(started).toBe(0);
+    await advance(scan, 5);
+    expect({ started, stopped }).toEqual({ started: 1, stopped: 1 });
+    state.pressure = 'event-loop';
+    await advance(scan, 5);
+    expect({ started, stopped }).toEqual({ started: 2, stopped: 2 });
+    // The regular run after the pause is not watched.
+    await advance(scan, 15);
+    expect(scan.progress()?.entries).toBe(9);
+    expect({ started, stopped }).toEqual({ started: 2, stopped: 2 });
     await scan.stop();
   });
 

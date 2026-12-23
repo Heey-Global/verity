@@ -217,8 +217,27 @@ judged when the pause ends, so the run's own work does not count. If the Server
 is not quiet then, the run waits out the regular 15 minutes. A `quiet` schedule
 in the diagnostics is therefore confirmed only at its next run. A quiet run yields at its next safe point (every 256 entries) once a build or
 session start begins, or once that check fails, and the following run keeps the
-regular spacing. CPU load and event loop are not judged during a run, which
-would mostly measure the run itself; the run stays bounded by its 20 seconds.
+regular spacing. A quiet run also pauses at its next safe point, at most once a second, on
+exceptional pressure: other work taking at least 80% of the CPU time the scan
+leaves and at least a quarter of all CPU time, in two one-second windows in a row (host CPU time minus the Server's
+own, so the scan's own load does not count however few CPUs the host has), or
+an event loop delay of at least 100 ms at the 95th percentile. Delay rather
+than utilisation is watched because the scan keeps the loop busy but yields
+between entries: sampled every 20 ms, p95 per second read 21 ms when idle and
+at most 24 ms during a 20-second scan. The CPU threshold sits just below what four
+CPU-bound processes took next to a scan on four CPUs (83-93% of what the scan
+left). The scan's own reading could not be calibrated in a gVisor sandbox: the
+sandbox kernel's work for the scan is not charged to the Server, and a scan
+alone read anywhere from 21% to above the threshold. There the load average
+reads zero, so no quiet run starts; elsewhere the reading must be confirmed in
+operation. CPU time spent waiting on storage or stolen by a hypervisor counts as
+left to others. CPU times are the host's, so other containers on the same CPUs
+count as foreign load. Where `lastRun.cause` keeps reading `cpu` without other load,
+quiet runs fall back to the regular spacing. A signal
+that cannot be read, or a loop too blocked to sample its delay, also pauses the
+run. Regular runs are not watched. The round and its checkpoint stay as they
+are, and the next run follows the regular spacing; `lastRun.cause` in the
+diagnostics names what paused the run.
 Other maintenance intervals and finished rounds are unaffected.
 `storageReclamation.dataVolume.schedule` shows the spacing (`quiet` or
 `regular` with its reason), the next run and the last run's duration, entry

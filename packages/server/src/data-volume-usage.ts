@@ -8,7 +8,7 @@ import {
   checkpoints,
 } from './data-volume-checkpoint.js';
 import { z } from 'zod';
-import { LOAD_REASONS, type MaintenanceLoad } from './maintenance-load.js';
+import { LOAD_REASONS, type LoadReason, type MaintenanceLoad } from './maintenance-load.js';
 import { constants } from 'node:fs';
 import { open, type FileHandle, lstat, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -61,7 +61,14 @@ export type DataVolumeSchedule = {
   mode: 'quiet' | 'regular';
   reason?: RegularReason;
   nextAt: string | null;
-  lastRun: { startedAt: string; durationMs: number; entries: number; stop: RunStop } | null;
+  lastRun: {
+    startedAt: string;
+    durationMs: number;
+    entries: number;
+    stop: RunStop;
+    /** What paused an interrupted run. */
+    cause?: LoadReason;
+  } | null;
 };
 /** Why the last checkpoint was not restored, not used or not written. */
 export type CheckpointProblem = {
@@ -223,7 +230,8 @@ export class DataVolumeUsage {
   /** Set while a run started early because the Server was quiet. */
   private quietRun = false;
   private lastRun:
-    { startedAt: number; durationMs: number; entries: number; stop: RunStop } | undefined;
+    | { startedAt: number; durationMs: number; entries: number; stop: RunStop; cause?: LoadReason }
+    | undefined;
   private plan:
     { mode: 'quiet' | 'regular'; reason?: RegularReason; delay: number; at: number } | undefined;
   private flight: Promise<void> | undefined;
@@ -243,7 +251,8 @@ export class DataVolumeUsage {
       /** 0 disables continuation runs. */
       continueAfterMs?: number;
       /** Load signals; without them every continuation keeps the regular spacing. */
-      load?: Pick<MaintenanceLoad, 'busy' | 'check' | 'settle'>;
+      load?: Pick<MaintenanceLoad, 'busy' | 'check' | 'settle'> &
+        Partial<Pick<MaintenanceLoad, 'watch'>>;
       quietContinueAfterMs?: number;
       /** Test seams for filesystems and permissions a test cannot create. */
       lstat?: typeof lstat;
@@ -506,6 +515,7 @@ export class DataVolumeUsage {
     const restoredDepth = round.stack.length;
     let visited = 0;
     let stop: RunStop = 'budget';
+    let cause: LoadReason | undefined;
     const entriesBefore = round.entries;
     const endRun = () => {
       round.durationMs += now() - started;
@@ -514,12 +524,17 @@ export class DataVolumeUsage {
         durationMs: now() - started,
         entries: round.entries - entriesBefore,
         stop,
+        ...(cause ? { cause } : {}),
       };
     };
-    // A quiet run yields at its next entry once a build or start begins.
+    // Only a quiet run watches pressure; a regular run keeps its old behaviour.
+    const watch = this.quietRun ? this.deps.load?.watch?.() : undefined;
+    // A quiet run yields at its next entry once a build or start begins, or
+    // once CPU load or event loop delay turns exceptional.
     const interrupted = () => {
-      if (!this.quietRun || visited % 256 !== 0 || this.deps.load?.busy() === undefined)
-        return false;
+      if (!this.quietRun || visited % 256 !== 0) return false;
+      cause = this.deps.load?.busy() ?? watch?.pressure();
+      if (cause === undefined) return false;
       stop = 'interrupted';
       return true;
     };
@@ -725,6 +740,7 @@ export class DataVolumeUsage {
           round.stack.push({ path, segments, next: 0, inode: stat.ino, born: stat.birthtimeMs });
       }
     } finally {
+      watch?.stop();
       while (handles.length) await handles.pop()!.close();
     }
     stop = 'complete';

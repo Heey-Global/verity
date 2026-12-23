@@ -1,5 +1,5 @@
-import { availableParallelism, loadavg } from 'node:os';
-import { performance, type EventLoopUtilization } from 'node:perf_hooks';
+import { availableParallelism, cpus as cpuInfo, loadavg } from 'node:os';
+import { monitorEventLoopDelay, performance, type EventLoopUtilization } from 'node:perf_hooks';
 
 /** Why maintenance may not run sooner than its regular schedule. */
 export const LOAD_REASONS = ['build', 'start', 'cpu', 'event-loop', 'unknown'] as const;
@@ -10,6 +10,74 @@ export type LoadCheck = { quiet: true } | { quiet: false; reason: LoadReason };
 const CPU_QUIET = 0.5;
 /** Share of time the event loop may be busy between checks. */
 const EVENT_LOOP_QUIET = 0.3;
+/**
+ * During a quiet run, the share of the CPU time the scan leaves that other work
+ * takes, and that pauses the run once it holds for FOREIGN_CPU_WINDOWS windows in
+ * a row. Host CPU time minus this process's own, so the scan's own load never
+ * counts however few CPUs the host has; the one-minute load average is too slow
+ * to react within a 20-second run. The threshold sits just below what four
+ * CPU-bound processes took next to a scan on four CPUs (0.83-0.93 of what the
+ * scan left, per one-second window). The scan's own reading could not be
+ * calibrated here: in a gVisor sandbox the sandbox kernel's work for the scan is
+ * not charged to the process, and a scan alone read anywhere from 0.21 to above
+ * the threshold. There the load average reads zero, so no quiet run starts; on a
+ * host whose kernel charges that work to the process it must be confirmed in
+ * operation. A wrong pause only falls back to the regular spacing, which
+ * `lastRun.cause` shows. The times are the host's, not the container's: other
+ * containers on the same CPUs count as foreign, as they compete for them.
+ */
+const FOREIGN_CPU_PRESSURE = 0.8;
+/**
+ * Foreign work must also take this share of all CPU time: where the scan leaves
+ * little, a little background work is a large share of the rest. Four
+ * CPU-bound processes next to the scan took 0.66-0.78 of all CPU time.
+ */
+const FOREIGN_CPU_MIN_SHARE = 0.25;
+const FOREIGN_CPU_WINDOWS = 2;
+
+/**
+ * Host CPU time in milliseconds over all CPUs: busy, and total (busy plus idle).
+ * The total leaves out iowait, softirq and steal, so callers also bound it by
+ * wall-clock time times `count`.
+ */
+function hostCpuTimes(): { busy: number; total: number; count: number } {
+  let busy = 0;
+  let total = 0;
+  const info = cpuInfo();
+  for (const { times } of info) {
+    const used = times.user + times.nice + times.sys + times.irq;
+    busy += used;
+    total += used + times.idle;
+  }
+  return { busy, total, count: info.length };
+}
+function ownCpuMs(): number {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+}
+/**
+ * During a quiet run, the event loop delay (95th percentile) that pauses it.
+ * Delay, not utilisation: the scan keeps the loop busy but yields between
+ * entries. With the 20 ms sampling resolution used here, p95 per one-second
+ * window read 21 ms when idle and at most 24 ms during a 20-second scan of
+ * about 100,000 entries; 100 ms is four times that and still below what a
+ * person notices in a reply.
+ */
+const EVENT_LOOP_PRESSURE_MS = 100;
+/** Pressure is judged at most this often, over the delay sampled since the last judgement. */
+const PRESSURE_WINDOW_MS = 1_000;
+/** Delay samples a judgement needs; the monitor samples every 20 ms. */
+const PRESSURE_MIN_SAMPLES = 10;
+
+/** Event loop delay since the last reset, in nanoseconds; see `monitorEventLoopDelay`. */
+export type DelayMonitor = {
+  enable(): unknown;
+  disable(): unknown;
+  reset(): void;
+  percentile(percentile: number): number;
+  readonly count: number;
+};
+
 /** How long a session start keeps the host from counting as quiet. */
 const START_QUIET_MS = 5 * 60_000;
 
@@ -62,6 +130,9 @@ export class MaintenanceLoad {
       lastStart?: () => number | undefined;
       /** Begin times of starts still in flight. */
       inFlight?: ((now: number) => number[]) | undefined;
+      delayMonitor?: () => DelayMonitor;
+      hostCpu?: () => { busy: number; total: number; count: number };
+      ownCpu?: () => number;
     },
   ) {}
 
@@ -88,6 +159,80 @@ export class MaintenanceLoad {
     } catch {
       this.utilization = undefined;
     }
+  }
+
+  /**
+   * Pressure while a quiet run works: exceptional CPU load or event loop delay,
+   * judged at most once per {@link PRESSURE_WINDOW_MS}. A signal that cannot be
+   * read counts as pressure, so the run pauses rather than continues blind.
+   * Call `stop` when the run ends.
+   */
+  watch(): { pressure(): LoadReason | undefined; stop(): void } {
+    const now = this.deps.now ?? Date.now;
+    let monitor: DelayMonitor | undefined;
+    try {
+      monitor = (this.deps.delayMonitor ?? (() => monitorEventLoopDelay({ resolution: 20 })))();
+      monitor.enable();
+    } catch {
+      monitor = undefined;
+    }
+    let judged = now();
+    const hostCpu = this.deps.hostCpu ?? hostCpuTimes;
+    const ownCpu = this.deps.ownCpu ?? ownCpuMs;
+    let before:
+      { host: { busy: number; total: number; count: number }; own: number; at: number } | undefined;
+    let foreignWindows = 0;
+    try {
+      before = { host: hostCpu(), own: ownCpu(), at: now() };
+    } catch {
+      before = undefined;
+    }
+    return {
+      pressure: () => {
+        if (now() - judged < PRESSURE_WINDOW_MS) return undefined;
+        judged = now();
+        try {
+          if (!before) return 'unknown';
+          const after = { host: hostCpu(), own: ownCpu(), at: now() };
+          const own = after.own - before.own;
+          const reported = after.host.total - before.host.total;
+          // Time spent waiting on storage or stolen by a hypervisor is missing from
+          // the reported total; it was not taken by others either.
+          const capacity = Math.max(reported, (after.at - before.at) * after.host.count);
+          // What the scan left to others, and how much of it others took.
+          const left = capacity - own;
+          const foreign = after.host.busy - before.host.busy - own;
+          before = after;
+          // A platform that reports no CPU time gives no signal.
+          if (!(reported > 0) || !Number.isFinite(foreign)) return 'unknown';
+          // Nothing left means the scan itself used every CPU: its own load is no pressure.
+          foreignWindows =
+            left > 0 &&
+            foreign / left >= FOREIGN_CPU_PRESSURE &&
+            foreign / capacity >= FOREIGN_CPU_MIN_SHARE
+              ? foreignWindows + 1
+              : 0;
+          if (foreignWindows >= FOREIGN_CPU_WINDOWS) return 'cpu';
+          if (!monitor) return 'unknown';
+          // Too few samples means the loop could not even run the sampling timer.
+          if (monitor.count < PRESSURE_MIN_SAMPLES) return 'event-loop';
+          const p95 = monitor.percentile(95) / 1e6;
+          monitor.reset();
+          if (!Number.isFinite(p95)) return 'unknown';
+          if (p95 >= EVENT_LOOP_PRESSURE_MS) return 'event-loop';
+        } catch {
+          return 'unknown';
+        }
+        return undefined;
+      },
+      stop: () => {
+        try {
+          monitor?.disable();
+        } catch {
+          /* nothing left to release */
+        }
+      },
+    };
   }
 
   /** All signals; call it between runs, since the event loop share covers the time since the last call. */
