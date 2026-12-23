@@ -57,6 +57,12 @@ describe('transport admission metadata', () => {
     expect((fetch.mock.calls[0]?.[1] as TransportRequestInit).transportLane).toBe(expected);
   });
 
+  it('requests the projectless Verity Control model catalog', async () => {
+    const { client, fetch, stopped } = capturedClient();
+    await expect(client.listModels(null)).rejects.toBe(stopped);
+    expect(fetch.mock.calls[0]?.[0]).toContain('/models?control=true');
+  });
+
   it.each([
     (client: VerityClient, signal: AbortSignal) => client.listModels('p/1', signal),
     (client: VerityClient, signal: AbortSignal) => client.getBranches('s', signal),

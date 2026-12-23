@@ -154,6 +154,45 @@ it('checks the live OpenCode turn identity and revokes it on release', async () 
   }
 });
 
+it('binds Control grants to their live provider, account and runner peer', async () => {
+  const turns = createTurnCredentials({ namedOpenCodeEnabled: true });
+  const control = { ...binding, projectId: 'verity-control' };
+  const connectionId = '00000000-0000-4000-8000-000000000001';
+  const userToken = turns.issue({
+    ...control,
+    controlProvider: { provider: 'claude', connectionId },
+  });
+  const ownerToken = turns.issue({
+    ...control,
+    userId: null,
+    providerOnly: true,
+    controlProvider: { provider: 'codex', connectionId: 'instance' },
+  });
+  const grant = {
+    digest: openCodeTurnBadgeDigest(deriveOpenCodeTurnBadge(userToken)),
+    projectId: control.projectId,
+    provider: 'claude',
+    connectionId,
+  } as const;
+  const ownerGrant = {
+    digest: openCodeTurnBadgeDigest(deriveOpenCodeTurnBadge(ownerToken)),
+    projectId: control.projectId,
+    provider: 'codex',
+    connectionId: 'instance',
+  } as const;
+  expect(await turns.controlProviderUser(grant)).toBe(control.userId);
+  expect(await turns.controlProviderUser({ ...grant, provider: 'codex' })).toBeUndefined();
+  expect(await turns.controlProviderUser({ ...grant, connectionId: 'instance' })).toBeUndefined();
+  expect(await turns.controlProviderUser({ ...grant, projectId: 'project' })).toBeUndefined();
+  expect(await turns.controlProviderUser(ownerGrant)).toBeNull();
+  expect(turns.resolve({ projectId: control.projectId, token: ownerToken })).toBeUndefined();
+  turns.revokeUser(control.projectId, control.userId);
+  expect(await turns.controlProviderUser(grant)).toBeUndefined();
+  expect(await turns.controlProviderUser(ownerGrant)).toBeNull();
+  turns.release(ownerToken);
+  expect(await turns.controlProviderUser(ownerGrant)).toBeUndefined();
+});
+
 it('does not reauthorize a previous process’s OpenCode turn on restart', () => {
   const temp = mkdtempSync(join(tmpdir(), 'open-code-turn-restart-'));
   try {
@@ -179,6 +218,45 @@ it('does not reauthorize a previous process’s OpenCode turn on restart', () =>
     const restarted = createTurnCredentials(options);
     expect(restarted.resolve({ projectId: binding.projectId, token })).toEqual(binding);
     expect(restarted.permitsOpenCode(grant)).toBe(false);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+it('restores a Control grant only while its supervised session turn is live', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'ctl-grant-'));
+  try {
+    const persistPath = join(temp, 'badges.json');
+    let live = true;
+    const options = {
+      namedOpenCodeEnabled: true,
+      persistPath,
+      restoredControlTurnIsLive: async (turnId: string, sessionId: string) =>
+        live && turnId === binding.turnId && sessionId === binding.sessionId,
+    };
+    const previous = createTurnCredentials(options);
+    const control = { ...binding, projectId: 'verity-control' };
+    const provider = { provider: 'codex', connectionId: 'instance' } as const;
+    const token = previous.issue({ ...control, controlProvider: provider });
+    const ephemeral = previous.issue({ ...control, controlProvider: provider, providerOnly: true });
+    const grant = {
+      projectId: control.projectId,
+      ...provider,
+      digest: openCodeTurnBadgeDigest(deriveOpenCodeTurnBadge(token)),
+    };
+    const restarted = createTurnCredentials(options);
+    expect(await restarted.controlProviderUser(grant)).toBeNull();
+    expect(
+      await restarted.controlProviderUser({
+        ...grant,
+        digest: openCodeTurnBadgeDigest(deriveOpenCodeTurnBadge(ephemeral)),
+      }),
+    ).toBeUndefined();
+    live = false;
+    expect(await restarted.controlProviderUser(grant)).toBeUndefined();
+    live = true;
+    restarted.release(token);
+    expect(await restarted.controlProviderUser(grant)).toBeUndefined();
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

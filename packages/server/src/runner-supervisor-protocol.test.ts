@@ -2,7 +2,7 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   handleSupervisorRequest,
   MIN_SUPPORTED_SUPERVISOR_PROTOCOL_VERSION,
@@ -36,6 +36,31 @@ describe('supervisor protocol range (ADR 0006 D9)', () => {
       ok: true,
       runnerInstanceId: 'runner-1',
     });
+  });
+
+  it('advertises Control accounts only when the running broker supports them', async () => {
+    vi.stubEnv('VERITY_AGENT_SPAWN_BROKER_SOCKET', join(runtimeDir, 'missing.sock'));
+    try {
+      await expect(status(MIN_SUPPORTED_SUPERVISOR_PROTOCOL_VERSION)).resolves.toMatchObject({
+        controlProviderAccounts: false,
+      });
+      const broker = await runAgentSpawnBroker({
+        runtimeDir,
+        enforceRoot: false,
+        agentUid: process.getuid!(),
+        agentGid: process.getgid!(),
+      });
+      try {
+        vi.stubEnv('VERITY_AGENT_SPAWN_BROKER_SOCKET', broker.socketPath);
+        await expect(status(MIN_SUPPORTED_SUPERVISOR_PROTOCOL_VERSION)).resolves.toMatchObject({
+          controlProviderAccounts: true,
+        });
+      } finally {
+        await broker.close();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it.each([

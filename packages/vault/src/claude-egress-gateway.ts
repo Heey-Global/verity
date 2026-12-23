@@ -157,7 +157,12 @@ export interface ClaudeEgressGatewayHandlerOptions {
    *  gateway choose the login of the person behind the certificate. */
   /** `connectionId` is the account the sandbox's bearer names; absent for its
    *  person's default. */
-  accessToken: (projectId: string, socket: Socket, connectionId?: string) => Promise<string>;
+  accessToken: (
+    projectId: string,
+    socket: Socket,
+    connectionId?: string,
+    turnBadge?: string,
+  ) => Promise<string>;
   forward?: ClaudeEgressForward;
   /**
    * Called exactly once per proxied request, whatever its outcome. Optional:
@@ -341,6 +346,7 @@ async function handleRequest(
       scopedProjectId,
       request.socket,
       validated.connectionId,
+      ...(validated.turnBadge === undefined ? [] : [validated.turnBadge]),
     );
     const authorized = injectClaudeEgressCredential(validated, token);
     const upstream = await forward({

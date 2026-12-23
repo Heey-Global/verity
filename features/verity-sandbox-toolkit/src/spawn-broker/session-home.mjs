@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
   chmod,
   chown,
@@ -21,14 +21,15 @@ import {
   DEFAULT_RUNTIME_DIR,
   OPENCODE_STATE_DIR,
   SESSION_HOME_BUSY,
-  TURN_CAPABILITY_PATTERN,
   activeSessionHomes,
+  controlProviderPlaceholder,
   isLocalConnectorUrl,
   isObject,
   lockSessionHome,
   managedDirectory,
   npmCachePath,
   policyWrite,
+  providerTurnBadge,
   sessionHomeLocks,
   sessionHomePath,
   validateIdentity,
@@ -963,12 +964,14 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
     );
     if (request.command === 'opencode-acp') {
       const configPath = options.env?.OPENCODE_CONFIG;
-      if (typeof configPath !== 'string')
+      const selection = selectControlOpenCodeProvider(request, options.env);
+      if (selection === undefined && typeof configPath !== 'string')
         throw new Error('Wiki isolation requires configured OpenCode models');
-      const config = JSON.parse(await readFile(configPath, 'utf8'));
+      const config = selection === undefined ? JSON.parse(await readFile(configPath, 'utf8')) : {};
       const provider = Object.fromEntries(
         [...openCodeTurnProviders(config, request, options.env)].map(([name, apiKey]) => {
-          const { models } = config.provider[name];
+          const models =
+            selection === undefined ? config.provider[name].models : { [selection.model]: {} };
           if (!models || typeof models !== 'object' || Array.isArray(models))
             throw new Error('Invalid OpenCode model gateway configuration');
           return [
@@ -1162,8 +1165,27 @@ function openCodeProviderNames(config) {
   );
 }
 
+function selectControlOpenCodeProvider(request, env) {
+  if (env?.VERITY_CONTROL_MEMORY_URL === undefined) return undefined;
+  const model = request.sessionEnv?.VERITY_SESSION_MODEL;
+  if (typeof model !== 'string' || !model.startsWith('verity-')) return undefined;
+  const selected = /^verity-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(.+)$/u.exec(model);
+  if (selected === null) throw new Error('Invalid Control OpenCode model');
+  return { account: selected[1], model: selected[2] };
+}
+
 export function openCodeTurnProviders(config, request, env) {
   const placeholder = 'verity-opencode-gateway-placeholder-v1';
+  if (env?.VERITY_CONTROL_MEMORY_URL !== undefined) {
+    const selection = selectControlOpenCodeProvider(request, env);
+    const account = selection?.account;
+    const provider = account === undefined ? 'verity' : `verity-${account}`;
+    return selection !== undefined || openCodeProviderNames(config).includes(provider)
+      ? new Map([
+          [provider, controlProviderPlaceholder(placeholder, account, request.turnCapability)],
+        ])
+      : new Map();
+  }
   const names = openCodeProviderNames(config);
   const scoped = new Map(
     names
@@ -1172,14 +1194,7 @@ export function openCodeTurnProviders(config, request, env) {
   );
   const scopedKeys = new Set(scoped.values());
   const providers = new Map();
-  const turnCapability = request.turnCapability;
-  const allowScoped =
-    typeof turnCapability === 'string' &&
-    TURN_CAPABILITY_PATTERN.test(turnCapability) &&
-    env?.VERITY_CONTROL_MEMORY_URL === undefined;
-  const turnBadge = allowScoped
-    ? createHash('sha256').update(`verity.opencode-turn.v1\0${turnCapability}`).digest('base64url')
-    : undefined;
+  const turnBadge = providerTurnBadge(request.turnCapability);
   for (const name of names) {
     const key = name === 'verity' ? config.provider.verity?.options?.apiKey : scoped.get(name);
     if (typeof key === 'string' && key.startsWith(`${placeholder}.`)) {

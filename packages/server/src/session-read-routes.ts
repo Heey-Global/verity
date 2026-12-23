@@ -9,12 +9,19 @@ const sessionParams = z.object({
     .regex(/^[A-Za-z0-9_-]+$/),
 });
 
-const modelsQuery = z.object({ projectId: z.string().min(1).optional() });
+const modelsQuery = z.object({
+  projectId: z.string().min(1).optional(),
+  control: z.literal('true').optional(),
+});
 
 export interface SessionReadRouteDeps {
   /** Every usable model, narrowed to a project's allowed agents when one is named. */
   /** Narrowed to the accounts that serve `viewer`'s own turns. */
-  listModels: (projectId: string | undefined, viewer: string) => Promise<unknown>;
+  listModels: (
+    projectId: string | undefined,
+    viewer: string,
+    projectlessControl: boolean,
+  ) => Promise<unknown>;
   /** Whether `viewer` may run turns in the project. The route is open to every
    *  active user; naming a project must not reveal another one's agent rule. */
   mayExecuteInProject?: (viewer: string, projectId: string) => Promise<boolean>;
@@ -26,7 +33,7 @@ export interface SessionReadRouteDeps {
 /** Registers model discovery and the lightweight session-detail read. */
 export function registerSessionReadRoutes(app: FastifyInstance, deps: SessionReadRouteDeps): void {
   app.get('/models', async (request, reply): Promise<unknown> => {
-    const { projectId } = modelsQuery.parse(request.query);
+    const { projectId, control } = modelsQuery.parse(request.query);
     const viewer = viewerId(request);
     if (
       projectId !== undefined &&
@@ -34,7 +41,7 @@ export function registerSessionReadRoutes(app: FastifyInstance, deps: SessionRea
       !(await deps.mayExecuteInProject(viewer, projectId))
     )
       return reply.code(403).send({ error: 'forbidden' });
-    return deps.listModels(projectId, viewer);
+    return deps.listModels(projectId, viewer, control === 'true');
   });
 
   if (deps.getGoogleStatus)

@@ -1,5 +1,4 @@
-import { OPEN_CODE_TURN_BADGE_PATTERN } from './opencode-turn-grants.js';
-import { parseConnectionPlaceholder } from './provider-connection-placeholder.js';
+import { parseProviderTurnPlaceholder } from './provider-connection-placeholder.js';
 
 export const OPENCODE_EGRESS_ORIGIN = 'https://opencode-gateway.invalid';
 export const OPENCODE_EGRESS_PLACEHOLDER = 'verity-opencode-gateway-placeholder-v1';
@@ -7,18 +6,9 @@ export const OPENCODE_EGRESS_PLACEHOLDER = 'verity-opencode-gateway-placeholder-
 export function parseOpenCodeAuthorization(
   value: string | undefined,
 ): { connectionId?: string; turnBadge?: string } | undefined {
-  if (value?.startsWith('Bearer ') !== true) return undefined;
-  const [base, connectionId, turnBadge, extra] = value.slice('Bearer '.length).split('.');
-  if (base !== OPENCODE_EGRESS_PLACEHOLDER || extra !== undefined) return undefined;
-  const account = parseConnectionPlaceholder(
-    base,
-    connectionId === undefined ? base : `${base}.${connectionId}`,
-  );
-  if (account === undefined) return undefined;
-  if (turnBadge === undefined) return account;
-  if (account.connectionId === undefined || !OPEN_CODE_TURN_BADGE_PATTERN.test(turnBadge))
-    return undefined;
-  return { ...account, turnBadge };
+  return value?.startsWith('Bearer ') === true
+    ? parseProviderTurnPlaceholder(OPENCODE_EGRESS_PLACEHOLDER, value.slice('Bearer '.length))
+    : undefined;
 }
 
 const FORBIDDEN_CREDENTIAL_HEADERS = new Set([

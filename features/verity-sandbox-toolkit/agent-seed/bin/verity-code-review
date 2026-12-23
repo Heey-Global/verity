@@ -87,7 +87,7 @@ claude_egress_placeholder_probe() {
   # Preferred signal: the spawn broker stamps this beside ANTHROPIC_BASE_URL
   # whenever it points an agent at the local egress connector. It is conclusive,
   # so the probe below — and its timeout — is skipped entirely.
-  if [ "${VERITY_CLAUDE_EGRESS:-}" = 1 ]; then return 0; fi
+  case "${VERITY_CLAUDE_EGRESS:-}" in 1|turn) return 0 ;; esac
   # A Sandbox whose image predates that marker: ask the base URL whether it is
   # in fact the Verity connector, instead of inferring it from the URL looking
   # local. Someone running an unrelated local Anthropic-compatible proxy has a
@@ -126,6 +126,58 @@ case "$COMMAND" in
     exit 0
     ;;
 esac
+
+# Control grants authorize only the selected account. Submit the same review
+# prompt to that turn's loopback OpenCode gateway without exposing CLI tools.
+review_control_opencode() {
+  timeout "$1" node - "$2" <<'NODE'
+const { createHash } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+
+async function review() {
+  const match = /^(verity(?:-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}))?)\/(.+)$/u
+    .exec(process.env.VERITY_SESSION_MODEL ?? '');
+  const capability = process.env.VERITY_TURN_CAPABILITY ?? '';
+  if (!match || !/^[A-Za-z0-9_-]{43}$/u.test(capability)) throw new Error();
+  const [, provider, account, model] = match;
+  const config = JSON.parse(readFileSync(process.env.OPENCODE_CONFIG, 'utf8'));
+  const selected = config.provider?.[provider];
+  if (!Object.hasOwn(selected?.models ?? {}, model)) throw new Error();
+  const { baseURL, apiKey } = selected.options;
+  const badge = createHash('sha256')
+    .update('verity.opencode-turn.v1\0' + capability)
+    .digest('base64url');
+  if (apiKey !== `verity-opencode-gateway-placeholder-v1.${account ?? 'instance'}.${badge}`)
+    throw new Error();
+  const url = new URL(baseURL);
+  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port ||
+      url.username || url.password || url.search || url.hash || url.pathname !== '/opencode')
+    throw new Error();
+  url.pathname += '/chat/completions';
+  const response = await fetch(url, {
+    method: 'POST',
+    redirect: 'error',
+    headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      messages: [{ role: 'user', content: readFileSync(process.argv[2], 'utf8') }],
+    }),
+  });
+  if (!response.ok) throw new Error();
+  const result = await response.json();
+  const choice = result.choices?.[0];
+  const review = choice?.message?.content;
+  if (choice?.finish_reason !== 'stop' || typeof review !== 'string' || !review.trim())
+    throw new Error();
+  process.stdout.write(review + '\n');
+}
+
+review().catch(() => {
+  console.error('verity-code-review: the Control OpenCode connector did not return a review.');
+  process.exitCode = 1;
+});
+NODE
+}
 
 # The Server reviews where it can (docs/code-review-receipts.md) and keeps the
 # receipt; the review in this sandbox below remains for servers without it.
@@ -237,9 +289,10 @@ case "$COMMAND" in
         BACKEND=codex
       fi
     fi
-    # OpenCode has no isolated CLI review path in Verity yet. Preserve the
-    # historical Codex reviewer for those sessions instead of breaking pushes.
-    if [ "$BACKEND" = opencode ]; then BACKEND=codex; fi
+    # Project OpenCode turns keep their existing Codex reviewer.
+    if [ "$BACKEND" = opencode ] && [ "${VERITY_OPENCODE_CONTROL_REVIEW:-}" != 1 ]; then
+      BACKEND=codex
+    fi
     case "$BACKEND" in
       codex)
         if ! command -v codex >/dev/null 2>&1; then
@@ -268,6 +321,7 @@ case "$COMMAND" in
           exit 1
         fi
         ;;
+      opencode) ;;
       *)
         echo "verity-code-review: unsupported session backend '$BACKEND'" >&2
         exit 1
@@ -739,7 +793,7 @@ NODE
     if [ "$BACKEND" = codex ]; then
       CONTEXT_NOTE="You may inspect the repository at \`$REPO_ROOT\`. Inspect referenced context when needed. This is a read-only review: do not modify files, run write commands, or apply fixes, even if the runtime permits writes."
     else
-      CONTEXT_NOTE="Review only the supplied diff. No filesystem tools are available in this isolated Claude context."
+      CONTEXT_NOTE="Review only the supplied diff. No filesystem tools are available in this isolated review."
     fi
     : >"$REVIEW_OUT"
     CHUNK_NUMBER=0
@@ -791,7 +845,7 @@ NODE
         # gate closed on every brokered Sandbox. Hand it back — it is a constant,
         # not a credential, and it is worthless without the connector. Gated so an
         # ambient login elsewhere is left untouched.
-        CLAUDE_EGRESS_ENV=()
+        review_claude_oauth=
         if claude_egress_placeholder_applies; then
           # Mirrors CLAUDE_EGRESS_PLACEHOLDER in packages/vault/src/claude-egress-policy.ts.
           egress_placeholder=verity-claude-egress-placeholder-v1 # gitleaks:allow
@@ -805,7 +859,28 @@ NODE
             fi
             egress_placeholder="$egress_placeholder.$VERITY_SESSION_ACCOUNT"
           fi
-          CLAUDE_EGRESS_ENV=(CLAUDE_CODE_OAUTH_TOKEN="$egress_placeholder")
+          if [ "${VERITY_CLAUDE_EGRESS:-}" = turn ]; then
+            if [[ ! "${VERITY_TURN_CAPABILITY:-}" =~ ^[A-Za-z0-9_-]{43}$ ]]; then
+              echo "verity-code-review: this Control turn has no readable model grant." >&2
+              exit 2
+            fi
+            # Mirrors providerTurnBadge in the spawn broker. The capability
+            # stays in the environment and is never passed in process arguments.
+            if ! review_turn_badge=$(node -e '
+              const { createHash } = require("node:crypto");
+              process.stdout.write(createHash("sha256")
+                .update("verity.opencode-turn.v1\0" + process.env.VERITY_TURN_CAPABILITY)
+                .digest("base64url"));
+            '); then
+              echo "verity-code-review: cannot prepare this Control turn’s model grant." >&2
+              exit 2
+            fi
+            if [ "$egress_placeholder" = verity-claude-egress-placeholder-v1 ]; then
+              egress_placeholder="$egress_placeholder.instance"
+            fi
+            egress_placeholder="$egress_placeholder.$review_turn_badge"
+          fi
+          review_claude_oauth="$egress_placeholder"
         elif [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
           # Nothing to hand the reviewer and nothing it inherits: it is about to
           # fail as "Not logged in", which says nothing about why. Name the two
@@ -827,8 +902,8 @@ NODE
         fi
         (
           cd "$REVIEW_CWD"
-          env HOME="$REVIEW_CWD" CLAUDE_CONFIG_DIR="$REVIEW_CWD" \
-            ${CLAUDE_EGRESS_ENV+"${CLAUDE_EGRESS_ENV[@]}"} timeout "$CALL_TIMEOUT" claude -p \
+          [ -z "$review_claude_oauth" ] || export CLAUDE_CODE_OAUTH_TOKEN="$review_claude_oauth"
+          HOME="$REVIEW_CWD" CLAUDE_CONFIG_DIR="$REVIEW_CWD" timeout "$CALL_TIMEOUT" claude -p \
             --model opus \
             --output-format text \
             --no-session-persistence \
@@ -839,6 +914,10 @@ NODE
             <"$REVIEW_IN" >"$CHUNK_OUT" 2>"$CHUNK_LOG"
         ) || STATUS=$?
         ;;
+        opencode)
+          review_control_opencode "$CALL_TIMEOUT" "$REVIEW_IN" >"$CHUNK_OUT" 2>"$CHUNK_LOG" ||
+            STATUS=$?
+          ;;
       esac
       cat "$CHUNK_LOG" >>"$REVIEW_LOG"
       if [ "$STATUS" -eq 124 ]; then
@@ -902,12 +981,16 @@ NODE
         claude)
           (
             cd "$REVIEW_CWD"
-            env HOME="$REVIEW_CWD" CLAUDE_CONFIG_DIR="$REVIEW_CWD" \
-              ${CLAUDE_EGRESS_ENV+"${CLAUDE_EGRESS_ENV[@]}"} timeout "$CALL_TIMEOUT" claude -p \
+            [ -z "$review_claude_oauth" ] || export CLAUDE_CODE_OAUTH_TOKEN="$review_claude_oauth"
+            HOME="$REVIEW_CWD" CLAUDE_CONFIG_DIR="$REVIEW_CWD" timeout "$CALL_TIMEOUT" claude -p \
               --model opus --output-format text --no-session-persistence \
               --permission-mode plan --setting-sources "" --strict-mcp-config --tools "" \
               <"$SYNTHESIS_IN" >"$SYNTHESIS_OUT" 2>"$SYNTHESIS_LOG"
           ) || STATUS=$?
+          ;;
+        opencode)
+          review_control_opencode "$CALL_TIMEOUT" "$SYNTHESIS_IN" >"$SYNTHESIS_OUT" 2>"$SYNTHESIS_LOG" ||
+            STATUS=$?
           ;;
       esac
       cat "$SYNTHESIS_LOG" >>"$REVIEW_LOG"

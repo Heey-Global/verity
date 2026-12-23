@@ -1690,7 +1690,6 @@ async function handleSupervisorRequest(runtimeDir, runnerInstanceId, request, tu
   if (!isObject(request) || !supportedRequestVersion(request.protocolVersion)) {
     throw new Error("unsupported supervisor protocol");
   }
-  const skillsManifestHash = request.kind === "status" ? await installedSkillsManifestHash() : void 0;
   switch (request.kind) {
     case "capacity-lease":
       validateCapacityLeaseRequest(request);
@@ -1705,7 +1704,11 @@ async function handleSupervisorRequest(runtimeDir, runnerInstanceId, request, tu
       return await brokerStorageRequest({ protocolVersion: 1, kind: "stack-health" });
     case "egress-readiness":
       return await brokerStorageRequest({ protocolVersion: 1, kind: "egress-readiness" });
-    case "status":
+    case "status": {
+      const [skillsManifestHash, broker] = await Promise.all([
+        installedSkillsManifestHash(),
+        brokerStorageRequest({ protocolVersion: 1, kind: "status" }, 500).catch(() => void 0)
+      ]);
       return {
         ok: true,
         protocolVersion: SUPERVISOR_PROTOCOL_VERSION,
@@ -1719,6 +1722,7 @@ async function handleSupervisorRequest(runtimeDir, runnerInstanceId, request, tu
         cacheMaintenanceVersion: 2,
         capacityLeaseVersion: 1,
         turnOwnershipVersion: 1,
+        controlProviderAccounts: broker?.controlProviderAccounts === true,
         planningIsolation: capabilities.scriptIsolation,
         knowledgeIsolation: capabilities.scriptIsolation,
         scriptIsolation: capabilities.scriptIsolation,
@@ -1730,6 +1734,7 @@ async function handleSupervisorRequest(runtimeDir, runnerInstanceId, request, tu
         // absent until one has run.
         ...turnRetentionReports.has(runtimeDir) ? { turnRetention: turnRetentionReports.get(runtimeDir) } : {}
       };
+    }
     case "prepare-session-home":
       return await sessionHomeRequest("prepare-session-home", request.sessionId, request);
     case "delete-session-home": {
@@ -2632,7 +2637,7 @@ async function sessionHomeRequest(kind, sessionId, migration = {}) {
     legacySessionId: migration.legacySessionId
   });
 }
-async function brokerStorageRequest(request) {
+async function brokerStorageRequest(request, timeoutMs = 3e4) {
   return await new Promise((resolve3, reject) => {
     const socket = createConnection3(
       process.env.VERITY_AGENT_SPAWN_BROKER_SOCKET ?? "/run/verity-runner-broker/agent-spawn-broker.sock"
@@ -2646,7 +2651,7 @@ async function brokerStorageRequest(request) {
       if (error) reject(error);
       else resolve3(response ?? { ok: true });
     };
-    socket.setTimeout(3e4, () => finish(new Error("runner storage request timed out")));
+    socket.setTimeout(timeoutMs, () => finish(new Error("runner storage request timed out")));
     socket.once("error", finish);
     socket.once("connect", () => socket.write(JSON.stringify(request) + "\n"));
     socket.on("data", (chunk) => {

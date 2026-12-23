@@ -18,6 +18,8 @@ export * from './opencode-egress-policy.js';
 export {
   openCodeTurnGrantSocketPath,
   deriveOpenCodeTurnBadge,
+  type ControlProvider,
+  type ControlProviderTurnGrant,
   openCodeTurnBadgeDigest,
   type OpenCodeTurnGrant,
 } from './opencode-turn-grants.js';

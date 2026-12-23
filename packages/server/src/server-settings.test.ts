@@ -986,6 +986,106 @@ describe('project allowed agents', () => {
     expect(readdirSync(worktreeRoot)).toEqual(before);
   });
 
+  it('offers the Codex CLI default in both Control modes without model discovery', async () => {
+    await ctx.store.updateVeritySettings({
+      advancedModeEnabled: true,
+      codexAuthJson: '{"tokens":{"access_token":"codex"}}',
+    });
+    await app.inject({ method: 'GET', url: '/projects' });
+    for (const url of ['/models?control=true', '/models?projectId=verity-control']) {
+      const result = await app.inject(url);
+      expect(result.statusCode).toBe(200);
+      expect(result.json()).toMatchObject({ models: ['codex/default'], default: 'codex/default' });
+    }
+  });
+
+  it('excludes Codex from Control when the runtime disables it', async () => {
+    await ctx.store.updateVeritySettings({
+      advancedModeEnabled: true,
+      codexAuthJson: '{"tokens":{"access_token":"codex-fixture"}}',
+    });
+    const server = buildServer({ eventStore: ctx.store, bus, conductor, codexEnabled: false });
+    try {
+      await server.inject('/projects');
+      const catalog = await server.inject('/models?control=true');
+      expect(catalog.json()).toMatchObject({ models: [] });
+      const created = await server.inject({
+        method: 'POST',
+        url: '/sessions',
+        payload: { projectId: 'verity-control', model: 'codex/default' },
+      });
+      expect(created.statusCode, created.body).toBe(400);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('creates Control sessions on an available personal account in both modes', async () => {
+    const connection = await ctx.store.userProviderConnections.add(
+      legacyAdministratorId,
+      'opencode',
+      {
+        credential: 'control-personal-key',
+        baseUrl: 'https://personal.example/v1',
+        models: 'control-model',
+      },
+    );
+    const model = `verity-${connection}/control-model`;
+    const projectless = await app.inject({ method: 'POST', url: '/verity-control/session' });
+    expect(projectless.statusCode, projectless.body).toBe(201);
+    await expect(
+      ctx.store.getSession(projectless.json<{ sessionId: string }>().sessionId),
+    ).resolves.toMatchObject({ model, projectId: null });
+    await ctx.store.updateVeritySettings({ advancedModeEnabled: true });
+    for (const input of [
+      { url: '/verity-control/session' },
+      { url: '/sessions', payload: { projectId: 'verity-control' } },
+      { url: '/sessions', payload: { project: 'verity/control' } },
+    ]) {
+      const created = await app.inject({ method: 'POST', ...input });
+      expect(created.statusCode, created.body).toBe(201);
+      await expect(
+        ctx.store.getSession(created.json<{ sessionId: string }>().sessionId),
+      ).resolves.toMatchObject({ model, projectId: 'verity-control' });
+    }
+  });
+
+  it('offers the remembered Control model as the creation default', async () => {
+    await ctx.store.updateVeritySettings({
+      advancedModeEnabled: true,
+      codexAuthJson: '{"tokens":{"access_token":"codex"}}',
+      claudeCodeOauthCredentialsJson: '{"claudeAiOauth":{}}',
+    });
+    await app.inject('/projects');
+    await ctx.store.userProviderConnections.setLastModel(
+      legacyAdministratorId,
+      'verity-control',
+      'codex/default',
+    );
+    const catalog = await app.inject('/models?projectId=verity-control');
+    expect(catalog.json()).toMatchObject({ default: 'codex/default' });
+    const created = await app.inject({ method: 'POST', url: '/verity-control/session' });
+    expect(created.statusCode, created.body).toBe(201);
+    await expect(
+      ctx.store.getSession(created.json<{ sessionId: string }>().sessionId),
+    ).resolves.toMatchObject({ model: 'codex/default' });
+  });
+
+  it('refuses Control creation before allocating a worktree without a usable account', async () => {
+    await ctx.store.updateVeritySettings({ advancedModeEnabled: true });
+    await app.inject({ method: 'GET', url: '/projects' });
+    const before = readdirSync(worktreeRoot);
+    for (const model of [undefined, 'claude-opus-5-5', 'codex/default']) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/sessions',
+        payload: { projectId: 'verity-control', ...(model === undefined ? {} : { model }) },
+      });
+      expect(res.statusCode, res.body).toBe(400);
+      expect(readdirSync(worktreeRoot)).toEqual(before);
+    }
+  });
+
   it.each([{ allowedAgents: null }, { allowedAgents: ['opencode'] }])(
     'refuses an unsupported Control default with agent rule %j',
     async ({ allowedAgents }) => {

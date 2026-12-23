@@ -26,7 +26,16 @@ export interface ServerModels {
   }) => Promise<ModelList>;
   projectAgentRejection: (model: string, projectId: string) => Promise<string | undefined>;
   projectDefaultModel: (projectId: string | null) => Promise<string | undefined>;
-  isConfiguredProjectSessionModel: (model: string | undefined, viewer?: string) => Promise<boolean>;
+  resolveControlModel: (
+    projectId: string | null,
+    viewer: string,
+    catalog?: ModelList,
+  ) => Promise<string | undefined>;
+  isConfiguredProjectSessionModel: (
+    model: string | undefined,
+    viewer?: string,
+    instanceControl?: boolean,
+  ) => Promise<boolean>;
 }
 
 export function createServerModels(ctx: ServerContext): ServerModels {
@@ -42,17 +51,23 @@ export function createServerModels(ctx: ServerContext): ServerModels {
   const availableModels = async (
     options: Parameters<ServerModels['availableModels']>[0] = {},
   ): Promise<ModelList> => {
-    const accounts = await modelAccounts(
-      deps.eventStore,
-      options.instanceControl ? undefined : options.viewer,
-    );
-    const openCode = accounts.openCode.filter((model) =>
-      options.instanceControl
-        ? controlOpenCodeSelectionRefusal(model, options.viewer) === undefined
-        : openCodeAvailable(model, options.viewer),
+    if (
+      options.instanceControl &&
+      deps.turnCredentials?.controlProviderAccountsAvailable !== undefined &&
+      !(await deps.turnCredentials?.controlProviderAccountsAvailable())
+    )
+      return { models: [] };
+    const accounts = await modelAccounts(deps.eventStore, options.viewer);
+    const openCode = accounts.openCode.filter(
+      (model) =>
+        openCodeAvailable(model, options.viewer) &&
+        (!options.instanceControl ||
+          controlOpenCodeSelectionRefusal(model, options.viewer) === undefined),
     );
     const claudeConfigured = accounts.claude;
-    const codexConfigured = accounts.codex;
+    const codexConfigured = accounts.codex && deps.codexEnabled !== false;
+    const allowCodexFallback =
+      options.instanceControl === true || options.allowLegacyCodexFallback === true;
     let dynamicModels: string[] = [];
     if (deps.listModels) {
       try {
@@ -95,7 +110,7 @@ export function createServerModels(ctx: ServerContext): ServerModels {
     }
     // Spawn callers can use the authenticated CLI default even when discovery fails.
     // Keep it eligible when a project's rule excludes the global Claude default.
-    if (options.allowLegacyCodexFallback === true && codexConfigured && codexModels.length === 0) {
+    if (allowCodexFallback && codexConfigured && codexModels.length === 0) {
       add(CODEX_DEFAULT_MODEL);
     }
     const models = sortModelIds(merged);
@@ -110,7 +125,7 @@ export function createServerModels(ctx: ServerContext): ServerModels {
     ];
     const fallbackDefault =
       codexDefault ??
-      (options.allowLegacyCodexFallback === true && codexConfigured
+      (allowCodexFallback && codexConfigured
         ? CODEX_DEFAULT_MODEL
         : models.find((model) => parseOpenCodeModel(model) === undefined)) ??
       openCode.find((model) => model === accounts.openCodeDefault) ??
@@ -150,12 +165,58 @@ export function createServerModels(ctx: ServerContext): ServerModels {
   const isConfiguredProjectSessionModel = async (
     model: string | undefined,
     viewer?: string,
+    instanceControl = false,
   ): Promise<boolean> => {
     if (!isProjectSessionModel(model)) return false;
-    if (model === undefined || parseOpenCodeModel(model) === undefined) return true;
+    if (
+      instanceControl &&
+      deps.turnCredentials?.controlProviderAccountsAvailable !== undefined &&
+      !(await deps.turnCredentials?.controlProviderAccountsAvailable())
+    )
+      return false;
+    if (model === undefined) return true;
+    if (parseOpenCodeModel(model) === undefined) {
+      if (!instanceControl) return true;
+      const accounts = await modelAccounts(deps.eventStore, viewer);
+      return isCodexModel(model) ? accounts.codex && deps.codexEnabled !== false : accounts.claude;
+    }
     return (
       openCodeAvailable(model, viewer) &&
+      (!instanceControl || controlOpenCodeSelectionRefusal(model, viewer) === undefined) &&
       (await modelAccounts(deps.eventStore, viewer)).openCode.includes(model)
+    );
+  };
+  const resolveControlModel = async (
+    projectId: string | null,
+    viewer: string,
+    catalog?: ModelList,
+  ): Promise<string | undefined> => {
+    const accounts =
+      catalog ??
+      (await availableModels({
+        viewer,
+        instanceControl: true,
+      }));
+    if (projectId === null) return accounts.default;
+    const settings = await projectSettingsStore(deps.eventStore).getProjectSettings(projectId);
+    const preferred = await deps.eventStore.userProviderConnections.projectDefaultModel(
+      viewer,
+      projectId,
+    );
+    const remembered = await deps.eventStore.userProviderConnections.lastModel(viewer, projectId);
+    return resolveProjectDefaultModel(
+      accounts,
+      {
+        allowedAgents: settings?.allowedAgents ?? null,
+        defaultModel:
+          [preferred, remembered].find(
+            (model): model is string =>
+              model !== null &&
+              accounts.models.includes(model) &&
+              isModelAllowedForProject(model, settings),
+          ) ?? null,
+      },
+      isProjectSessionModel,
     );
   };
 
@@ -163,6 +224,7 @@ export function createServerModels(ctx: ServerContext): ServerModels {
     availableModels,
     projectAgentRejection,
     projectDefaultModel,
+    resolveControlModel,
     isConfiguredProjectSessionModel,
   };
 }
