@@ -82,8 +82,24 @@ interface NativePinnedTransport {
 type BackgroundQueue = { active: number; waiting: Array<() => void> };
 const backgroundQueues = new Map<string, BackgroundQueue>();
 
+/**
+ * A download's place in its host's lane queue. The queue is first come, first
+ * served, so a picture the user is looking at would wait behind every chat image
+ * and history read queued before it. `urgent` puts the download at the front when
+ * it joins the queue; once it waits there, `promote` moves it to the front later,
+ * for a download that started in the background and is now on screen.
+ */
+export interface LanePriority {
+  urgent: boolean;
+  promote?: () => void;
+}
+
 /** Bound slow direct reads across clients and downloads sharing a native host pool. */
-function admitBackground(url: string, signal?: AbortSignal | null): Promise<() => void> {
+function admitBackground(
+  url: string,
+  signal?: AbortSignal | null,
+  priority?: LanePriority,
+): Promise<() => void> {
   if (signal?.aborted)
     return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));
   const host = new URL(url).host.toLowerCase();
@@ -114,7 +130,16 @@ function admitBackground(url: string, signal?: AbortSignal | null): Promise<() =
     };
     if (current.active < 2) admit();
     else {
-      current.waiting.push(admit);
+      if (priority?.urgent) current.waiting.unshift(admit);
+      else current.waiting.push(admit);
+      if (priority) {
+        priority.promote = () => {
+          const index = current.waiting.indexOf(admit);
+          if (index <= 0) return;
+          current.waiting.splice(index, 1);
+          current.waiting.unshift(admit);
+        };
+      }
       signal?.addEventListener('abort', abort, { once: true });
     }
   });
@@ -128,13 +153,16 @@ export async function downloadPinnedFile(input: {
   useRemote?: boolean;
   /** Cancels routing/admission before dispatch; the legacy native download is not cancellable. */
   signal?: AbortSignal;
+  /** Where the download queues for a direct connection's lane; see LanePriority. */
+  priority?: LanePriority;
 }): Promise<string> {
   if (input.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
   const port =
     input.useRemote && remoteControlAvailableForUrl(input.url)
       ? await remoteControlPortForUrl(input.url)
       : 0;
-  const release = port === 0 ? await admitBackground(input.url, input.signal) : undefined;
+  const release =
+    port === 0 ? await admitBackground(input.url, input.signal, input.priority) : undefined;
   try {
     if (input.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
     const response = await native().download(

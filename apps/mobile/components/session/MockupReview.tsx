@@ -87,12 +87,15 @@ function MockupImage({
   screen,
   style,
   frameStyle,
+  urgent = false,
   onSource,
 }: {
   screen: Pick<MockupScreenView, 'attachment' | 'mediaType' | 'name'>;
   style: object | object[];
   /** The box the image fills, when it fills its parent rather than sizing itself. */
   frameStyle?: object;
+  /** The screen is in view: its download goes ahead of the others. */
+  urgent?: boolean;
   onSource?: (source: ImageSource | undefined) => void;
 }) {
   const { theme } = useUnistyles();
@@ -100,7 +103,7 @@ function MockupImage({
   const [loadedUri, setLoadedUri] = useState<string>();
   const source = useAttachmentImageSource(
     { id: screen.attachment, mediaType: screen.mediaType },
-    () => setFailedFor(screen.attachment),
+    { onError: () => setFailedFor(screen.attachment), urgent },
   );
   const uri = source?.uri;
   const failed = failedFor === screen.attachment;
@@ -155,9 +158,12 @@ interface Enlarged {
  *  tappable until its image has a source, so a tap never opens a viewer later. */
 function MockupStage({
   screen,
+  inView,
   onEnlarge,
 }: {
   screen: MockupScreenView;
+  /** The screen the review shows now, loaded before the rest of the round. */
+  inView: boolean;
   onEnlarge: (enlarged: Enlarged) => void;
 }) {
   const [source, setSource] = useState<ImageSource>();
@@ -174,6 +180,7 @@ function MockupStage({
         screen={screen}
         style={styles.image}
         frameStyle={styles.flex}
+        urgent={inView}
         onSource={setSource}
       />
     </Pressable>
@@ -567,7 +574,7 @@ export function MockupReviewSheet({
                     />
                   </View>
                 ) : (
-                  <MockupStage screen={current} onEnlarge={setEnlarged} />
+                  <MockupStage screen={current} inView onEnlarge={setEnlarged} />
                 )
               ) : null}
             </View>
@@ -584,7 +591,7 @@ export function MockupReviewSheet({
                 return (
                   <View key={screen.name} style={[styles.stage, { width }]}>
                     {viewport === undefined ? (
-                      <MockupStage screen={screen} onEnlarge={setEnlarged} />
+                      <MockupStage screen={screen} inView={at === index} onEnlarge={setEnlarged} />
                     ) : // Live previews only around the screen in view keep the
                     // swipe smooth; a neighbour is ready before it slides in.
                     Math.abs(at - index) <= 1 ? (

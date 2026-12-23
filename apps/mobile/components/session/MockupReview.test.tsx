@@ -3,13 +3,18 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 let mockSource: { uri: string } | undefined;
 let mockDownloadFailed = false;
+const mockUrgent: boolean[] = [];
 jest.mock('../../hooks/useAttachmentImageSource', () => ({
   // A real source by default, so the full-size viewer (which needs one) renders.
-  useAttachmentImageSource: (_attachment: unknown, onError?: () => void) => {
+  useAttachmentImageSource: (
+    _attachment: unknown,
+    options: { onError?: () => void; urgent?: boolean } = {},
+  ) => {
+    mockUrgent.push(options.urgent === true);
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { useEffect } = require('react') as typeof import('react');
     useEffect(() => {
-      if (mockDownloadFailed) onError?.();
+      if (mockDownloadFailed) options.onError?.();
     }, []);
     return mockSource;
   },
@@ -57,6 +62,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockSource = { uri: 'https://verity.test/attachments/a' };
   mockDownloadFailed = false;
+  mockUrgent.length = 0;
 });
 
 it('marks the current screen and takes the mark back on a second tap', async () => {
@@ -270,4 +276,13 @@ it('says so when a screen cannot be downloaded instead of spinning forever', asy
   await render(<MockupReviewSheet {...props} />);
   expect(screen.getByText('Could not load this screen')).toBeTruthy();
   expect(screen.queryByLabelText('Loading Home')).toBeNull();
+});
+
+it('loads the screen the review opens at ahead of the rest of the round', async () => {
+  // The other screens download too, but the one in view must not queue behind them.
+  const settings = { ...home, name: 'Settings', attachment: 'b'.repeat(64) };
+  await render(
+    <MockupReviewSheet {...props} screens={[home, settings]} initialScreen="Settings" />,
+  );
+  expect(mockUrgent.slice(-2)).toEqual([false, true]);
 });
