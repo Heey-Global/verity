@@ -82,7 +82,7 @@ app help topic explains them too.
 - Its turns also run without the backend's built-in tools (shell, files, web)
   and without the operator's own MCP connections; only the Verity gateway
   remains. A backend that cannot enforce this refuses the turn, so the assistant
-  session runs on Claude Sonnet 5.5; switching it to another backend makes its
+  session runs on Claude Sonnet 5.6; switching it to another backend makes its
   turns fail instead of running unrestricted.
 - The grant is the consent for `verity_assistant`; its calls run without a
   separate approval card. The handoff keeps its approval card, decided in the
@@ -253,7 +253,7 @@ Both devices show it the same way:
 
 Requests are meant to be answered quickly:
 
-- The session runs on Claude Sonnet 5.5. An assistant session created on the
+- The session runs on Claude Sonnet 5.6. An assistant session created on a
   former default model is moved to it before its next message, between turns.
 - Each message's context line lists the projects the assistant may use, with id
   and mode, so a turn does not spend a model round asking for them. The tool

@@ -6,9 +6,19 @@ import type { AssistantConversationRouteDeps } from './assistant-conversation-ro
 import type { SessionStatus } from './status.js';
 
 /** Verity answers on phone and Watch, so she runs on the faster Sonnet. */
-export const ASSISTANT_MODEL = 'claude-sonnet-5-5';
-/** The model assistant sessions were created with before; moved to {@link ASSISTANT_MODEL}. */
-export const PREVIOUS_ASSISTANT_MODEL = 'claude-opus-5-5';
+export const ASSISTANT_MODEL = 'claude-sonnet-5-6';
+/**
+ * Models earlier releases created assistant sessions with; each is moved to
+ * {@link ASSISTANT_MODEL}. Keep every former default here: a session left on one
+ * dropped from the curated list would stay on it with nothing moving it on.
+ */
+export const PREVIOUS_ASSISTANT_MODELS: readonly string[] = [
+  'claude-opus-5-5',
+  'claude-sonnet-5-5',
+];
+
+const isPreviousAssistantModel = (model: string | null | undefined): model is string =>
+  model != null && PREVIOUS_ASSISTANT_MODELS.includes(model);
 
 interface Log {
   info: (details: object, message: string) => void;
@@ -30,7 +40,7 @@ export interface AssistantModelMoveDeps {
 }
 
 /**
- * Moves an assistant session created on the former default model to
+ * Moves an assistant session created on a former default model to
  * {@link ASSISTANT_MODEL}, like an operator's model switch: under the backend
  * fence, with the old resume handles dropped so the next turn resumes from the
  * transcript. Only between turns, and only when Sonnet is available; otherwise
@@ -42,11 +52,11 @@ export async function moveAssistantToFastModel(
 ): Promise<void> {
   try {
     const session = await deps.store.getSession(sessionId);
-    if (session?.model !== PREVIOUS_ASSISTANT_MODEL || deps.isBusy(sessionId)) return;
+    if (!isPreviousAssistantModel(session?.model) || deps.isBusy(sessionId)) return;
     if (!(await deps.available())) return;
     await deps.runBackendHandoff(sessionId, async () => {
       const live = await deps.store.getSession(sessionId);
-      if (live?.model !== PREVIOUS_ASSISTANT_MODEL) return false;
+      if (!live || !isPreviousAssistantModel(live.model)) return false;
       const previous = await deps.store.getSessionBackendStates(sessionId);
       if (!(await deps.store.setSessionModel(sessionId, ASSISTANT_MODEL))) return false;
       try {

@@ -23,6 +23,7 @@ import {
 } from './server-fixture.test-helper.js';
 import {
   buildServer,
+  DEFAULT_MODEL,
   isAttachmentBase64SizeAllowed,
   isAttachmentBase64TotalSizeAllowed,
 } from './server.js';
@@ -73,7 +74,9 @@ describe('POST /sessions/:id/turns', () => {
     await ctx.store.createSession({
       sessionId: 's-shared',
       worktree: '/wt/s-shared',
-      model: 'claude-opus-5-5',
+      // A curated model: a session on one the picker stopped offering is shown with
+      // the default instead, which this test is not about.
+      model: DEFAULT_MODEL,
       projectId: 'p-shared',
     });
     await ctx.store.userProviderConnections.set('lena', 'codex', { credential: '{}' });
@@ -109,7 +112,7 @@ describe('POST /sessions/:id/turns', () => {
       });
       expect(chosen.statusCode).toBe(200);
       expect(runBackendHandoff).not.toHaveBeenCalled();
-      expect((await ctx.store.getSession('s-shared'))?.model).toBe('claude-opus-5-5');
+      expect((await ctx.store.getSession('s-shared'))?.model).toBe(DEFAULT_MODEL);
 
       await ctx.db
         .updateTable('users')
@@ -124,7 +127,7 @@ describe('POST /sessions/:id/turns', () => {
         viewerUserId: 'lena',
       });
       const admins = await app.inject({ method: 'GET', url: '/sessions/s-shared' });
-      expect(admins.json<{ model: string }>().model).toBe('claude-opus-5-5');
+      expect(admins.json<{ model: string }>().model).toBe(DEFAULT_MODEL);
     } finally {
       await asLena.close();
     }
@@ -576,7 +579,7 @@ describe('POST /sessions/:id/turns', () => {
         expect(catalog.statusCode, catalog.body).toBe(200);
         const { models } = catalog.json<{ models: string[] }>();
         expect(models).toEqual(
-          expect.arrayContaining(['claude-opus-5-5', 'codex/gpt-5.5', model, sharedModel]),
+          expect.arrayContaining([DEFAULT_MODEL, 'codex/gpt-5.5', model, sharedModel]),
         );
         expect(models).not.toContain('verity/personal-model');
         const unsupported = await server.inject({

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   ASSISTANT_MODEL,
-  PREVIOUS_ASSISTANT_MODEL,
+  PREVIOUS_ASSISTANT_MODELS,
   moveAssistantToFastModel,
   watchAssistantTiming,
   type AssistantModelMoveDeps,
@@ -33,18 +33,31 @@ function moveDeps(model: string, overrides: Partial<AssistantModelMoveDeps> = {}
 }
 
 describe('assistant model move', () => {
-  it('moves an idle session from the former default to Sonnet and drops its resume handles', async () => {
-    const { deps, store, model } = moveDeps(PREVIOUS_ASSISTANT_MODEL);
+  it('moves an idle session from every former default to Sonnet and drops its resume handles', async () => {
+    // Anchored on the list itself: a former default dropped from it would leave its
+    // sessions on a model the picker no longer offers, with every turn still succeeding.
+    expect(PREVIOUS_ASSISTANT_MODELS).not.toContain(ASSISTANT_MODEL);
+    expect(PREVIOUS_ASSISTANT_MODELS.length).toBeGreaterThan(0);
+    for (const previous of PREVIOUS_ASSISTANT_MODELS) {
+      const { deps, store, model } = moveDeps(previous);
+      await moveAssistantToFastModel(deps, 'assistant');
+      expect(model()).toBe(ASSISTANT_MODEL);
+      expect(store.deleteSessionBackendStates).toHaveBeenCalledWith('assistant');
+      expect(deps.closeSession).toHaveBeenCalledWith('old-thread');
+    }
+  });
+
+  it('leaves a session already on the assistant model untouched', async () => {
+    const { deps, store, model } = moveDeps(ASSISTANT_MODEL);
     await moveAssistantToFastModel(deps, 'assistant');
     expect(model()).toBe(ASSISTANT_MODEL);
-    expect(store.deleteSessionBackendStates).toHaveBeenCalledWith('assistant');
-    expect(deps.closeSession).toHaveBeenCalledWith('old-thread');
+    expect(store.deleteSessionBackendStates).not.toHaveBeenCalled();
   });
 
   it('leaves the model alone while busy, when Sonnet is not offered, or on another model', async () => {
     for (const [model, overrides] of [
-      [PREVIOUS_ASSISTANT_MODEL, { isBusy: () => true }],
-      [PREVIOUS_ASSISTANT_MODEL, { available: async () => false }],
+      [PREVIOUS_ASSISTANT_MODELS[0]!, { isBusy: () => true }],
+      [PREVIOUS_ASSISTANT_MODELS[0]!, { available: async () => false }],
       ['codex/default', {}],
     ] as const) {
       const moved = moveDeps(model, overrides);
@@ -54,10 +67,11 @@ describe('assistant model move', () => {
   });
 
   it('restores the model and keeps the request going when the handles cannot be dropped', async () => {
-    const { deps, store, model } = moveDeps(PREVIOUS_ASSISTANT_MODEL);
+    const previous = PREVIOUS_ASSISTANT_MODELS[0]!;
+    const { deps, store, model } = moveDeps(previous);
     store.deleteSessionBackendStates.mockRejectedValueOnce(new Error('db'));
     await expect(moveAssistantToFastModel(deps, 'assistant')).resolves.toBeUndefined();
-    expect(model()).toBe(PREVIOUS_ASSISTANT_MODEL);
+    expect(model()).toBe(previous);
     expect(deps.log.warn).toHaveBeenCalled();
   });
 });

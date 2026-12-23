@@ -870,7 +870,7 @@ describe('project allowed agents', () => {
     });
     try {
       const all = (await withModels.inject('/models')).json<{ models: string[] }>();
-      expect(all.models).toContain('claude-opus-5-5');
+      expect(all.models).toContain(DEFAULT_MODEL);
       const res = await withModels.inject('/models?projectId=p-agents-models');
       expect(res.json()).toEqual({
         models: ['codex/gpt-5.6-sol'],
@@ -1123,12 +1123,12 @@ describe('GET /models (#143)', () => {
   // default) must be reflected, so an accidental CLAUDE_MODELS edit is caught in exactly one spot.
   it('pins the curated Claude model list and the spawn default (the single source of record)', () => {
     expect(CLAUDE_MODELS).toEqual([
-      'claude-opus-5-5',
+      'claude-opus-5-6',
       'claude-fable-5-2',
-      'claude-sonnet-5-5',
+      'claude-sonnet-5-6',
       'claude-haiku-5-5',
     ]);
-    expect(DEFAULT_MODEL).toBe('claude-opus-5-5');
+    expect(DEFAULT_MODEL).toBe('claude-opus-5-6');
   });
 
   it('returns no subscription models before any agent login is configured', async () => {

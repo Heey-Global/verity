@@ -17,9 +17,9 @@ import { CLAUDE_MODELS } from '../packages/server/src/server.js';
  * entry; an id absent from this map is assumed to predate every supported pin.
  */
 const CLAUDE_MODEL_CLI_FLOOR: Readonly<Record<string, string>> = {
-  'claude-opus-5-5': '2.1.280',
+  'claude-opus-5-6': '2.1.354',
   'claude-fable-5-2': '2.1.321',
-  'claude-sonnet-5-5': '2.1.284',
+  'claude-sonnet-5-6': '2.1.354',
 };
 
 /** Verified Codex CLI floors whose bundled picker catalog lists these models. */

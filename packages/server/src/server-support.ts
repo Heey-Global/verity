@@ -589,7 +589,7 @@ export function publicProjectSettings(
 
 /**
  * The Claude models the picker always offers (ADR 0001 / #143): BARE ids (no `/`) so
- * the conductor routes them to the Claude Code backend, with `claude-opus-5-5` first as
+ * the conductor routes them to the Claude Code backend, with `claude-opus-5-6` first as
  * the spawn default. These are the canonical ids the rest of the store/tests use; the
  * Claude CLI itself supports more, but the picker surfaces this curated set.
  *
@@ -600,9 +600,9 @@ export function publicProjectSettings(
  * waits for the CLI pin; `scripts/agent-cli-pins.test.ts` holds that floor.
  */
 export const CLAUDE_MODELS = [
-  'claude-opus-5-5',
+  'claude-opus-5-6',
   'claude-fable-5-2',
-  'claude-sonnet-5-5',
+  'claude-sonnet-5-6',
   'claude-haiku-5-5',
 ] as const;
 
