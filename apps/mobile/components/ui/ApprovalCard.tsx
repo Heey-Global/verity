@@ -33,17 +33,21 @@ export interface ApprovalAction {
   onPressIn?: (timestamp: number) => void;
 }
 
-/** The three answers to an access request, identical on every card. */
-export type AccessChoice = 'deny' | 'once' | 'session';
+/** The answers to an access request, identical on every card. */
+export type AccessChoice = 'deny' | 'once' | 'session' | 'project';
 
 /**
  * An access request decided with the fixed three answers: Deny (this request
- * only), Allow once (exactly one use) and Allow for this session (the same
- * access for the requesting session until it ends). A card passes what each
- * answer does, never its own labels, icons or order.
+ * only), Allow once (exactly one use) and a wider answer. That is Allow for this
+ * session (the same access for the requesting session until it ends), or, for a
+ * request that only exists project-wide (network targets), Allow for this project
+ * (a standing rule until someone removes it). A card passes what each answer does,
+ * never its own labels, icons or order.
  */
 export interface AccessDecision {
   onDecide: (choice: AccessChoice) => void;
+  /** The third answer: the session (default) or, for project-wide access, the project. */
+  wider?: 'session' | 'project' | undefined;
   /** No decision possible: missing right, request gone, nothing bound to a session. */
   disabled?: boolean;
   /** Only Deny stays possible: the app cannot read what allowing would hand over. */
@@ -51,14 +55,9 @@ export interface AccessDecision {
   /** Nothing to bind a session grant to: "Allow for this session" stays visible but off. */
   sessionDisabled?: boolean;
   /** The answer that is being sent; every button is locked meanwhile. */
-  pending?: AccessChoice | 'always' | undefined;
-  /** Read after "Allow for this session": what the session grant covers. */
-  sessionHint?: string | undefined;
-  /**
-   * A fourth answer, "Always allow", for a request that can also become a standing
-   * rule (network targets). Shown after the session answer; absent on every other card.
-   */
-  always?: { onDecide: () => void; hint?: string | undefined } | undefined;
+  pending?: AccessChoice | undefined;
+  /** Read after the wider answer: what that grant covers. */
+  widerHint?: string | undefined;
   onPressIn?: (timestamp: number) => void;
 }
 
@@ -66,6 +65,7 @@ export const ACCESS_LABELS: Record<AccessChoice, string> = {
   deny: 'Deny',
   once: 'Allow once',
   session: 'Allow for this session',
+  project: 'Allow for this project',
 };
 
 /** How a decided access request reads in the history. */
@@ -73,6 +73,7 @@ export const ACCESS_OUTCOMES: Record<AccessChoice, { intent: StatusIntent; label
   deny: { intent: 'needsSetup', label: 'Denied' },
   once: { intent: 'ready', label: 'Allowed once' },
   session: { intent: 'action', label: 'Allowed this session' },
+  project: { intent: 'action', label: 'Allowed for this project' },
 };
 
 /**
@@ -247,33 +248,17 @@ function AccessActions({ decision }: { decision: AccessDecision }) {
     sent.current = false;
   }
   const locked = decision.disabled === true || decision.pending !== undefined;
-  const always = decision.always;
-  const alwaysAction = (): ApprovalAction => ({
-    label: 'Always allow',
-    icon: 'shield',
-    variant: 'secondary',
-    disabled: (locked && decision.pending !== 'always') || decision.allowDisabled === true,
-    loading: decision.pending === 'always',
-    ...(always?.hint ? { accessibilityHint: always.hint } : {}),
-    ...(decision.onPressIn ? { onPressIn: decision.onPressIn } : {}),
-    onPress: () => {
-      if (locked || sent.current || decision.allowDisabled || !always) return;
-      sent.current = true;
-      always.onDecide();
-    },
-  });
+  const wider = decision.wider ?? 'session';
   const action = (choice: AccessChoice): ApprovalAction => ({
     label: ACCESS_LABELS[choice],
     icon: choice === 'deny' ? 'x' : choice === 'once' ? 'check' : 'check-circle',
-    variant: choice === 'once' ? 'primary' : choice === 'session' ? 'answer' : 'secondary',
+    variant: choice === 'once' ? 'primary' : choice === 'deny' ? 'secondary' : 'answer',
     disabled:
       (locked && decision.pending !== choice) ||
       (choice !== 'deny' && decision.allowDisabled === true) ||
       (choice === 'session' && decision.sessionDisabled === true),
     loading: decision.pending === choice,
-    ...(choice === 'session' && decision.sessionHint
-      ? { accessibilityHint: decision.sessionHint }
-      : {}),
+    ...(choice === wider && decision.widerHint ? { accessibilityHint: decision.widerHint } : {}),
     ...(decision.onPressIn ? { onPressIn: decision.onPressIn } : {}),
     onPress: () => {
       if (
@@ -290,7 +275,7 @@ function AccessActions({ decision }: { decision: AccessDecision }) {
   return (
     <>
       <ActionRow actions={[action('deny'), action('once')]} />
-      <ActionRow actions={always ? [action('session'), alwaysAction()] : [action('session')]} />
+      <ActionRow actions={[action(wider)]} />
     </>
   );
 }

@@ -180,7 +180,7 @@ that path. Remaining implementation gaps are explicit.
 | Secret HTTP / CLI                    | [HTTP tool](../packages/server/src/brokered-http-tool.ts), [CLI tool](../packages/server/src/trusted-cli-tool.ts), [standing grants](../packages/server/src/brokered-http-grants.ts): approved request/provider binding and consumption checks | Broker; CLI execution still needs a controlled destination path                                 | Do not turn injected secrets into unconstrained subprocess egress; direct-target approval does not confer secret access                                            |
 | Remote MCP                           | [Proxy](../packages/server/src/http-mcp-proxy.ts) checks connection/turn authority and rechecks live streams                                                                                                                                   | Broker for credential-bearing configured connections                                            | Explicit project sharing remains deliberate; arbitrary local MCP processes remain subject to direct network rules                                                  |
 | Messages / publication               | [Matrix tool](../packages/server/src/matrix-tool.ts) and gateway preserve exact send approval; other publishers have their own rules                                                                                                           | Broker                                                                                          | Retain adapter-specific card/idempotency rules; destination consent must not suppress them                                                                         |
-| Model traffic                        | [Claude](../packages/vault/src/claude-egress-policy.ts), [Codex](../packages/vault/src/codex-egress-policy.ts), [OpenCode](../packages/vault/src/opencode-egress-policy.ts) policies                                                        | Narrow system path                                                                              | Provider-side fetching requires separate capability control or an explicit coverage exclusion; not locally observable destination filtering                        |
+| Model traffic                        | [Claude](../packages/vault/src/claude-egress-policy.ts), [Codex](../packages/vault/src/codex-egress-policy.ts), [OpenCode](../packages/vault/src/opencode-egress-policy.ts) policies                                                           | Narrow system path                                                                              | Provider-side fetching requires separate capability control or an explicit coverage exclusion; not locally observable destination filtering                        |
 | Automations / managed servers        | [Automation executor](../packages/server/src/automation-executor.ts) checks sponsor; [server manager](../packages/server/src/managed-dev-server-manager.ts) checks approved provider on launch/recovery                                        | Same project network rules; broker for managed resources                                        | Preserve owner/sponsor attribution; permission survives neither expiry nor revocation merely because a process is already running                                  |
 
 The same project rule applies to an install script and an interactive command.
@@ -205,25 +205,26 @@ currently configure egress: routes, storage and enforcement are implementation
 gaps. Do not relax unrelated project settings or add an unauthenticated approval
 fallback as part of this feature.
 
-| Decision                                  | Who may decide?                                                                                | Scope / lifetime                                                                                      |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Direct target already covered             | No new person/card                                                                             | Exact existing project rule, until its expiry or revocation                                           |
-| New direct target                         | Current project `manage`; a valid executing user/service may request but cannot self-authorize | Exact target/protocol/port for all project sessions and background processes; allow permanently, allow for now, or deny |
-| Broker action not covered                 | Person authorized by that adapter, with current account/resource rights                        | Exact action/resource/provider; retain existing once/standing-grant rules                             |
-| Missing connection or insufficient rights | Account owner or authorized administrator through setup; no approval substitution              | No effect until actual setup/rights exist                                                             |
-| Permanent network rule                    | Project `manage`, through explicit project settings                                            | Exact target until explicit revocation                                 |
-| Hard-blocked target/bypass                | No ordinary approver                                                                           | Denied; any architecture/system-policy change is a separate administrative operation                  |
+| Decision                                  | Who may decide?                                                                                | Scope / lifetime                                                                                                          |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Direct target already covered             | No new person/card                                                                             | Exact existing project rule, until its expiry or revocation                                                               |
+| New direct target                         | Current project `manage`; a valid executing user/service may request but cannot self-authorize | Exact target/protocol/port for all project sessions and background processes; allow once, allow for this project, or deny |
+| Broker action not covered                 | Person authorized by that adapter, with current account/resource rights                        | Exact action/resource/provider; retain existing once/standing-grant rules                                                 |
+| Missing connection or insufficient rights | Account owner or authorized administrator through setup; no approval substitution              | No effect until actual setup/rights exist                                                                                 |
+| Permanent network rule                    | Project `manage`, through explicit project settings                                            | Exact target until explicit revocation                                                                                    |
+| Hard-blocked target/bypass                | No ordinary approver                                                                           | Denied; any architecture/system-policy change is a separate administrative operation                                      |
 
-The session card offers the shared access answers, Deny, Allow once and Allow
-for this session, plus Always allow, which only the network card adds. Allow once admits the exact target for five minutes, the time
+The session card offers Deny, Allow once and Allow for this project. A network
+rule always covers the whole project, so the card's third answer is the project,
+not the session. Allow once admits the exact target for five minutes, the time
 the waiting step needs to connect, because admission works on names and
 corridors rather than single connections; the next lookup after it lapses files a
-new request. Always allow creates a permanent rule for the exact target, the
-same rule the project's network settings manage and revoke. Allow for this session is a temporary approval; it applies project-wide within the identified sandbox generation and ends
-when the selected project session is deleted or moved, or that generation is
-retired. The request names the sandbox but carries no originating session
-identity, so the session card binds the approval to the session where the manager
-chooses it. Denial suppresses new requests for the exact target until a manager
+new request. Allow for this project creates a permanent rule for the exact
+target, the same rule the project's network settings manage and revoke. The
+server still accepts the earlier temporary approval (`for_now`) from older apps:
+it applies project-wide within the identified sandbox generation and ends when
+the selected project session is deleted or moved, or that generation is retired,
+bound to the session where the manager chooses it. Denial suppresses new requests for the exact target until a manager
 reopens it. Host blocks withdraw every existing direct grant for the host and
 suppress new ones until lifted. Lifting a block permits fresh requests without
 restoring the withdrawn grants.
@@ -243,7 +244,7 @@ the future implementation, not an executed firewall test.
 | ID  | Request and state                                                                    | Route                                     | Decision / approver                                                   | Scope or reason                                                     | Required enforcement                                       |
 | --- | ------------------------------------------------------------------------------------ | ----------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------- |
 | 01  | Public download, exact valid project target rule                                     | Direct                                    | Covered / none                                                        | Rule target/protocol/port and remaining TTL                         | External project fence                                     |
-| 02  | Same download, no target rule                                                        | Direct                                    | Ask / M                                                               | New project target rule                                    | Hold before payload and uncontrolled DNS                   |
+| 02  | Same download, no target rule                                                        | Direct                                    | Ask / M                                                               | New project target rule                                             | Hold before payload and uncontrolled DNS                   |
 | 03  | Same destination, different port or protocol                                         | Direct                                    | Ask / M                                                               | Old rule does not match                                             | Canonical target matcher                                   |
 | 04  | Public package metadata/search/download in any listed ecosystem; valid install setup | Broker                                    | Covered / none if install policy also covers                          | Default bounded artifact operation; no direct target grant          | Artifact schema, source/redirect checks and external fence |
 | 05  | Install child contacts a new telemetry host                                          | Direct                                    | Ask / M                                                               | No inherited exception from package install                         | Process-independent external fence                         |
@@ -286,10 +287,10 @@ existing operation definitions before enabling that path.
 > Allow this project to connect to `downloads.example.invalid` over TCP port 443?
 >
 > This allows sessions and background processes in this project to send data to
-> this destination. Allow once opens it for five minutes. Allow for this session
-> opens it for the whole project until this session or sandbox generation ends.
+> this destination. Allow once opens it for five minutes. Allow for this project
+> keeps it open until someone removes the rule in the project's network settings.
 >
-> Deny · Allow once · Allow for this session
+> Deny · Allow once · Allow for this project
 
 For an executing user without `manage`, show “Waiting for someone with permission
 to manage this project.” Do not offer an effective approval button. Do not display
@@ -420,7 +421,6 @@ The next scoped code change is item 1, after separate implementation approval;
 the runtime experiment can then use the same policy semantics. This document
 changes no production behavior, existing account ownership, sharing, UI or
 firewall. The earlier local experiment files are preserved unchanged.
-
 
 ## Policy management implementation
 

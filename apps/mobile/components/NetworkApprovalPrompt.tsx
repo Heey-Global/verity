@@ -9,6 +9,7 @@ import { FIREWALL_ICON, firewallLeading } from './network/firewallLeading';
 import {
   ApprovalCard,
   ApprovalFlow,
+  ACCESS_LABELS,
   ApprovalNote,
   Text,
   type AccessChoice,
@@ -36,7 +37,7 @@ export function NetworkApprovalPrompt({
   // bar's to report, so the card does not repeat it beside the bar.
   const [error, setError] = useState<{ text: string; loadFailure?: unknown }>();
   const [working, setWorking] = useState(false);
-  const [pendingChoice, setPendingChoice] = useState<AccessChoice | 'always'>();
+  const [pendingChoice, setPendingChoice] = useState<AccessChoice>();
   const refresh = useRef<(() => Promise<void>) | undefined>(undefined);
   const busy = useRef(false);
   const generation = useRef(0);
@@ -110,9 +111,10 @@ export function NetworkApprovalPrompt({
   const request = pending.find((entry) => targetKey(entry.target) === selectedTarget) ?? pending[0];
   usePermissionHaptic(true, request?.id);
 
-  const decide = async (choice: AccessChoice | 'always' | 'review'): Promise<void> => {
+  const decide = async (choice: AccessChoice | 'review'): Promise<void> => {
     if (!request || !policy || busy.current) return;
-    if (choice === 'session' && (!sessionId || !request.sandboxGeneration)) return;
+    // A network rule only exists project-wide; nothing binds it to a session.
+    if (choice === 'session') return;
     if (choice !== 'review') setPendingChoice(choice);
     const current = generation.current;
     busy.current = true;
@@ -134,9 +136,7 @@ export function NetworkApprovalPrompt({
             ? { allow: false }
             : {
                 allow: true,
-                ...(choice === 'session' && sessionId
-                  ? { duration: 'for_now' as const, sessionId }
-                  : { duration: choice === 'always' ? ('always' as const) : ('once' as const) }),
+                duration: choice === 'project' ? ('always' as const) : ('once' as const),
                 ...(sessionId ? { resumeSessionId: sessionId } : {}),
               }),
         });
@@ -178,44 +178,32 @@ export function NetworkApprovalPrompt({
     disabled: working,
     onPress: () => void decide('review'),
   };
-  const sessionBound = sessionId !== undefined && request?.sandboxGeneration !== undefined;
   // A server without "Allow once" rejects it; that card keeps the answers it understands.
   const legacy = policy?.allowOnce !== true;
+  const projectHint = 'Permanent rule for this project until you remove it in network settings';
   const legacyDecisions: ApprovalAction[] =
     request === undefined || stale || !legacy
       ? []
       : [
           { label: 'Deny', icon: 'x', disabled: working, onPress: () => void decide('deny') },
-          ...(sessionBound
-            ? [
-                {
-                  label: 'Allow for now',
-                  accessibilityHint: 'Whole project, until this session ends',
-                  disabled: working,
-                  onPress: () => void decide('session'),
-                },
-              ]
-            : []),
           {
-            label: 'Always allow',
+            label: ACCESS_LABELS.project,
+            accessibilityHint: projectHint,
             variant: 'primary' as const,
             icon: 'check' as const,
             disabled: working,
-            onPress: () => void decide('always'),
+            onPress: () => void decide('project'),
           },
         ];
+  // A network rule always covers the whole project, so the wider answer is the project.
   const access: AccessDecision | undefined =
     request === undefined || stale || legacy
       ? undefined
       : {
+          wider: 'project',
           disabled: working && pendingChoice === undefined,
           pending: pendingChoice,
-          sessionDisabled: !sessionBound,
-          sessionHint: 'Whole project, until this session ends',
-          always: {
-            hint: 'Permanent rule for this project until you remove it in network settings',
-            onDecide: () => void decide('always'),
-          },
+          widerHint: projectHint,
           onDecide: (choice) => void decide(choice),
         };
   const actions = [
@@ -281,12 +269,8 @@ export function NetworkApprovalPrompt({
           {sessionId ? (
             <ApprovalNote icon="rotate-cw">
               {legacy
-                ? request.sandboxGeneration
-                  ? 'The agent retries automatically after approval. “Allow for now” covers the whole project until this session ends.'
-                  : 'The agent retries automatically after approval.'
-                : request.sandboxGeneration
-                  ? 'Allow once opens this host and port for five minutes. Allow for this session opens it for the whole project until this session ends. Always allow keeps it open until you remove the rule. The agent retries automatically.'
-                  : 'Allow once opens this host and port for five minutes. Always allow keeps it open until you remove the rule. The agent retries automatically.'}
+                ? 'The agent retries automatically after approval.'
+                : 'Allow once opens this host and port for five minutes. Allow for this project keeps it open until you remove the rule in network settings. The agent retries automatically.'}
             </ApprovalNote>
           ) : null}
           {pending.length > 1 ? (

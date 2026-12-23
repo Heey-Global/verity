@@ -90,12 +90,10 @@ describe('access decisions', () => {
 
   it('offers the same three answers in the same order on every access card', async () => {
     const onDecide = jest.fn();
-    await render(
-      card({ onDecide, sessionHint: 'Covers this host and port until the session ends' }),
-    );
+    await render(card({ onDecide, widerHint: 'Covers this host and port until the session ends' }));
     const labels = screen.getAllByRole('button').map((button) => button.props.accessibilityLabel);
     // A card that slipped "Always allow" or its own wording back in would change this list.
-    expect(labels).toEqual(Object.values(ACCESS_LABELS));
+    expect(labels).toEqual([ACCESS_LABELS.deny, ACCESS_LABELS.once, ACCESS_LABELS.session]);
     expect(
       screen.getByRole('button', { name: ACCESS_LABELS.session }).props.accessibilityHint,
     ).toBe('Covers this host and port until the session ends');
@@ -127,22 +125,23 @@ describe('access decisions', () => {
       );
     }
     await rerender(card({ onDecide, disabled: true }));
-    for (const label of Object.values(ACCESS_LABELS)) {
+    for (const label of [ACCESS_LABELS.deny, ACCESS_LABELS.once, ACCESS_LABELS.session]) {
       await fireEvent.press(screen.getByRole('button', { name: label }));
     }
     expect(onDecide).not.toHaveBeenCalled();
   });
 
-  it('adds Always allow after the session answer only for a card that offers it', async () => {
+  it('offers the project instead of the session for access that only exists project-wide', async () => {
     const onDecide = jest.fn();
-    const always = jest.fn();
-    await render(card({ onDecide, always: { onDecide: always } }));
+    await render(card({ onDecide, wider: 'project', widerHint: 'Permanent rule' }));
     const labels = screen.getAllByRole('button').map((button) => button.props.accessibilityLabel);
-    expect(labels).toEqual([...Object.values(ACCESS_LABELS), 'Always allow']);
-    await fireEvent.press(screen.getByRole('button', { name: 'Always allow' }));
+    expect(labels).toEqual([ACCESS_LABELS.deny, ACCESS_LABELS.once, ACCESS_LABELS.project]);
+    expect(
+      screen.getByRole('button', { name: ACCESS_LABELS.project }).props.accessibilityHint,
+    ).toBe('Permanent rule');
+    await fireEvent.press(screen.getByRole('button', { name: ACCESS_LABELS.project }));
     // The first answer locks the bar, so a later tap cannot send a second one.
     await fireEvent.press(screen.getByRole('button', { name: ACCESS_LABELS.once }));
-    expect(always).toHaveBeenCalledTimes(1);
-    expect(onDecide).not.toHaveBeenCalled();
+    expect(onDecide.mock.calls).toEqual([['project']]);
   });
 });

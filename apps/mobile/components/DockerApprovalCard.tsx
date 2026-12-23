@@ -66,7 +66,7 @@ export function DockerApprovalCard({
           ? {
               disabled: actions.disabled,
               pending: actions.deciding ? choice : undefined,
-              sessionHint: readOnly
+              widerHint: readOnly
                 ? 'Allows Docker reads again until this session ends.'
                 : 'Allows exactly this Docker change again until this session ends.',
               onDecide: (next) => {

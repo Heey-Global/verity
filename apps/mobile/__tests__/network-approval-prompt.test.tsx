@@ -27,10 +27,11 @@ it('shows an old unanswered request directly in the session and submits its exac
   expect(screen.getByText('Every session and background process')).toBeTruthy();
   // Without a session nothing continues after approval, so nothing may promise it.
   expect(screen.queryByText(/The agent retries automatically/)).toBeNull();
-  // A permanent rule stays possible from the card, as a fourth answer.
-  expect(screen.getByRole('button', { name: 'Always allow' })).toBeEnabled();
-  // Nothing binds a session grant here, so the third answer stays visible but off.
-  expect(screen.getByRole('button', { name: 'Allow for this session' })).toBeDisabled();
+  // A network rule is always project-wide: three answers, the third one for the project.
+  for (const label of ['Deny', 'Allow once', 'Allow for this project'])
+    expect(screen.getByRole('button', { name: label })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Allow for this session' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
   client.getProjectEgress.mockResolvedValue({ ...policy, requests: {} });
   await fireEvent.press(screen.getByText('Allow once'));
   await waitFor(() =>
@@ -44,7 +45,7 @@ it('shows an old unanswered request directly in the session and submits its exac
   await waitFor(() => expect(screen.queryByText('example.com')).toBeNull());
 });
 
-it('binds a temporary approval to the session on the visible card', async () => {
+it('makes a permanent project rule and continues the session on the visible card', async () => {
   const client = clientMock();
   client.getProjectEgress.mockResolvedValue({
     ...policy,
@@ -57,15 +58,16 @@ it('binds a temporary approval to the session on the visible card', async () => 
       sessionId="session-a"
     />,
   );
-  expect(screen.queryByText('Allow for one hour')).toBeNull();
-  expect(await screen.findByText(/for the whole project until this session ends/)).toBeTruthy();
-  await fireEvent.press(await screen.findByText('Allow for this session'));
+  expect(await screen.findByText(/until you remove the rule in network settings/)).toBeTruthy();
+  // A rule that only exists project-wide is never offered for a session.
+  expect(screen.queryByText('Allow for this session')).toBeNull();
+  expect(screen.queryByText('Always allow')).toBeNull();
+  await fireEvent.press(screen.getByText('Allow for this project'));
   expect(client.decideProjectEgress).toHaveBeenCalledWith('p1', {
     requestId: request.id,
     revision: 1,
     allow: true,
-    duration: 'for_now',
-    sessionId: 'session-a',
+    duration: 'always',
     // The session the card sits in continues once the destination is approved.
     resumeSessionId: 'session-a',
   });
@@ -259,21 +261,11 @@ it('keeps the answers an older server understands', async () => {
       sessionId="session-a"
     />,
   );
-  await screen.findByText('Always allow');
+  await screen.findByText('Allow for this project');
   expect(screen.queryByText('Allow once')).toBeNull();
+  expect(screen.queryByText('Allow for now')).toBeNull();
   expect(screen.queryByText(/five minutes/)).toBeNull();
-  await fireEvent.press(screen.getByText('Allow for now'));
-  expect(client.decideProjectEgress).toHaveBeenCalledWith('p1', {
-    requestId: request.id,
-    revision: 1,
-    allow: true,
-    duration: 'for_now',
-    sessionId: 'session-a',
-    resumeSessionId: 'session-a',
-  });
-  client.decideProjectEgress.mockClear();
-  await waitFor(() => expect(screen.getByText('Always allow')).toBeEnabled());
-  await fireEvent.press(screen.getByText('Always allow'));
+  await fireEvent.press(screen.getByText('Allow for this project'));
   await waitFor(() =>
     expect(client.decideProjectEgress).toHaveBeenCalledWith('p1', {
       requestId: request.id,
@@ -285,12 +277,12 @@ it('keeps the answers an older server understands', async () => {
   );
 });
 
-it('makes a permanent rule from the card with Always allow', async () => {
+it('makes a permanent rule from the card with Allow for this project', async () => {
   const client = clientMock();
   await render(<NetworkApprovalPrompt client={client as unknown as VerityClient} projectId="p1" />);
   await screen.findByText('example.com');
   client.getProjectEgress.mockResolvedValue({ ...policy, requests: {} });
-  await fireEvent.press(screen.getByText('Always allow'));
+  await fireEvent.press(screen.getByText('Allow for this project'));
   await waitFor(() =>
     expect(client.decideProjectEgress).toHaveBeenCalledWith('p1', {
       requestId: request.id,

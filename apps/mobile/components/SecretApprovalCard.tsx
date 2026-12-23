@@ -211,7 +211,7 @@ export function SecretApprovalCard({
             unreadable ||
             (plaintext && actions.allowPlaintext === undefined),
           pending: actions.deciding ? choice : undefined,
-          sessionHint: 'Allows the same access again until this session ends.',
+          widerHint: 'Allows the same access again until this session ends.',
           onDecide: (next) => {
             setChoice(next);
             if (next === 'deny') return actions.deny();

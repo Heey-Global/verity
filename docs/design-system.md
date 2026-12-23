@@ -36,21 +36,21 @@ and restate nothing; if one disagrees with it, this document wins.
 
 ### Palette and roles
 
-| Role           | Token         | Dark               | Light                 | Use                                                                                    |
-| -------------- | ------------- | ------------------ | --------------------- | -------------------------------------------------------------------------------------- |
-| Background     | `background`  | `#07080d`          | `#f6f7fa`             | Screen background                                                                      |
-| Surface        | `surface`     | `#0c0e17`          | `#ffffff`             | Cards, grouped lists, sheets                                                           |
-| Raised surface | `surfaceAlt`  | `#111422`          | `#eef0f5`             | Inputs, secondary buttons, toggle track (off)                                          |
-| Border         | `border`      | `#22263a`          | `#dde1ea`             | 1 px outline of cards and fields, dividers                                             |
-| Text           | `text`        | `#f5f5f8`          | `#0d0f17`             | Titles and body                                                                        |
-| Muted text     | `textMuted`   | `#a5a8b8`          | `#4a4f62`             | Subtitles, values, labels, section headers in lists, icons outside tappable rows       |
-| Faint text     | `textFaint`   | `#80849a`          | `#62677c`             | Placeholders, footnotes, chevrons, inactive                                            |
-| Action         | `action`      | `#18c8f5`          | `#056485`             | Everything that can be tapped: buttons, links, focus, toggle (on), tappable row icons  |
-| Action label   | `actionLabel` | `#6fdcf8`          | `#055a78`             | Label of the tonal primary button                                                      |
+| Role           | Token         | Dark               | Light                 | Use                                                                                                       |
+| -------------- | ------------- | ------------------ | --------------------- | --------------------------------------------------------------------------------------------------------- |
+| Background     | `background`  | `#07080d`          | `#f6f7fa`             | Screen background                                                                                         |
+| Surface        | `surface`     | `#0c0e17`          | `#ffffff`             | Cards, grouped lists, sheets                                                                              |
+| Raised surface | `surfaceAlt`  | `#111422`          | `#eef0f5`             | Inputs, secondary buttons, toggle track (off)                                                             |
+| Border         | `border`      | `#22263a`          | `#dde1ea`             | 1 px outline of cards and fields, dividers                                                                |
+| Text           | `text`        | `#f5f5f8`          | `#0d0f17`             | Titles and body                                                                                           |
+| Muted text     | `textMuted`   | `#a5a8b8`          | `#4a4f62`             | Subtitles, values, labels, section headers in lists, icons outside tappable rows                          |
+| Faint text     | `textFaint`   | `#80849a`          | `#62677c`             | Placeholders, footnotes, chevrons, inactive                                                               |
+| Action         | `action`      | `#18c8f5`          | `#056485`             | Everything that can be tapped: buttons, links, focus, toggle (on), tappable row icons                     |
+| Action label   | `actionLabel` | `#6fdcf8`          | `#055a78`             | Label of the tonal primary button                                                                         |
 | Signature      | `signature`   | `#ff18b7`          | `#b0107d`             | Brand only: the brand eyebrow above a display headline, Premium icon, success moment. **Never an action** |
-| Success        | `success`     | `#2ee6a6`          | `#0e6845`             | Connected, active, done                                                                |
-| Attention      | `attention`   | `#ff5c8a`          | `#d84f74`             | Errors, rejected states, outline of destructive buttons                                |
-| Scrim          | `scrim`       | `rgba(3,4,8,0.72)` | `rgba(10,12,20,0.40)` | The single backdrop behind sheets and dialogs                                          |
+| Success        | `success`     | `#2ee6a6`          | `#0e6845`             | Connected, active, done                                                                                   |
+| Attention      | `attention`   | `#ff5c8a`          | `#d84f74`             | Errors, rejected states, outline of destructive buttons                                                   |
+| Scrim          | `scrim`       | `rgba(3,4,8,0.72)` | `rgba(10,12,20,0.40)` | The single backdrop behind sheets and dialogs                                                             |
 
 ### Rules
 
@@ -388,7 +388,7 @@ title; a log list keeps them dense and scannable.
 
 - One measured number of a week (`MetricTile`), such as QA's CI duration: its name in
   `Label`, the value in `Display`, what it stands on in `Footnote` (`Median of 48 PR
-  revisions`), the change against last week as a `StatusDot` and the recent weeks as a
+revisions`), the change against last week as a `StatusDot` and the recent weeks as a
   `WeekLine`. Tiles sit side by side in `MetricTiles` and wrap at 150 points each, so a
   phone shows two to a row. A tile that opens the number's own page is one button announcing name,
   value, basis and change; pressed, it takes the 6 % neutral tint.
@@ -530,7 +530,7 @@ when the server answers again.
 - **Server is updating** (`transient`): a muted spinner in place of the dot,
   `Reconnecting automatically · 1:24`. Nothing to tap but the bar itself.
 - **Can't reach your server** (`needsSetup`): the attention dot, `Retrying in
-  8 s`, and a compact secondary `Try now` (`rotate-cw`).
+8 s`, and a compact secondary `Try now` (`rotate-cw`).
 - **Connected** (`ready`): the success dot for a moment after either state ends,
   then the bar disappears.
 - **Details:** tapping the bar while the server is away opens a sheet named
@@ -572,10 +572,12 @@ named `…ApprovalCard`, `…ApprovalPrompt`, `PinnedPlan` or `…InquiryCards`.
   accent outline) alone in the second. Deny answers this request only; Allow
   once covers one use; Allow for this session covers the same access for the
   requesting session until it ends. Standing project rules ("Always allow",
-  "30 days") live in the project's settings. The one exception is the network
-  card, which passes `access.always` and adds `Always allow` (shield) after
-  `Allow for this session` for a permanent rule on the exact target. The history shows `Denied`, `Allowed once` or `Allowed this
-  session` (`ACCESS_OUTCOMES`).
+  "30 days") live in the project's settings. The one exception is access that
+  only exists project-wide, such as a network target: that card passes
+  `access.wider: 'project'`, and the third answer reads `Allow for this
+project`, a permanent rule on the exact target. The history shows `Denied`,
+  `Allowed once`, `Allowed this session` or `Allowed for this project`
+  (`ACCESS_OUTCOMES`).
 - **Pinned above the composer:** at most 60 % of the session column (the plan
   card measures the window above the keyboard instead); the content scrolls
   inside, head and decisions stay in view. A tap on the head folds the card to
@@ -635,7 +637,7 @@ dot and word) and in which color.
 
 | Intent       | Meaning                                 | Example labels                                                                      |
 | ------------ | --------------------------------------- | ----------------------------------------------------------------------------------- |
-| `action`     | Waiting for a normal user action         | Review mockups |
+| `action`     | Waiting for a normal user action        | Review mockups                                                                      |
 | `ready`      | Works, nothing to do                    | Connected, Configured, Active, Running, Minted, Signing ready, Unlocked, Up to date |
 | `needsSetup` | Something required is missing or failed | Needs setup, Update available, Rejected, Error                                      |
 | `optional`   | Optional and empty — not a to-do        | Optional, Not configured, Off                                                       |
