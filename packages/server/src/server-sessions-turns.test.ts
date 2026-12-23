@@ -74,9 +74,9 @@ describe('POST /sessions/:id/turns', () => {
     await ctx.store.createSession({
       sessionId: 's-shared',
       worktree: '/wt/s-shared',
-      // A curated model: a session on one the picker stopped offering is shown with
-      // the default instead, which this test is not about.
-      model: DEFAULT_MODEL,
+      // A superseded default: it must stay this session's model for its creator,
+      // not be swapped for the current default once a newer model ships.
+      model: 'claude-opus-5-5',
       projectId: 'p-shared',
     });
     await ctx.store.userProviderConnections.set('lena', 'codex', { credential: '{}' });
@@ -112,7 +112,7 @@ describe('POST /sessions/:id/turns', () => {
       });
       expect(chosen.statusCode).toBe(200);
       expect(runBackendHandoff).not.toHaveBeenCalled();
-      expect((await ctx.store.getSession('s-shared'))?.model).toBe(DEFAULT_MODEL);
+      expect((await ctx.store.getSession('s-shared'))?.model).toBe('claude-opus-5-5');
 
       await ctx.db
         .updateTable('users')
@@ -127,7 +127,7 @@ describe('POST /sessions/:id/turns', () => {
         viewerUserId: 'lena',
       });
       const admins = await app.inject({ method: 'GET', url: '/sessions/s-shared' });
-      expect(admins.json<{ model: string }>().model).toBe(DEFAULT_MODEL);
+      expect(admins.json<{ model: string }>().model).toBe('claude-opus-5-5');
     } finally {
       await asLena.close();
     }

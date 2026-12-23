@@ -14,6 +14,7 @@ import {
   worktreeRoot,
 } from './server-fixture.test-helper.js';
 import { buildServer, CLAUDE_MODELS, DEFAULT_MODEL } from './server.js';
+import { CLAUDE_MORE_MODELS } from './server-support.js';
 
 describe('agent login routes', () => {
   it('starts, polls, and submits provider login sessions through the service', async () => {
@@ -1127,6 +1128,8 @@ describe('GET /models (#143)', () => {
       'claude-fable-5-2',
       'claude-sonnet-5-6',
       'claude-haiku-5-5',
+      'claude-opus-5-5',
+      'claude-sonnet-5-5',
     ]);
     expect(DEFAULT_MODEL).toBe('claude-opus-5-6');
   });
@@ -1147,7 +1150,7 @@ describe('GET /models (#143)', () => {
     expect(body.models).toEqual([...CLAUDE_SORTED]);
     expect(body.default).toBe(DEFAULT_MODEL);
     expect(body.default).not.toContain('/');
-    expect(res.json<{ moreModels: string[] }>().moreModels).toEqual(['claude-haiku-5-5']);
+    expect(res.json<{ moreModels: string[] }>().moreModels).toEqual([...CLAUDE_MORE_MODELS]);
   });
 
   // A member's turns run only on their own accounts, so their model list must
@@ -1254,7 +1257,7 @@ describe('GET /models (#143)', () => {
           'codex/gpt-5.3-codex-spark',
         ],
         moreModels: [
-          'claude-haiku-5-5',
+          ...CLAUDE_MORE_MODELS,
           'codex/gpt-5.6-luna',
           'codex/gpt-5.5',
           'codex/gpt-5.3-codex-spark',
