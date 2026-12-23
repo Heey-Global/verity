@@ -1,3 +1,4 @@
+import { beginSessionStart } from './maintenance-load.js';
 import { refreshInstanceOpenCodeConfig } from './embedded-provider-credentials.js';
 import { openCodeProvidersFor, parseOpenCodeModel } from './opencode-access.js';
 import type { EventStore, ProjectRecord } from '@verity/store';
@@ -445,6 +446,7 @@ function trackSharedOpenCode(
   if (accessId === undefined || userId === undefined) return undefined;
   return async (turnId: string) => {
     const shared = store.sharedOpenCode;
+    const end = beginSessionStart();
     try {
       await shared.recordTurn({
         turnId,
@@ -460,6 +462,8 @@ function trackSharedOpenCode(
     } catch (error) {
       log.warn({ err: error }, 'Could not record shared OpenCode turn');
       return undefined;
+    } finally {
+      end();
     }
   };
 }
