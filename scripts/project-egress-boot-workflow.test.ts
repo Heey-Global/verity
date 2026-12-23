@@ -19,7 +19,7 @@ describe('project egress boot workflow', () => {
       ['boot-evidence-tests', 'evidence'],
       ['boot-vm-preflight', 'preflight'],
       ['boot-retained-topology', 'topology'],
-    ]) {
+    ] as const) {
       expect(workflow.jobs[job]?.needs).toBe('changed-inputs');
       // A classifier failure leaves outputs empty and must still run the checks.
       expect(workflow.jobs[job]?.if).toBe(
@@ -35,11 +35,11 @@ describe('project egress boot workflow', () => {
     for (const [job, probe, artifact] of [
       ['boot-vm-preflight', 'boot-vm.py', 'project-egress-boot-evidence'],
       ['boot-retained-topology', 'boot-proof.py', 'project-egress-boot-proof'],
-    ]) {
+    ] as const) {
       const steps = workflow.jobs[job]!.steps;
       const cache = steps.findIndex((step) => step.with?.path?.endsWith('/egress-base.img'));
       const verify = steps.findIndex((step) => step.run?.includes('boot-download-image.sh'));
-      const execute = steps.findIndex((step) => step.run?.includes(probe!));
+      const execute = steps.findIndex((step) => step.run?.includes(probe));
       expect(cache).toBeGreaterThanOrEqual(0);
       expect(verify).toBeGreaterThan(cache);
       expect(execute).toBeGreaterThan(verify);

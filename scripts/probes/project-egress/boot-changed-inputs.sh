@@ -43,7 +43,7 @@ while IFS= read -r -d '' path; do
       ;;
     scripts/probes/project-egress/*|deploy/docker-compose.yml|deploy/egress/*|\
     deploy/host/verity-egress-provision|scripts/project-egress-install.py|scripts/project-egress-managed.py|\
-    packages/server/src/project-egress-host-*.ts)
+    packages/server/src/project-egress-build-host.ts|packages/server/src/project-egress-host-*.ts)
       evidence=true
       topology=true
       ;;

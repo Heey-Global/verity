@@ -56,6 +56,7 @@ class ChangedInputsTests(unittest.TestCase):
             ('scripts/project-egress-install.py', True, False, True),
             ('scripts/build-project-egress-release.mjs', False, False, True),
             ('deploy/host/verity-egress-provision', True, False, True),
+            ('packages/server/src/project-egress-build-host.ts', True, False, True),
             ('packages/server/src/project-egress-lifecycle.ts', False, False, True),
             ('deploy/verity-sandbox.Dockerfile', False, False, True),
             ('deploy/gvisor/versions.env', False, False, True),
