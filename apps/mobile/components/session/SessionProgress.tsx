@@ -793,6 +793,9 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
+    // A wrapping row places its lines by alignContent, which starts at the top; without
+    // this the button sits high whenever the row is taller than its content.
+    alignContent: 'center',
     gap: theme.spacing.sm,
     borderWidth: 1,
     borderColor: theme.colors.border,
