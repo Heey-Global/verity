@@ -219,7 +219,7 @@ in the diagnostics is therefore confirmed only at its next run. A quiet run yiel
 session start begins, or once that check fails, and the following run keeps the
 regular spacing. A quiet run also pauses at its next safe point, at most once a second, on
 exceptional pressure: other work taking at least 80% of the CPU time the scan
-leaves, in two one-second windows in a row (host CPU time minus the Server's
+leaves and at least a quarter of all CPU time, in two one-second windows in a row (host CPU time minus the Server's
 own, so the scan's own load does not count however few CPUs the host has), or
 an event loop delay of at least 100 ms at the 95th percentile. Delay rather
 than utilisation is watched because the scan keeps the loop busy but yields

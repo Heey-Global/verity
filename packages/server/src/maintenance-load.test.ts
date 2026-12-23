@@ -184,6 +184,19 @@ describe('maintenance load', () => {
       for (let i = 0; i < 5; i++) expect(run.pressure()).toBeUndefined();
     });
 
+    it('ignores background work in the little a scan leaves on a small host', () => {
+      // 95% the scan's, 80% of the remaining 5% others': 4% of all CPU time.
+      const run = watched({ cpus: 1, own: 0.95, foreign: [0.8] });
+      for (let i = 0; i < 5; i++) expect(run.pressure()).toBeUndefined();
+    });
+
+    it('pauses on real competition for a single CPU', () => {
+      // Others take nearly everything the scan leaves, half of the CPU.
+      const run = watched({ cpus: 1, own: 0.45, foreign: [0.9] });
+      expect(run.pressure()).toBeUndefined();
+      expect(run.pressure()).toBe('cpu');
+    });
+
     it('pauses on foreign CPU load only once it holds for two windows', () => {
       // Four CPU-bound processes next to the scan, as measured.
       const run = watched({ own: 0.3, foreign: [0.85, 0.5, 0.83, 0.93] });

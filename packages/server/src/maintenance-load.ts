@@ -27,6 +27,12 @@ const EVENT_LOOP_QUIET = 0.3;
  * containers on the same CPUs count as foreign, as they compete for them.
  */
 const FOREIGN_CPU_PRESSURE = 0.8;
+/**
+ * Foreign work must also take this share of all CPU time: where the scan leaves
+ * little, a little background work is a large share of the rest. Four
+ * CPU-bound processes next to the scan took 0.66-0.78 of all CPU time.
+ */
+const FOREIGN_CPU_MIN_SHARE = 0.25;
 const FOREIGN_CPU_WINDOWS = 2;
 
 /**
@@ -201,7 +207,11 @@ export class MaintenanceLoad {
           if (!(reported > 0) || !Number.isFinite(foreign)) return 'unknown';
           // Nothing left means the scan itself used every CPU: its own load is no pressure.
           foreignWindows =
-            left > 0 && foreign / left >= FOREIGN_CPU_PRESSURE ? foreignWindows + 1 : 0;
+            left > 0 &&
+            foreign / left >= FOREIGN_CPU_PRESSURE &&
+            foreign / capacity >= FOREIGN_CPU_MIN_SHARE
+              ? foreignWindows + 1
+              : 0;
           if (foreignWindows >= FOREIGN_CPU_WINDOWS) return 'cpu';
           if (!monitor) return 'unknown';
           // Too few samples means the loop could not even run the sampling timer.
