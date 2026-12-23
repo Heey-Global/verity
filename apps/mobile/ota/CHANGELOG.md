@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.103.3](https://github.com/Heey-Global/verity/compare/mobile-v1.103.2...mobile-v1.103.3) (2026-12-23)
+
+
+### Features
+
+* **models:** add Claude Opus 5.6 and Claude Sonnet 5.6 ([#3690](https://github.com/Heey-Global/verity/issues/3690)) ([9d5856e](https://github.com/Heey-Global/verity/commit/9d5856e279353657d97b61bc819dfffb39ebfb11))
+
+
+### Bug Fixes
+
+* **agent:** cover public forms and inapplicable items in the go-live check ([#3685](https://github.com/Heey-Global/verity/issues/3685)) ([4f8d1f2](https://github.com/Heey-Global/verity/commit/4f8d1f23b86aac3c2e6a1485bf6ecac9bc46861f))
+* **deps:** update dependency @noble/hashes to v2.5.1 ([#3670](https://github.com/Heey-Global/verity/issues/3670)) ([341dd40](https://github.com/Heey-Global/verity/commit/341dd402339b4461f3d80592e71566143f2e1f5c))
+* **mobile:** center the merge button in the pull request strip ([#3687](https://github.com/Heey-Global/verity/issues/3687)) ([30edecb](https://github.com/Heey-Global/verity/commit/30edecb97641c23ea8c912f301d15bdc0e072a16))
+
 ## [1.103.2](https://github.com/Heey-Global/verity/compare/mobile-v1.103.1...mobile-v1.103.2) (2026-12-23)
 
 
