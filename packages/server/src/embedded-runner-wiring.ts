@@ -1,4 +1,4 @@
-import { noteSessionStart } from './maintenance-load.js';
+import { beginSessionStart, noteSessionStart } from './maintenance-load.js';
 import { legacyAdministratorId } from './view-state-routes.js';
 import { DockerExecBackend } from './project-backend.js';
 import { parseOpenCodeModel } from './opencode-access.js';
@@ -297,6 +297,8 @@ export function buildRunnerConductorWiring(deps: {
         }
         let ephemeralSeq = 0;
         const ephemeralFrames = new Set<string>();
+        // Load until the client reports the start's end, however long it takes.
+        const endStart = beginSessionStart();
         const supervisorClient: SupervisorRunnerClient = new SupervisorRunnerClient(backend, {
           runtimeDir,
           ...(openCodeConnectionId === undefined
@@ -317,7 +319,7 @@ export function buildRunnerConductorWiring(deps: {
           // `steer`) and matches the other production call sites.
           timeoutMs: 15_000,
           onTelemetry: (telemetry) => {
-            noteSessionStart();
+            endStart();
             // One line per start, only when it is worth reading: a start that had to be
             // reconciled or retried, one that failed, or one slow enough that the next
             // report of a "hanging" turn should be able to point at a number. A prompt

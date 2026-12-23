@@ -787,6 +787,10 @@ describe('quiet continuation', () => {
   it('continues after five quiet minutes and at least doubles entries per hour with identical totals', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const { root } = fixture();
+    // Large enough that neither schedule finishes within the measured hour.
+    mkdirSync(join(root, 'workspaces/p/.verity-sessions/s/node_modules/many'));
+    for (let i = 0; i < 100; i++)
+      writeFileSync(join(root, 'workspaces/p/.verity-sessions/s/node_modules/many', `f${i}`), 'x');
     const results = [];
     for (const state of [undefined, { quiet: true }]) {
       const scan = new DataVolumeUsage({
@@ -797,20 +801,87 @@ describe('quiet continuation', () => {
       let runs = 0;
       scan.onPass = () => runs++;
       await scan.runOnce();
+      // The hour after the first run, measured as counted entries, not runs.
+      const before = scan.progress()!.entries;
+      runs = 0;
       await advance(scan, 60);
-      const perHour = scan.diagnostics().round?.entries ?? Number.POSITIVE_INFINITY;
+      expect(scan.lastComplete).toBeUndefined();
+      const perHour = scan.progress()!.entries - before;
       const hourRuns = runs;
       while (!scan.lastComplete) await advance(scan, 15);
       await scan.stop();
       results.push({ perHour, hourRuns, complete: scan.lastComplete });
     }
     const [regular, quiet] = results;
-    expect(regular!.hourRuns).toBe(5);
-    expect(quiet!.hourRuns).toBe(13);
-    expect(quiet!.perHour).toBeGreaterThanOrEqual(2 * regular!.perHour);
+    expect(regular!.hourRuns).toBe(4);
+    expect(quiet!.hourRuns).toBe(12);
+    expect(regular!.perHour).toBe(12);
+    expect(quiet!.perHour).toBe(36);
     expect(quiet!.complete.categories).toEqual(regular!.complete.categories);
     expect(quiet!.complete.sharedBytes).toEqual(regular!.complete.sharedBytes);
     expect(quiet!.complete.entries).toEqual(regular!.complete.entries);
+  });
+
+  it.each([
+    ['a failing signal', 'unknown'],
+    ['a build', 'build'],
+  ] as const)('pauses a quiet run at its next safe point on %s', async (_, reason) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { root } = fixture();
+    const load = signals({ quiet: true });
+    let failing = false;
+    const scan = new DataVolumeUsage({
+      root,
+      entryBudget: 3,
+      load: {
+        ...load,
+        busy: () => {
+          if (!failing) return undefined;
+          if (reason === 'unknown') return 'unknown';
+          return 'build';
+        },
+      },
+    });
+    await scan.runOnce();
+    failing = true;
+    await advance(scan, 5);
+    expect(scan.progress()?.entries).toBe(3);
+    expect(scan.diagnostics().schedule).toMatchObject({
+      mode: 'regular',
+      reason: 'interrupted',
+      lastRun: { entries: 0, stop: 'interrupted' },
+    });
+    await scan.stop();
+  });
+
+  it('returns from quiet to regular spacing on the same checkpointed round', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { root } = fixture();
+    const state: Signal = { quiet: true };
+    const options = { root, persist: true, entryBudget: 3 };
+    const scan = new DataVolumeUsage({ ...options, load: signals(state) });
+    await scan.runOnce();
+    const started = scan.progress()!.startedAt;
+    await advance(scan, 5);
+    expect(scan.progress()).toEqual({ startedAt: started, entries: 6 });
+    state.quiet = false;
+    await advance(scan, 5);
+    expect(scan.diagnostics().schedule).toMatchObject({ mode: 'regular', reason: 'load-cpu' });
+    await advance(scan, 10);
+    expect(scan.progress()).toEqual({ startedAt: started, entries: 9 });
+    await scan.stop();
+    const saved = JSON.parse(await readFile(join(root, 'volume-scan.json'), 'utf8')) as {
+      startedAt: number;
+      entries: number;
+    };
+    expect({ startedAt: new Date(saved.startedAt).toISOString(), entries: saved.entries }).toEqual({
+      startedAt: started,
+      entries: 9,
+    });
+    const resumed = new DataVolumeUsage(options);
+    await resumed.runOnce();
+    expect(resumed.progress()).toEqual({ startedAt: started, entries: 12 });
+    await resumed.stop();
   });
 
   it('reports the quiet schedule with its last run, and the regular one with a reason', async () => {

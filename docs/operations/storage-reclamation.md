@@ -207,15 +207,18 @@ While the Server is demonstrably quiet, the next run follows after 5 minutes
 instead of 15, with the same 20-second budget. Quiet means: no build of this
 Server holds, awaits or is being granted build storage (including one waiting
 out builder maintenance), no session start began or ended in the last
-5 minutes, the one-minute load average is below half a load per CPU and the
+5 minutes and none is still in flight (a start that never reports its end stops
+counting after 30 minutes), the one-minute load average is below half a load per CPU and the
 event loop was busy less than 30% of the time since the last check. A missing
 or failing signal is never quiet. The early continuation also requires that the
 previous run stopped at its budget, made progress, did not fail and wrote its
 checkpoint. When a run ends only builds and starts are checked; load and event loop are
 judged when the pause ends, so the run's own work does not count. If the Server
 is not quiet then, the run waits out the regular 15 minutes. A `quiet` schedule
-in the diagnostics is therefore confirmed only at its next run. A quiet run yields at its next safe point once
-a build or session start begins, and the following run keeps the regular spacing.
+in the diagnostics is therefore confirmed only at its next run. A quiet run yields at its next safe point (every 256 entries) once a build or
+session start begins, or once that check fails, and the following run keeps the
+regular spacing. CPU load and event loop are not judged during a run, which
+would mostly measure the run itself; the run stays bounded by its 20 seconds.
 Other maintenance intervals and finished rounds are unaffected.
 `storageReclamation.dataVolume.schedule` shows the spacing (`quiet` or
 `regular` with its reason), the next run and the last run's duration, entry

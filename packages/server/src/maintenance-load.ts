@@ -22,6 +22,27 @@ let lastSessionStart: number | undefined;
 export function noteSessionStart(at = Date.now()): void {
   lastSessionStart = at;
 }
+/** Starts begun and not yet ended, by begin time. */
+const startsInFlight = new Map<symbol, number>();
+/** A start this old is treated as ended: one that never reported back must not hold maintenance forever. */
+const START_STALE_MS = 30 * 60_000;
+/**
+ * A start that counts as load until the returned function is called, however
+ * long it takes; its end counts as a start of its own.
+ */
+export function beginSessionStart(at = Date.now()): () => void {
+  noteSessionStart(at);
+  const key = Symbol('start');
+  startsInFlight.set(key, at);
+  return () => {
+    if (startsInFlight.delete(key)) noteSessionStart();
+  };
+}
+function liveStarts(now: number): number[] {
+  for (const [key, at] of startsInFlight)
+    if (now - at >= START_STALE_MS) startsInFlight.delete(key);
+  return [...startsInFlight.values()];
+}
 
 /**
  * Whether the Server is demonstrably quiet. Only an explicit `quiet` result
@@ -39,6 +60,8 @@ export class MaintenanceLoad {
       cpus?: () => number;
       eventLoop?: (previous?: EventLoopUtilization) => EventLoopUtilization;
       lastStart?: () => number | undefined;
+      /** Begin times of starts still in flight. */
+      inFlight?: ((now: number) => number[]) | undefined;
     },
   ) {}
 
@@ -54,6 +77,7 @@ export class MaintenanceLoad {
     const now = (this.deps.now ?? Date.now)();
     const start = (this.deps.lastStart ?? (() => lastSessionStart))();
     if (start !== undefined && now - start < START_QUIET_MS) return 'start';
+    if ((this.deps.inFlight ?? liveStarts)(now).length > 0) return 'start';
     return undefined;
   }
 
