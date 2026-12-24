@@ -21,6 +21,12 @@ const reason = z.enum([
   'artifact_parked',
   'repository_cleanup',
   'worktree_remove',
+  'worktree_invalid',
+  'worktree_permission',
+  'worktree_locked',
+  'worktree_clone_missing',
+  'worktree_unregistered',
+  'worktree_remaining',
   'logical_delete',
   'ownership',
 ]);

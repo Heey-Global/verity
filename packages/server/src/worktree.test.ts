@@ -1339,63 +1339,6 @@ describe('createGitWorktreeProvisioner', () => {
     expect(git).not.toHaveBeenCalled();
   });
 
-  it('removes a worktree with --force', async () => {
-    const calls: string[][] = [];
-    const git: GitRunner = async (args) => {
-      calls.push([...args]);
-    };
-    const provisioner = createGitWorktreeProvisioner({
-      repoDir: '/work',
-      worktreeRoot: '/wt',
-      git,
-    });
-    // No readable git metadata at this fake path → no branch to delete.
-    await provisioner.remove('/wt/agent-x');
-    expect(calls).toEqual([
-      ['-C', '/work', 'worktree', 'unlock', '/wt/agent-x'], // drop any lock first
-      ['-C', '/work', 'worktree', 'remove', '/wt/agent-x', '--force'],
-    ]);
-  });
-
-  it('rejects a successful git removal that leaves files behind', async () => {
-    const root = tempRoot();
-    const worktree = join(root, 'leftover');
-    mkdirSync(worktree);
-    writeFileSync(join(worktree, 'work.txt'), 'remaining files');
-    const provisioner = createGitWorktreeProvisioner({
-      repoDir: '/missing-repo',
-      worktreeRoot: root,
-      git: async () => undefined,
-    });
-    try {
-      await expect(provisioner.remove(worktree)).rejects.toThrow(
-        'left the checkout directory behind',
-      );
-      expect(existsSync(join(worktree, 'work.txt'))).toBe(true);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it('still removes when unlock is refused (worktree was not locked)', async () => {
-    const calls: string[][] = [];
-    const git: GitRunner = async (args) => {
-      calls.push([...args]);
-      if (args.includes('unlock')) throw new Error("fatal: '/wt/agent-x' is not locked");
-    };
-    const provisioner = createGitWorktreeProvisioner({
-      repoDir: '/work',
-      worktreeRoot: '/wt',
-      git,
-    });
-    // A not-locked worktree makes `unlock` error — teardown must proceed anyway.
-    await expect(provisioner.remove('/wt/agent-x')).resolves.toBeUndefined();
-    expect(calls).toEqual([
-      ['-C', '/work', 'worktree', 'unlock', '/wt/agent-x'],
-      ['-C', '/work', 'worktree', 'remove', '/wt/agent-x', '--force'],
-    ]);
-  });
-
   it('deletes the now-orphan branch after removing its worktree', async () => {
     const repo = tempRoot();
     const root = join(repo, '.verity-sessions');
@@ -1406,6 +1349,7 @@ describe('createGitWorktreeProvisioner', () => {
     mkdirSync(worktreePath, { recursive: true });
     mkdirSync(adminDir, { recursive: true });
     writeFileSync(join(worktreePath, '.git'), `gitdir: ${adminDir}\n`);
+    writeFileSync(join(adminDir, 'gitdir'), join(worktreePath, '.git'));
     writeFileSync(join(adminDir, 'HEAD'), 'ref: refs/heads/agent/done\n');
 
     const calls: string[][] = [];
@@ -1436,6 +1380,7 @@ describe('createGitWorktreeProvisioner', () => {
     mkdirSync(worktreePath, { recursive: true });
     mkdirSync(adminDir, { recursive: true });
     writeFileSync(join(worktreePath, '.git'), `gitdir: ${adminDir}\n`);
+    writeFileSync(join(adminDir, 'gitdir'), join(worktreePath, '.git'));
     writeFileSync(join(adminDir, 'HEAD'), 'ref: refs/heads/main\n');
 
     const calls: string[][] = [];
@@ -1465,6 +1410,7 @@ describe('createGitWorktreeProvisioner', () => {
     mkdirSync(worktreePath, { recursive: true });
     mkdirSync(adminDir, { recursive: true });
     writeFileSync(join(worktreePath, '.git'), `gitdir: ${adminDir}\n`);
+    writeFileSync(join(adminDir, 'gitdir'), join(worktreePath, '.git'));
     // A detached HEAD is a raw SHA, not `ref: refs/heads/...` — nothing to drop.
     writeFileSync(join(adminDir, 'HEAD'), '0123456789abcdef0123456789abcdef01234567\n');
 
@@ -1495,6 +1441,7 @@ describe('createGitWorktreeProvisioner', () => {
     mkdirSync(worktreePath, { recursive: true });
     mkdirSync(adminDir, { recursive: true });
     writeFileSync(join(worktreePath, '.git'), `gitdir: ${adminDir}\n`);
+    writeFileSync(join(adminDir, 'gitdir'), join(worktreePath, '.git'));
     writeFileSync(join(adminDir, 'HEAD'), 'ref: refs/heads/agent/unmerged\n');
 
     const calls: string[][] = [];

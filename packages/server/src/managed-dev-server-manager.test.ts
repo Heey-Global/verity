@@ -1359,14 +1359,21 @@ it('removes network access when repeated external kills exhaust recovery', async
 });
 
 describe('session deletion cleanup', () => {
-  it('finishes cleanup when its project no longer exists', async () => {
-    await expect(
-      manager.cleanupDeletedSession({
-        sessionId: 'gone-session',
-        projectId: 'gone-project',
-        instanceIds: ['gone-instance'],
-      }),
-    ).resolves.toBe('clean');
+  it.each([
+    ['gone-project', ['gone-instance']],
+    ['sleeping', []],
+    ['unnamed', []],
+  ] as const)('finishes cleanup for %s without runtime calls', async (kind, ids) => {
+    const projectId = kind === 'gone-project' ? kind : 'p1';
+    if (kind === 'sleeping') await ctx.store.updateProjectState('p1', 'sleeping');
+    if (kind === 'unnamed')
+      await ctx.db
+        .updateTable('projects')
+        .set({ container_name: '' })
+        .where('id', '=', 'p1')
+        .execute();
+    const snapshot = { sessionId: 'gone-session', projectId, instanceIds: [...ids] };
+    await expect(manager.cleanupDeletedSession(snapshot)).resolves.toBe('clean');
     expect(sandbox.stop).not.toHaveBeenCalled();
   });
 

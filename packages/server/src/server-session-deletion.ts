@@ -13,6 +13,7 @@ import {
 } from './session-deletion.js';
 import { removeSessionRepositoryWorkspaces } from './session-repositories.js';
 import { noteDeletedSession } from './wiki-occasions.js';
+import { worktreeRemovalReason } from './worktree-removal.js';
 import { createGitWorktreeProvisioner, type WorktreeProvisioner } from './worktree.js';
 
 import type { ServerContext } from './server-context.js';
@@ -298,7 +299,14 @@ export function installSessionDeletion(
       )
         return false;
       payload.reason = 'worktree_remove';
-      if (session.worktree !== deps.workspaceDir) await cleanupWorktrees.remove(session.worktree);
+      if (session.worktree !== deps.workspaceDir) {
+        try {
+          await cleanupWorktrees.remove(session.worktree);
+        } catch (error) {
+          payload.reason = worktreeRemovalReason(error);
+          throw error;
+        }
+      }
       return true;
     },
     report: (sessionId, phase, outcome, elapsedMs, error, reason) => {
@@ -322,14 +330,20 @@ export function installSessionDeletion(
     void sessionDeletions
       .resume()
       .catch((error: unknown) =>
-        app.log.warn({ err: error }, 'verity: session deletion retry failed'),
+        app.log.warn(
+          { errorKind: error instanceof Error ? 'Error' : 'unknown' },
+          'verity: session deletion retry failed',
+        ),
       );
   });
   app.addHook('onReady', () => {
     void sessionDeletions
       .resume()
       .catch((error: unknown) =>
-        app.log.warn({ err: error }, 'verity: session deletion recovery failed'),
+        app.log.warn(
+          { errorKind: error instanceof Error ? 'Error' : 'unknown' },
+          'verity: session deletion recovery failed',
+        ),
       );
   });
   lifecycle.onClose(() => sessionDeletions.close());

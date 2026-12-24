@@ -12,6 +12,7 @@ export interface SessionDeletionPayload {
   purgedArtifactBindings?: { backend: string; backendSessionId: string }[];
   reason?: CleanupReason;
   queuedAt?: number;
+  lastSlotAt?: number;
   retryAt?: number;
   failures?: number;
   managed?: { sessionId: string; projectId: string | null; instanceIds: string[] };
@@ -167,12 +168,19 @@ export function createSessionDeletionManager(options: {
   };
   const finishLogical = async (id: string, payload: SessionDeletionPayload) => {
     options.fence(id);
+    // The cascade captures late publications and bindings atomically. If a
+    // different server already committed it, refresh that snapshot before use.
+    if (!(await options.store.getSession(id))) {
+      const retained = await options.store.getSessionDeletion(id);
+      if (retained?.cleanupPending)
+        Object.assign(payload, JSON.parse(retained.payload) as SessionDeletionPayload);
+      return;
+    }
     const stopped =
       payload.terminationConfirmed === true ||
-      ((await options.store.getSession(id)) !== undefined &&
-        (await phase(id, 'stop-turn', () =>
-          deletionDeadline(options.stop(id), options.stopDeadlineMs ?? 10_000),
-        ).catch(() => false)));
+      (await phase(id, 'stop-turn', () =>
+        deletionDeadline(options.stop(id), options.stopDeadlineMs ?? 10_000),
+      ).catch(() => false));
     if (stopped) {
       confirmed.add(id);
       payload.terminationConfirmed = true;
@@ -184,12 +192,15 @@ export function createSessionDeletionManager(options: {
         options.stopDeadlineMs ?? 10_000,
       ).catch((error: unknown) => options.report(id, 'legacy-artifacts', 'deferred', 0, error));
     await phase(id, 'db', () => options.store.deleteSession(id));
-    const retained = (await options.store.listPendingSessionDeletions()).find(
-      (record) => record.sessionId === id,
-    );
-    if (retained) Object.assign(payload, JSON.parse(retained.payload) as SessionDeletionPayload);
+    const retained = await options.store.getSessionDeletion(id);
+    if (retained?.cleanupPending)
+      Object.assign(payload, JSON.parse(retained.payload) as SessionDeletionPayload);
   };
-  const clean = (id: string, payload: SessionDeletionPayload): Promise<void> => {
+  const clean = (
+    id: string,
+    payload: SessionDeletionPayload,
+    admitted?: () => void,
+  ): Promise<void> => {
     const existing = cleaning.get(id);
     if (existing) return existing;
     const work = Promise.resolve()
@@ -214,6 +225,8 @@ export function createSessionDeletionManager(options: {
         // publication shutdown must continue even when both physical slots are held.
         if (physicalCleanups >= maxConcurrentCleanups) return false;
         physicalCleanups += 1;
+        const slotAt = Date.now();
+        admitted?.();
         try {
           payload.reason = 'ownership';
           return await phase(
@@ -264,6 +277,7 @@ export function createSessionDeletionManager(options: {
             () => payload.reason,
           );
         } finally {
+          payload.lastSlotAt = slotAt;
           physicalCleanups -= 1;
         }
       })
@@ -304,20 +318,51 @@ export function createSessionDeletionManager(options: {
   };
   const resume = async () => {
     if (closing) return;
-    for (const record of await options.store.listPendingSessionDeletions()) {
+    const pending = (await options.store.listPendingSessionDeletions()).map((record) => {
       options.fence(record.sessionId);
-      const payload = JSON.parse(record.payload) as SessionDeletionPayload;
-      if (
-        logical.has(record.sessionId) ||
-        cleaning.has(record.sessionId) ||
-        Math.max(retryAt.get(record.sessionId) ?? 0, payload.retryAt ?? 0) > Date.now()
-      )
-        continue;
+      return {
+        sessionId: record.sessionId,
+        payload: JSON.parse(record.payload) as SessionDeletionPayload,
+      };
+    });
+    // Capacity misses retain their place across restarts. Give the least
+    // recently served sessions first access to the same two physical slots.
+    pending.sort((a, b) => (a.payload.lastSlotAt ?? 0) - (b.payload.lastSlotAt ?? 0));
+    for (const record of pending) {
+      if (closing) return;
+      const { payload } = record;
+      if (logical.has(record.sessionId) || cleaning.has(record.sessionId)) continue;
       if (payload.session.sessionId !== record.sessionId)
         throw new Error('Invalid session deletion payload');
-      const work = finishLogical(record.sessionId, payload).then(() => {
-        void clean(record.sessionId, payload);
+      if (payload.queuedAt === undefined) {
+        // For legacy tombstones age is a lower bound from first observation.
+        payload.queuedAt = Date.now();
+        await options.store.updateSessionDeletionPayload(
+          record.sessionId,
+          JSON.stringify({ queuedAt: payload.queuedAt }),
+        );
+      }
+      if (
+        Math.max(retryAt.get(record.sessionId) ?? 0, payload.retryAt ?? 0) > Date.now() ||
+        logical.has(record.sessionId) ||
+        cleaning.has(record.sessionId)
+      )
+        continue;
+      let advance!: () => void;
+      const admissionReady = new Promise<void>((resolve) => {
+        advance = resolve;
       });
+      const work = finishLogical(record.sessionId, payload).then(
+        () => {
+          // Preserve order through asynchronous publication cleanup. Never
+          // wait on physical I/O once a slot is owned.
+          void clean(record.sessionId, payload, advance).then(advance, advance);
+        },
+        (error: unknown) => {
+          advance();
+          throw error;
+        },
+      );
       const admission = { admitted: true };
       logical.set(record.sessionId, work);
       admissions.set(record.sessionId, admission);
@@ -328,7 +373,7 @@ export function createSessionDeletionManager(options: {
           if (admissions.get(record.sessionId) === admission) admissions.delete(record.sessionId);
         });
       // Do not stack up synchronous DB work; a wedged operation retains its slot.
-      await deletionDeadline(work, options.deadlineMs ?? 15_000).catch(() => undefined);
+      await deletionDeadline(admissionReady, options.deadlineMs ?? 15_000).catch(() => undefined);
     }
   };
   return {

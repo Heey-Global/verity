@@ -1,6 +1,6 @@
 import type { ServerDeps } from './server-deps.js';
 import type { createRunnerArtifactPurge } from './runner-artifact-purge.js';
-import { existsSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { EventStore } from '@verity/store';
@@ -14,6 +14,16 @@ import {
   deleteRunnerSessionHome,
 } from './pending-session-cleanup.js';
 import { purgeSessionArtifacts as purgeSessionArtifactFiles } from './session-artifacts.js';
+
+// Only ENOENT proves absence. A failed probe must never authorize removal
+// of a worktree, and diagnostics must not include the runtime path.
+function runnerDirectoryExists(root: string, id: string): boolean {
+  try {
+    return lstatSync(join(root, 'runners', id), { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    throw new Error('Runner directory lookup failed');
+  }
+}
 
 export function createEmbeddedSessionCleanup(ctx: {
   dataVolumeRoot: string | undefined;
@@ -41,7 +51,7 @@ export function createEmbeddedSessionCleanup(ctx: {
               : [];
           },
           runtimeState: async (projectId) => {
-            const runtimeExists = existsSync(join(dataVolumeRoot, 'runners', projectId));
+            const runtimeExists = runnerDirectoryExists(dataVolumeRoot, projectId);
             if (projectId === CONTROL_PLANE_RUNNER_PROJECT_ID && config.controlPlaneRunner)
               return runtimeExists ? 'ready' : 'unavailable';
             // A person's own runtime (`u<tag>/<project>`) follows their sandbox.
@@ -196,7 +206,7 @@ export function createEmbeddedSessionCleanupBindings(ctx: {
             projectId !== null &&
             (await eventStore.getProject(projectId)) === undefined &&
             !(before?.runnerProjectIds ?? [projectId]).some((id) =>
-              existsSync(join(dataVolumeRoot!, 'runners', id)),
+              runnerDirectoryExists(dataVolumeRoot!, id),
             )
           )
             return 'absent' as const;

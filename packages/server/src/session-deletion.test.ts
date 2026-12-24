@@ -47,7 +47,7 @@ function setup() {
     ),
     getSession: vi.fn(async () => (present ? session : undefined)),
     updateSessionDeletionPayload: vi.fn(async (id: string, payload: string) => {
-      records.set(id, payload);
+      records.set(id, JSON.stringify({ ...JSON.parse(records.get(id)!), ...JSON.parse(payload) }));
     }),
     deleteSession: vi.fn(async () => {
       present = false;
@@ -413,4 +413,47 @@ it('records the first logical failure once admission is durable', async () => {
   await manager.resume();
   expect(options.store.deleteSession).toHaveBeenCalledOnce();
   expect(options.cleanup).not.toHaveBeenCalled();
+});
+
+it('serves capacity misses first after restart without repeating the cascade or exceeding two slots', async () => {
+  vi.useFakeTimers();
+  try {
+    const { options, records, manager } = setup();
+    options.store.getSession.mockResolvedValue(undefined);
+    for (const sessionId of ['a', 'b', 'c', 'd'])
+      records.set(
+        sessionId,
+        JSON.stringify({ session: { ...session, sessionId }, previewIds: [], failures: 10 }),
+      );
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    options.cleanup.mockImplementation(async () => {
+      await hold;
+      return false;
+    });
+    const first = Date.now();
+    await manager.resume();
+    expect(options.cleanup).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(records.get('c')!)).toMatchObject({
+      reason: 'capacity',
+      queuedAt: first,
+      retryAt: first + 1800000,
+    });
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    manager.close();
+    await vi.advanceTimersByTimeAsync(1800000);
+    const restarted = createSessionDeletionManager(options);
+    await restarted.resume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(options.cleanup.mock.calls[2]![0].session.sessionId).toBe('c');
+    expect(JSON.parse(records.get('c')!).queuedAt).toBe(first);
+    expect(options.store.deleteSession).not.toHaveBeenCalled();
+    expect(options.stop).not.toHaveBeenCalled();
+    expect(options.report.mock.calls.some((call) => call[1] === 'stop-turn')).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -18,6 +18,7 @@ import {
 } from 'node:fs';
 import { promisify } from 'node:util';
 import { minimatch } from 'minimatch';
+import { checkRemovalLock, checkoutPresent, WorktreeRemovalError } from './worktree-removal.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -1274,20 +1275,32 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
       return worktreePath;
     },
     remove: async (worktreePath) => {
-      const rel = relative(resolve(opts.worktreeRoot), resolve(worktreePath));
+      if (!checkoutPresent(opts.worktreeRoot, worktreePath)) return;
+      const gitFile = join(worktreePath, '.git');
+      const entry = lstatSync(gitFile, { throwIfNoEntry: false });
+      if (entry && !entry.isFile()) throw new WorktreeRemovalError('worktree_invalid');
+      const adminName = adminNameFor(worktreePath, gitFile);
+      const admin = checkRemovalLock(opts.repoDir, adminName);
+      const forward = readFileSync(gitFile, 'utf8').trim();
       if (
-        rel === '' ||
-        rel.startsWith('..') ||
-        isAbsolute(rel) ||
-        (existsSync(worktreePath) && lstatSync(worktreePath).isSymbolicLink())
-      ) {
-        throw new Error('refusing to remove an invalid or symlinked worktree path');
-      }
+        !forward.startsWith('gitdir:') ||
+        resolve(worktreePath, forward.slice('gitdir:'.length).trim()) !== resolve(admin)
+      )
+        throw new WorktreeRemovalError('worktree_unregistered');
       // A host/container prefix mismatch can make git report success while
       // leaving the checkout behind; a prune can erase its registration entirely.
       // Restore the target's registration before asking git to remove it.
       rebuildWorktreeAdminDir(opts.repoDir, worktreePath);
       repairAdminGitdirs(opts.repoDir, opts.worktreeRoot);
+      // Do not unlock a different registration, or a manual lock. The
+      // reverse link must identify this exact checkout after repair.
+      const backlink = join(admin, 'gitdir');
+      if (
+        !lstatSync(backlink, { throwIfNoEntry: false })?.isFile() ||
+        readFileSync(backlink, 'utf8').trim() !== gitFile
+      )
+        throw new WorktreeRemovalError('worktree_unregistered');
+      checkRemovalLock(opts.repoDir, adminName);
       // Read the branch before removal — `worktree remove` deletes the admin
       // dir we read it from.
       const branch = branchOfWorktree(worktreePath);
@@ -1296,8 +1309,11 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
       // an unlocked worktree makes `unlock` error, which we ignore.
       await git(['-C', opts.repoDir, 'worktree', 'unlock', worktreePath]).catch(() => undefined);
       await git(['-C', opts.repoDir, 'worktree', 'remove', worktreePath, '--force']);
-      if (existsSync(worktreePath)) {
-        throw new Error('git worktree remove left the checkout directory behind');
+      if (checkoutPresent(opts.worktreeRoot, worktreePath)) {
+        throw new WorktreeRemovalError(
+          'worktree_remaining',
+          'git worktree remove left the checkout directory behind',
+        );
       }
 
       // A session's branch outlives its worktree, so merged branches pile up in
@@ -1336,7 +1352,10 @@ export function createScratchProvisioner(opts: { worktreeRoot: string }): Worktr
         (existsSync(worktreePath) && lstatSync(worktreePath).isSymbolicLink())
       ) {
         return Promise.reject(
-          new Error('refusing to remove an invalid or symlinked worktree path'),
+          new WorktreeRemovalError(
+            'worktree_invalid',
+            'refusing to remove an invalid or symlinked worktree path',
+          ),
         );
       }
       rmSync(worktreePath, { recursive: true, force: true });
