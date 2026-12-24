@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.103.4](https://github.com/Heey-Global/verity/compare/mobile-v1.103.3...mobile-v1.103.4) (2026-12-24)
+
+
+### Bug Fixes
+
+* call the project container a sandbox in user-facing text ([#3703](https://github.com/Heey-Global/verity/issues/3703)) ([37997a6](https://github.com/Heey-Global/verity/commit/37997a64e526cfaee01b2915788a00e8482050b1))
+* **deps:** update dependency age-encryption to v0.4.0 ([#3695](https://github.com/Heey-Global/verity/issues/3695)) ([e7e91e5](https://github.com/Heey-Global/verity/commit/e7e91e5a9f7fc0a069de29aac06f5813aabf2ca8))
+* **mobile:** name the shared secrets on a folded card and show its approval id ([#3702](https://github.com/Heey-Global/verity/issues/3702)) ([f1c0ac1](https://github.com/Heey-Global/verity/commit/f1c0ac1671b7677fa8c0b00e736daaffadf89fba))
+
 ## [1.103.3](https://github.com/Heey-Global/verity/compare/mobile-v1.103.2...mobile-v1.103.3) (2026-12-23)
 
 
