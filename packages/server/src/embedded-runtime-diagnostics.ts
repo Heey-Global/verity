@@ -1,3 +1,4 @@
+import { deletionDiagnostics, pendingDeletionRows } from './deletion-diagnostics.js';
 import type { StorageHistory } from './storage-history.js';
 import { storageEvidence } from './storage-evidence.js';
 import type { FastifyInstance } from 'fastify';
@@ -81,6 +82,7 @@ export function createEmbeddedRuntimeDiagnostics(ctx: {
           'Image and dependency sizes are estimates with shared layers/reflinks; do not sum categories. Unknown measurements are null. No freed-byte claim is inferred from apparent sizes.',
         lastGc: lastDockerGcReport ? dockerGcDiagnostics(lastDockerGcReport) : null,
         maintenance: maintenanceView(),
+        sessionDeletions: await deletionDiagnostics(pendingDeletionRows(db)).catch(() => null),
         dataVolume: volumeUsage?.diagnostics() ?? null,
         worktrees: report ? sessionStorageDiagnostics(report) : null,
         runnerCaches: runnerCacheStorage?.lastReport ?? null,

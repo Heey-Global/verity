@@ -15,7 +15,13 @@ const hasTools = ['jq', 'timeout', 'flock'].every(
 );
 const describeHost = hasTools ? describe : describe.skip;
 function collect(
-  options: { failRuntime?: boolean; many?: boolean; bytes?: boolean; events?: boolean } = {},
+  options: {
+    structured?: boolean;
+    failRuntime?: boolean;
+    many?: boolean;
+    bytes?: boolean;
+    events?: boolean;
+  } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'verity-host-diagnostics-'));
   const bin = join(root, 'bin');
@@ -32,6 +38,10 @@ const message = kernel ? 'Killed process 123 (private-name), docker-${'a'.repeat
 // Keep generated timestamps distinct when emission crosses a second boundary.
 const now = Date.now();
 const row = (index) => JSON.stringify({ __REALTIME_TIMESTAMP: String((now - 5000 - index * 1000) * 1000), MESSAGE: message });
+if(!kernel && process.env.TEST_STRUCTURED==='1'){
+  for(const [index,level] of [30,40,50].entries()) console.log(JSON.stringify({...JSON.parse(row(index)),MESSAGE:JSON.stringify({level,msg:'activity',failed:2,error:'credential'})}));
+  process.exit(0);
+}
 const count = process.env.TEST_MANY === '1' ? 2001 : 1;
 for (let index = 0; index < count; index++) process.stdout.write(row(index) + '\\n');
 if (process.env.TEST_BYTES === '1') process.stdout.write(JSON.stringify({__REALTIME_TIMESTAMP: String((now - 5000) * 1000), MESSAGE: 'x'.repeat(1048576)}) + '\\n');
@@ -54,6 +64,7 @@ for (const [Action, Attributes] of [['die', {exitCode:'137', secret:'credential'
       PATH: `${bin}:${process.env.PATH}`,
       VERITY_HOST_DIAGNOSTIC_DIR: state,
       VERITY_HOST_RUNTIME_DIR: runtime,
+      TEST_STRUCTURED: options.structured ? '1' : '0',
       TEST_FAIL_RUNTIME: options.failRuntime ? '1' : '0',
       TEST_MANY: options.many ? '1' : '0',
       TEST_BYTES: options.bytes ? '1' : '0',
@@ -64,6 +75,18 @@ for (const [Action, Attributes] of [['die', {exitCode:'137', secret:'credential'
   return { root, state, runtime, result };
 }
 describeHost('host diagnostic exporter', () => {
+  it('ignores structured counters but keeps warning and error events', () => {
+    const host = collect({ structured: true });
+    try {
+      expect(host.result.status, host.result.stderr).toBe(0);
+      const raw = readFileSync(join(host.state, 'snapshot.json'), 'utf8');
+      const snapshot = hostDiagnosticSnapshotSchema.parse(JSON.parse(raw));
+      expect(snapshot.records.filter((record) => record.code === 'runtime_error')).toHaveLength(2);
+      expect(raw).not.toContain('credential');
+    } finally {
+      rmSync(host.root, { recursive: true, force: true });
+    }
+  });
   it('retains sanitized exit evidence when Docker history disappears and expires old records', () => {
     const host = collect({ events: true });
     try {

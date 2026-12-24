@@ -39,7 +39,7 @@ collect() {
     fi
   fi
   jq -s --arg source "$source" --arg state "$state" --argjson byteTruncated "$byte_truncated" '
-    def code:
+    def textcode:
       if test("out of memory|oom-kill|killed process"; "i") then "oom_kill"
       elif test("memory pressure|memory allocation failed"; "i") then "memory_pressure"
       elif test("segfault|general protection fault|kernel panic"; "i") then "kernel_fault"
@@ -52,6 +52,16 @@ collect() {
       elif test("(runsc|sandbox runtime|containerd).*(panic|fatal|crash|failed)"; "i") then "runtime_failure"
       elif test("\\b(error|failed|fatal|panic)\\b"; "i") then "runtime_error"
       else null end;
+    def code:
+      (try fromjson catch null) as $entry |
+      if ($entry | type) == "object" then
+        ($entry.level // $entry.severity) as $level |
+        ($entry.msg // $entry.message // "") as $body |
+        (if ($body | type) == "string" then ($body | textcode) else null end) //
+        (if (($level | type) == "number" and $level >= 40) or
+            ($level | tostring | test("^(warn(ing)?|error|fatal|panic|critical|[4-6]0)$"; "i"))
+         then "runtime_error" else null end)
+      else textcode end;
     . as $input |
     [ .[] | select((.MESSAGE | type) == "string") |
       (.MESSAGE | code) as $code | select($code != null) |

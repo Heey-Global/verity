@@ -50,6 +50,15 @@ export interface PendingSessionCleanup {
   >;
 }
 
+// Persisted queue entries predate validation of individual binding fields.
+function validBinding(binding: PendingSessionCleanup['bindings'][number] | null): boolean {
+  return typeof binding?.backend === 'string' && typeof binding.backendSessionId === 'string';
+}
+
+function bindingKey(binding: PendingSessionCleanup['bindings'][number] | null): string {
+  return JSON.stringify([binding?.backend, binding?.backendSessionId]);
+}
+
 function recordPath(root: string, id: string): string {
   return `${sessionHomePath(root, id)}.json`;
 }
@@ -80,8 +89,12 @@ export async function finishSessionCleanup(root: string, id: string): Promise<vo
   await rm(recordPath(root, id), { force: true });
 }
 
-export async function pendingSessionCleanups(root: string): Promise<PendingSessionCleanup[]> {
+export async function pendingSessionCleanups(
+  root: string,
+  sessionId?: string,
+): Promise<PendingSessionCleanup[]> {
   const directory = join(root, 'session-homes');
+  const target = sessionId === undefined ? undefined : recordPath(root, sessionId);
   const entries = await readdir(directory, { withFileTypes: true }).catch(
     (error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return [];
@@ -91,7 +104,16 @@ export async function pendingSessionCleanups(root: string): Promise<PendingSessi
   const records: PendingSessionCleanup[] = [];
   for (const entry of entries) {
     if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/u.test(entry.name)) continue;
-    const file = await open(join(directory, entry.name), constants.O_RDONLY | constants.O_NOFOLLOW);
+    const path = join(directory, entry.name);
+    if (target !== undefined && target !== path) continue;
+    // Another scan can finish this record between readdir and open.
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return undefined;
+        throw error;
+      },
+    );
+    if (!file) continue;
     try {
       if ((await file.stat()).size > 65536) throw new Error('Invalid pending session cleanup');
       const record = JSON.parse(await file.readFile('utf8')) as PendingSessionCleanup;
@@ -171,10 +193,7 @@ export function createSessionCleanupProcessor(options: {
     if (retained) {
       const bindings = [
         ...new Map(
-          [...record.bindings, ...retained].map((binding) => [
-            JSON.stringify([binding.backend, binding.backendSessionId]),
-            binding,
-          ]),
+          [...record.bindings, ...retained].map((binding) => [bindingKey(binding), binding]),
         ).values(),
       ];
       if (bindings.length > record.bindings.length) {
@@ -202,8 +221,15 @@ export function createSessionCleanupProcessor(options: {
         continue;
       }
       const admission = projectId === readyProjectId;
-      if (!admission && (step.parked || (step.retryAt ?? 0) > now())) continue;
+      if (!admission && (step.retryAt ?? 0) > now()) continue;
       if (!admission && state !== 'ready') continue;
+      // Older workers parked scoped backend keys as unknown. Recheck once
+      // through the normal containment checks after the broker has fenced writers.
+      const scoped =
+        record.bindings.every(validBinding) &&
+        record.bindings.some((binding) => binding.backend.includes('#'));
+      if (scoped && step.homeDeleted && step.parked === 'unsafe-artifact-path') delete step.parked;
+      if (!admission && step.parked) continue;
       let retry = false;
       let error: unknown;
       if (!step.homeDeleted && (admission || state === 'ready')) {
@@ -223,10 +249,28 @@ export function createSessionCleanupProcessor(options: {
       // The broker must fence late writers before any independent artifact purge.
       if (!step.artifactsDeleted && !step.parked && step.homeDeleted) {
         try {
-          const result = await options.purgeArtifacts(projectId, record);
+          if (!record.bindings.every(validBinding)) {
+            step.parked = 'invalid-binding';
+            options.report(projectId, record, 'unsafe');
+            continue;
+          }
+          // The cascade can reintroduce scoped keys after initial queueing.
+          // Keep the durable bindings intact and resolve files by backend name.
+          const bindings = new Map<string, PendingSessionCleanup['bindings'][number]>();
+          for (const binding of record.bindings) {
+            const normalized = {
+              ...binding,
+              backend: binding.backend.split('#')[0] ?? binding.backend,
+            };
+            bindings.set(bindingKey(normalized), normalized);
+          }
+          const result = await options.purgeArtifacts(projectId, {
+            ...record,
+            bindings: [...bindings.values()],
+          });
           if (result === 'clean') step.artifactsDeleted = true;
           else if (result === 'unsafe') {
-            step.parked = 'unsafe-artifact-path';
+            step.parked = scoped ? 'unsafe-normalized-artifact-path' : 'unsafe-artifact-path';
             options.report(projectId, record, 'unsafe');
           } else retry = true;
         } catch (cause) {
@@ -258,7 +302,7 @@ export function createSessionCleanupProcessor(options: {
     sessionId?: string,
     captured?: PendingSessionCleanup,
   ): Promise<void> => {
-    const records = await pendingSessionCleanups(options.root);
+    const records = await pendingSessionCleanups(options.root, sessionId);
     if (captured && !records.some((record) => record.sessionId === captured.sessionId))
       records.push(captured);
     for (const pending of records) {
@@ -270,7 +314,7 @@ export function createSessionCleanupProcessor(options: {
         .catch(() => undefined)
         .then(async () => {
           // Re-read under this session's ownership; another scan may have completed it.
-          const saved = (await pendingSessionCleanups(options.root)).find(
+          const saved = (await pendingSessionCleanups(options.root, pending.sessionId)).find(
             (record) => record.sessionId === pending.sessionId,
           );
           const current = saved ?? captured;
@@ -279,7 +323,7 @@ export function createSessionCleanupProcessor(options: {
             const bindings = [
               ...new Map(
                 [...current.bindings, ...captured.bindings].map((binding) => [
-                  JSON.stringify([binding.backend, binding.backendSessionId]),
+                  bindingKey(binding),
                   binding,
                 ]),
               ).values(),

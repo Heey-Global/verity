@@ -1,0 +1,96 @@
+import type { Database } from '@verity/store';
+import type { Kysely } from 'kysely';
+import { z } from 'zod';
+
+const reason = z.enum([
+  'unknown',
+  'closing',
+  'capacity',
+  'publications',
+  'termination_unconfirmed',
+  'legacy_unavailable',
+  'legacy_purge',
+  'cleanup_error',
+  'cleanup_pending',
+  'worktree_busy',
+  'worktree_owned',
+  'runtime_cleanup',
+  'runtime_waiting',
+  'home_retry',
+  'artifact_retry',
+  'artifact_parked',
+  'repository_cleanup',
+  'worktree_remove',
+  'logical_delete',
+  'ownership',
+]);
+export type CleanupReason = z.infer<typeof reason>;
+const count = z.number().int().nonnegative();
+export const deletionDiagnosticsSchema = z.object({
+  pending: count,
+  oldestAgeMs: count.nullable(),
+  unknownAge: count,
+  attempts: count,
+  maxAttempts: count,
+  bytes: z.null(),
+  reasons: z.array(z.object({ reason, count })).max(reason.options.length),
+});
+
+export async function* pendingDeletionRows(db: Kysely<Database>) {
+  const query = db
+    .selectFrom('session_deletions')
+    .select(['session_id', 'payload'])
+    .where('cleanup_pending', '=', true)
+    .orderBy('session_id')
+    .limit(100);
+  let after: string | undefined;
+  for (;;) {
+    const rows: { session_id: string; payload: string }[] = await (
+      after === undefined ? query : query.where('session_id', '>', after)
+    ).execute();
+    yield* rows;
+    if (rows.length < 100) return;
+    after = rows.at(-1)!.session_id;
+  }
+}
+
+export async function deletionDiagnostics(
+  rows: AsyncIterable<{ payload: string }> | { payload: string }[],
+  now = Date.now(),
+) {
+  const counts = new Map<CleanupReason, number>();
+  let oldestAgeMs: number | null = null;
+  let unknownAge = 0,
+    attempts = 0,
+    maxAttempts = 0;
+  let pending = 0;
+  for await (const row of rows) {
+    pending++;
+    let state: { reason?: unknown; failures?: unknown; queuedAt?: unknown } | null;
+    try {
+      state = JSON.parse(row.payload) as typeof state;
+    } catch {
+      state = null;
+    }
+    const key = reason.safeParse(state?.reason).data ?? 'unknown';
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    const start = state?.queuedAt;
+    if (typeof start === 'number' && Number.isSafeInteger(start) && start >= 0)
+      oldestAgeMs = Math.max(oldestAgeMs ?? 0, now - start);
+    else unknownAge++;
+    const n = state?.failures;
+    if (typeof n === 'number' && Number.isSafeInteger(n) && n > 0) {
+      attempts = Math.min(Number.MAX_SAFE_INTEGER, attempts + n);
+      maxAttempts = Math.max(maxAttempts, n);
+    }
+  }
+  return {
+    pending,
+    oldestAgeMs: unknownAge ? null : oldestAgeMs,
+    unknownAge,
+    attempts,
+    maxAttempts,
+    bytes: null,
+    reasons: Array.from(counts, ([reason, count]) => ({ reason, count })),
+  };
+}

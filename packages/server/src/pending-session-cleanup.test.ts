@@ -496,3 +496,88 @@ it('gives the supervisor more time than its own broker storage budget', async ()
     (await supervisorBrokerBudgetMs()) + 10_000,
   );
 });
+
+it('resolves personal backend keys from the cascade before artifact cleanup', async () => {
+  const f = await cleanupFixture();
+  try {
+    f.state('ready');
+    const bindings = [{ backend: 'codex#u0123456789abcdef', backendSessionId: 'thread' }];
+    const purgeArtifacts = vi.fn(f.options.purgeArtifacts);
+    await createSessionCleanupProcessor({
+      ...f.options,
+      refreshBindings: async () => bindings,
+      purgeArtifacts,
+    }).runSession(f.record.sessionId, {
+      ...f.record,
+      bindings: [{ backend: 'codex', backendSessionId: 'thread' }],
+    });
+    expect(purgeArtifacts).toHaveBeenCalledWith(
+      'project',
+      expect.objectContaining({ bindings: [{ backend: 'codex', backendSessionId: 'thread' }] }),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('isolates targeted cleanup from an invalid sibling without accepting the invalid record', async () => {
+  const f = await cleanupFixture();
+  try {
+    await queueSessionCleanup(f.root, {
+      ...f.record,
+      sessionId: 'invalid',
+      runnerProjectIds: ['../outside'],
+    });
+    f.state('ready');
+    const processor = createSessionCleanupProcessor(f.options);
+    await processor.runSession(f.record.sessionId);
+    expect(f.deleteHome).toHaveBeenCalledOnce();
+    await expect(processor.runSession('invalid')).rejects.toThrow(
+      'Invalid pending session cleanup',
+    );
+    expect(f.deleteHome).toHaveBeenCalledOnce();
+  } finally {
+    await f.close();
+  }
+});
+
+it.each(['clean', 'unsafe'] as const)(
+  'rechecks legacy scoped holds once and respects the %s verdict',
+  async (verdict) => {
+    const f = await cleanupFixture();
+    try {
+      f.state('ready');
+      await queueSessionCleanup(f.root, {
+        ...f.record,
+        bindings: [{ backend: 'codex#u0123456789abcdef', backendSessionId: 'thread' }],
+        progress: { project: { homeDeleted: true, parked: 'unsafe-artifact-path' } },
+      });
+      f.purgeArtifacts.mockResolvedValue(verdict);
+      await createSessionCleanupProcessor(f.options).run();
+      await createSessionCleanupProcessor(f.options).run();
+      expect(f.deleteHome).not.toHaveBeenCalled();
+      expect(f.purgeArtifacts).toHaveBeenCalledOnce();
+      expect(await pendingSessionCleanups(f.root)).toHaveLength(verdict === 'clean' ? 0 : 1);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+it('retains malformed bindings without blocking home fencing or later sessions', async () => {
+  const f = await cleanupFixture();
+  try {
+    f.state('ready');
+    await queueSessionCleanup(f.root, {
+      ...f.record,
+      bindings: [{ backend: 42 as unknown as string, backendSessionId: 'thread' }],
+    });
+    await queueSessionCleanup(f.root, { ...f.record, sessionId: 'other' });
+    await createSessionCleanupProcessor(f.options).run();
+    expect(f.deleteHome).toHaveBeenCalledTimes(2);
+    expect(f.purgeArtifacts).toHaveBeenCalledOnce();
+    expect(await pendingSessionCleanups(f.root)).toMatchObject([{ sessionId: 'deleted' }]);
+  } finally {
+    await f.close();
+  }
+});

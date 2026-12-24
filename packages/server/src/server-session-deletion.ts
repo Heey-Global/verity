@@ -247,20 +247,32 @@ export function installSessionDeletion(
     },
     cleanup: async (payload, terminationConfirmed) => {
       const { session } = payload;
+      payload.reason = 'runtime_cleanup';
       deps.scheduleSessionCleanup?.();
+      payload.reason = 'worktree_busy';
       if (conductor.isDeletionWorktreeBusy?.(session.sessionId)) return false;
       // Successful privileged home deletion kills/fences exact workers. A missing
       // DB marker after cascade is not evidence that a process has exited.
       if (deps.cleanupDeletedSessionRuntime) {
+        payload.reason = 'runtime_cleanup';
         const result = await deps.cleanupDeletedSessionRuntime(
           session.sessionId,
           session.projectId,
+          (reason) => {
+            payload.reason = reason;
+          },
         );
         if (result === 'deferred') return false;
+        payload.reason = 'termination_unconfirmed';
         if (result === 'not-applicable' && !terminationConfirmed) return false;
         if (result === 'clean' && !terminationConfirmed && !payload.runnerIdentity) return false;
-      } else if (!terminationConfirmed) return false;
+      } else if (!terminationConfirmed) {
+        payload.reason = 'termination_unconfirmed';
+        return false;
+      }
+      payload.reason = 'worktree_busy';
       if (conductor.isDeletionWorktreeBusy?.(session.sessionId)) return false;
+      payload.reason = 'repository_cleanup';
       conductor.closeSession?.(session.sessionId);
       let cleanupWorktrees = worktrees;
       if (session.projectId !== null && deps.projectCloneRoot !== undefined) {
@@ -278,15 +290,18 @@ export function installSessionDeletion(
                 }));
         }
       }
+      payload.reason = 'worktree_busy';
       if (conductor.isDeletionWorktreeBusy?.(session.sessionId)) return false;
+      payload.reason = 'worktree_owned';
       if (
         (await deps.eventStore.listSessions()).some((owner) => owner.worktree === session.worktree)
       )
         return false;
+      payload.reason = 'worktree_remove';
       if (session.worktree !== deps.workspaceDir) await cleanupWorktrees.remove(session.worktree);
       return true;
     },
-    report: (sessionId, phase, outcome, elapsedMs, error) => {
+    report: (sessionId, phase, outcome, elapsedMs, error, reason) => {
       app.log.info(
         {
           sessionId,
@@ -294,9 +309,10 @@ export function installSessionDeletion(
           phase,
           outcome,
           elapsedMs,
+          reason,
           ...(error === undefined
             ? {}
-            : { errorKind: error instanceof Error ? error.name : 'unknown' }),
+            : { errorKind: error instanceof Error ? 'Error' : 'unknown' }),
         },
         'verity: session delete phase',
       );
@@ -405,7 +421,7 @@ export function installSessionDeletion(
         return await removal;
       } catch (error) {
         request.log.warn(
-          { errorKind: error instanceof Error ? error.name : 'unknown', sessionId: id },
+          { errorKind: error instanceof Error ? 'Error' : 'unknown', sessionId: id },
           'verity: session deletion deferred',
         );
         if (error instanceof SessionDeletionDeadlineError && sessionDeletions.isAdmitted(id)) {

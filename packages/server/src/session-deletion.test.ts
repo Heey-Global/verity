@@ -1,3 +1,4 @@
+import { deletionDiagnostics } from './deletion-diagnostics.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createSessionDeletionManager,
@@ -339,5 +340,77 @@ it('preserves cleanup backoff across a manager restart', async () => {
   await vi.waitFor(() => expect(JSON.parse(records.get('s')!).retryAt).toBeGreaterThan(Date.now()));
   options.cleanup.mockClear();
   await createSessionDeletionManager(options).resume();
+  expect(options.cleanup).not.toHaveBeenCalled();
+});
+
+it('persists cleanup blockers across restart without reporting false completion', async () => {
+  vi.useFakeTimers();
+  try {
+    const { options, records, manager } = setup();
+    options.stop.mockResolvedValue(true);
+    options.cleanup
+      .mockRejectedValueOnce(new Error('private'))
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    await manager.remove(session);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(JSON.parse(records.get('s')!)).toMatchObject({ failures: 1, reason: 'cleanup_error' });
+    manager.close();
+    const restarted = createSessionDeletionManager(options);
+    await restarted.resume();
+    expect(options.cleanup).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(30000);
+    await restarted.resume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(JSON.parse(records.get('s')!)).toMatchObject({ failures: 2, reason: 'cleanup_pending' });
+    expect(
+      options.report.mock.calls
+        .filter((call) => call[1] === 'runner-cleanup')
+        .map((call) => String(call[2])),
+    ).toEqual(['started', 'failed', 'deferred', 'started', 'deferred']);
+    await vi.advanceTimersByTimeAsync(60000);
+    await restarted.resume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(records.size).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('exposes only bounded deletion statistics and identifies legacy age gaps', async () => {
+  const rows = [
+    { payload: JSON.stringify({ queuedAt: 100, failures: 9, reason: 'runtime_waiting' }) },
+  ];
+  expect(await deletionDiagnostics(rows, 500)).toMatchObject({
+    pending: 1,
+    oldestAgeMs: 400,
+    maxAttempts: 9,
+    bytes: null,
+  });
+  const summary = await deletionDiagnostics(
+    [...rows, { payload: '{"reason":"private path","failures":3}' }, { payload: 'malformed' }],
+    500,
+  );
+  expect(summary).toEqual({
+    pending: 3,
+    oldestAgeMs: null,
+    unknownAge: 2,
+    attempts: 12,
+    maxAttempts: 9,
+    bytes: null,
+    reasons: [
+      { reason: 'runtime_waiting', count: 1 },
+      { reason: 'unknown', count: 2 },
+    ],
+  });
+});
+
+it('records the first logical failure once admission is durable', async () => {
+  const { options, records, manager } = setup();
+  options.store.deleteSession.mockRejectedValueOnce(new Error('database unavailable'));
+  await expect(manager.remove(session)).rejects.toThrow('database unavailable');
+  expect(JSON.parse(records.get('s')!)).toMatchObject({ reason: 'logical_delete', failures: 1 });
+  await manager.resume();
+  expect(options.store.deleteSession).toHaveBeenCalledOnce();
   expect(options.cleanup).not.toHaveBeenCalled();
 });
