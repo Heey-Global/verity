@@ -537,3 +537,26 @@ it('isolates targeted cleanup from an invalid sibling without accepting the inva
     await f.close();
   }
 });
+
+it.each(['clean', 'unsafe'] as const)(
+  'rechecks legacy scoped holds once and respects the %s verdict',
+  async (verdict) => {
+    const f = await cleanupFixture();
+    try {
+      f.state('ready');
+      await queueSessionCleanup(f.root, {
+        ...f.record,
+        bindings: [{ backend: 'codex#u0123456789abcdef', backendSessionId: 'thread' }],
+        progress: { project: { homeDeleted: true, parked: 'unsafe-artifact-path' } },
+      });
+      f.purgeArtifacts.mockResolvedValue(verdict);
+      await createSessionCleanupProcessor(f.options).run();
+      await createSessionCleanupProcessor(f.options).run();
+      expect(f.deleteHome).not.toHaveBeenCalled();
+      expect(f.purgeArtifacts).toHaveBeenCalledOnce();
+      expect(await pendingSessionCleanups(f.root)).toHaveLength(verdict === 'clean' ? 0 : 1);
+    } finally {
+      await f.close();
+    }
+  },
+);

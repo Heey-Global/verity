@@ -215,8 +215,13 @@ export function createSessionCleanupProcessor(options: {
         continue;
       }
       const admission = projectId === readyProjectId;
-      if (!admission && (step.parked || (step.retryAt ?? 0) > now())) continue;
+      if (!admission && (step.retryAt ?? 0) > now()) continue;
       if (!admission && state !== 'ready') continue;
+      // Older workers parked scoped backend keys as unknown. Recheck once
+      // through the normal containment checks after the broker has fenced writers.
+      const scoped = record.bindings.some((binding) => binding.backend.includes('#'));
+      if (scoped && step.homeDeleted && step.parked === 'unsafe-artifact-path') delete step.parked;
+      if (!admission && step.parked) continue;
       let retry = false;
       let error: unknown;
       if (!step.homeDeleted && (admission || state === 'ready')) {
@@ -247,7 +252,7 @@ export function createSessionCleanupProcessor(options: {
           });
           if (result === 'clean') step.artifactsDeleted = true;
           else if (result === 'unsafe') {
-            step.parked = 'unsafe-artifact-path';
+            step.parked = scoped ? 'unsafe-normalized-artifact-path' : 'unsafe-artifact-path';
             options.report(projectId, record, 'unsafe');
           } else retry = true;
         } catch (cause) {

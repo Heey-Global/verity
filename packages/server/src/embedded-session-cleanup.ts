@@ -177,10 +177,10 @@ export function createEmbeddedSessionCleanupBindings(ctx: {
           await cleanupProcessor?.runSession(sessionId, captured);
           const pending = await pendingSessionCleanups(cleanupRoot, sessionId);
           if (pending[0]) {
-            const steps = Object.values(pending[0].progress ?? {});
-            const retry = steps.find(
-              (step) => step.failures && !(step.homeDeleted && step.artifactsDeleted),
+            const steps = Object.values(pending[0].progress ?? {}).filter(
+              (step) => !(step.homeDeleted && step.artifactsDeleted),
             );
+            const retry = steps.find((step) => step.failures);
             blocked?.(
               steps.some((step) => step.parked)
                 ? 'artifact_parked'
