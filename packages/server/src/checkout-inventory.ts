@@ -56,6 +56,14 @@ export async function inspectClone(root: string, budget: InventoryBudget) {
   const registrations = new Map<string, boolean | null>();
   const unmatched: { name: string; locked: boolean | null }[] = [];
   const local: InventoryBudget = { ...budget, incomplete: false };
+  // The clone is required. Its session and registration directories are optional.
+  try {
+    if (!(await lstat(root)).isDirectory() || (await realpath(root)) !== root)
+      throw new Error('invalid clone');
+  } catch {
+    budget.incomplete = true;
+    return { paths, registrations, unmatched, incomplete: true };
+  }
   for await (const name of entries(base, local)) {
     const path = join(base, name);
     const stat = await lstat(path).catch(() => undefined);

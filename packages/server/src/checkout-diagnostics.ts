@@ -238,8 +238,14 @@ export async function buildCheckoutReport(
       clone &&
       row.worktree &&
       resolve(row.worktree) === row.worktree &&
-      dirname(row.worktree) === join(clone, '.verity-sessions')
+      [join(clone, '.verity-sessions'), join(clone, '.verity-document-sessions')].includes(
+        dirname(row.worktree),
+      )
     ) {
+      if (dirname(row.worktree) === join(clone, '.verity-document-sessions')) {
+        const sibling = legacySessionCodePath(row.worktree, row.session_id);
+        if (sibling) record(sibling, claim);
+      }
       const parent = join(clone, '.verity-repositories', slot(row.session_id));
       pendingRoots.set(parent, [...(pendingRoots.get(parent) ?? []), claim]);
     }

@@ -215,3 +215,25 @@ it('times out a stalled snapshot without starting concurrent scans', async () =>
     vi.useRealTimers();
   }
 });
+
+it('reports missing clones as incomplete and matches retained document session siblings', async () => {
+  const { root, clone, data, add } = fixture();
+  expect((await buildCheckoutReport(root, data)).incomplete).toBe(true);
+  const session = {
+    sessionId: 'docs',
+    worktree: join(clone, '.verity-document-sessions', 'view'),
+    projectId: 'secret-project',
+  };
+  data.pending.push({
+    session_id: session.sessionId,
+    worktree: session.worktree,
+    payload: JSON.stringify({ session }),
+  });
+  data.repositories.push({ project_id: session.projectId, id: 'repo' });
+  const slot = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 20);
+  mkdirSync(join(clone, '.verity-repositories', slot('docs'), slot('repo')), { recursive: true });
+  add('code-docs');
+  const report = await buildCheckoutReport(root, data);
+  expect(report.entries.map((e) => e.owner)).toEqual(['pending', 'pending']);
+  expect(report.projects[0]?.unmatchedPending).toBe(0);
+});
