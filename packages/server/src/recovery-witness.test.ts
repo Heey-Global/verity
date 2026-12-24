@@ -438,8 +438,10 @@ it('retries a cancelled metadata scan hourly even when receipt inspection settle
 it('reuses settled observations across cycles only for copies reached again', async () => {
   const f = await fixture();
   const previous: RecoveryResults = { rows: [], truncated: false };
-  const first = await f.inspect();
-  recordAssessment(previous, first);
+  await recoveryInspector(f.config, f.root, f.workspace, f.signal, {
+    recoveryAssessment: previous,
+  })(f.copy);
+  const first = previous.rows[0]!;
   recordAssessment(previous, { ...first, copy: '0'.repeat(36) });
   const report: { recoveryAssessment?: RecoveryResults } = {};
   const hold = { blocker: 'entries-differ' as const, reference: null, recheckAt: null };
@@ -500,4 +502,16 @@ it('withholds uncommitted dates and clears old holds after simulated removal', a
   expect(report.dependenciesRemoved).toContain(f.copy);
   expect(report.recoveryAssessment.rows).toHaveLength(0);
   expect((await lstat(f.copy)).isDirectory()).toBe(true);
+});
+
+it('does not reuse a verified assessment for a replacement with the same copy ID', async () => {
+  const f = await fixture();
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  const inspect = recoveryInspector(f.config, f.root, f.workspace, f.signal, report);
+  await inspect(f.copy);
+  expect(report.recoveryAssessment!.rows[0]?.status).toBe('verified');
+  await rename(f.copy, join(f.base, 'old'));
+  await mkdir(f.copy);
+  await inspect(f.copy);
+  expect(report.recoveryAssessment!.rows[0]?.reason).toBe('receipt-missing');
 });

@@ -733,13 +733,21 @@ export function recoveryInspector(
     // A full fingerprint per retained copy on every pass would starve the
     // sweep's budget; one settled assessment a day is enough for diagnostics.
     const id = basename(copy);
+    const incarnation = await lstat(copy, { bigint: true })
+      .then((stat) =>
+        stat.isDirectory() && stat.birthtimeNs > 0n
+          ? key(workspace, copy, String(stat.dev), String(stat.ino), String(stat.birthtimeNs))
+          : null,
+      )
+      .catch(() => null);
     const current = report.recoveryAssessment?.rows.find((row) => row.copy === id);
     const prior = current ?? previous?.rows.find((row) => row.copy === id);
     // An interrupted assessment is retried hourly, not on every pass.
     const age = prior ? Date.now() - Date.parse(prior.observedAt) : Infinity;
     if (
       prior &&
-      prior.reason !== undefined &&
+      incarnation !== null &&
+      prior.incarnation === incarnation &&
       age >= 0 &&
       age < (prior.status === 'interrupted' ? 60 : 24 * 60) * 60_000
     ) {
@@ -753,6 +761,7 @@ export function recoveryInspector(
     }
     const budget = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
     const assessment = await inspectRecovery(config, root, workspace, copy, budget);
+    assessment.incarnation = incarnation;
     assessment.hold = hold;
     if (
       ['legacy', 'missing'].includes(assessment.status) ||

@@ -129,6 +129,7 @@ export const recoveryAssessment = z.object({
   source: z.enum(['server-archive', 'none', 'unavailable']),
   status: z.enum(['legacy', 'missing', 'unavailable', 'mismatch', 'interrupted', 'verified']),
   // Older checkpoints predate per-copy causes and holds.
+  incarnation: digest.nullable().optional(),
   hold: removalHold.nullable().optional(),
   reason: z
     .enum([
