@@ -50,6 +50,15 @@ export interface PendingSessionCleanup {
   >;
 }
 
+// Persisted queue entries predate validation of individual binding fields.
+function validBinding(binding: PendingSessionCleanup['bindings'][number] | null): boolean {
+  return typeof binding?.backend === 'string' && typeof binding.backendSessionId === 'string';
+}
+
+function bindingKey(binding: PendingSessionCleanup['bindings'][number] | null): string {
+  return JSON.stringify([binding?.backend, binding?.backendSessionId]);
+}
+
 function recordPath(root: string, id: string): string {
   return `${sessionHomePath(root, id)}.json`;
 }
@@ -184,10 +193,7 @@ export function createSessionCleanupProcessor(options: {
     if (retained) {
       const bindings = [
         ...new Map(
-          [...record.bindings, ...retained].map((binding) => [
-            JSON.stringify([binding.backend, binding.backendSessionId]),
-            binding,
-          ]),
+          [...record.bindings, ...retained].map((binding) => [bindingKey(binding), binding]),
         ).values(),
       ];
       if (bindings.length > record.bindings.length) {
@@ -219,7 +225,9 @@ export function createSessionCleanupProcessor(options: {
       if (!admission && state !== 'ready') continue;
       // Older workers parked scoped backend keys as unknown. Recheck once
       // through the normal containment checks after the broker has fenced writers.
-      const scoped = record.bindings.some((binding) => binding.backend.includes('#'));
+      const scoped =
+        record.bindings.every(validBinding) &&
+        record.bindings.some((binding) => binding.backend.includes('#'));
       if (scoped && step.homeDeleted && step.parked === 'unsafe-artifact-path') delete step.parked;
       if (!admission && step.parked) continue;
       let retry = false;
@@ -241,6 +249,11 @@ export function createSessionCleanupProcessor(options: {
       // The broker must fence late writers before any independent artifact purge.
       if (!step.artifactsDeleted && !step.parked && step.homeDeleted) {
         try {
+          if (!record.bindings.every(validBinding)) {
+            step.parked = 'invalid-binding';
+            options.report(projectId, record, 'unsafe');
+            continue;
+          }
           // The cascade can reintroduce scoped keys after initial queueing.
           // Keep the durable bindings intact and resolve files by backend name.
           const result = await options.purgeArtifacts(projectId, {
@@ -305,7 +318,7 @@ export function createSessionCleanupProcessor(options: {
             const bindings = [
               ...new Map(
                 [...current.bindings, ...captured.bindings].map((binding) => [
-                  JSON.stringify([binding.backend, binding.backendSessionId]),
+                  bindingKey(binding),
                   binding,
                 ]),
               ).values(),

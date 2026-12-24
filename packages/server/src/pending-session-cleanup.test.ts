@@ -560,3 +560,21 @@ it.each(['clean', 'unsafe'] as const)(
     }
   },
 );
+
+it('retains malformed bindings without blocking home fencing or later sessions', async () => {
+  const f = await cleanupFixture();
+  try {
+    f.state('ready');
+    await queueSessionCleanup(f.root, {
+      ...f.record,
+      bindings: [{ backend: 42 as unknown as string, backendSessionId: 'thread' }],
+    });
+    await queueSessionCleanup(f.root, { ...f.record, sessionId: 'other' });
+    await createSessionCleanupProcessor(f.options).run();
+    expect(f.deleteHome).toHaveBeenCalledTimes(2);
+    expect(f.purgeArtifacts).toHaveBeenCalledOnce();
+    expect(await pendingSessionCleanups(f.root)).toMatchObject([{ sessionId: 'deleted' }]);
+  } finally {
+    await f.close();
+  }
+});
