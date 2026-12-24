@@ -497,6 +497,9 @@ export async function reclaimPreservedDependencies(
           copy,
           evidence,
         );
+        // The named inventory is already known to be absent even if a mount
+        // prevents checking whether any alternative reference matches.
+        if (unmatched?.startsWith(UNAVAILABLE)) reference = 'central-missing';
         if (process.platform === 'linux') {
           const mount = dependencyTreeMount(copy, await readFile('/proc/self/mountinfo', 'utf8'));
           if (mount) throw new Error('Dependency tree contains a mount: ' + mount);
@@ -535,10 +538,7 @@ export async function reclaimPreservedDependencies(
         // one that differs from its existing original keeps a real edit.
         if (bytes === undefined) {
           const reason = unmatched ?? UNAVAILABLE;
-          if (unmatched)
-            reference = unmatched.startsWith(UNAVAILABLE)
-              ? 'central-missing'
-              : 'no-matching-reference';
+          if (unmatched && !reference) reference = 'no-matching-reference';
 
           const removed =
             unmatched === undefined

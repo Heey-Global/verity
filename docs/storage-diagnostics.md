@@ -223,7 +223,10 @@ is the subset with additional names outside it. `internalBytes` counts the
 rest, including files with several names entirely inside the copy. Reflinks
 can still share physical storage. When a receipt, archive or configuration
 is missing, a metadata scan can report totals for up to 4,096 entries within
-the same budget. Incomplete scans leave totals unknown. Never
+the same budget. Incomplete scans leave totals unknown. Each inode is
+rechecked during the walk. These are observations over an interval, not an
+atomic filesystem snapshot. A link can change after its last observation.
+Never
 sum across copies without deduplicating inodes. All rows retain
 `protected: true` and `reclaimableBytes: null`. A separate live operation would
 require explicit authorization, fresh authenticated evidence, exclusion of
