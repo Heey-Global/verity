@@ -3,6 +3,7 @@ import {
   cp,
   link,
   lstat,
+  open,
   mkdir,
   mkdtemp,
   readFile,
@@ -15,12 +16,16 @@ import {
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { recoveryInspector, inspectRecovery, witness, readProof } from './dependency-proof.js';
 import { archiveWitness, recordAssessment, type RecoveryResults } from './recovery-witness.js';
 import { saveSweep, restoreSweep } from './session-storage-checkpoint.js';
 import { reclaimPreservedDependencies } from './preserved-dependencies.js';
 import { UNPROVEN_RETENTION_MS } from './unproven-dependencies.js';
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, open: vi.fn(fs.open) };
+});
 const bases: string[] = [];
 afterEach(async () => {
   for (const root of bases.splice(0)) await rm(root, { recursive: true, force: true });
@@ -213,6 +218,11 @@ it('does not trust a receipt when the server evidence directory is inaccessible'
   expect(
     await inspectRecovery({ ...f.config, directory: alias }, f.root, f.workspace, f.copy, f.signal),
   ).toMatchObject({ status: 'unavailable', reason: 'path-mismatch', protected: true });
+  await rename(f.config.directory, join(f.base, 'moved'));
+  expect(
+    await inspectRecovery({ ...f.config, directory: alias }, f.root, f.workspace, f.copy, f.signal),
+  ).toMatchObject({ reason: 'path-mismatch', next: 'validate-path' });
+  expect(await f.inspect()).toMatchObject({ reason: 'archive-missing' });
 });
 
 // A full fingerprint of every retained copy on every pass starved the sweep.
@@ -258,15 +268,10 @@ it('separates receipt failures from server and path failures without leaking con
 
 it('reports denied access without returning the underlying exception', async () => {
   const f = await fixture();
-  await chmod(f.copy, 0);
-  try {
-    expect(await f.inspect()).toMatchObject({
-      reason: 'permission-denied',
-      next: 'check-permissions',
-    });
-  } finally {
-    await chmod(f.copy, 0o755);
-  }
+  vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error(f.copy), { code: 'EACCES' }));
+  const row = await f.inspect();
+  expect(row).toMatchObject({ reason: 'permission-denied', next: 'check-permissions' });
+  expect(JSON.stringify(row)).not.toContain(f.copy);
 });
 
 it('counts internal names once and external links separately without following symlinks', async () => {

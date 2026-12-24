@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, open, opendir, realpath } from 'node:fs/promises';
+import { lstat, mkdir, open, opendir, realpath } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { readBoundedJson } from './dependency-recovery.js';
@@ -62,14 +62,15 @@ export async function declaredBins(
 
 export class ArchivePathError extends Error {}
 async function folder(directory: string, scope: string, create: boolean) {
-  if ((await realpath(directory)) !== directory)
+  if ((await lstat(directory)).isSymbolicLink() || (await realpath(directory)) !== directory)
     throw new ArchivePathError('Invalid proof directory');
   const dir = join(directory, 'recovery-' + digest.parse(scope));
   if (create)
     await mkdir(dir, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => {
       if (e.code !== 'EEXIST') throw e;
     });
-  if ((await realpath(dir)) !== dir) throw new ArchivePathError('Invalid recovery archive');
+  if ((await lstat(dir)).isSymbolicLink() || (await realpath(dir)) !== dir)
+    throw new ArchivePathError('Invalid recovery archive');
   return dir;
 }
 // A separate, create-only namespace. Never consumed by active proof approval.
