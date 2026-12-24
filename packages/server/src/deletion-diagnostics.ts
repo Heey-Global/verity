@@ -2,7 +2,7 @@ import type { Database } from '@verity/store';
 import type { Kysely } from 'kysely';
 import { z } from 'zod';
 
-const reason = z.enum([
+export const reason = z.enum([
   'unknown',
   'closing',
   'capacity',

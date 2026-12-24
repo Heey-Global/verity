@@ -1,3 +1,4 @@
+import { checkoutDiagnosticsSchema } from './checkout-diagnostics.js';
 import { deletionDiagnosticsSchema } from './deletion-diagnostics.js';
 import { REGULAR_REASONS, RUN_STOPS } from './data-volume-usage.js';
 import { LOAD_REASONS } from './maintenance-load.js';
@@ -345,6 +346,7 @@ const storageReclamationSchema = z.object({
     .nullable()
     .optional(),
   sessionDeletions: deletionDiagnosticsSchema.nullable().optional(),
+  checkoutOwnership: checkoutDiagnosticsSchema.nullable().optional(),
   // Optional: diagnostics from servers before the data-volume breakdown omit it.
   dataVolume: z
     .object({

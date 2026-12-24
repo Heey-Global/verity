@@ -1,0 +1,169 @@
+import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createIsolatedTestDb } from '@verity/store/testing';
+import { it, expect, afterEach } from 'vitest';
+import { buildCheckoutReport, checkoutDiagnostics } from './checkout-diagnostics.js';
+import { runtimeDiagnosticSnapshotSchema } from './runtime-diagnostics.js';
+import { sampleUsage } from './session-storage-usage.js';
+import type { SessionStorageReport } from './session-storage.js';
+import { VolumeAttribution } from './data-volume-attribution.js';
+import { inspectClone } from './checkout-inventory.js';
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'mapping-'));
+  roots.push(root);
+  const clone = join(root, 'private-clone');
+  const path = (name: string) => join(clone, '.verity-sessions', name);
+  const add = (name: string) => {
+    mkdirSync(path(name), { recursive: true });
+    return path(name);
+  };
+  const admin = (name: string) => {
+    const dir = join(clone, '.git', 'worktrees', name);
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+  const data: Parameters<typeof buildCheckoutReport>[1] = {
+    projects: [{ id: 'secret-project', owner: 'private', repo: 'clone', clone_dir: null }],
+    sessions: [],
+    extras: [],
+    pending: [],
+  };
+  function pending(name: string, projectId = 'secret-project') {
+    const session = { sessionId: 'deleted-' + name, worktree: path(name), projectId };
+    data.pending.push({
+      session_id: session.sessionId,
+      worktree: session.worktree,
+      payload: JSON.stringify({ session, reason: 'runtime_sleeping', retryAt: 123 }),
+    });
+  }
+  return { root, clone, path, add, admin, data, pending };
+}
+it('joins exact paths, protects live and secondary owners and redacts Control output', async () => {
+  const { root, add, admin, data, pending } = fixture();
+  const live = {
+    session_id: 'private-session',
+    project_id: 'secret-project',
+    worktree: add('live'),
+  };
+  data.sessions.push(live);
+  data.extras.push({ ...live, worktree: add('module') });
+  pending('live');
+  pending('old');
+  pending('missing');
+  const old = add('old');
+  add('old-suffix');
+  const reg = admin('different');
+  writeFileSync(join(reg, 'gitdir'), old + '/.git\n');
+  writeFileSync(join(reg, 'locked'), 'private');
+  const schema =
+    runtimeDiagnosticSnapshotSchema.shape.storageReclamation.unwrap().shape.checkoutOwnership;
+  const result = schema.parse(await buildCheckoutReport(root, data))!;
+  expect(result.entries).toHaveLength(4);
+  expect(result.entries).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ owner: 'existing', conflict: true }),
+      expect.objectContaining({
+        owner: 'pending',
+        reason: 'runtime_sleeping',
+        retryAt: 123,
+        registered: true,
+        locked: true,
+      }),
+      expect.objectContaining({ owner: 'extra' }),
+      expect.objectContaining({ owner: 'unknown' }),
+    ]),
+  );
+  expect(result.projects[0]).toMatchObject({ pending: 3, unmatchedPending: 2 });
+  expect(JSON.stringify(result)).not.toMatch(
+    /private|secret-project|deleted-|old-suffix|\.git|\/tmp/,
+  );
+});
+it('does not cross project boundaries or follow aliases or infer owners from partial rows', async () => {
+  const { root, add, admin, data, pending, path } = fixture();
+  add('same');
+  pending('same', 'other');
+  pending('cut');
+  add('cut');
+  symlinkSync(path('same'), path('alias'));
+  symlinkSync(path('same'), join(admin('bad'), 'gitdir'));
+  writeFileSync(join(admin('foreign'), 'gitdir'), '/elsewhere/.verity-sessions/cut/.git');
+  data.pending.push({ session_id: 'x', worktree: null, payload: '{' });
+  let report = await buildCheckoutReport(root, data);
+  expect(report.entries.find((e) => e.conflict)?.owner).toBe('unknown');
+  expect(report.unmatched).toHaveLength(2);
+  expect(report.projects.find((p) => p.project === null)?.pending).toBe(2);
+  data.sessions = Array.from({ length: 5001 }, (_, i) => ({
+    session_id: String(i),
+    project_id: null,
+    worktree: '/other/' + i,
+  }));
+  report = await buildCheckoutReport(root, data);
+  expect(report.incomplete).toBe(true);
+  expect(report.entries.map((e) => e.owner)).toEqual(['unknown', 'unknown']);
+});
+it('bounds directory reads and preserves unmatched lock evidence', async () => {
+  const { clone, add, path, admin } = fixture();
+  add('a');
+  add('b');
+  const dir = admin('gone');
+  writeFileSync(join(dir, 'gitdir'), path('gone') + '/.git');
+  writeFileSync(join(dir, 'locked'), '');
+  const scan = (remaining: number) =>
+    inspectClone(clone, { remaining, incomplete: false, deadline: Date.now() + 5000 });
+  expect((await scan(1)).incomplete).toBe(true);
+  expect((await scan(10)).unmatched).toEqual([{ name: 'gone', locked: true }]);
+});
+it('keeps linked blocks out of group sums and volume rankings separate from inventory samples', async () => {
+  const { root, add, data, pending } = fixture();
+  const a = add('a'),
+    b = add('b');
+  pending('a');
+  pending('b');
+  writeFileSync(join(a, 'file'), 'x'.repeat(10000));
+  linkSync(join(a, 'file'), join(b, 'file'));
+  const inventory = {
+    blockers: [],
+    observedAt: new Date().toISOString(),
+  } as unknown as SessionStorageReport;
+  await sampleUsage([a, b], inventory);
+  expect(inventory.samples?.get(a)?.linked).toBeGreaterThan(0);
+  const rank = new VolumeAttribution();
+  await rank.prepare(async () => data.projects);
+  rank.add(['workspaces', 'private-clone', '.verity-sessions', 'a'], 'sources', 42, false, false);
+  const report = await buildCheckoutReport(root, data, inventory, Date.now(), {
+    observedAt: inventory.observedAt,
+    attribution: rank.summary(),
+  });
+  expect(report.projects[0]?.groups[0]).toMatchObject({
+    measured: 2,
+    exclusiveBytes: inventory.samples!.get(a)!.bytes + inventory.samples!.get(b)!.bytes,
+  });
+  expect(report.entries.some((e) => e.rankedBytes.sources === 42)).toBe(true);
+  inventory.observedAt = new Date(0).toISOString();
+  expect(
+    (await buildCheckoutReport(root, data, inventory)).entries.every(
+      (e) => e.exclusiveBytes === null,
+    ),
+  ).toBe(true);
+});
+it('reads a consistent store snapshot and coalesces requests', async () => {
+  const ctx = await createIsolatedTestDb();
+  try {
+    const read = checkoutDiagnostics(ctx.db, undefined);
+    await ctx.store.queueSessionDeletion(
+      'deleted',
+      JSON.stringify({ session: { sessionId: 'deleted', worktree: '/private', projectId: null } }),
+    );
+    const first = read();
+    expect(read()).toBe(first);
+    expect((await first)?.projects[0]?.pending).toBe(1);
+  } finally {
+    await ctx.close();
+  }
+});

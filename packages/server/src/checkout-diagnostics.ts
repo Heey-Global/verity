@@ -1,0 +1,316 @@
+import { createHash } from 'node:crypto';
+import { basename, join, resolve } from 'node:path';
+import type { DataVolumeBreakdown } from './data-volume-usage.js';
+import type { Database } from '@verity/store';
+import type { Kysely } from 'kysely';
+import { z } from 'zod';
+import { reason } from './deletion-diagnostics.js';
+import { inspectClone } from './checkout-inventory.js';
+import { legacySessionCodePath } from './project-code.js';
+import type { SessionStorageReport } from './session-storage.js';
+
+const count = z.number().int().nonnegative();
+const id = z.string().regex(/^[a-f0-9]{16}$/);
+const ownership = z.enum(['existing', 'pending', 'extra', 'unknown']);
+const project = z.object({
+  project: id.nullable(),
+  pending: count,
+  unmatchedPending: count,
+  reasons: z.array(z.object({ reason, count })).max(reason.options.length),
+  groups: z
+    .array(z.object({ owner: ownership, count, measured: count, exclusiveBytes: count.nullable() }))
+    .max(4),
+  incomplete: z.boolean(),
+});
+const ranked = z.object({
+  sources: count.nullable(),
+  dependencies: count.nullable(),
+  linked: count.nullable(),
+});
+const entry = z.object({
+  project: id,
+  checkout: id,
+  rankedBytes: ranked,
+  owner: ownership,
+  conflict: z.boolean(),
+  modifiedAt: count.nullable(),
+  registered: z.boolean().nullable(),
+  locked: z.boolean().nullable(),
+  reason: reason.nullable(),
+  retryAt: count.nullable(),
+  exclusiveBytes: count.nullable(),
+});
+export const checkoutDiagnosticsSchema = z.object({
+  observedAt: count,
+  rankedAt: count.nullable(),
+  sampledAt: count.nullable(),
+  incomplete: z.boolean(),
+  projects: z.array(project).max(129),
+  entries: z.array(entry).max(1024),
+  unmatched: z
+    .array(z.object({ project: id, registration: id, locked: z.boolean().nullable() }))
+    .max(1024),
+});
+type Report = z.infer<typeof checkoutDiagnosticsSchema>;
+// Use the same keys as VolumeAttribution so Control can join the two reports.
+const digest = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16);
+const hash = (...keys: string[]) => digest(JSON.stringify(keys));
+const limit = 5000;
+async function snapshot(db: Kysely<Database>) {
+  return db
+    .transaction()
+    .setIsolationLevel('repeatable read')
+    .execute(async (tx) => ({
+      projects: await tx
+        .selectFrom('projects')
+        .select(['id', 'owner', 'repo', 'clone_dir'])
+        .orderBy('id')
+        .limit(129)
+        .execute(),
+      sessions: await tx
+        .selectFrom('sessions')
+        .select(['session_id', 'worktree', 'project_id'])
+        .limit(limit + 1)
+        .execute(),
+      extras: await tx
+        .selectFrom('session_repository_workspaces as w')
+        .innerJoin('project_repositories as r', 'r.id', 'w.repository_id')
+        .whereRef('r.project_id', '=', 'w.project_id')
+        .select(['w.project_id', 'w.session_id', 'w.worktree'])
+        .limit(limit + 1)
+        .execute(),
+      pending: await tx
+        .selectFrom('session_deletions')
+        .where('cleanup_pending', '=', true)
+        .select(['session_id', 'worktree', 'payload'])
+        .limit(limit + 1)
+        .execute(),
+    }));
+}
+type Snapshot = Awaited<ReturnType<typeof snapshot>>;
+type Claim = {
+  project: string | null;
+  owner: 'existing' | 'extra' | 'pending';
+  reason?: z.infer<typeof reason>;
+  retryAt?: number | null;
+};
+const payload = z.object({
+  session: z.object({
+    sessionId: z.string(),
+    projectId: z.string().nullable(),
+    worktree: z.string(),
+  }),
+  reason: reason.catch('unknown'),
+  retryAt: count.nullable().catch(null),
+});
+function parse(value: string) {
+  try {
+    return payload.safeParse(JSON.parse(value)).data;
+  } catch {
+    return undefined;
+  }
+}
+export async function buildCheckoutReport(
+  root: string | undefined,
+  data: Snapshot,
+  inventory?: Pick<SessionStorageReport, 'samples' | 'observedAt'>,
+  now = Date.now(),
+  volume?: Pick<DataVolumeBreakdown, 'observedAt' | 'attribution'> | null,
+): Promise<Report> {
+  const rankedAt = Date.parse(volume?.observedAt ?? '');
+  const largest = new Map(volume?.attribution?.largest.map((object) => [object.id, object]));
+  const sampledAt = Date.parse(inventory?.observedAt ?? '');
+  const truncated =
+    data.sessions.length > limit ||
+    data.extras.length > limit ||
+    data.pending.length > limit ||
+    data.projects.length > 128;
+  const report: Report = {
+    observedAt: now,
+    rankedAt: Number.isFinite(rankedAt) ? rankedAt : null,
+    sampledAt: Number.isFinite(sampledAt) ? sampledAt : null,
+    incomplete: truncated,
+    projects: [],
+    entries: [],
+    unmatched: [],
+  };
+  const claims = new Map<string, Claim[]>();
+  function record(path: string, claim: Claim) {
+    const key = resolve(path);
+    const list = claims.get(key) ?? [];
+    list.push(path === key ? claim : { ...claim, project: null });
+    claims.set(key, list);
+  }
+  const live = new Map(data.sessions.map((s) => [s.session_id, s.project_id]));
+  for (const s of data.sessions) {
+    record(s.worktree, { project: s.project_id, owner: 'existing' });
+    const sibling = legacySessionCodePath(s.worktree, s.session_id);
+    if (sibling) record(sibling, { project: s.project_id, owner: 'extra' });
+  }
+  for (const s of data.extras)
+    record(s.worktree, {
+      project: live.get(s.session_id) === s.project_id ? s.project_id : null,
+      owner: 'extra',
+    });
+  const projects = new Map<string | null, z.infer<typeof project>>();
+  const roots = new Map<string, string[]>();
+  function group(key: string | null) {
+    let item = projects.get(key);
+    if (!item) {
+      item = {
+        project: key ? digest(key) : null,
+        pending: 0,
+        unmatchedPending: 0,
+        reasons: [],
+        groups: [],
+        incomplete: truncated,
+      };
+      projects.set(key, item);
+      report.projects.push(item);
+    }
+    return item;
+  }
+  for (const p of data.projects.slice(0, 128)) {
+    const item = group(p.id);
+    const name = p.clone_dir ?? p.owner + '-' + p.repo;
+    if (
+      !root ||
+      !name ||
+      basename(name) !== name ||
+      name === '.' ||
+      name === '..' ||
+      resolve(root) !== root
+    ) {
+      item.incomplete = report.incomplete = true;
+      continue;
+    }
+    const path = join(root, name);
+    roots.set(path, [...(roots.get(path) ?? []), p.id]);
+  }
+  for (const row of data.pending) {
+    const state = parse(row.payload);
+    const key = state?.session.projectId ?? null;
+    const item = group(projects.has(key) ? key : null);
+    item.pending++;
+    item.unmatchedPending++;
+    const why = state?.reason ?? 'unknown';
+    const bucket = item.reasons.find((r) => r.reason === why);
+    if (bucket) bucket.count++;
+    else item.reasons.push({ reason: why, count: 1 });
+    const valid =
+      state &&
+      state.session.sessionId === row.session_id &&
+      row.worktree === state.session.worktree &&
+      !live.has(row.session_id);
+    if (!valid || !item.project) item.incomplete = report.incomplete = true;
+    if (row.worktree)
+      record(row.worktree, {
+        project: valid ? key : null,
+        owner: 'pending',
+        reason: why,
+        retryAt: state?.retryAt ?? null,
+      });
+  }
+  const budget = { remaining: 1024, deadline: Date.now() + 1500, incomplete: false };
+  for (const [path, owners] of roots) {
+    const key = owners[0]!;
+    const item = group(key);
+    if (owners.length !== 1 || budget.remaining <= 0 || Date.now() >= budget.deadline) {
+      for (const owner of owners) group(owner).incomplete = true;
+      report.incomplete = true;
+      continue;
+    }
+    const result = await inspectClone(path, budget);
+    item.incomplete ||= result.incomplete;
+    const projectId = digest(key);
+    for (const reg of result.unmatched)
+      report.unmatched.push({
+        project: projectId,
+        registration: hash('workspaces', basename(path), '.git', 'worktrees', reg.name),
+        locked: reg.locked,
+      });
+    for (const [checkout, modifiedAt] of result.paths) {
+      const list = claims.get(checkout) ?? [];
+      const conflict = list.length > 1 || list.some((c) => c.project !== key);
+      const claim =
+        list.find((c) => c.owner === 'existing' && c.project === key) ??
+        (!truncated && !conflict ? list[0] : undefined);
+      const owner = claim?.owner ?? 'unknown';
+      if (owner === 'pending') item.unmatchedPending--;
+      const sample = inventory?.samples?.get(checkout);
+      // sampleUsage accounts multiply-linked files separately. Never add those
+      // per path or infer physical savings from exclusive allocated blocks.
+      const bytes =
+        sample?.complete &&
+        report.sampledAt !== null &&
+        report.sampledAt >= modifiedAt &&
+        report.sampledAt <= now
+          ? sample.bytes
+          : null;
+      let totals = item.groups.find((g) => g.owner === owner);
+      if (!totals) {
+        totals = { owner, count: 0, measured: 0, exclusiveBytes: null };
+        item.groups.push(totals);
+      }
+      totals.count++;
+      if (bytes !== null) {
+        totals.measured++;
+        totals.exclusiveBytes = (totals.exclusiveBytes ?? 0) + bytes;
+      }
+      // Ranked objects are partial observations, never additive to samples.
+      const segments = ['workspaces', basename(path), '.verity-sessions', basename(checkout)];
+      const rankedBytes: z.infer<typeof ranked> = {
+        sources: null,
+        dependencies: null,
+        linked: null,
+      };
+      if (rankedAt >= modifiedAt && rankedAt <= now) {
+        for (const category of ['sources', 'dependencies'] as const) {
+          const object = largest.get(
+            category === 'sources' ? hash(...segments) : hash(...segments, 'node_modules'),
+          );
+          if (
+            object?.project !== projectId ||
+            object.category !== category ||
+            object.linkedBytes > object.bytes
+          )
+            continue;
+          rankedBytes[category] = object.bytes - object.linkedBytes;
+          rankedBytes.linked = (rankedBytes.linked ?? 0) + object.linkedBytes;
+        }
+      }
+      report.entries.push({
+        rankedBytes,
+        project: projectId,
+        checkout: hash('workspaces', basename(path), '.verity-sessions', basename(checkout)),
+        owner,
+        conflict,
+        modifiedAt: modifiedAt >= 0 ? modifiedAt : null,
+        registered: result.registrations.has(checkout) ? true : result.incomplete ? null : false,
+        locked: result.registrations.get(checkout) ?? null,
+        reason: claim?.reason ?? null,
+        retryAt: claim?.retryAt ?? null,
+        exclusiveBytes: bytes,
+      });
+    }
+  }
+  report.incomplete ||= budget.incomplete;
+  return report;
+}
+
+export function checkoutDiagnostics(db: Kysely<Database>, root: string | undefined) {
+  let cached: Promise<Report | null> | undefined;
+  let expires = 0;
+  return (inventory?: SessionStorageReport, volume?: DataVolumeBreakdown | null) => {
+    if (!cached || Date.now() >= expires) {
+      expires = Infinity;
+      cached = snapshot(db)
+        .then((data) => buildCheckoutReport(root, data, inventory, Date.now(), volume))
+        .catch(() => null)
+        .finally(() => {
+          expires = Date.now() + 60000;
+        });
+    }
+    return cached;
+  };
+}

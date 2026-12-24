@@ -1,3 +1,4 @@
+import { checkoutDiagnostics } from './checkout-diagnostics.js';
 import { deletionDiagnostics, pendingDeletionRows } from './deletion-diagnostics.js';
 import type { StorageHistory } from './storage-history.js';
 import { storageEvidence } from './storage-evidence.js';
@@ -34,6 +35,7 @@ export function createEmbeddedRuntimeDiagnostics(ctx: {
   config: Pick<
     EmbeddedServerConfig,
     | 'dockerBaseUrl'
+    | 'hostCloneRoot'
     | 'dataVolumeRoot'
     | 'diagnosticServerContainerId'
     | 'hostDiagnosticSnapshotPath'
@@ -61,6 +63,7 @@ export function createEmbeddedRuntimeDiagnostics(ctx: {
     getLastDockerGcReport,
     projectEgressHealth,
   } = ctx;
+  const ownership = checkoutDiagnostics(db, config.hostCloneRoot);
   return createRuntimeDiagnostics({
     dockerBaseUrl: config.dockerBaseUrl,
     dataRoot: config.dataVolumeRoot,
@@ -77,13 +80,15 @@ export function createEmbeddedRuntimeDiagnostics(ctx: {
       const databaseBytes = await databaseStorageBytes(db);
       const nativeBuildkit = await readNativeReclamation();
       const lastDockerGcReport = getLastDockerGcReport();
+      const dataVolume = volumeUsage?.diagnostics() ?? null;
       const raw = {
         accounting:
           'Image and dependency sizes are estimates with shared layers/reflinks; do not sum categories. Unknown measurements are null. No freed-byte claim is inferred from apparent sizes.',
         lastGc: lastDockerGcReport ? dockerGcDiagnostics(lastDockerGcReport) : null,
         maintenance: maintenanceView(),
         sessionDeletions: await deletionDiagnostics(pendingDeletionRows(db)).catch(() => null),
-        dataVolume: volumeUsage?.diagnostics() ?? null,
+        checkoutOwnership: await ownership(report, dataVolume?.complete),
+        dataVolume,
         worktrees: report ? sessionStorageDiagnostics(report) : null,
         runnerCaches: runnerCacheStorage?.lastReport ?? null,
         databaseBytes,
