@@ -1,5 +1,5 @@
 [Unit]
-Description=Verity devcontainer builder (gVisor only)
+Description=Verity sandbox image builder (gVisor only)
 # Docker's networks are part of the subnet check, so start after Docker.
 After=network-online.target docker.service
 Wants=network-online.target

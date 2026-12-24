@@ -2,7 +2,7 @@
 # verify the named release image's signature, and install the devcontainer builder it ships
 # when that differs from the installed one.
 [Unit]
-Description=Reconcile Verity's devcontainer builder
+Description=Reconcile Verity's sandbox image builder
 After=docker.service
 Requires=docker.service
 

@@ -1117,7 +1117,7 @@ builder_receipt="$HOST_RUNTIME_DIR/devcontainer-builder.json"
 builder_gid=''
 if [ -d "$SYSTEMD_RUN_DIR" ] && command -v systemctl >/dev/null; then
   requested_builder_gid="${VERITY_BUILDKIT_GID:-1102}"
-  note 'Installing the gVisor devcontainer builder (repository builds in progress are interrupted)'
+  note 'Installing the gVisor sandbox image builder (sandbox image builds in progress are interrupted)'
   if [[ $requested_builder_gid =~ ^[1-9][0-9]{0,4}$ ]] && [ "$requested_builder_gid" -lt 65535 ] \
     && VERITY_BUILDKIT_GID="$requested_builder_gid" bash "$repo_root/deploy/buildkit/install.sh"; then
     builder_attempt=0
@@ -1145,7 +1145,7 @@ else
   # this run could not verify.
   rm -f "$builder_receipt"
   "$HOST_RUNTIME_LIBEXEC/verity-host-builder" forget || true
-  note 'The devcontainer builder is not available on this host; repository devcontainers will not build'
+  note 'The sandbox image builder is not available on this host; sandbox images will not be built from repository .devcontainer configurations'
   hint 'It needs systemd and Docker; see deploy/buildkit/README.md, then run this installer again.'
 fi
 

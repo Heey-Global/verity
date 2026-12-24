@@ -469,7 +469,7 @@ def run_attempt(directory, workspace, cache, request, feature, policy):
         (directory / 'build.log').write_bytes(log)
         os.chmod(directory / 'build.log', 0o600)
         if client.wait() != 0:
-            raise RuntimeError('Protected devcontainer build failed')
+            raise RuntimeError('Protected sandbox image build failed')
         trusted(directory / 'image.tar')
         succeeded = True
     except Exception as error:

@@ -682,7 +682,7 @@ describe('verity-install', { skip: canFakeRoot ? false : 'user namespaces unavai
       assert.equal(result.status, 0, result.output);
       assert.equal(handoverEnv(host).VERITY_DEVCONTAINER_BUILDER_GID, '');
       assert.equal(existsSync(receipt), false);
-      assert.match(result.output, /devcontainer builder is not available/);
+      assert.match(result.output, /sandbox image builder is not available/);
     });
   }
 

@@ -171,7 +171,7 @@ reconcile() {
   [[ $image =~ $IMAGE_PATTERN ]] || die 'the request does not name an official Verity Server image digest'
   need_tools curl docker jq sha256sum systemctl tar flock setsid
   gid="$(jq -er 'select(.version == 1) | .gid | select(type == "number")' "$RECEIPT" 2>/dev/null)" ||
-    die 'this host has no installer-verified devcontainer builder; re-run the Verity installer once'
+    die 'this host has no installer-verified sandbox image builder; re-run the Verity installer once'
 
   prepare_work_dir
   exec 8>"$WORK_DIR/.lock"
@@ -208,7 +208,7 @@ reconcile() {
   hash="$(bundle_hash "$work/bundle")" || exit 1
   installed="$(jq -r 'select(.version == 1) | .sha256 // empty' "$BUNDLE_RECORD" 2>/dev/null || true)"
   if [[ $hash == "$installed" ]] && builder_ready; then
-    log 'the devcontainer builder already matches this release'
+    log 'the sandbox image builder already matches this release'
     return 0
   fi
 
@@ -245,7 +245,7 @@ reconcile() {
     : >"$BACKUP"
   fi
 
-  log 'installing the devcontainer builder from this release (builds in progress are interrupted)'
+  log 'installing the sandbox image builder from this release (builds in progress are interrupted)'
   # From here until the builder is ready, a stop puts the previous builder back. The installer
   # runs in its own process group so a stop can end all of it at once, and in the background so
   # this shell takes the signal now rather than after the installer has finished.
@@ -275,7 +275,7 @@ reconcile() {
   fi
   trap - TERM INT
   record_bundle "$hash"
-  log 'the devcontainer builder now matches this release'
+  log 'the sandbox image builder now matches this release'
 }
 
 # Answers the request on file: sets ANSWERED (its id, empty without a request) and STATUS.

@@ -40,7 +40,7 @@ const labelled = (value: string | null = DEVCONTAINER_BUILDER_CONTRACT) => ({
 function answer(
   dir: string,
   ok: boolean,
-  message = 'the devcontainer builder now matches this release',
+  message = 'the sandbox image builder now matches this release',
 ) {
   return async () => {
     const request = JSON.parse(await readFile(join(dir, 'builder-request.json'), 'utf8')) as {
@@ -79,7 +79,7 @@ describe('reconcileDevcontainerBuilder', () => {
     });
     expect(outcome).toEqual({
       state: 'reconciled',
-      message: 'the devcontainer builder now matches this release',
+      message: 'the sandbox image builder now matches this release',
     });
     expect(JSON.parse(await readFile(join(dir, 'builder-request.json'), 'utf8'))).toEqual({
       version: 1,
