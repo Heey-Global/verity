@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,14 +46,17 @@ function fixture() {
   return { root, clone, path, add, admin, data, pending };
 }
 it('joins exact paths, protects live and secondary owners and redacts Control output', async () => {
-  const { root, add, admin, data, pending } = fixture();
+  const { root, clone, add, admin, data, pending } = fixture();
   const live = {
     session_id: 'private-session',
     project_id: 'secret-project',
     worktree: add('live'),
   };
   data.sessions.push(live);
-  data.extras.push({ ...live, worktree: add('module') });
+  const slot = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 20);
+  const worktree = join(clone, '.verity-repositories', slot(live.session_id), slot('repo'));
+  mkdirSync(worktree, { recursive: true });
+  data.extras.push({ ...live, repository_id: 'repo', worktree });
   pending('live');
   pending('old');
   pending('missing');
@@ -63,7 +67,7 @@ it('joins exact paths, protects live and secondary owners and redacts Control ou
   writeFileSync(join(reg, 'locked'), 'private');
   const schema =
     runtimeDiagnosticSnapshotSchema.shape.storageReclamation.unwrap().shape.checkoutOwnership;
-  const result = schema.parse(await buildCheckoutReport(root, data))!;
+  const result = schema.parse(await buildCheckoutReport(root + '/', data))!;
   expect(result.entries).toHaveLength(4);
   expect(result.entries).toEqual(
     expect.arrayContaining([
@@ -75,7 +79,7 @@ it('joins exact paths, protects live and secondary owners and redacts Control ou
         registered: true,
         locked: true,
       }),
-      expect.objectContaining({ owner: 'extra' }),
+      expect.objectContaining({ owner: 'extra', layout: 'repository', registered: null }),
       expect.objectContaining({ owner: 'unknown' }),
     ]),
   );
@@ -85,7 +89,7 @@ it('joins exact paths, protects live and secondary owners and redacts Control ou
   );
 });
 it('does not cross project boundaries or follow aliases or infer owners from partial rows', async () => {
-  const { root, add, admin, data, pending, path } = fixture();
+  const { root, clone, add, admin, data, pending, path } = fixture();
   add('same');
   pending('same', 'other');
   pending('cut');

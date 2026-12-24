@@ -61,7 +61,30 @@ export async function inspectClone(root: string, budget: InventoryBudget) {
     }
     paths.set(path, Math.floor(stat.mtimeMs));
   }
-  const checkoutListComplete = !local.incomplete;
+  // Secondary clones live in hashed session/repository slots. Stop at
+  // the slot directory, even when its owner cannot be established.
+  const modules = join(root, '.verity-repositories');
+  const slot = /^[a-f0-9]{20}$/;
+  for await (const session of entries(modules, local)) {
+    if (!slot.test(session)) {
+      local.incomplete = true;
+      continue;
+    }
+    const parent = join(modules, session);
+    for await (const repo of entries(parent, local)) {
+      if (!slot.test(repo)) {
+        local.incomplete = true;
+        continue;
+      }
+      const path = join(parent, repo);
+      const stat = await lstat(path).catch(() => undefined);
+      if (!stat?.isDirectory()) {
+        local.incomplete = true;
+        continue;
+      }
+      paths.set(path, Math.floor(stat.mtimeMs));
+    }
+  }
   const git = join(root, '.git', 'worktrees');
   for await (const name of entries(git, local)) {
     const admin = join(git, name);
@@ -92,5 +115,5 @@ export async function inspectClone(root: string, budget: InventoryBudget) {
   }
   budget.remaining = local.remaining;
   budget.incomplete ||= local.incomplete;
-  return { paths, registrations, unmatched, checkoutListComplete, incomplete: local.incomplete };
+  return { paths, registrations, unmatched, incomplete: local.incomplete };
 }

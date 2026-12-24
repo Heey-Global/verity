@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { basename, join, resolve } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import type { DataVolumeBreakdown } from './data-volume-usage.js';
 import type { Database } from '@verity/store';
 import type { Kysely } from 'kysely';
@@ -30,6 +30,7 @@ const ranked = z.object({
 const entry = z.object({
   project: id,
   checkout: id,
+  layout: z.enum(['session', 'repository']),
   rankedBytes: ranked,
   owner: ownership,
   conflict: z.boolean(),
@@ -76,7 +77,7 @@ async function snapshot(db: Kysely<Database>) {
         .selectFrom('session_repository_workspaces as w')
         .innerJoin('project_repositories as r', 'r.id', 'w.repository_id')
         .whereRef('r.project_id', '=', 'w.project_id')
-        .select(['w.project_id', 'w.session_id', 'w.worktree'])
+        .select(['w.project_id', 'w.session_id', 'w.worktree', 'w.repository_id'])
         .limit(limit + 1)
         .execute(),
       pending: await tx
@@ -147,11 +148,6 @@ export async function buildCheckoutReport(
     const sibling = legacySessionCodePath(s.worktree, s.session_id);
     if (sibling) record(sibling, { project: s.project_id, owner: 'extra' });
   }
-  for (const s of data.extras)
-    record(s.worktree, {
-      project: live.get(s.session_id) === s.project_id ? s.project_id : null,
-      owner: 'extra',
-    });
   const projects = new Map<string | null, z.infer<typeof project>>();
   const roots = new Map<string, string[]>();
   function group(key: string | null) {
@@ -179,13 +175,25 @@ export async function buildCheckoutReport(
       basename(name) !== name ||
       name === '.' ||
       name === '..' ||
-      resolve(root) !== root
+      !isAbsolute(root)
     ) {
       item.incomplete = report.incomplete = true;
       continue;
     }
-    const path = join(root, name);
+    const path = join(resolve(root), name);
     roots.set(path, [...(roots.get(path) ?? []), p.id]);
+  }
+  const byProject = new Map(
+    [...roots].flatMap(([path, keys]) => keys.map((key) => [key, path] as const)),
+  );
+  const slot = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 20);
+  for (const s of data.extras) {
+    const clone = byProject.get(s.project_id);
+    const valid =
+      clone &&
+      live.get(s.session_id) === s.project_id &&
+      s.worktree === join(clone, '.verity-repositories', slot(s.session_id), slot(s.repository_id));
+    record(s.worktree, { project: valid ? s.project_id : null, owner: 'extra' });
   }
   for (const row of data.pending) {
     const state = parse(row.payload);
@@ -258,7 +266,9 @@ export async function buildCheckoutReport(
         totals.exclusiveBytes = (totals.exclusiveBytes ?? 0) + bytes;
       }
       // Ranked objects are partial observations, never additive to samples.
-      const segments = ['workspaces', basename(path), '.verity-sessions', basename(checkout)];
+      const parts = relative(path, checkout).split('/');
+      const moduleCheckout = parts[0] === '.verity-repositories';
+      const segments = ['workspaces', basename(path), ...parts];
       const rankedBytes: z.infer<typeof ranked> = {
         sources: null,
         dependencies: null,
@@ -282,11 +292,18 @@ export async function buildCheckoutReport(
       report.entries.push({
         rankedBytes,
         project: projectId,
-        checkout: hash('workspaces', basename(path), '.verity-sessions', basename(checkout)),
+        checkout: hash(...segments),
+        layout: moduleCheckout ? 'repository' : 'session',
         owner,
         conflict,
         modifiedAt: modifiedAt >= 0 ? modifiedAt : null,
-        registered: result.registrations.has(checkout) ? true : result.incomplete ? null : false,
+        registered: moduleCheckout
+          ? null
+          : result.registrations.has(checkout)
+            ? true
+            : result.incomplete
+              ? null
+              : false,
         locked: result.registrations.get(checkout) ?? null,
         reason: claim?.reason ?? null,
         retryAt: claim?.retryAt ?? null,
