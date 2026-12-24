@@ -199,9 +199,12 @@ export function CardHead({
         {foldedSummary !== undefined ? (
           <>
             <View style={styles.head}>{content}</View>
-            <Text style={styles.subtitle} numberOfLines={1}>
-              {foldedSummary}
-            </Text>
+            {/* One line each, so a long command never pushes the next fact out of view. */}
+            {foldedSummary.split('\n').map((line, index) => (
+              <Text key={index} style={styles.subtitle} numberOfLines={1}>
+                {line}
+              </Text>
+            ))}
           </>
         ) : (
           content

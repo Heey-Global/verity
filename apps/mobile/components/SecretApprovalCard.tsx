@@ -102,7 +102,10 @@ export function SecretApprovalCard({
   title,
   rawCommand,
   sourceDescription,
+  approvalId,
 }: {
+  /** The id the agent quotes for this request; shown with the technical details. */
+  approvalId?: string | undefined;
   /** Keep a managed server’s literal command intact, including quoting. */
   rawCommand?: string;
   sourceDescription?: string | undefined;
@@ -258,12 +261,13 @@ export function SecretApprovalCard({
           ]
         : [];
   // The command is authoritative. Avoid guessing an intent from a tool name.
+  // The secrets follow on their own line, so a folded card still says what was shared.
   const historySummary = pending
     ? undefined
     : cli
-      ? readableCommand(cli)
+      ? `${readableCommand(cli)}\n${spellOutValue([...new Set(aliases)].join(', '))}`
       : http
-        ? spellOutValue(`${http.method} ${http.host}${http.path}`)
+        ? `${spellOutValue(`${http.method} ${http.host}${http.path}`)}\n${spellOutValue(http.secretAlias)}`
         : undefined;
   const technical = expanded || !pending;
   const toggleLabel = expanded ? 'Hide technical details' : 'Show technical details';
@@ -494,6 +498,11 @@ export function SecretApprovalCard({
                     </Text>
                   ) : null}
                 </>
+              ) : null}
+              {approvalId !== undefined ? (
+                <Text variant="subtitle" tone="muted" selectable>
+                  {`Approval ID ${spellOutValue(approvalId)}`}
+                </Text>
               ) : null}
             </DetailsBox>
           ) : null}

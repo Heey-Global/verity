@@ -12,6 +12,7 @@ export function PermissionPrompt(props: ComponentProps<typeof PermissionApproval
       <ToolApprovalCard
         key={pending.toolUseId}
         request={pending}
+        approvalId={pending.toolUseId}
         actions={{
           disabled: deciding || dead || canAnswer !== true,
           deciding,

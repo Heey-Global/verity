@@ -19,7 +19,7 @@ import { HintBox } from './ui';
 
 type Request = Pick<PendingPermission, 'tool' | 'input' | 'secretSource'>;
 type CardActions = NonNullable<ComponentProps<typeof SecretApprovalCard>['actions']>;
-type Props = Pick<ComponentProps<typeof SecretApprovalCard>, 'onDismiss'> & {
+type Props = Pick<ComponentProps<typeof SecretApprovalCard>, 'onDismiss' | 'approvalId'> & {
   request: Request;
   /** `decide` answers the card directly; with it, the card builds the other answers. */
   actions?:
@@ -42,7 +42,7 @@ export function hasToolApprovalCard(request: Request): boolean {
 }
 
 /** The dedicated approval card for a brokered secret or a `verity_docker` request. */
-export function ToolApprovalCard({ request, actions, onDismiss }: Props) {
+export function ToolApprovalCard({ request, actions, onDismiss, approvalId }: Props) {
   const decide = actions?.decide;
   const { tool, input } = request;
   // Only the brokered secret tools carry one (ADR 0038); a Docker card never signs.
@@ -114,6 +114,7 @@ export function ToolApprovalCard({ request, actions, onDismiss }: Props) {
     <>
       <SecretApprovalCard
         request={request}
+        approvalId={approvalId}
         actions={cardActions}
         onDismiss={onDismiss}
         pendingDetails={

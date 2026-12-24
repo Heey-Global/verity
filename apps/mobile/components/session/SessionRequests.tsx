@@ -248,6 +248,7 @@ export function TranscriptSecretApproval({ request }: { request: SecretRequest }
     <SecretApprovalCard
       key={request.id}
       request={request}
+      approvalId={request.id}
       decision={request.decision}
       reopen={
         secrets && status
