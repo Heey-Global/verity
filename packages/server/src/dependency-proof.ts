@@ -1,9 +1,11 @@
 import {
+  ArchivePathError,
   archiveWitness,
   declaredBins,
   linkKey,
   readArchive,
   recordAssessment,
+  type RemovalHold,
 } from './recovery-witness.js';
 import { createHash } from 'node:crypto';
 import { constants, watch, type FSWatcher, type BigIntStats } from 'node:fs';
@@ -441,7 +443,12 @@ export async function verifyProof(
 
 // Metadata only, even when there is no trustworthy receipt. Sample a bounded
 // prefix and report its coverage separately from validated inventory bytes.
-export async function sampleUnresolved(tree: string, signal: AbortSignal, meter: ProofUsage) {
+export async function sampleUnresolved(
+  tree: string,
+  signal: AbortSignal,
+  meter: ProofUsage,
+  observe?: (inode: string, stat: BigIntStats) => void,
+) {
   const seen = new Set<string>();
   async function visit(path: string, depth: number): Promise<boolean> {
     signal.throwIfAborted();
@@ -449,6 +456,7 @@ export async function sampleUnresolved(tree: string, signal: AbortSignal, meter:
     meter.entries++;
     const stat = await lstat(path, { bigint: true });
     const inode = stat.dev + ':' + stat.ino;
+    observe?.(inode, stat);
     if (seen.has(inode)) return true;
     seen.add(inode);
     if (!stat.isDirectory() && stat.nlink > 1n) meter.linked += Number(stat.blocks) * 512;
@@ -457,6 +465,7 @@ export async function sampleUnresolved(tree: string, signal: AbortSignal, meter:
     return pinned(path, true, async (parent) => {
       if (depth === 0) requireProof((await realpath(parent)) === tree);
       for await (const entry of await opendir(parent)) {
+        if (entry.name.includes('\uFFFD')) return false;
         if (!(await visit(join(parent, entry.name), depth + 1))) return false;
       }
       return true;
@@ -529,33 +538,62 @@ export async function inspectRecovery(
     source: 'none',
     status: 'unavailable',
     next: 'check-server-access',
+    reason: null,
+    hold: null,
+    internalBytes: null,
     links: null,
     allocatedBytes: null,
     externalLinkBytes: null,
     reclaimableBytes: null,
     protected: true,
   };
+  let stage: 'path' | 'receipt' | 'binding' | 'archive' | 'comparison' = 'path';
   try {
     signal.throwIfAborted();
     requireProof(
       dirname(workspace) === join(root, '.verity-sessions') && (await realpath(copy)) === copy,
     );
     const tree = join(workspace, 'node_modules');
+    const missingReceipt = Symbol();
+    stage = 'receipt';
     const info = await pinned(copy, true, async (parent) => {
       requireProof((await realpath(parent)) === copy);
-      return (await readBoundedJson(join(parent, '.verity-install.json'), 4096)) as
-        { identity?: unknown; generation?: unknown } | undefined;
+      return (await readBoundedJson(join(parent, '.verity-install.json'), 4096).catch(
+        (error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return missingReceipt;
+          throw error;
+        },
+      )) as { identity?: unknown; generation?: unknown } | typeof missingReceipt | undefined;
     });
-    if (typeof info?.identity === 'string' && identityPattern.test(info.identity))
-      row.identity = info.identity;
-    if (!row.identity || !info?.generation) {
+    if (info === missingReceipt) {
       row.status = 'legacy';
-      row.next = 'obtain-original';
+      row.reason = 'receipt-missing';
+      row.next = 'obtain-receipt';
       return row;
     }
-    requireProof(config);
+    if (typeof info?.identity === 'string' && identityPattern.test(info.identity))
+      row.identity = info.identity;
+    if (
+      !row.identity ||
+      typeof info?.generation !== 'string' ||
+      !/^[a-f0-9-]{36}$/u.test(info.generation)
+    ) {
+      row.reason = 'receipt-invalid';
+      row.status = 'legacy';
+      row.next = 'obtain-receipt';
+      return row;
+    }
+    if (!config) {
+      row.reason = 'proof-config-missing';
+      row.next = 'configure-proof';
+      row.source = 'unavailable';
+      return row;
+    }
+    stage = 'binding';
     const binding = await installation(copy, row.identity, tree);
+    stage = 'path';
     location(config, root, tree);
+    stage = 'archive';
     const proof = await readArchive(config.directory, key(root, tree), binding).catch(
       (e: NodeJS.ErrnoException) => {
         if (e.code === 'ENOENT') return undefined;
@@ -564,9 +602,11 @@ export async function inspectRecovery(
     );
     if (!proof) {
       row.status = 'missing';
+      row.reason = 'archive-missing';
       row.next = 'obtain-original';
       return row;
     }
+    stage = 'comparison';
     row.source = 'server-archive';
     const meter = usage(),
       links = new Map<string, { count: bigint; bytes: number; name: string; ctime: bigint }>();
@@ -624,6 +664,7 @@ export async function inspectRecovery(
         (sum, x) => sum + (x.count > 0n ? x.bytes : 0),
         0,
       );
+      row.internalBytes = row.allocatedBytes - row.externalLinkBytes;
       if (
         result.digest !== proof.digest ||
         result.modes !== proof.modes ||
@@ -631,6 +672,7 @@ export async function inspectRecovery(
         JSON.stringify(result.added) !== JSON.stringify(proof.links)
       ) {
         row.status = 'mismatch';
+        row.reason = 'comparison-mismatch';
         row.next = 'inspect-changes';
         return row;
       }
@@ -640,11 +682,34 @@ export async function inspectRecovery(
     } finally {
       for (const watcher of watchers) watcher.close();
     }
-  } catch {
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
     if (signal.aborted) {
       row.status = 'interrupted';
+      row.reason = 'interrupted';
       row.next = 'retry';
-    } else if (row.source === 'none') row.source = 'unavailable';
+    } else if (stage === 'receipt' && (error instanceof SyntaxError || code === 'EISDIR')) {
+      row.status = 'legacy';
+      row.reason = 'receipt-invalid';
+      row.next = 'obtain-receipt';
+    } else {
+      if (row.source === 'none') row.source = 'unavailable';
+      if (code === 'EACCES' || code === 'EPERM') {
+        row.reason = 'permission-denied';
+        row.next = 'check-permissions';
+      } else if (
+        error instanceof ArchivePathError ||
+        code === 'ELOOP' ||
+        code === 'ENOTDIR' ||
+        stage === 'path'
+      ) {
+        row.reason = 'path-mismatch';
+        row.next = 'validate-path';
+      } else if (stage === 'archive' && !code) {
+        row.reason = 'archive-invalid';
+        row.next = 'obtain-original';
+      } else row.reason = 'unavailable';
+    }
   }
   return row;
 }
@@ -658,20 +723,56 @@ export function recoveryInspector(
   signal: AbortSignal,
   report: { recoveryAssessment?: import('./recovery-witness.js').RecoveryResults },
 ) {
-  return async (copy: string) => {
+  return async (copy: string, hold: RemovalHold | null = null) => {
     // A full fingerprint per retained copy on every pass would starve the
     // sweep's budget; one settled assessment a day is enough for diagnostics.
     const prior = report.recoveryAssessment?.rows.find((row) => row.copy === basename(copy));
     // An interrupted assessment is retried hourly, not on every pass.
     const age = prior ? Date.now() - Date.parse(prior.observedAt) : Infinity;
-    if (age < (prior?.status === 'interrupted' ? 60 : 24 * 60) * 60_000) return;
-    const assessment = await inspectRecovery(
-      config,
-      root,
-      workspace,
-      copy,
-      AbortSignal.any([signal, AbortSignal.timeout(20000)]),
-    );
+    if (prior && age >= 0 && age < (prior.status === 'interrupted' ? 60 : 24 * 60) * 60_000) {
+      prior.hold = hold;
+      return;
+    }
+    const budget = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
+    const assessment = await inspectRecovery(config, root, workspace, copy, budget);
+    assessment.hold = hold;
+    if (
+      ['legacy', 'missing'].includes(assessment.status) ||
+      assessment.reason === 'proof-config-missing'
+    ) {
+      await measureCopy(copy, budget, assessment).catch(() => undefined);
+    }
     recordAssessment((report.recoveryAssessment ??= { rows: [], truncated: false }), assessment);
   };
+}
+
+// Metadata only for copies without archive evidence. Only a complete walk can
+// distinguish multiple names inside this copy from links to other trees.
+async function measureCopy(
+  copy: string,
+  signal: AbortSignal,
+  row: import('./recovery-witness.js').RecoveryResults['rows'][number],
+) {
+  const meter = usage();
+  const links = new Map<string, { remaining: bigint; bytes: number; ctime: bigint }>();
+  requireProof(!dependencyTreeMount(copy, await readFile('/proc/self/mountinfo', 'utf8')));
+  await sampleUnresolved(copy, signal, meter, (id, stat) => {
+    if (stat.isDirectory() || stat.nlink <= 1n) return;
+    const item = links.get(id) ?? {
+      remaining: stat.nlink,
+      bytes: Number(stat.blocks) * 512,
+      ctime: stat.ctimeNs,
+    };
+    requireProof(item.ctime === stat.ctimeNs && item.remaining > 0n);
+    item.remaining--;
+    links.set(id, item);
+  });
+  if (!meter.complete) return;
+  signal.throwIfAborted();
+  row.allocatedBytes = meter.allocated + meter.linked;
+  row.externalLinkBytes = [...links.values()].reduce(
+    (sum, item) => sum + (item.remaining > 0n ? item.bytes : 0),
+    0,
+  );
+  row.internalBytes = row.allocatedBytes - row.externalLinkBytes;
 }

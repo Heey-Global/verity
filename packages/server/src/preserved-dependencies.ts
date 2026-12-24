@@ -16,6 +16,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { digest } from './dependency-sharing.js';
 import { readBoundedJson } from './dependency-recovery.js';
 import type { WorkspaceDependencyLinks } from './dependency-workspace-links.js';
+import type { RemovalHold } from './recovery-witness.js';
 import type { SessionStorageReport } from './session-storage.js';
 import {
   describeHold,
@@ -279,6 +280,29 @@ interface RecoveryReference {
  *  tree walk, so the bound keeps a maintenance pass bounded. */
 const MAX_CANDIDATE_INVENTORIES = 8;
 
+function removalBlocker(message: string): RemovalHold['blocker'] {
+  switch (message) {
+    case 'Dependency directory entries differ':
+      return 'entries-differ';
+    case 'Dependency has local edits or no shared copy':
+      return 'local-edits-or-no-shared-copy';
+    case 'Dependency directory permissions differ':
+      return 'permissions-differ';
+    case 'Dependency shares a file that may have changed since central installation':
+      return 'shared-file-changed';
+    case 'Dependency link differs':
+    case 'Workspace dependency link differs from its declared source':
+    case 'Dependency link resolves to different source trees':
+      return 'link-differs';
+    case 'Dependency entry changed during comparison':
+      return 'changed';
+    case UNAVAILABLE:
+      return 'central-unavailable';
+    default:
+      return message.startsWith('Dependency tree contains a mount:') ? 'mount' : 'unknown';
+  }
+}
+
 const UNAVAILABLE = 'Central installation for preserved dependencies is unavailable';
 
 /** The sealed central inventory `identity`: its own receipt names it. Undefined
@@ -413,7 +437,7 @@ export async function reclaimPreservedDependencies(
   signal: AbortSignal,
   now: number,
   dryRun = false,
-  inspect?: (copy: string) => Promise<void>,
+  inspect?: (copy: string, hold: RemovalHold) => Promise<void>,
   /** Where removals of copies without a provable original are logged; none disables them. */
   removalLogs?: string,
 ): Promise<void> {
@@ -438,6 +462,9 @@ export async function reclaimPreservedDependencies(
       // A clock that moved backwards must not extend the window indefinitely.
       const since = Math.min(seen[entry.name] ?? now, now);
       observed[entry.name] = since;
+      let hold: UnprovenHold | undefined;
+      let reference: RemovalHold['reference'] = null;
+      let blocker: RemovalHold['blocker'] = 'unknown';
       const watchers: FSWatcher[] = [];
       let changed = false;
       let watchQuotaReached = false;
@@ -508,7 +535,11 @@ export async function reclaimPreservedDependencies(
         // one that differs from its existing original keeps a real edit.
         if (bytes === undefined) {
           const reason = unmatched ?? UNAVAILABLE;
-          let hold: UnprovenHold | undefined;
+          if (unmatched)
+            reference = unmatched.startsWith(UNAVAILABLE)
+              ? 'central-missing'
+              : 'no-matching-reference';
+
           const removed =
             unmatched === undefined
               ? undefined
@@ -578,6 +609,7 @@ export async function reclaimPreservedDependencies(
           }
         }
       } catch (error) {
+        if (error instanceof Error) blocker = removalBlocker(error.message);
         report.blockers.push({
           path: copy,
           reason: error instanceof Error ? error.message : String(error),
@@ -587,7 +619,12 @@ export async function reclaimPreservedDependencies(
         for (const watcher of watchers) watcher.close();
       }
       // Only inspect retained copies. No diagnostic result enters the removal decision.
-      if (inspect && observed[entry.name] !== undefined) await inspect(copy).catch(() => undefined);
+      if (inspect && observed[entry.name] !== undefined)
+        await inspect(copy, {
+          reference,
+          blocker: hold?.clock ?? blocker,
+          recheckAt: hold && hold.clock !== 'no-log' ? new Date(hold.until).toISOString() : null,
+        }).catch(() => undefined);
     }
     reachedAll = true;
   } finally {

@@ -2,6 +2,7 @@ import {
   chmod,
   cp,
   link,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -15,10 +16,11 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, expect, it } from 'vitest';
-import { inspectRecovery, witness, readProof } from './dependency-proof.js';
+import { recoveryInspector, inspectRecovery, witness, readProof } from './dependency-proof.js';
 import { archiveWitness, recordAssessment, type RecoveryResults } from './recovery-witness.js';
 import { saveSweep, restoreSweep } from './session-storage-checkpoint.js';
 import { reclaimPreservedDependencies } from './preserved-dependencies.js';
+import { UNPROVEN_RETENTION_MS } from './unproven-dependencies.js';
 const bases: string[] = [];
 afterEach(async () => {
   for (const root of bases.splice(0)) await rm(root, { recursive: true, force: true });
@@ -129,7 +131,11 @@ it('fails closed on a replacement generation or workspace and on redirected link
   expect((await f.inspect()).status).not.toBe('verified');
   await chmod(join(f.copy, receipt), 0o644);
   await writeFile(join(f.copy, receipt), JSON.stringify({ identity, generation: 'c'.repeat(36) }));
-  expect((await f.inspect()).status).toBe('missing');
+  expect(await f.inspect()).toMatchObject({
+    status: 'missing',
+    reason: 'archive-missing',
+    next: 'obtain-original',
+  });
 });
 it('preserves interrupted results across restart, replaces retries and rejects corrupt evidence', async () => {
   const f = await fixture();
@@ -150,7 +156,11 @@ it('preserves interrupted results across restart, replaces retries and rejects c
     results,
   );
   const resumed = (await restoreSweep(path))!.recoveryAssessment!;
-  expect(resumed.rows[0]?.status).toBe('interrupted');
+  expect(resumed.rows[0]).toMatchObject({
+    status: 'interrupted',
+    reason: 'interrupted',
+    next: 'retry',
+  });
   recordAssessment(resumed, await f.inspect());
   recordAssessment(resumed, await f.inspect());
   expect(resumed.rows).toHaveLength(1);
@@ -195,18 +205,18 @@ it('does not trust a receipt when the server evidence directory is inaccessible'
   const f = await fixture();
   expect(await inspectRecovery(undefined, f.root, f.workspace, f.copy, f.signal)).toMatchObject({
     status: 'unavailable',
-    next: 'check-server-access',
+    reason: 'proof-config-missing',
+    next: 'configure-proof',
   });
   const alias = join(f.base, 'alias');
   await symlink(f.config.directory, alias);
   expect(
     await inspectRecovery({ ...f.config, directory: alias }, f.root, f.workspace, f.copy, f.signal),
-  ).toMatchObject({ status: 'unavailable', protected: true });
+  ).toMatchObject({ status: 'unavailable', reason: 'path-mismatch', protected: true });
 });
 
 // A full fingerprint of every retained copy on every pass starved the sweep.
 it('assesses a retained copy at most once a day unless it was interrupted', async () => {
-  const { recoveryInspector } = await import('./dependency-proof.js');
   const f = await fixture();
   const report: { recoveryAssessment?: RecoveryResults } = {};
   const inspect = recoveryInspector(f.config, f.root, f.workspace, f.signal, report);
@@ -217,4 +227,147 @@ it('assesses a retained copy at most once a day unless it was interrupted', asyn
   first.observedAt = new Date(Date.now() - 25 * 60 * 60_000).toISOString();
   await inspect(f.copy);
   expect(report.recoveryAssessment!.rows[0]).not.toBe(first);
+});
+
+it('separates receipt failures from server and path failures without leaking content', async () => {
+  const f = await fixture();
+  const file = join(f.copy, receipt);
+  await rm(file);
+  expect(await f.inspect()).toMatchObject({
+    reason: 'receipt-missing',
+    next: 'obtain-receipt',
+    protected: true,
+  });
+  for (const body of [
+    '{private',
+    'x'.repeat(4097),
+    JSON.stringify({ identity, generation: 'bad' }),
+  ]) {
+    await writeFile(file, body);
+    const row = await f.inspect();
+    expect(row).toMatchObject({ reason: 'receipt-invalid', next: 'obtain-receipt' });
+    expect(JSON.stringify(row)).not.toContain('private');
+  }
+  await rm(file);
+  await symlink(join(f.shared, receipt), file);
+  expect(await f.inspect()).toMatchObject({ reason: 'path-mismatch', next: 'validate-path' });
+  expect(await inspectRecovery(f.config, f.root, f.root, f.copy, f.signal)).toMatchObject({
+    reason: 'path-mismatch',
+  });
+});
+
+it('reports denied access without returning the underlying exception', async () => {
+  const f = await fixture();
+  await chmod(f.copy, 0);
+  try {
+    expect(await f.inspect()).toMatchObject({
+      reason: 'permission-denied',
+      next: 'check-permissions',
+    });
+  } finally {
+    await chmod(f.copy, 0o755);
+  }
+});
+
+it('counts internal names once and external links separately without following symlinks', async () => {
+  const f = await fixture();
+  await rm(join(f.copy, receipt));
+  const file = join(f.copy, 'tool');
+  await link(file, join(f.copy, 'second'));
+  await symlink(f.base, join(f.copy, 'outside'));
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  const inspect = recoveryInspector(f.config, f.root, f.workspace, f.signal, report);
+  await inspect(f.copy);
+  const first = report.recoveryAssessment!.rows[0]!;
+  expect(first).toMatchObject({
+    reason: 'receipt-missing',
+    externalLinkBytes: 0,
+    internalBytes: first.allocatedBytes,
+    reclaimableBytes: null,
+  });
+  await link(file, join(f.base, 'external'));
+  first.observedAt = new Date(0).toISOString();
+  await inspect(f.copy);
+  const bytes = (await lstat(file)).blocks * 512;
+  expect(bytes).toBeGreaterThan(0);
+  expect(report.recoveryAssessment!.rows[0]).toMatchObject({
+    allocatedBytes: first.allocatedBytes,
+    externalLinkBytes: bytes,
+    internalBytes: first.allocatedBytes! - bytes,
+  });
+});
+
+it('keeps first sightings across interrupted sweeps and refreshes cached holds independently', async () => {
+  const f = await fixture();
+  await rm(dirname(f.shared), { recursive: true });
+  const second = f.copy.slice(0, -1) + '2';
+  await cp(f.copy, second, { recursive: true, verbatimSymlinks: true });
+  const logs = join(f.base, 'logs');
+  const now = Date.now();
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  const inspect = recoveryInspector(f.config, f.root, f.workspace, f.signal, report);
+  const pass = (
+    at: number,
+    signal: AbortSignal,
+    observer?: Parameters<typeof reclaimPreservedDependencies>[6],
+  ) =>
+    reclaimPreservedDependencies(
+      f.root,
+      f.git,
+      { blockers: [], dependenciesRemoved: [], comparedDependencyBytes: 0 },
+      signal,
+      at,
+      at >= now + UNPROVEN_RETENTION_MS,
+      observer,
+      logs,
+    );
+  await pass(now, f.signal);
+  const stop = new AbortController();
+  await expect(
+    pass(now + 1000, stop.signal, async () => {
+      stop.abort();
+    }),
+  ).rejects.toThrow();
+  await pass(now + 2000, f.signal, inspect);
+  const rows = report.recoveryAssessment!.rows;
+  expect(rows).toHaveLength(2);
+  for (const row of rows)
+    expect(row.hold).toEqual({
+      reference: 'central-missing',
+      blocker: 'first-seen',
+      recheckAt: new Date(now + UNPROVEN_RETENTION_MS).toISOString(),
+    });
+  await writeFile(join(f.copy, 'change'), 'changed');
+  await pass(now + UNPROVEN_RETENTION_MS, f.signal, inspect);
+  const row = rows.find((x) => f.copy.endsWith(x.copy))!;
+  expect(row.hold?.blocker).toBe('last-change');
+  expect(Date.parse(row.hold!.recheckAt!)).toBeGreaterThan(now + UNPROVEN_RETENTION_MS);
+});
+
+it('keeps the same live decision with absent, successful and failing inspectors', async () => {
+  const f = await fixture();
+  const run = async (inspect?: Parameters<typeof reclaimPreservedDependencies>[6]) => {
+    const report = { blockers: [], dependenciesRemoved: [], comparedDependencyBytes: 0 };
+    await reclaimPreservedDependencies(f.root, f.git, report, f.signal, Date.now(), true, inspect);
+    return report;
+  };
+  const expected = await run();
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  expect(await run(recoveryInspector(f.config, f.root, f.workspace, f.signal, report))).toEqual(
+    expected,
+  );
+  expect(report.recoveryAssessment!.rows[0]).toMatchObject({
+    status: 'verified',
+    hold: { blocker: 'entries-differ', recheckAt: null },
+  });
+  expect(
+    await run(async () => {
+      throw new Error('diagnostic failure');
+    }),
+  ).toEqual(expected);
+  const results = report.recoveryAssessment!;
+  for (let i = 0; i < 101; i++)
+    recordAssessment(results, { ...results.rows[0]!, copy: String(i).padStart(36, '0') });
+  expect(results.rows).toHaveLength(100);
+  expect(results.truncated).toBe(true);
 });
