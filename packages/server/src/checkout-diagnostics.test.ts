@@ -3,7 +3,7 @@ import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createIsolatedTestDb } from '@verity/store/testing';
-import { it, expect, afterEach } from 'vitest';
+import { it, expect, afterEach, vi } from 'vitest';
 import { buildCheckoutReport, checkoutDiagnostics } from './checkout-diagnostics.js';
 import { runtimeDiagnosticSnapshotSchema } from './runtime-diagnostics.js';
 import { sampleUsage } from './session-storage-usage.js';
@@ -89,7 +89,7 @@ it('joins exact paths, protects live and secondary owners and redacts Control ou
   );
 });
 it('does not cross project boundaries or follow aliases or infer owners from partial rows', async () => {
-  const { root, clone, add, admin, data, pending, path } = fixture();
+  const { root, add, admin, data, pending, path } = fixture();
   add('same');
   pending('same', 'other');
   pending('cut');
@@ -169,5 +169,32 @@ it('reads a consistent store snapshot and coalesces requests', async () => {
     expect((await first)?.projects[0]?.pending).toBe(1);
   } finally {
     await ctx.close();
+  }
+});
+
+it('keeps registration state unknown when the metadata directory is a dangling symlink', async () => {
+  const { clone, root, add, data } = fixture();
+  add('a');
+  mkdirSync(join(clone, '.git'));
+  symlinkSync('missing', join(clone, '.git', 'worktrees'));
+  const report = await buildCheckoutReport(root, data);
+  expect(report.incomplete).toBe(true);
+  expect(report.entries[0]?.registered).toBeNull();
+});
+it('times out a stalled snapshot without starting concurrent scans', async () => {
+  vi.useFakeTimers();
+  try {
+    const execute = vi.fn(() => new Promise<never>(() => {}));
+    const db = {
+      transaction: () => ({ setIsolationLevel: () => ({ execute }) }),
+    } as unknown as Parameters<typeof checkoutDiagnostics>[0];
+    const read = checkoutDiagnostics(db, undefined);
+    const pending = read();
+    await vi.advanceTimersByTimeAsync(2001);
+    expect(await pending).toBeNull();
+    expect(await read()).toBeNull();
+    expect(execute).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
   }
 });

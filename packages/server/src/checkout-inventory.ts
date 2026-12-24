@@ -10,6 +10,10 @@ export interface InventoryBudget {
 
 async function* entries(path: string, budget: InventoryBudget) {
   try {
+    // Check components before realpath: a dangling link also yields ENOENT.
+    for (const dir of [dirname(dirname(path)), dirname(path), path]) {
+      if (!(await lstat(dir)).isDirectory()) throw new Error('alias');
+    }
     if ((await realpath(path)) !== path) throw new Error('alias');
     for await (const entry of await opendir(path)) {
       if (--budget.remaining < 0 || Date.now() >= budget.deadline) {

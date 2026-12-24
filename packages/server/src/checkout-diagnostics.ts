@@ -321,12 +321,21 @@ export function checkoutDiagnostics(db: Kysely<Database>, root: string | undefin
   return (inventory?: SessionStorageReport, volume?: DataVolumeBreakdown | null) => {
     if (!cached || Date.now() >= expires) {
       expires = Infinity;
-      cached = snapshot(db)
+      // Bound the caller even on a stalled filesystem. Keep single-flight
+      // ownership until the underlying operation actually settles.
+      let timer: ReturnType<typeof setTimeout>;
+      const deadline = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), 2000);
+        timer.unref();
+      });
+      const work = snapshot(db)
         .then((data) => buildCheckoutReport(root, data, inventory, Date.now(), volume))
         .catch(() => null)
         .finally(() => {
+          clearTimeout(timer);
           expires = Date.now() + 60000;
         });
+      cached = Promise.race([work, deadline]);
     }
     return cached;
   };
