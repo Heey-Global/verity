@@ -341,31 +341,41 @@ it.each([
   },
 );
 
-it('names an expired granted receipt and asks for a fresh request without executing', async () => {
-  const consume = vi.fn();
-  const { gateway, invokeTool } = harness({
-    authorizationSnapshot: async () => 'original',
-    detachedApprovals: {
-      createOrFindPending: async (
-        input: import('./brokered-tool-approval-store.js').BrokeredToolApprovalInput,
-      ) => ({
-        ...input,
-        id: 'r',
-        status: 'approved',
-        scope: 'once',
-        decidedBy: 'user',
-        createdAt: '',
-        decidedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
-      }),
-      consume,
-    } as unknown as import('./brokered-tool-approval-store.js').BrokeredToolApprovalStore,
-  });
-  const response = await gateway.handle({ projectId: 'p1', token: 'session-token', body: call() });
-  expect(resultOf(response.body).content[0]?.text).toContain('approval_expired');
-  expect(resultOf(response.body).content[0]?.text).toContain('identical request once more');
-  expect(consume).not.toHaveBeenCalled();
-  expect(invokeTool).not.toHaveBeenCalled();
-});
+it.each([
+  ['once', 'identical request once more'],
+  ['session', 'Previous secret requests'],
+] as const)(
+  'names an expired %s receipt and how to recover without executing',
+  async (scope, hint) => {
+    const consume = vi.fn();
+    const { gateway, invokeTool } = harness({
+      authorizationSnapshot: async () => 'original',
+      detachedApprovals: {
+        createOrFindPending: async (
+          input: import('./brokered-tool-approval-store.js').BrokeredToolApprovalInput,
+        ) => ({
+          ...input,
+          id: 'r',
+          status: 'approved',
+          scope,
+          decidedBy: 'user',
+          createdAt: '',
+          decidedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+        }),
+        consume,
+      } as unknown as import('./brokered-tool-approval-store.js').BrokeredToolApprovalStore,
+    });
+    const response = await gateway.handle({
+      projectId: 'p1',
+      token: 'session-token',
+      body: call(),
+    });
+    expect(resultOf(response.body).content[0]?.text).toContain('approval_expired');
+    expect(resultOf(response.body).content[0]?.text).toContain(hint);
+    expect(consume).not.toHaveBeenCalled();
+    expect(invokeTool).not.toHaveBeenCalled();
+  },
+);
 
 it('does not let another person consume a detached receipt from the same session', async () => {
   const consume = vi.fn(async () => ({ id: 'r' }));

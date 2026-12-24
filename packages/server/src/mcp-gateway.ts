@@ -1093,7 +1093,9 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
       )
         return toolError(
           id,
-          'approval_expired: Nothing ran. The single-use approval for this request expired before it was used. Send the identical request once more to ask for a fresh approval.',
+          detachedApproval.scope === 'once'
+            ? 'approval_expired: Nothing ran. The single-use approval for this request expired before it was used. Send the identical request once more to ask for a fresh approval.'
+            : 'approval_expired: Nothing ran. Saving the reusable approval for this request was interrupted. Open Previous secret requests and choose Review to request fresh approval.',
         );
       if (detachedApproval.status === 'pending') {
         await deps.surfaceDetachedApproval?.(sessionId);
