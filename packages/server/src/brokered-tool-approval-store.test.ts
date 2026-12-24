@@ -169,6 +169,45 @@ it('keeps unanswered consent indefinitely but bounds redemption from the decisio
   });
 });
 
+it('asks again for an identical request once an approved receipt expired unredeemed', async () => {
+  const pending = await store.createOrFindPending(input);
+  await store.decide(pending.id, 'session', true, 'manager');
+  now += APPROVAL_REDEMPTION_TTL_MS - 1;
+  // Still redeemable: the retry finds the approval itself.
+  expect((await store.createOrFindPending({ ...input, invocationId: 'retry-1' })).id).toBe(
+    pending.id,
+  );
+  now += 1;
+  const fresh = await store.createOrFindPending({ ...input, invocationId: 'retry-2' });
+  expect(fresh.id).not.toBe(pending.id);
+  expect(fresh).toMatchObject({ status: 'pending', decidedAt: null, scope: null });
+  expect(await store.listPending('session')).toEqual([fresh]);
+  // Retired, but still an answered once-only decision for the history.
+  expect(await store.get(pending.id, 'session')).toMatchObject({
+    status: 'consumed',
+    scope: 'once',
+    decidedBy: 'manager',
+  });
+  // The expired receipt neither runs nor offers a second card through Review.
+  expect(await store.consume(pending.id, input, 'redemption')).toBeUndefined();
+  expect(await store.listReopenable('session')).toEqual([]);
+  expect(await store.listApproved('session')).toEqual([]);
+});
+
+it('leaves an expired interrupted session approval to its own recovery', async () => {
+  const pending = await store.createOrFindPending(input);
+  await store.decide(pending.id, 'session', true, 'manager', 'session');
+  now += APPROVAL_REDEMPTION_TTL_MS;
+  expect((await store.createOrFindPending({ ...input, invocationId: 'retry' })).id).toBe(
+    pending.id,
+  );
+  expect(await store.get(pending.id, 'session')).toMatchObject({
+    status: 'approved',
+    scope: 'session',
+  });
+  expect((await store.listReopenable('session'))[0]?.id).toBe(pending.id);
+});
+
 it('reopens a denial only through the explicit session-scoped operation', async () => {
   const pending = await store.createOrFindPending(input);
   expect(await store.reopen(pending.id, 'session')).toBeUndefined();

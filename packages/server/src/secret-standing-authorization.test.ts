@@ -492,6 +492,34 @@ it("uses the caller's project grant when another user owns the session receipt",
   }
 });
 
+it('asks again in the same session when a one-time receipt expired unused', async () => {
+  const h = await harness('verity_secret_run');
+  try {
+    await h.approve('once');
+    await h.db
+      .updateTable('brokered_tool_approvals')
+      .set({ decided_at: new Date(0) })
+      .where('session_id', '=', 's1')
+      .execute();
+    // Not a dead end that only Review in the app could clear: the retry gets a new card.
+    const fresh = await h.call();
+    expect(fresh.status).toBe('awaiting_approval');
+    expect(h.invokeTool).not.toHaveBeenCalled();
+    expect(
+      await h.conductor.decidePermission(
+        's1',
+        fresh.approvalId!,
+        { behavior: 'allow' },
+        { scope: 'session', actorId: 'alice', decidedByUser: 'alice' },
+      ),
+    ).toBe(true);
+    expect((await h.call()).status).toBeUndefined();
+    expect(h.invokeTool).toHaveBeenCalledOnce();
+  } finally {
+    await h.app.close();
+  }
+});
+
 it('uses a later project grant when an earlier one-time receipt expired', async () => {
   const h = await harness('verity_http_request');
   try {
@@ -501,7 +529,6 @@ it('uses a later project grant when an earlier one-time receipt expired', async 
       .set({ decided_at: new Date(0) })
       .where('session_id', '=', 's1')
       .execute();
-    expect((await h.call(undefined, 's1', true)).error).toContain('approval_expired');
     const pending = await h.call(undefined, 's2');
     expect(pending.status).toBe('awaiting_approval');
     expect(
