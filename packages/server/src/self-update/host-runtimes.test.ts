@@ -422,7 +422,7 @@ describe('a release that pins a gVisor release archive', () => {
         requestId: 'a5',
         requestDir: dir,
         refreshHostComponents: async () =>
-          'The host could not update the devcontainer builder: builds are still running; builder update deferred',
+          'The host could not update the sandbox image builder: builds are still running; builder update deferred',
         ...fast,
       }),
     ).rejects.toThrow(

@@ -505,7 +505,7 @@ export async function migrateManagedDevcontainerBuilder(options: {
   gid: number;
 }): Promise<ManagedDeploymentState> {
   if (!Number.isSafeInteger(options.gid) || options.gid <= 0 || options.gid >= 65535)
-    throw new Error('devcontainer builder group must be a positive group ID');
+    throw new Error('sandbox image builder group must be a positive group ID');
   const root = await openUpdaterOwnedRoot(options.root);
   try {
     const pinnedRoot = `/proc/self/fd/${root.fd}`;
@@ -528,7 +528,7 @@ export async function migrateManagedDevcontainerBuilder(options: {
     // socket group changed, and guessing which one the Server should join would
     // be granting authority nobody verified.
     if (sealed && !grouped)
-      throw new Error('devcontainer builder group differs from sealed authority');
+      throw new Error('sandbox image builder group differs from sealed authority');
     const backupFile = sealed
       ? MANAGED_BUILDER_ADMISSION_BACKUP_FILE
       : MANAGED_DEVCONTAINER_BUILDER_BACKUP_FILE;
@@ -557,11 +557,11 @@ export async function migrateManagedDevcontainerBuilder(options: {
       ...(existing.spec.resources === undefined ? {} : { resources: existing.spec.resources }),
     };
     const validated = parseServerDeploymentSpec(sealDeploymentSpec(body));
-    if (validated === null) throw new Error('devcontainer builder mount is not allowlisted');
+    if (validated === null) throw new Error('sandbox image builder mount is not allowlisted');
     const backup = await readJson(join(pinnedRoot, backupFile));
     if (backup === undefined) await writeAtomicExclusive(pinnedRoot, backupFile, existing.spec);
     else if (parseServerDeploymentSpec(backup)?.deploymentId !== existing.spec.deploymentId)
-      throw new Error('devcontainer builder authority backup is invalid');
+      throw new Error('sandbox image builder authority backup is invalid');
     await writeAtomic(pinnedRoot, MANAGED_DEPLOYMENT_SPEC_FILE, validated);
     return { managed: true, marker: existing.marker, spec: validated };
   } finally {

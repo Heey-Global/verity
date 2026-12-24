@@ -150,6 +150,6 @@ export async function reconcileDevcontainerBuilder(
     };
   return {
     state: 'failed',
-    message: `The host could not update the devcontainer builder: ${result.message}`,
+    message: `The host could not update the sandbox image builder: ${result.message}`,
   };
 }

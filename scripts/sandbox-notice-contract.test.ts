@@ -52,7 +52,7 @@ describe('storage refusal as the app reads it', () => {
     ) as Error;
     expect(
       parseStorageShortfall(
-        `devcontainer build failed at 2026-12-14 17:10 UTC: ${refusal.message}`,
+        `Sandbox image build failed at 2026-12-14 17:10 UTC: ${refusal.message}`,
       ),
     ).toEqual({
       availableGiB: 43,

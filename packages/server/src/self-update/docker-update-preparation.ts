@@ -579,7 +579,7 @@ export async function dockerUpdatePreparation(
             if (refreshed.state === 'reconciled') return undefined;
             const detail = refreshed.state === 'skipped' ? refreshed.reason : refreshed.message;
             (options.log ?? console.warn)(
-              `Host components not refreshed through the devcontainer builder. ${detail}`,
+              `Host components not refreshed through the sandbox image builder. ${detail}`,
             );
             return detail;
           },
@@ -631,7 +631,7 @@ export async function dockerUpdatePreparation(
       const builder = await reconcileBuilder();
       if (builder.state === 'failed')
         (options.log ?? console.warn)(
-          `Devcontainer builder not updated; the previous builder keeps running. ${builder.message}`,
+          `Sandbox image builder not updated; the previous builder keeps running. ${builder.message}`,
         );
     },
     prepareStandby: async (journal) => {
@@ -737,12 +737,12 @@ export async function dockerUpdatePreparation(
           if (!migrated.managed) throw new Error(migrated.reason);
         } else {
           (options.log ?? console.warn)(
-            'Devcontainer builder migration deferred until the next update; this standby already exists',
+            'Sandbox image builder migration deferred until the next update; this standby already exists',
           );
         }
       } else if (builder.state === 'invalid') {
         (options.log ?? console.warn)(
-          'Devcontainer builder receipt is invalid; rerun the verified installer to repair it',
+          'Sandbox image builder receipt is invalid; rerun the verified installer to repair it',
         );
       }
       base = await managedServerContainerSpec(

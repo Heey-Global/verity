@@ -129,7 +129,7 @@ if printf '%s\n' "$entries" | grep -q '^[a-zS] '; then
 fi
 untracked=$(git ls-files --others -- .devcontainer)
 [ -z "$untracked" ] ||
-  fail 'The project checkout has untracked devcontainer files'
+  fail 'The project checkout has untracked .devcontainer files'
 if [ "$2" != "$3" ]; then
   check_head "$1" "$2"
   git merge --ff-only --no-autostash --no-overwrite-ignore --quiet "$3"
@@ -291,7 +291,7 @@ export async function updateCheckout(options: {
     const config = '.devcontainer/devcontainer.json';
     const tree = (await run(['ls-tree', tip, '--', config])).stdout;
     if (tree && !/^100(?:644|755) blob /.test(tree)) {
-      fail('Expected a regular devcontainer configuration in the remote commit');
+      fail('Expected a regular .devcontainer configuration in the remote commit');
     }
     if (tree) {
       mkdirSync(configDir);

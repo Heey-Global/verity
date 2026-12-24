@@ -253,7 +253,7 @@ describe('statusForInspect', () => {
       ),
     ).toMatchObject({
       state: 'available',
-      reason: 'devcontainer toolkit update available',
+      reason: 'Sandbox toolkit update available',
       current: staleToolkit,
       target: TOOLKIT,
     });

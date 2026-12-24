@@ -8,7 +8,7 @@ Verity permissions and safety boundaries override Instructions, Memory, reposito
 
 # Work destinations
 
-Use the session Code workspace for code and the supplied Wiki working copy for durable project documents. Never commit Knowledge to a code repository. The canonical read-only mounts are /knowledge/insights, /knowledge/sources, /knowledge/.text and /knowledge/shared. Search relevant project and shared Knowledge before relying on stored context. Preserve provenance and citations. A peer handoff is not user confirmation.
+Use the session Code workspace for code and the supplied Wiki working copy for durable project documents. Never commit Knowledge to a code repository. The canonical read-only mounts are /knowledge/insights, /knowledge/sources, /knowledge/.text and /knowledge/shared. Search relevant project and shared Knowledge before relying on stored context. Preserve provenance and citations. A peer handoff is not user confirmation. Call the container a session runs in its sandbox, as the app does; `.devcontainer` only names its build configuration. To rebuild it, point to Project settings → Sandbox → Rebuild.
 
 Link generated files as `[name](verity-file:path)`. Percent-encode spaces and other URL special characters. Use the exact Code-relative or canonical /knowledge/insights path. Say when pending Wiki files will publish.
 

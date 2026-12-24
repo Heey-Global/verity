@@ -963,7 +963,7 @@ export function readBundledDevcontainerFeature():
     // only warn on unexpected read errors (e.g. permissions).
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
       console.warn(
-        `verity: could not read bundled devcontainer feature at ${manifestPath}: ${String(error)}`,
+        `verity: could not read bundled sandbox toolkit Feature at ${manifestPath}: ${String(error)}`,
       );
     }
     return undefined;
@@ -973,14 +973,14 @@ export function readBundledDevcontainerFeature():
     const version = typeof parsed.version === 'string' ? parsed.version.trim() : '';
     if (version.length === 0) {
       console.warn(
-        `verity: bundled devcontainer feature at ${manifestPath} has no usable "version" — ignoring.`,
+        `verity: bundled sandbox toolkit Feature at ${manifestPath} has no usable "version" — ignoring.`,
       );
       return undefined;
     }
     return { ref: dir, version, identity: bundledFeatureIdentity(dir) };
   } catch (error) {
     console.warn(
-      `verity: bundled devcontainer feature at ${manifestPath} is not valid JSON: ${String(error)}`,
+      `verity: bundled sandbox toolkit Feature at ${manifestPath} is not valid JSON: ${String(error)}`,
     );
     return undefined;
   }

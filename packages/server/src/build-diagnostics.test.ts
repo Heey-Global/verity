@@ -110,7 +110,7 @@ describe('build diagnostic files', () => {
       stderr: 'detailed failure with password=opaque',
       code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
     });
-    const wrapped = new Error('Devcontainer image build failed: shortened status', {
+    const wrapped = new Error('Sandbox image build failed: shortened status', {
       cause: command,
     });
     await store.save(id, new Error('provision failed', { cause: wrapped }));

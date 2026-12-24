@@ -1,4 +1,8 @@
-import { DEVCONTAINER_ROOT_USER_WARNING, PROJECT_IMAGE_REBUILDING_WARNING } from '@verity/events';
+import {
+  DEVCONTAINER_ROOT_USER_WARNING,
+  LEGACY_DEVCONTAINER_ROOT_USER_WARNING,
+  PROJECT_IMAGE_REBUILDING_WARNING,
+} from '@verity/events';
 import { describe, expect, it } from 'vitest';
 
 import type { ProjectLifecycleState, SandboxUpdate, SessionSummary } from '../api.js';
@@ -103,6 +107,11 @@ describe('projectCardState', () => {
     expect(note({ ...running, provisionWarning: DEVCONTAINER_ROOT_USER_WARNING })).toBe(
       'Runs as root',
     );
+    // Stored by servers released before the sandbox naming; a project keeps it
+    // until its next provisioning, and must not drop to the generic note meanwhile.
+    expect(note({ ...running, provisionWarning: LEGACY_DEVCONTAINER_ROOT_USER_WARNING })).toBe(
+      'Runs as root',
+    );
     expect(note({ ...running, provisionWarning: 'Something else entirely.' })).toBe(
       'Check workspace',
     );
@@ -156,7 +165,7 @@ describe('projectCardState', () => {
 describe('shortProvisionReason', () => {
   it.each([
     ['Sandbox container stopped — Repair to restart it.', 'Sandbox container stopped'],
-    ['Devcontainer build failed: exit code 1', 'Devcontainer build failed'],
+    ['Sandbox image build failed: exit code 1', 'Sandbox image build failed'],
     ['Image pull failed. Retry later.', 'Image pull failed'],
     ['Container vanished.', 'Container vanished'],
   ])('shortens %j', (error, short) => {
