@@ -22,12 +22,22 @@ import { archiveWitness, recordAssessment, type RecoveryResults } from './recove
 import { saveSweep, restoreSweep } from './session-storage-checkpoint.js';
 import { reclaimPreservedDependencies } from './preserved-dependencies.js';
 import { UNPROVEN_RETENTION_MS } from './unproven-dependencies.js';
+const afterStat = vi.hoisted(() => vi.fn<(path: unknown) => Promise<void>>());
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...fs, open: vi.fn(fs.open) };
+  return {
+    ...fs,
+    open: vi.fn(fs.open),
+    async lstat(...args: Parameters<typeof fs.lstat>) {
+      const stat = await fs.lstat(...args);
+      await afterStat(args[0]);
+      return stat;
+    },
+  };
 });
 const bases: string[] = [];
 afterEach(async () => {
+  afterStat.mockReset();
   for (const root of bases.splice(0)) await rm(root, { recursive: true, force: true });
 });
 const commands = ['edge', 'connector'];
@@ -375,4 +385,24 @@ it('keeps the same live decision with absent, successful and failing inspectors'
     recordAssessment(results, { ...results.rows[0]!, copy: String(i).padStart(36, '0') });
   expect(results.rows).toHaveLength(100);
   expect(results.truncated).toBe(true);
+});
+
+it('withholds fallback sizes when an external hardlink appears after measurement', async () => {
+  const f = await fixture();
+  await rm(join(f.copy, receipt));
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  afterStat.mockImplementation(async (path) => {
+    if (String(path).endsWith('/tool')) {
+      afterStat.mockReset();
+      await link(join(f.copy, 'tool'), join(f.base, 'new-link'));
+    }
+  });
+  await recoveryInspector(f.config, f.root, f.workspace, f.signal, report)(f.copy);
+  expect((await lstat(join(f.copy, 'tool'))).nlink).toBe(2);
+  expect(report.recoveryAssessment!.rows[0]).toMatchObject({
+    reason: 'receipt-missing',
+    allocatedBytes: null,
+    externalLinkBytes: null,
+    internalBytes: null,
+  });
 });

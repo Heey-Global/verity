@@ -754,25 +754,41 @@ async function measureCopy(
   row: import('./recovery-witness.js').RecoveryResults['rows'][number],
 ) {
   const meter = usage();
-  const links = new Map<string, { remaining: bigint; bytes: number; ctime: bigint }>();
+  const inodes = new Map<string, { stat: BigIntStats; names: number }>();
   requireProof(!dependencyTreeMount(copy, await readFile('/proc/self/mountinfo', 'utf8')));
+  function unchanged(before: BigIntStats, after: BigIntStats) {
+    requireProof(
+      before.ctimeNs === after.ctimeNs &&
+        before.nlink === after.nlink &&
+        before.blocks === after.blocks,
+    );
+  }
   await sampleUnresolved(copy, signal, meter, (id, stat) => {
-    if (stat.isDirectory() || stat.nlink <= 1n) return;
-    const item = links.get(id) ?? {
-      remaining: stat.nlink,
-      bytes: Number(stat.blocks) * 512,
-      ctime: stat.ctimeNs,
-    };
-    requireProof(item.ctime === stat.ctimeNs && item.remaining > 0n);
-    item.remaining--;
-    links.set(id, item);
+    const item = inodes.get(id) ?? { stat, names: 0 };
+    unchanged(item.stat, stat);
+    item.names++;
+    inodes.set(id, item);
   });
   if (!meter.complete) return;
+  // A new name outside the copy changes even a previously single-link file.
+  // Repeat the pinned metadata walk under the same deadline before publishing.
+  const check = usage();
+  let external = 0;
+  for (const { stat, names } of inodes.values()) {
+    if (stat.isDirectory()) continue;
+    requireProof(stat.nlink >= BigInt(names));
+    if (stat.nlink > BigInt(names)) external += Number(stat.blocks) * 512;
+  }
+  await sampleUnresolved(copy, signal, check, (id, stat) => {
+    const item = inodes.get(id);
+    requireProof(item && item.names > 0);
+    unchanged(item.stat, stat);
+    item.names--;
+  });
+  requireProof(check.complete && check.entries === meter.entries);
+  requireProof(!dependencyTreeMount(copy, await readFile('/proc/self/mountinfo', 'utf8')));
   signal.throwIfAborted();
   row.allocatedBytes = meter.allocated + meter.linked;
-  row.externalLinkBytes = [...links.values()].reduce(
-    (sum, item) => sum + (item.remaining > 0n ? item.bytes : 0),
-    0,
-  );
+  row.externalLinkBytes = external;
   row.internalBytes = row.allocatedBytes - row.externalLinkBytes;
 }
