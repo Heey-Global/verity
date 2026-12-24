@@ -447,3 +447,23 @@ it('reuses settled observations across cycles only for copies reached again', as
   expect(report.recoveryAssessment?.rows).toEqual([{ ...first, hold }]);
   expect(first.hold).toBeNull();
 });
+
+it('does not date a first sighting that a dry run cannot persist', async () => {
+  const f = await fixture();
+  await rm(dirname(f.shared), { recursive: true });
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  await reclaimPreservedDependencies(
+    f.root,
+    f.git,
+    { blockers: [], dependenciesRemoved: [], comparedDependencyBytes: 0 },
+    f.signal,
+    Date.now(),
+    true,
+    recoveryInspector(f.config, f.root, f.workspace, f.signal, report),
+    join(f.base, 'logs'),
+  );
+  expect(report.recoveryAssessment!.rows[0]?.hold).toMatchObject({
+    blocker: 'first-seen',
+    recheckAt: null,
+  });
+});

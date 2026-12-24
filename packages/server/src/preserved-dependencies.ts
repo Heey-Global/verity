@@ -632,7 +632,12 @@ export async function reclaimPreservedDependencies(
         await inspect(copy, {
           reference,
           blocker: hold?.clock ?? blocker,
-          recheckAt: hold && hold.clock !== 'no-log' ? new Date(hold.until).toISOString() : null,
+          recheckAt:
+            hold &&
+            hold.clock !== 'no-log' &&
+            !(dryRun && hold.clock === 'first-seen' && seen[entry.name] !== since)
+              ? new Date(hold.until).toISOString()
+              : null,
         }).catch(() => undefined);
     }
     reachedAll = true;
