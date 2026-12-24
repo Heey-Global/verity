@@ -406,3 +406,27 @@ it('withholds fallback sizes when an external hardlink appears after measurement
     internalBytes: null,
   });
 });
+
+it('retries a cancelled metadata scan hourly even when receipt inspection settled', async () => {
+  const f = await fixture();
+  await rm(join(f.copy, receipt));
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  const stop = new AbortController();
+  afterStat.mockImplementation(async (path) => {
+    if (String(path).endsWith('/tool')) stop.abort();
+  });
+  await recoveryInspector(f.config, f.root, f.workspace, stop.signal, report)(f.copy);
+  const row = report.recoveryAssessment!.rows[0]!;
+  expect(row).toMatchObject({
+    status: 'interrupted',
+    next: 'retry',
+    reason: 'receipt-missing',
+    allocatedBytes: null,
+  });
+  row.observedAt = new Date(Date.now() - 61 * 60_000).toISOString();
+  await recoveryInspector(f.config, f.root, f.workspace, f.signal, report)(f.copy);
+  expect(report.recoveryAssessment!.rows[0]).toMatchObject({
+    status: 'legacy',
+    allocatedBytes: expect.any(Number),
+  });
+});

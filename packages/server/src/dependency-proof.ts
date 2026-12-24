@@ -741,6 +741,11 @@ export function recoveryInspector(
       assessment.reason === 'proof-config-missing'
     ) {
       await measureCopy(copy, budget, assessment).catch(() => undefined);
+      if (budget.aborted) {
+        // Preserve the receipt finding but retry incomplete work on the shorter schedule.
+        assessment.status = 'interrupted';
+        assessment.next = 'retry';
+      }
     }
     recordAssessment((report.recoveryAssessment ??= { rows: [], truncated: false }), assessment);
   };
