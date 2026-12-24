@@ -22,6 +22,7 @@ import { archiveWitness, recordAssessment, type RecoveryResults } from './recove
 import { saveSweep, restoreSweep } from './session-storage-checkpoint.js';
 import { reclaimPreservedDependencies } from './preserved-dependencies.js';
 import { UNPROVEN_RETENTION_MS } from './unproven-dependencies.js';
+const withoutBirth = vi.hoisted(() => ({ path: '' }));
 const afterStat = vi.hoisted(() => vi.fn<(path: unknown) => Promise<void>>());
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
@@ -31,6 +32,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     async lstat(...args: Parameters<typeof fs.lstat>) {
       const stat = await fs.lstat(...args);
       await afterStat(args[0]);
+      if (withoutBirth.path === args[0] && stat)
+        Object.defineProperty(stat, 'birthtimeNs', { value: 0n });
       return stat;
     },
   };
@@ -38,6 +41,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 const bases: string[] = [];
 afterEach(async () => {
   afterStat.mockReset();
+  withoutBirth.path = '';
   for (const root of bases.splice(0)) await rm(root, { recursive: true, force: true });
 });
 const commands = ['edge', 'connector'];
@@ -537,4 +541,16 @@ it('separates duplicate IDs in different worktrees', async () => {
     report,
   )(other);
   expect(report.recoveryAssessment!.rows.map((x) => x.status)).toEqual(['verified', 'legacy']);
+});
+
+it('throttles metadata scans on filesystems without a birth time', async () => {
+  const f = await fixture();
+  await rm(join(f.copy, receipt));
+  withoutBirth.path = f.copy;
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  const inspect = recoveryInspector(f.config, f.root, f.workspace, f.signal, report);
+  await inspect(f.copy);
+  const first = report.recoveryAssessment!.rows[0]!;
+  await inspect(f.copy);
+  expect(report.recoveryAssessment!.rows[0]).toBe(first);
 });

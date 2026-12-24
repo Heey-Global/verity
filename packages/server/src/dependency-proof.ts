@@ -738,8 +738,15 @@ export function recoveryInspector(
     const scope = recoveryScope(copy);
     const incarnation = await lstat(copy, { bigint: true })
       .then((stat) =>
-        stat.isDirectory() && stat.birthtimeNs > 0n
-          ? key(workspace, copy, String(stat.dev), String(stat.ino), String(stat.birthtimeNs))
+        // Change time can invalidate a metadata cache, never establish an installation binding.
+        stat.isDirectory()
+          ? key(
+              workspace,
+              copy,
+              String(stat.dev),
+              String(stat.ino),
+              stat.birthtimeNs > 0n ? 'birth:' + stat.birthtimeNs : 'change:' + stat.ctimeNs,
+            )
           : null,
       )
       .catch(() => null);
