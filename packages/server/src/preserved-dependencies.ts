@@ -432,7 +432,11 @@ export async function reclaimPreservedDependencies(
   gitDir: string,
   report: Pick<
     SessionStorageReport,
-    'blockers' | 'comparedDependencyBytes' | 'dependenciesRemoved' | 'unprovenRemovals'
+    | 'blockers'
+    | 'comparedDependencyBytes'
+    | 'dependenciesRemoved'
+    | 'unprovenRemovals'
+    | 'recoveryAssessment'
   >,
   signal: AbortSignal,
   now: number,
@@ -617,6 +621,11 @@ export async function reclaimPreservedDependencies(
         signal.throwIfAborted();
       } finally {
         for (const watcher of watchers) watcher.close();
+        // Both removal paths clear the observation only after successful removal.
+        if (!dryRun && observed[entry.name] === undefined && report.recoveryAssessment) {
+          const results = report.recoveryAssessment;
+          results.rows = results.rows.filter((row) => row.copy !== entry.name);
+        }
       }
       // Only inspect retained copies. No diagnostic result enters the removal decision.
       if (inspect && observed[entry.name] !== undefined)

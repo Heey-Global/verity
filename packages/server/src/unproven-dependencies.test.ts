@@ -173,7 +173,12 @@ async function preserved(ownOriginal: boolean) {
     await writeFile(join(central, 'package', 'file.js'), 'baseline');
     await writeFile(join(central, '.verity-install.json'), JSON.stringify({ identity }));
   }
+  const recoveryAssessment: import('./recovery-witness.js').RecoveryResults = {
+    rows: [],
+    truncated: false,
+  };
   const report = {
+    recoveryAssessment,
     blockers: [] as { path: string; reason: string }[],
     comparedDependencyBytes: 0,
     dependenciesRemoved: [] as string[],
@@ -181,17 +186,27 @@ async function preserved(ownOriginal: boolean) {
   const logs = join(root, 'logs');
   const pass = (now: number) =>
     reclaimPreservedDependencies(root, gitDir, report, signal, now, false, undefined, logs);
-  return { copy, report, logs, pass };
+  return { root, copy, report, logs, pass };
 }
 
 it('removes a preserved copy whose original is gone only after the retention', async () => {
   const f = await preserved(false);
   await f.pass(Date.now());
   expect(existsSync(f.copy)).toBe(true);
+  const { recoveryInspector } = await import('./dependency-proof.js');
+  await recoveryInspector(
+    undefined,
+    f.root,
+    join(f.root, '.verity-sessions', 'session'),
+    signal,
+    f.report,
+  )(f.copy);
+  expect(f.report.recoveryAssessment.rows).toHaveLength(1);
   // The first sighting is journaled, so a restart does not reset the window.
   await f.pass(Date.now() + UNPROVEN_RETENTION_MS + DAY);
   expect(existsSync(f.copy), JSON.stringify(f.report.blockers)).toBe(false);
   expect(f.report.dependenciesRemoved).toContain(f.copy);
+  expect(f.report.recoveryAssessment.rows).toHaveLength(0);
   const [name] = await readdir(f.logs);
   expect(JSON.parse(await readFile(join(f.logs, name!), 'utf8'))).toMatchObject({
     kind: 'preserved-copy',
