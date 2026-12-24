@@ -6,6 +6,14 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.138.2](https://github.com/Heey-Global/verity/compare/v4.138.1...v4.138.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **server:** gate faster inventory on pause load and retain recent host errors ([#3708](https://github.com/Heey-Global/verity/issues/3708)) ([28f7ef4](https://github.com/Heey-Global/verity/commit/28f7ef46353469d5022b33acf3ee4bc62a54d4f6))
+* **server:** resume safe session deletions fairly across restarts ([#3706](https://github.com/Heey-Global/verity/issues/3706)) ([ed14505](https://github.com/Heey-Global/verity/commit/ed14505b4fad9a26e602f5de5ebf9f097bd6dd35))
+
 ## [4.138.1](https://github.com/Heey-Global/verity/compare/v4.138.0...v4.138.1) (2026-12-24)
 
 
