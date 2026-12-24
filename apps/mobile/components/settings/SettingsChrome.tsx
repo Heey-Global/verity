@@ -9,7 +9,7 @@
 // five screens they happen to be on, and the auto-save banner reports work
 // started on a screen that has since been popped.
 import { type ReactNode } from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, type StyleProp, Text, View, type ViewStyle } from 'react-native';
 import { Stack } from 'expo-router';
 import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,6 +23,28 @@ import { useHidesConnectionError } from '../../hooks/useServerConnection';
 import { useVeritySettings, veritySettingsLoadFailed } from '../../lib/settingsStore';
 import { ApplyPendingBanner } from './ApplyPendingBanner';
 import { settingsStyles as styles } from './settingsStyles';
+
+/** Shared scrolling for settings routes and full-screen maintenance modals. */
+export function SettingsBody({
+  children,
+  contentContainerStyle,
+  enabled = true,
+}: {
+  children: ReactNode;
+  contentContainerStyle: StyleProp<ViewStyle>;
+  enabled?: boolean;
+}) {
+  return (
+    <KeyboardAwareScrollView
+      contentContainerStyle={contentContainerStyle}
+      keyboardShouldPersistTaps="handled"
+      bottomOffset={KEYBOARD_BOTTOM_OFFSET}
+      enabled={enabled}
+    >
+      {children}
+    </KeyboardAwareScrollView>
+  );
+}
 
 /**
  * Every settings route's outer frame: the navigation title, the shared error
@@ -113,18 +135,16 @@ export function SettingsScaffold({
         `bottomOffset` is the gap left between the focused field and the
         keyboard's top edge, so the field is not flush against it.
       */}
-      <KeyboardAwareScrollView
+      <SettingsBody
         contentContainerStyle={[
           styles.content,
           detail ? styles.detailContent : null,
           { paddingBottom: pinned ? 24 : insets.bottom + 24 },
         ]}
-        keyboardShouldPersistTaps="handled"
-        bottomOffset={KEYBOARD_BOTTOM_OFFSET}
         enabled={!pinned}
       >
         {children}
-      </KeyboardAwareScrollView>
+      </SettingsBody>
       {footer !== undefined ? (
         <View style={[styles.scaffoldFooter, { paddingBottom: insets.bottom + 16 }]}>{footer}</View>
       ) : null}

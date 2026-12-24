@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import ts from 'typescript';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 
@@ -16,6 +17,37 @@ describe('restore host preparation', () => {
     expect(end).toBeGreaterThan(start);
     return source.slice(start + 1, end + 2);
   };
+  it('applies the recovery image diagnostics to the current compiled backup modules', async () => {
+    const work = await mkdtemp(join(tmpdir(), 'recovery-image-'));
+    try {
+      const command = definition('build_test_image').match(
+        /^RUN node --input-type=module -e '(.*)'$/m,
+      )?.[1];
+      expect(command).toContain('"/app/packages/server/dist/backup/"');
+      for (const moduleName of ['runtime', 'identity-request', 'scheduler']) {
+        const code = readFileSync('packages/server/src/backup/' + moduleName + '.ts', 'utf8');
+        const compiled = ts.transpileModule(code, {
+          compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.ESNext },
+        }).outputText;
+        await writeFile(join(work, moduleName + '.js'), compiled);
+      }
+      const scheduler = join(work, 'scheduler.js');
+      const original = readFileSync(scheduler, 'utf8');
+      execFileSync(process.execPath, [
+        '--input-type=module',
+        '-e',
+        command!.replace('"/app/packages/server/dist/backup/"', JSON.stringify(work + '/')),
+      ]);
+      expect(readFileSync(scheduler, 'utf8')).toBe(original);
+      expect(readFileSync(join(work, 'runtime.js'), 'utf8')).toContain('BACKUP_ACCEPTANCE_FAILURE');
+      expect(readFileSync(join(work, 'identity-request.js'), 'utf8')).toContain(
+        'BACKUP_ACCEPTANCE_IDENTITY',
+      );
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  });
+
   const digest = `ghcr.io/heey-global/verity/verity-server@sha256:${'a'.repeat(64)}`;
   // Runs the real begin_host/finish_host against a stubbed preparation.
   const adopt = async (prepare: string) => {

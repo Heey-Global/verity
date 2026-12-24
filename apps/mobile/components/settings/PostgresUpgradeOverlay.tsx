@@ -14,10 +14,11 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
 import { DOCS_BASE_URL } from '@verity/events';
-import { Image, Linking, Modal, ScrollView, View } from 'react-native';
+import { Image, Linking, Modal, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
+import { SettingsBody } from './SettingsChrome';
 import { diagnosticText } from './backup/diagnosticText';
 import { Icon } from '../Icon';
 import { BrandTile, Button, PhaseBar, Text } from '../ui';
@@ -346,7 +347,7 @@ function BackupFailedView({
   const [starting, setStarting] = useState(false);
   return (
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-      <ScrollView contentContainerStyle={styles.failureScroll}>
+      <SettingsBody contentContainerStyle={styles.failureScroll}>
         <View style={styles.failureCenter} accessibilityLiveRegion="polite">
           <View style={styles.tile}>
             <BrandTile tone="attention">
@@ -384,7 +385,7 @@ function BackupFailedView({
           />
           <Button label="Cancel" variant="secondary" onPress={onCancel} fullWidth />
         </View>
-      </ScrollView>
+      </SettingsBody>
     </View>
   );
 }

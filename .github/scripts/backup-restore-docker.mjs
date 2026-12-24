@@ -1219,16 +1219,12 @@ async function restore() {
       }
       if (!(state.schedule.lastSuccess > 0)) {
         console.log('Scheduled restart state:', JSON.stringify(state.schedule));
-        const status = await api('/api/backups/status');
+        const { status, body } = await api('/api/backups/status');
+        const { available, reason, configured, alerts, attempt } = body;
+        const { stage, reason: reasonCode } = attempt?.failure ?? {};
         console.log(
           'Scheduled restart availability:',
-          JSON.stringify({
-            status: status.status,
-            available: status.body.available,
-            reason: status.body.reason,
-            configured: status.body.configured,
-            alerts: status.body.alerts,
-          }),
+          JSON.stringify({ status, available, reason, configured, alerts, stage, reasonCode }),
         );
         const logs = await exec('docker', ['logs', server.id]);
         for (const line of (logs.stdout + logs.stderr).split('\n'))
