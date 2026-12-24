@@ -633,14 +633,14 @@ export function devcontainerBuilderEndpoint(
   if (explicit !== undefined) {
     if (!/^unix:\/\/\/[^\s\0]+$/.test(explicit))
       throw new Error(
-        'Devcontainer builds require VERITY_DEVCONTAINER_BUILDKIT_ENDPOINT pointing to the private runsc worker Unix socket',
+        'Sandbox image builds require VERITY_DEVCONTAINER_BUILDKIT_ENDPOINT pointing to the private runsc worker Unix socket',
       );
     return explicit;
   }
   const mounted = `${DEVCONTAINER_BUILDER_SOCKET_DIRECTORY}/buildkitd.sock`;
   if (isSocket(mounted)) return `unix://${mounted}`;
   throw new Error(
-    'Devcontainer builds are unavailable: this Server has no gVisor builder socket. ' +
+    'Sandbox image builds are unavailable: this Server has no gVisor builder socket. ' +
       'Run the Verity installer again to repair the host, then update the Server.',
   );
 }
@@ -813,7 +813,7 @@ export const defaultDevcontainerBuildSpawner: DevcontainerBuildSpawner = async (
         maxBuffer: DEVCONTAINER_BUILD_MAX_BUFFER_BYTES,
       },
     );
-    phase = 'image import';
+    phase = 'import';
     await run('docker', ['load', '--input', archive], {
       env,
       ...(signal === undefined ? {} : { signal }),
@@ -827,8 +827,8 @@ export const defaultDevcontainerBuildSpawner: DevcontainerBuildSpawner = async (
     const timeoutMs = buildTimeoutMs(cause);
     throw new Error(
       (timeoutMs === undefined
-        ? `Devcontainer ${phase} failed: ${commandFailureMessage(cause)}`
-        : `Devcontainer ${describeBuildTimeout(phase, cause, timeoutMs)}`) +
+        ? `Sandbox image ${phase} failed: ${commandFailureMessage(cause)}`
+        : `Sandbox image ${describeBuildTimeout(phase, cause, timeoutMs)}`) +
         (storageLease?.retainArtifacts
           ? '. The builder has not confirmed that this attempt ended, so it keeps its files and its estimated space until it does; other builds continue and the reservation is released automatically.'
           : ''),
@@ -4669,13 +4669,13 @@ export class ProvisionerImpl implements Provisioner {
           process.env.GH_TOKEN,
           process.env.VERITY_REGISTRY_AUTH,
         ]);
-        const message = `devcontainer build failed: ${detail}`;
+        const message = `Sandbox image build failed: ${detail}`;
         // Timestamp retained warnings so they cannot be mistaken for a newer attempt.
         await this.opts.store.updateProjectState(
           project.id,
           project.state,
           project.provisionError,
-          `devcontainer build failed at ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC: ${detail}`,
+          `Sandbox image build failed at ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC: ${detail}`,
         );
         throw new ProvisioningError(message, cause);
       }
@@ -5846,7 +5846,7 @@ export class ProvisionerImpl implements Provisioner {
         process.env.GH_TOKEN,
         process.env.VERITY_REGISTRY_AUTH,
       ]);
-      const message = `devcontainer build failed: ${detail}`;
+      const message = `Sandbox image build failed: ${detail}`;
       await sandbox.setState('failed', message);
       throw new ProvisioningError(message, cause);
     }
@@ -6970,7 +6970,7 @@ export class ProvisionerImpl implements Provisioner {
         });
       }
     } catch (cause) {
-      const message = `devcontainer ${lifecycleFailureLabel} failed: ${commandFailureMessage(cause)}`;
+      const message = `Sandbox ${lifecycleFailureLabel} failed: ${commandFailureMessage(cause)}`;
       // Revoke the pair before rollback removes either endpoint. The host
       // attempts containment itself if kernel revocation fails.
       await egress?.prepare(relayActivation.identity).catch(() => undefined);
@@ -7070,26 +7070,24 @@ export class ProvisionerImpl implements Provisioner {
     }
     if (protectedBuild && build === undefined)
       throw new Error(
-        'The protected devcontainer builder is not ready; update the managed host builder before retrying',
+        'The protected sandbox image builder is not ready; update the managed host builder before retrying',
       );
     if (build === undefined || dockerHost === undefined) {
       throw new Error(
-        'Devcontainer build support is unavailable; configure the secure builder or disable repository devcontainers for this project',
+        "Sandbox image builds are unavailable; configure the secure builder or turn off building from the repository's .devcontainer configuration for this project",
       );
     }
     const feature = await this.devcontainerFeature();
     if (feature === undefined) {
-      throw new Error(
-        'verity-sandbox-toolkit devcontainer Feature ref is required for project devcontainer builds',
-      );
+      throw new Error('Sandbox image builds require a verity-sandbox-toolkit Feature reference');
     }
     const derivedImage = (snapshot: DevcontainerBuildSnapshot) => {
       const devcontainerDir = join(snapshot.workspaceFolder, '.devcontainer');
       const unsupportedKeys = unsupportedDevcontainerRuntimeKeys(devcontainerDir);
       if (unsupportedKeys.length > 0) {
         throw new Error(
-          `unsupported devcontainer runtime settings: ${unsupportedKeys.join(', ')}. ` +
-            'Verity currently builds devcontainer images but starts them through its own Docker create path.',
+          `unsupported runtime settings in the repository's .devcontainer configuration: ${unsupportedKeys.join(', ')}. ` +
+            'Verity builds the sandbox image from it but starts the sandbox through its own Docker create path.',
         );
       }
       const pinsBase = declaresDevcontainerBaseImageArg(snapshot);
@@ -7151,7 +7149,7 @@ export class ProvisionerImpl implements Provisioner {
       (ahead, holder) => {
         this.updateProgress.set(project.id, 'queued', ahead);
         console.log(
-          `Devcontainer build for ${project.owner}/${project.repo} waits for ${ahead} other image build(s) on this Server to finish` +
+          `Sandbox image build for ${project.owner}/${project.repo} waits for ${ahead} other image build(s) on this Server to finish` +
             (holder
               ? `; ${holder.label} has held the build slot since ${new Date(holder.since).toISOString()}.`
               : '.'),

@@ -286,7 +286,7 @@ describe('manual rebuild from the remote default branch', () => {
     const extra = join(f.source, '.devcontainer/local-file');
     writeFileSync(extra, 'local');
     await expect(f.provisioner.recreateContainer(f.id, manual)).rejects.toThrow(
-      'untracked devcontainer files',
+      'untracked .devcontainer files',
     );
     expect(readFileSync(extra, 'utf8')).toBe('local');
     expect(f.build).not.toHaveBeenCalled();

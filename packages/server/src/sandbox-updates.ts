@@ -583,7 +583,7 @@ export function statusForInspect(
     toolkit !== args.toolkitFeatureRef
   ) {
     return available({
-      reason: 'devcontainer toolkit update available',
+      reason: 'Sandbox toolkit update available',
       current: toolkit,
       target: args.toolkitFeatureRef,
       // The target here is a Feature ref, whose labels nothing in this module

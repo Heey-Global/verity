@@ -100,7 +100,7 @@ export function createProtectedDevcontainerBuilder(options: {
         .parse(JSON.parse(result.stdout));
       if (!outcome.success) {
         const failure = new Error(
-          'Protected devcontainer build failed; retry after checking its build diagnostics' +
+          'Protected sandbox image build failed; retry after checking its build diagnostics' +
             (outcome.failure
               ? ` (${outcome.failure.reason}${outcome.failure.detail ? `: ${outcome.failure.detail}` : ''}; reference ${outcome.failure.correlationId ?? 'unavailable'})`
               : ''),
@@ -132,7 +132,7 @@ export function createProtectedDevcontainerBuilder(options: {
         maxBuffer: 1024 * 1024,
         ...(args.signal ? { signal: args.signal } : {}),
       });
-      return { stdout: 'Protected devcontainer image built and imported', stderr: '' };
+      return { stdout: 'Protected sandbox image built and imported', stderr: '' };
     } finally {
       if (!lease.retainArtifacts) {
         rmSync(join(directory, 'registry.json'), { force: true });

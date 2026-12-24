@@ -551,7 +551,7 @@ function SandboxSection({
         interrupt +
         affected +
         (flow ? 'Running turns will stop and previews may briefly go offline. ' : '') +
-        'This rebuilds the project image from the repository devcontainer without the build cache, then recreates the sandbox. It can take several minutes.',
+        "This rebuilds the sandbox image from the repository's .devcontainer configuration without the build cache, then recreates the sandbox. It can take several minutes.",
       confirmLabel: 'Rebuild',
       onConfirm: () =>
         void recreate(

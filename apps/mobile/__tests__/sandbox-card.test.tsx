@@ -28,7 +28,7 @@ afterEach(() => {
 
 /** A refused rebuild as a server before the growth breakdown reports it. */
 const REFUSED =
-  'devcontainer build failed at 2026-12-14 17:10 UTC: Build storage admission rejected: available 43 GiB and 51475107 free inodes; requires 42 GiB estimated growth plus 10 GiB reserve and 2000000 free inodes. Dependency operations hold 25769803776 bytes and 1000000 inodes. Retry after capacity is available or configure an estimate supported by bounded build measurements. Reclamation removed 0 container(s) and 0 image(s) (0.0 GiB apparent upper bound; exclusive layer bytes unavailable), plus 0.0 GiB of build cache.';
+  'Sandbox image build failed at 2026-12-14 17:10 UTC: Build storage admission rejected: available 43 GiB and 51475107 free inodes; requires 42 GiB estimated growth plus 10 GiB reserve and 2000000 free inodes. Dependency operations hold 25769803776 bytes and 1000000 inodes. Retry after capacity is available or configure an estimate supported by bounded build measurements. Reclamation removed 0 container(s) and 0 image(s) (0.0 GiB apparent upper bound; exclusive layer bytes unavailable), plus 0.0 GiB of build cache.';
 
 const running = { intent: 'ready' as const, label: 'Running' };
 

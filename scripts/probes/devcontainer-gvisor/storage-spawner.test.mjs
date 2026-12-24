@@ -116,7 +116,7 @@ process.exit(1);
       );
       assert.equal(failure.status, 1);
       assert.match(failure.stderr, /runsc-real unavailable/);
-      assert.match(failure.stderr, /Devcontainer build\/export failed/);
+      assert.match(failure.stderr, /Sandbox image build\/export failed/);
       const retained = readdirSync(join(root, 'owned'));
       assert.equal(retained.length, 1);
       assert.equal(

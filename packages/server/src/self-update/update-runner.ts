@@ -500,7 +500,7 @@ export async function recoverManagedUpdater(
       );
     if (result.devcontainerBuilderPending)
       (options.log ?? defaultLog)(
-        'the running Server predates the devcontainer builder socket; repository builds stay unavailable until its next guarded replacement applies it',
+        'the running Server predates the sandbox image builder socket; repository builds stay unavailable until its next guarded replacement applies it',
       );
     if (result.environment.length === 0) return;
     // The Server is up and serving on values the spec now resolves differently.

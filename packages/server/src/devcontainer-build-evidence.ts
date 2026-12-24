@@ -64,7 +64,7 @@ async function fingerprint(snapshot: DevcontainerBuildSnapshot, key: Buffer): Pr
           closeSync(fd);
         }
       } else {
-        throw new Error('Invalid devcontainer build snapshot entry');
+        throw new Error('Invalid sandbox image build snapshot entry');
       }
     }
   };
@@ -87,7 +87,7 @@ export async function captureDevcontainerBuildEvidence(
       try {
         if ((await fingerprint(current, key)) !== expected) {
           throw new Error(
-            'devcontainer build inputs changed before setup; rebuild the image from the current workspace',
+            'Sandbox image build inputs changed before setup; rebuild the image from the current workspace',
           );
         }
       } finally {

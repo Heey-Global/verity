@@ -174,8 +174,8 @@ function devcontainerFailureHint(output: string): string | undefined {
   ) {
     return (
       'This sandbox runs with no-new-privileges (security hardening), so `sudo` cannot elevate to ' +
-      'root. Change the devcontainer to install tools without sudo — e.g. into ~/.local/bin (already ' +
-      'on PATH) — or set VERITY_SANDBOX_ALLOW_PRIVILEGE_ESCALATION=1 to allow sudo in sandboxes.'
+      "root. Change the repository's .devcontainer configuration to install tools without sudo — " +
+      'e.g. into ~/.local/bin (already on PATH) — or set VERITY_SANDBOX_ALLOW_PRIVILEGE_ESCALATION=1 to allow sudo in sandboxes.'
     );
   }
   return undefined;

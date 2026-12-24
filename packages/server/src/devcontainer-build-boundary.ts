@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 function refuse(detail: string): never {
-  throw new Error(`unsafe devcontainer build: ${detail}`);
+  throw new Error(`unsafe sandbox image build: ${detail}`);
 }
 
 function verifyOpenedInput(fd: number, expected: Stats): Stats {

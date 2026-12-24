@@ -6857,7 +6857,7 @@ describe('ProvisionerImpl (#174)', () => {
         provisionError: null,
         // Stamped: the warning stays up across later automatic retries.
         provisionWarning: expect.stringMatching(
-          /^devcontainer build failed at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC: .*cacheless build failed/,
+          /^Sandbox image build failed at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC: .*cacheless build failed/,
         ),
       });
     } finally {
@@ -8383,7 +8383,7 @@ describe('ProvisionerImpl resolve-or-build devcontainer image (ADR 0003 R3.1)', 
         devcontainerFeature: toolkitFeature,
       });
       await expect(provisioner.provision(id)).rejects.toThrow(
-        'protected devcontainer builder is not ready',
+        'protected sandbox image builder is not ready',
       );
       expect(openBuild).not.toHaveBeenCalled();
       expect(imageExists).not.toHaveBeenCalled();
@@ -8695,7 +8695,7 @@ describe('ProvisionerImpl resolve-or-build devcontainer image (ADR 0003 R3.1)', 
         line === 140 ? `step echoed ${inherited}` : `step output line ${line}`,
       ).join('\n');
       const build = vi.fn<DevcontainerBuildSpawner>(async () => {
-        throw new Error('Devcontainer build/export failed: summary', {
+        throw new Error('Sandbox image build/export failed: summary', {
           cause: Object.assign(new Error('Build command exited 1'), { stdout: output, stderr: '' }),
         });
       });
@@ -9065,10 +9065,10 @@ describe('ProvisionerImpl resolve-or-build devcontainer image (ADR 0003 R3.1)', 
         devcontainerFeature: toolkitFeature,
       });
 
-      await expect(provisioner.provision(id)).rejects.toThrow(/devcontainer build failed/);
+      await expect(provisioner.provision(id)).rejects.toThrow(/Sandbox image build failed/);
       const row = await ctx.store.getProject(id);
       expect(row?.state).toBe('failed');
-      expect(row?.provisionError).toMatch(/devcontainer build failed/);
+      expect(row?.provisionError).toMatch(/Sandbox image build failed/);
       expect(row?.provisionError).toMatch(/exited 100/);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -9112,7 +9112,7 @@ describe('ProvisionerImpl resolve-or-build devcontainer image (ADR 0003 R3.1)', 
         devcontainerFeature: toolkitFeature,
       });
 
-      await expect(provisioner.provision(id)).rejects.toThrow(/devcontainer build failed/);
+      await expect(provisioner.provision(id)).rejects.toThrow(/Sandbox image build failed/);
       const row = await ctx.store.getProject(id);
       expect(row?.provisionError).toContain(cause);
       expect(row?.provisionError).toContain('npm error code E404');
@@ -9157,7 +9157,7 @@ describe('ProvisionerImpl resolve-or-build devcontainer image (ADR 0003 R3.1)', 
         devcontainerFeature: toolkitFeature,
       });
 
-      await expect(provisioner.provision(id)).rejects.toThrow(/devcontainer build failed/);
+      await expect(provisioner.provision(id)).rejects.toThrow(/Sandbox image build failed/);
       const row = await ctx.store.getProject(id);
       expect(row?.provisionError).toContain('ERROR: failed to solve');
       expect(row?.provisionError).not.toMatch(/k{8}/);
@@ -9194,7 +9194,7 @@ describe('ProvisionerImpl resolve-or-build devcontainer image (ADR 0003 R3.1)', 
         devcontainerFeature: toolkitFeature,
       });
 
-      await expect(provisioner.provision(id)).rejects.toThrow(/devcontainer build failed/);
+      await expect(provisioner.provision(id)).rejects.toThrow(/Sandbox image build failed/);
       const row = await ctx.store.getProject(id);
       expect(row?.provisionError).not.toContain(secret);
       expect(row?.provisionError).not.toContain(registryToken);
@@ -9227,7 +9227,7 @@ describe('ProvisionerImpl resolve-or-build devcontainer image (ADR 0003 R3.1)', 
         });
 
         if (enabled) {
-          await expect(provisioner.provision(id)).rejects.toThrow(/devcontainer build failed/);
+          await expect(provisioner.provision(id)).rejects.toThrow(/Sandbox image build failed/);
           expect(dockerCalls.some((c) => c.method === 'createContainer')).toBe(false);
           return;
         }
@@ -9263,10 +9263,10 @@ describe('ProvisionerImpl resolve-or-build devcontainer image (ADR 0003 R3.1)', 
         dockerHostForBuild: 'unix:///var/run/docker.sock',
       });
 
-      await expect(provisioner.provision(id)).rejects.toThrow(/devcontainer build failed/);
+      await expect(provisioner.provision(id)).rejects.toThrow(/Sandbox image build failed/);
       const row = await ctx.store.getProject(id);
       expect(row?.state).toBe('failed');
-      expect(row?.provisionError).toMatch(/verity-sandbox-toolkit devcontainer Feature ref/);
+      expect(row?.provisionError).toMatch(/verity-sandbox-toolkit Feature reference/);
       expect(build).not.toHaveBeenCalled();
       expect(dockerCalls.find((c) => c.method === 'createContainer')).toBeUndefined();
     } finally {
@@ -9474,7 +9474,7 @@ describe('ProvisionerImpl resolve-or-build devcontainer image (ADR 0003 R3.1)', 
         dockerHostForBuild: 'unix:///var/run/docker.sock',
         devcontainerFeature: toolkitFeature,
       });
-      await expect(provisioner.provision(id)).rejects.toThrow(/unsafe devcontainer build/);
+      await expect(provisioner.provision(id)).rejects.toThrow(/unsafe sandbox image build/);
       expect(imageExists).not.toHaveBeenCalled();
       expect(build).not.toHaveBeenCalled();
       expect(calls.some((call) => call.method === 'createContainer')).toBe(false);
@@ -9803,10 +9803,10 @@ describe('ProvisionerImpl resolve-or-build devcontainer image (ADR 0003 R3.1)', 
         devcontainerFeature: toolkitFeature,
       });
 
-      await expect(provisioner.provision(id)).rejects.toThrow(/devcontainer build failed/);
+      await expect(provisioner.provision(id)).rejects.toThrow(/Sandbox image build failed/);
       const row = await ctx.store.getProject(id);
       expect(row?.state).toBe('failed');
-      expect(row?.provisionError).toMatch(/unsupported devcontainer runtime settings: mounts/);
+      expect(row?.provisionError).toMatch(/\.devcontainer configuration: mounts/);
       expect(build).not.toHaveBeenCalled();
       expect(dockerCalls.find((c) => c.method === 'createContainer')).toBeUndefined();
     } finally {
@@ -9849,7 +9849,7 @@ describe('ProvisionerImpl resolve-or-build devcontainer image (ADR 0003 R3.1)', 
           devcontainerFeature: toolkitFeature,
         });
 
-        await expect(provisioner.provision(id)).rejects.toThrow(/devcontainer build failed/);
+        await expect(provisioner.provision(id)).rejects.toThrow(/Sandbox image build failed/);
         const row = await ctx.store.getProject(id);
         expect(row?.provisionError).toContain(label);
         expect(build).not.toHaveBeenCalled();
@@ -9883,10 +9883,10 @@ describe('ProvisionerImpl resolve-or-build devcontainer image (ADR 0003 R3.1)', 
         devcontainerFeature: toolkitFeature,
       });
 
-      await expect(provisioner.provision(id)).rejects.toThrow(/devcontainer build failed/);
+      await expect(provisioner.provision(id)).rejects.toThrow(/Sandbox image build failed/);
       const row = await ctx.store.getProject(id);
       expect(row?.state).toBe('failed');
-      expect(row?.provisionError).toMatch(/unsupported devcontainer runtime settings/);
+      expect(row?.provisionError).toMatch(/unsupported runtime settings in the repository's/);
       expect(row?.provisionError).not.toMatch(/remoteUser/);
       expect(row?.provisionError).toMatch(/runArgs/);
       expect(row?.provisionError).toMatch(/runServices/);
@@ -10125,7 +10125,7 @@ describe('ProvisionerImpl resolve-or-build devcontainer image (ADR 0003 R3.1)', 
         });
 
         if (enabled) {
-          await expect(provisioner.provision(id)).rejects.toThrow('build support is unavailable');
+          await expect(provisioner.provision(id)).rejects.toThrow('builds are unavailable');
           expect(dockerCalls.some((call) => call.method === 'createContainer')).toBe(false);
           return;
         }

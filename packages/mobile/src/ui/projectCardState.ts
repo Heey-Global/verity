@@ -1,4 +1,4 @@
-import { DEVCONTAINER_ROOT_USER_WARNING, PROJECT_IMAGE_REBUILDING_WARNING } from '@verity/events';
+import { isDevcontainerRootUserWarning, PROJECT_IMAGE_REBUILDING_WARNING } from '@verity/events';
 
 import type { ProjectLifecycleState, ProjectRecord, SessionSummary } from '../api.js';
 import { projectBadge, REBUILDING_PROJECT_BADGE } from './projectBadge.js';
@@ -66,7 +66,7 @@ const LIFECYCLE: Record<ProjectLifecycleState, ProjectCardState> = {
 /**
  * The first clause of a provisioning error. The reconciler writes sentences
  * like "Sandbox container stopped — Repair to restart it." and build failures
- * like "Devcontainer build failed: <log line>"; the card has room for the part
+ * like "Sandbox image build failed: <log line>"; the card has room for the part
  * before the dash or colon, and the project page shows the rest.
  */
 export function shortProvisionReason(error: string | null | undefined): string | undefined {
@@ -119,7 +119,7 @@ function runningWarning(project: CardProject): string | undefined {
     return update.turnBlocked ? 'Update waiting' : 'Update stuck';
   const warning = project.provisionWarning;
   if (warning && warning !== PROJECT_IMAGE_REBUILDING_WARNING)
-    return warning === DEVCONTAINER_ROOT_USER_WARNING ? 'Runs as root' : 'Check workspace';
+    return isDevcontainerRootUserWarning(warning) ? 'Runs as root' : 'Check workspace';
   if (hasActionableToolkitDrift(project)) return 'Toolkit check';
   return undefined;
 }

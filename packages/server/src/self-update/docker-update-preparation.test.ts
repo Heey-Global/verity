@@ -704,7 +704,7 @@ describe('Docker update preparation', () => {
           }),
         ),
       ).resolves.toMatchObject({ phase: 'standby' });
-      expect(log).toHaveBeenCalledWith(expect.stringMatching(/Devcontainer builder not updated/u));
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/Sandbox image builder not updated/u));
     } finally {
       await rm(hostRuntimeDir, { recursive: true, force: true });
     }
@@ -753,7 +753,7 @@ describe('Docker update preparation', () => {
       ).rejects.toThrow(/runtime service predates archives\. The current version keeps serving/u);
       expect(log).toHaveBeenCalledWith(
         expect.stringMatching(
-          /Host components not refreshed through the devcontainer builder\..+/u,
+          /Host components not refreshed through the sandbox image builder\..+/u,
         ),
       );
     } finally {
@@ -794,7 +794,7 @@ describe('Docker update preparation', () => {
       ).resolves.toMatchObject({ phase: 'standby' });
       expect(log).toHaveBeenCalledWith(
         expect.stringMatching(
-          /Devcontainer builder not updated.*Re-run the Verity installer once/su,
+          /Sandbox image builder not updated.*Re-run the Verity installer once/su,
         ),
       );
     } finally {

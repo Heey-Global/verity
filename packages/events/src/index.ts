@@ -92,7 +92,9 @@ export { LANGUAGE_SYSTEM_PROMPT } from './language.js';
 export { LOCAL_PROJECT_SYSTEM_PROMPT, DOCUMENT_PROJECT_SYSTEM_PROMPT } from './local-project.js';
 export {
   DEVCONTAINER_ROOT_USER_WARNING,
+  LEGACY_DEVCONTAINER_ROOT_USER_WARNING,
   PROJECT_IMAGE_REBUILDING_WARNING,
+  isDevcontainerRootUserWarning,
 } from './project-provision.js';
 export { MEMORY_SYSTEM_PROMPT } from './memory.js';
 export { PULL_REQUEST_SYSTEM_PROMPT, repoToolPullRequestSystemPrompt } from './pull-requests.js';

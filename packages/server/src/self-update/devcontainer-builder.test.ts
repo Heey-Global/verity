@@ -134,7 +134,7 @@ describe('reconcileDevcontainerBuilder', () => {
     expect(outcome).toEqual({
       state: 'failed',
       message:
-        'The host could not update the devcontainer builder: the builder installation failed; the previous builder was restored',
+        'The host could not update the sandbox image builder: the builder installation failed; the previous builder was restored',
     });
   });
 

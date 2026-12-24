@@ -192,7 +192,7 @@ describe('devcontainer build spawner timeout message', () => {
       (error: unknown) => error as Error,
     );
     expect(failure.message).toMatch(
-      /^Devcontainer build\/export timed out after 30 min in step \[dev 4\/6\] RUN npx -y playwright install --with-deps chromium; its last output, 24 s into the step, was "\|■+ *\| 100% of 170\.4 MiB"\. The builder has not confirmed/u,
+      /^Sandbox image build\/export timed out after 30 min in step \[dev 4\/6\] RUN npx -y playwright install --with-deps chromium; its last output, 24 s into the step, was "\|■+ *\| 100% of 170\.4 MiB"\. The builder has not confirmed/u,
     );
     expect(failure.message).not.toContain('90% of');
     expect(buildOutputTail(failure)).toContain(bar(90));

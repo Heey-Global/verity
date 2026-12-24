@@ -1050,7 +1050,7 @@ describe('POST /verity-control/projects/:id/recreate-container', () => {
       }),
       recreateContainer: vi.fn(async () => {
         throw new ProvisioningError(
-          'devcontainer build failed: unsupported devcontainer runtime settings: mounts',
+          'Sandbox image build failed: unsupported runtime settings: mounts',
         );
       }),
     };
@@ -1062,7 +1062,7 @@ describe('POST /verity-control/projects/:id/recreate-container', () => {
       });
       expect(res.statusCode).toBe(409);
       expect(res.json()).toEqual({
-        error: 'devcontainer build failed: unsupported devcontainer runtime settings: mounts',
+        error: 'Sandbox image build failed: unsupported runtime settings: mounts',
       });
     } finally {
       await a.close();

@@ -146,6 +146,13 @@ function stampedTime(message: string): Date | undefined {
   return Number.isNaN(at.getTime()) ? undefined : at;
 }
 
+/** How the server opens a failed image build. Servers released before the
+ *  sandbox naming wrote "devcontainer build failed", and projects keep that
+ *  stored warning until their next build, so both spellings still count. */
+const STAMPED_BUILD_FAILURE =
+  /^(?:Sandbox image|devcontainer) build failed at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC:/u;
+const BUILD_FAILURE_PREFIX = /^(?:Sandbox image|devcontainer) build failed(?: at [^:]+ UTC)?: /u;
+
 /** The first sentence of a message, cut to `limit` characters. */
 function firstSentence(message: string, limit = 220): string {
   const sentence = /^.*?[.!?](?=\s|$)/su.exec(message.trim())?.[0] ?? message.trim();
@@ -157,9 +164,7 @@ function firstSentence(message: string, limit = 220): string {
  *  image. Anything else — a build that failed during a start or an update
  *  included — is reported as the warning it is, without a rebuild to retry. */
 export function sandboxWarningKind(message: string): SandboxNoticeKind {
-  return /^devcontainer build failed at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC:/u.test(message)
-    ? 'rebuild'
-    : 'warning';
+  return STAMPED_BUILD_FAILURE.test(message) ? 'rebuild' : 'warning';
 }
 
 function mentionsBusySession(message: string): boolean {
@@ -250,8 +255,6 @@ export function sandboxNoticeSubtitle(
           }).format(notice.occurredAt);
   }
   // Without a recognized cause the line starts the server's own first sentence.
-  const cause =
-    notice.reason ??
-    firstSentence(notice.detail.replace(/^devcontainer build failed(?: at [^:]+ UTC)?: /u, ''), 80);
+  const cause = notice.reason ?? firstSentence(notice.detail.replace(BUILD_FAILURE_PREFIX, ''), 80);
   return [when, cause || 'tap for details'].filter(Boolean).join(' · ');
 }

@@ -98,7 +98,7 @@ describe('storage shortfall', () => {
   });
 
   it('is absent for anything that is not a storage refusal', () => {
-    expect(parseStorageShortfall('devcontainer build failed: exit code 1')).toBeUndefined();
+    expect(parseStorageShortfall('Sandbox image build failed: exit code 1')).toBeUndefined();
     expect(parseStorageShortfall('')).toBeUndefined();
   });
 });
@@ -118,16 +118,23 @@ describe('sandbox notice', () => {
   });
 
   it('still reports a message it does not recognize', () => {
-    const message = 'devcontainer build failed: feature install exited 1. See the build log.';
+    const message = 'Sandbox image build failed: feature install exited 1. See the build log.';
     const notice = sandboxNotice('start', message);
     expect(notice).toEqual({
       kind: 'start',
       title: 'Start failed',
-      summary: 'devcontainer build failed: feature install exited 1.',
+      summary: 'Sandbox image build failed: feature install exited 1.',
       detail: message,
     });
     // No recognized cause: the line starts the server's own first sentence.
     expect(sandboxNoticeSubtitle(notice)).toBe('feature install exited 1.');
+    // Servers released before the sandbox naming still open with "devcontainer";
+    // left unstripped, the subtitle would repeat that prefix instead of the cause.
+    expect(
+      sandboxNoticeSubtitle(
+        sandboxNotice('start', message.replace('Sandbox image', 'devcontainer')),
+      ),
+    ).toBe('feature install exited 1.');
     expect(sandboxNoticeSubtitle(sandboxNotice('action', ''))).toBe('tap for details');
     expect(sandboxNoticeSubtitle(sandboxNotice('action', `${'long '.repeat(40)}.`))).toHaveLength(
       80,
@@ -135,9 +142,15 @@ describe('sandbox notice', () => {
   });
 
   it('tells a failed image build from any other server warning', () => {
+    // The current server's wording and the one stored by older servers alike;
+    // missing either, a failed rebuild would lose its retry.
     expect(sandboxWarningKind(LEGACY)).toBe('rebuild');
+    expect(sandboxWarningKind('Sandbox image build failed at 2026-12-24 08:57 UTC: exit 1')).toBe(
+      'rebuild',
+    );
     // Without the stamp it is not the rebuild's failure: offering a rebuild
     // without cache as its retry would run an action nobody asked for.
+    expect(sandboxWarningKind('Sandbox image build failed: exit 1')).toBe('warning');
     expect(sandboxWarningKind('devcontainer build failed: exit 1')).toBe('warning');
     // A warning about something else must not read as a rebuild that never ran.
     const warning = 'Runner supervisor is disabled after boundary attestation failed.';

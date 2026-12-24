@@ -65,7 +65,7 @@ export const APP_HELP_TOPICS: readonly AppHelpTopic[] = [
     title: 'Projects and sessions',
     summary: 'How projects, sandboxes and sessions relate.',
     details:
-      'A project is either an empty local project or a GitHub repository, and gets its own sandbox container on the server. A session is one conversation with one agent and works on its own branch with its own copy of the files, so several sessions can run in parallel without interfering. Start a new session from the project or with the plus button on the home screen.',
+      "A project is either an empty local project or a GitHub repository, and gets its own sandbox container on the server. A session is one conversation with one agent and works on its own branch with its own copy of the files, so several sessions can run in parallel without interfering. Start a new session from the project or with the plus button on the home screen. When the sandbox needs a fresh image, for example after a change to the repository's .devcontainer configuration, use Project settings → Sandbox → Rebuild.",
     appLink: 'verity://project/new',
     docsPath: 'docs/getting-started.md',
     // Bare "project" and "session" appear in almost every settings question, so
@@ -80,6 +80,7 @@ export const APP_HELP_TOPICS: readonly AppHelpTopic[] = [
       'what is a session',
       'sandbox',
       'container',
+      'rebuild',
       'branch',
       'parallel',
     ],

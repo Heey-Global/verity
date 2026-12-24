@@ -14,7 +14,7 @@ export type BuilderAdmissionState =
   | { state: 'incomplete'; missing: string[] };
 
 const NOT_PROVISIONED_MESSAGE =
-  "This host's devcontainer builder predates managed build admission, so builds run without host storage admission. Re-run the verified Verity installer once on the host to provision it.";
+  "This host's sandbox image builder predates managed build admission, so builds run without host storage admission. Re-run the verified Verity installer once on the host to provision it.";
 
 export function builderAdmissionMessage(admission: BuilderAdmissionState): string {
   switch (admission.state) {
