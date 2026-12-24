@@ -177,6 +177,8 @@ export function createBrokeredToolApprovalStore(db: Kysely<Database>, now = Date
           .set({ status: 'consumed' })
           .where('binding_digest', '=', digest)
           .where('status', '=', 'approved')
+          // An interrupted session or project approval keeps its own recovery path.
+          .where('scope', '=', 'once')
           .where('decided_at', '<=', new Date(now() - APPROVAL_REDEMPTION_TTL_MS))
           .execute();
         // A retry has a new invocation/MAC but must find the original unanswered consent.

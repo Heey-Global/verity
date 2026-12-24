@@ -194,6 +194,20 @@ it('asks again for an identical request once an approved receipt expired unredee
   expect(await store.listApproved('session')).toEqual([]);
 });
 
+it('leaves an expired interrupted session approval to its own recovery', async () => {
+  const pending = await store.createOrFindPending(input);
+  await store.decide(pending.id, 'session', true, 'manager', 'session');
+  now += APPROVAL_REDEMPTION_TTL_MS;
+  expect((await store.createOrFindPending({ ...input, invocationId: 'retry' })).id).toBe(
+    pending.id,
+  );
+  expect(await store.get(pending.id, 'session')).toMatchObject({
+    status: 'approved',
+    scope: 'session',
+  });
+  expect((await store.listReopenable('session'))[0]?.id).toBe(pending.id);
+});
+
 it('reopens a denial only through the explicit session-scoped operation', async () => {
   const pending = await store.createOrFindPending(input);
   expect(await store.reopen(pending.id, 'session')).toBeUndefined();
