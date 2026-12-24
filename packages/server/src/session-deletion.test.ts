@@ -377,17 +377,17 @@ it('persists cleanup blockers across restart without reporting false completion'
   }
 });
 
-it('exposes only bounded deletion statistics and identifies legacy age gaps', () => {
+it('exposes only bounded deletion statistics and identifies legacy age gaps', async () => {
   const rows = [
     { payload: JSON.stringify({ queuedAt: 100, failures: 9, reason: 'runtime_waiting' }) },
   ];
-  expect(deletionDiagnostics(rows, 500)).toMatchObject({
+  expect(await deletionDiagnostics(rows, 500)).toMatchObject({
     pending: 1,
     oldestAgeMs: 400,
     maxAttempts: 9,
     bytes: null,
   });
-  const summary = deletionDiagnostics(
+  const summary = await deletionDiagnostics(
     [...rows, { payload: '{"reason":"private path","failures":3}' }, { payload: 'malformed' }],
     500,
   );

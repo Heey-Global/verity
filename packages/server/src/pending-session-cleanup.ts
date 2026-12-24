@@ -256,12 +256,17 @@ export function createSessionCleanupProcessor(options: {
           }
           // The cascade can reintroduce scoped keys after initial queueing.
           // Keep the durable bindings intact and resolve files by backend name.
-          const result = await options.purgeArtifacts(projectId, {
-            ...record,
-            bindings: record.bindings.map((binding) => ({
+          const bindings = new Map<string, PendingSessionCleanup['bindings'][number]>();
+          for (const binding of record.bindings) {
+            const normalized = {
               ...binding,
               backend: binding.backend.split('#')[0] ?? binding.backend,
-            })),
+            };
+            bindings.set(bindingKey(normalized), normalized);
+          }
+          const result = await options.purgeArtifacts(projectId, {
+            ...record,
+            bindings: [...bindings.values()],
           });
           if (result === 'clean') step.artifactsDeleted = true;
           else if (result === 'unsafe') {

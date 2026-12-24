@@ -507,7 +507,10 @@ it('resolves personal backend keys from the cascade before artifact cleanup', as
       ...f.options,
       refreshBindings: async () => bindings,
       purgeArtifacts,
-    }).runSession(f.record.sessionId, { ...f.record, bindings });
+    }).runSession(f.record.sessionId, {
+      ...f.record,
+      bindings: [{ backend: 'codex', backendSessionId: 'thread' }],
+    });
     expect(purgeArtifacts).toHaveBeenCalledWith(
       'project',
       expect.objectContaining({ bindings: [{ backend: 'codex', backendSessionId: 'thread' }] }),

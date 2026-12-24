@@ -1,3 +1,5 @@
+import type { Database } from '@verity/store';
+import type { Kysely } from 'kysely';
 import { z } from 'zod';
 
 const reason = z.enum([
@@ -34,13 +36,36 @@ export const deletionDiagnosticsSchema = z.object({
   reasons: z.array(z.object({ reason, count })).max(reason.options.length),
 });
 
-export function deletionDiagnostics(rows: { payload: string }[], now = Date.now()) {
+export async function* pendingDeletionRows(db: Kysely<Database>) {
+  const query = db
+    .selectFrom('session_deletions')
+    .select(['session_id', 'payload'])
+    .where('cleanup_pending', '=', true)
+    .orderBy('session_id')
+    .limit(100);
+  let after: string | undefined;
+  for (;;) {
+    const rows: { session_id: string; payload: string }[] = await (
+      after === undefined ? query : query.where('session_id', '>', after)
+    ).execute();
+    yield* rows;
+    if (rows.length < 100) return;
+    after = rows.at(-1)!.session_id;
+  }
+}
+
+export async function deletionDiagnostics(
+  rows: AsyncIterable<{ payload: string }> | { payload: string }[],
+  now = Date.now(),
+) {
   const counts = new Map<CleanupReason, number>();
   let oldestAgeMs: number | null = null;
   let unknownAge = 0,
     attempts = 0,
     maxAttempts = 0;
-  for (const row of rows) {
+  let pending = 0;
+  for await (const row of rows) {
+    pending++;
     let state: { reason?: unknown; failures?: unknown; queuedAt?: unknown } | null;
     try {
       state = JSON.parse(row.payload) as typeof state;
@@ -60,7 +85,7 @@ export function deletionDiagnostics(rows: { payload: string }[], now = Date.now(
     }
   }
   return {
-    pending: rows.length,
+    pending,
     oldestAgeMs: unknownAge ? null : oldestAgeMs,
     unknownAge,
     attempts,
