@@ -158,3 +158,51 @@ describe('durable backup schedule', () => {
     }
   });
 });
+it('reports only a safe failure before saving it and clears it after recovery', async () => {
+  const f = fixture();
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    const scheduler = new BackupScheduler({
+      ...f.dependencies,
+      capture: async (_, stage) => {
+        stage('database');
+        throw Object.assign(new Error('/secret/token'), { code: '25P03' });
+      },
+    });
+    await scheduler.tick();
+    const expected = { stage: 'database', reason: 'database-disconnected' };
+    expect(f.state().attempt?.failure).toEqual(expected);
+    expect(log).toHaveBeenCalledWith(
+      JSON.stringify({
+        event: 'backup-capture-failed',
+        kind: 'scheduled',
+        startedAt: f.dependencies.now(),
+        ...expected,
+      }),
+    );
+    expect(JSON.stringify(f.state())).not.toContain('secret');
+    f.advance(DEFAULT_BACKUP_INTERVAL_MS);
+    await new BackupScheduler(f.dependencies).tick();
+    expect(f.state().attempt?.failure).toBeNull();
+    expect(f.state().failures).toBe(0);
+  } finally {
+    log.mockRestore();
+  }
+});
+it('keeps the safe log and crash marker if persisting a failure fails', async () => {
+  const f = fixture();
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    f.setCapture(async () => {
+      f.dependencies.update = async () => {
+        throw new Error('write failed');
+      };
+      throw new Error('private');
+    });
+    await expect(new BackupScheduler(f.dependencies).tick()).rejects.toThrow('write failed');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('"reason":"unknown"'));
+    expect(f.state().attempt?.failure?.reason).toBe('interrupted');
+  } finally {
+    log.mockRestore();
+  }
+});

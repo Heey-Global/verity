@@ -3,9 +3,9 @@ import { z } from 'zod';
 import { readBounded, writeDurable } from './repository.js';
 
 export const backupAlertMessages = {
-  'stale-backup': 'No recent backup. Check the destination and run a backup.',
+  'stale-backup': 'No recent backup. Open Backup in Settings to check the last attempt.',
   'consecutive-failures':
-    'Backups failed repeatedly. Check the destination and available disk space.',
+    'Backups failed repeatedly. Open Backup in Settings to check the last attempt.',
   'destination-unavailable':
     'Backup destination or marker is unavailable. Restore the configured mount and marker.',
   'destination-unwritable':

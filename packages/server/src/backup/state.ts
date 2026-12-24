@@ -2,6 +2,7 @@ import { isBackupRecipient } from '@verity/vault';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { attemptSchema } from './diagnostics.js';
 import { z } from 'zod';
 import { readBounded, writeDurable } from './repository.js';
 import { withRepositoryLock } from './repository-lock.js';
@@ -34,6 +35,7 @@ const schema = z
         paused: z.boolean(),
         lastSuccess: time,
         lastAttempt: time,
+        attempt: attemptSchema.optional(),
         failures: z.number().int().nonnegative(),
       })
       .strict(),

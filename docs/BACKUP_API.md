@@ -59,6 +59,19 @@ or null), `capturing` (true only while a capture runs), `keyGeneration` (non-sec
 increases with each confirmed key replacement), `lastProbe` and `probe`. A setup or
 replacement confirmation for an offer that expired or was replaced returns 410 with
 `{ error: "backup key offer expired" }`; only a new offer can succeed.
+
+The optional `attempt` describes the most recent recorded capture. Its
+`startedAt` is Unix milliseconds. A null `failure` means success. On failure,
+`stage` identifies the operation and `reason` is a closed diagnostic code.
+A scheduled reservation left unfinished by a restart reports an interruption.
+Older records may lack diagnostics. Never display unknown codes verbatim.
+The PostgreSQL upgrade preparation stores its own `diagnostic` and `updatedAt`
+so later captures cannot change the cause shown for a stopped upgrade.
+Correlate the time with the server's `backup-capture-failed` event by `kind`
+(`scheduled` or `pre-update`). The event contains no exception or file data.
+A pre-update deadline can expire while waiting for another operation, before
+any capture begins. This failure appears in upgrade preparation and the log.
+
 Before the first successful backup, `stale-backup` counts from setup, so a fresh
 setup does not report a missing backup. `lastProbe` is null until a complete probe succeeds, then
 contains the authenticated repository, sequence and completion time. It describes

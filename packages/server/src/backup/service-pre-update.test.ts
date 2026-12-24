@@ -130,7 +130,7 @@ it('waits for a scheduled capture instead of failing beside it', async () => {
 it('reports a failed capture and takes no snapshot while backups are paused', async () => {
   const backup = await configuredService();
   captureInstallation.mockRejectedValueOnce(new Error('destination is full'));
-  await expect(backup.capturePreUpdate()).rejects.toThrow('destination is full');
+  await expect(backup.capturePreUpdate()).rejects.toThrow('Pre-update backup failed: unknown');
   expect((await backup.status()).lastSuccess).toBeNull();
   await backup.setPaused(true);
   expect(await backup.takesPreUpdateSnapshots()).toBe(false);
@@ -150,6 +150,6 @@ it('gives up when the caller aborts the wait', async () => {
   const controller = new AbortController();
   const waiting = backup.capturePreUpdate(controller.signal);
   controller.abort(new Error('upgrade cancelled'));
-  await expect(waiting).rejects.toThrow('upgrade cancelled');
+  await expect(waiting).rejects.toThrow('interrupted');
   expect(captureInstallation).toHaveBeenCalledOnce();
 });

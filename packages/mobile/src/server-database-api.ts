@@ -1,3 +1,4 @@
+import { backupDiagnosticSchema } from './backup-api.js';
 import { z } from 'zod';
 
 import type { ServerUpdateOperation, TransportRequestInit } from './api.js';
@@ -34,6 +35,7 @@ const preparationSchema = z.object({
   idempotencyKey: z.string(),
   toMajor: major,
   state: z.enum(['backing-up', 'failed', 'handed-over']),
+  diagnostic: backupDiagnosticSchema.optional().catch(undefined),
   backup: z.enum(['captured', 'skipped', 'unavailable']).nullable(),
   failure: z
     .enum([

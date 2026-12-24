@@ -18,6 +18,7 @@ import { Image, Linking, Modal, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
+import { diagnosticText } from './backup/diagnosticText';
 import { Icon } from '../Icon';
 import { BrandTile, Button, PhaseBar, Text } from '../ui';
 
@@ -46,7 +47,9 @@ export interface TrackedUpgrade {
   readonly toMajor: number;
 }
 
-type OverlayProgress = UpgradeProgress | { readonly kind: 'backup-failed' };
+type OverlayProgress =
+  | UpgradeProgress
+  | { readonly kind: 'backup-failed'; issue?: ReturnType<typeof diagnosticText> | undefined };
 
 export function PostgresUpgradeOverlay({
   client,
@@ -112,7 +115,13 @@ export function PostgresUpgradeOverlay({
         // The Updater owns it from here: the download, not the backup.
         setProgress({ kind: 'running', step: 1 });
         setHandedOver(next.updateId);
-      } else if (next.kind === 'backup-failed') setProgress({ kind: 'backup-failed' });
+      } else if (next.kind === 'backup-failed')
+        setProgress({
+          kind: 'backup-failed',
+          issue: database?.preparation?.diagnostic
+            ? diagnosticText(database.preparation.diagnostic)
+            : undefined,
+        });
       else if (next.kind === 'not-started' || unknown >= SETTLE_POLLS)
         // A record that never shows up again leaves nothing to wait for; the backup runs
         // before anything changes, so the database is untouched either way.
@@ -178,6 +187,7 @@ export function PostgresUpgradeOverlay({
     return (
       <Modal visible animationType="fade" onRequestClose={onFinished}>
         <BackupFailedView
+          issue={progress.issue}
           upgrade={upgrade}
           onCancel={onFinished}
           onWithoutBackup={async () => {
@@ -321,6 +331,7 @@ function MaintenanceView({
 
 /** The backup failed before anything changed; going on without one is a choice. */
 function BackupFailedView({
+  issue,
   upgrade,
   onCancel,
   onWithoutBackup,
@@ -328,6 +339,7 @@ function BackupFailedView({
   upgrade: TrackedUpgrade;
   onCancel: () => void;
   onWithoutBackup: () => Promise<void>;
+  issue?: ReturnType<typeof diagnosticText> | undefined;
 }) {
   const { theme } = useUnistyles();
   const insets = useSafeAreaInsets();
@@ -346,6 +358,14 @@ function BackupFailedView({
         <Text style={styles.lead}>
           {`The upgrade hasn’t started. Verity is still running on PostgreSQL ${String(upgrade.fromMajor)} and your data is unchanged.`}
         </Text>
+        {issue ? (
+          <View style={styles.details}>
+            <Text variant="title" style={styles.centered}>
+              {issue.title}
+            </Text>
+            <Text style={styles.lead}>{issue.message}</Text>
+          </View>
+        ) : null}
       </View>
       <View style={styles.footer}>
         <Text variant="footnote" tone="muted" style={styles.centered}>

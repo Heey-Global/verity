@@ -54,12 +54,12 @@ export function backupAlertText(code: string): { title: string; message: string 
     case 'stale-backup':
       return {
         title: 'No recent backup',
-        message: 'The last backups did not finish. Check the server’s disk and backup folder.',
+        message: 'Check the last attempt and make sure scheduled backups are running.',
       };
     case 'consecutive-failures':
       return {
         title: 'Backups keep failing',
-        message: 'Check the free disk space and the backup folder on the server.',
+        message: 'Ask your administrator to check the server log for the last attempt.',
       };
     case 'destination-unavailable':
       return {

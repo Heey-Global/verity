@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { diagnose, diagnosticSchema, type Diagnostic } from './backup/diagnostics.js';
 import { z } from 'zod';
 import type { UpdateOperation } from './self-update/update-operation.js';
 
@@ -29,6 +30,7 @@ export interface PostgresUpgradePreparationView {
   readonly toMajor: number;
   readonly state: 'backing-up' | 'failed' | 'handed-over';
   readonly backup: PreparationBackup | null;
+  readonly diagnostic?: Diagnostic;
   readonly failure: PreparationFailure | null;
   /** The Updater's operation, once it accepted the request. */
   readonly updateId: string | null;
@@ -43,6 +45,7 @@ const recordSchema = z
     // `handing-over` is on file only while the Updater is being asked.
     state: z.enum(['backing-up', 'handing-over', 'failed', 'handed-over']),
     backup: z.enum(['captured', 'skipped', 'unavailable']).nullable(),
+    diagnostic: diagnosticSchema.optional(),
     failure: z
       .enum([
         'backup-failed',
@@ -171,6 +174,7 @@ export class PostgresUpgradePreparation {
       state: record.state === 'handing-over' ? 'backing-up' : record.state,
       backup: record.backup,
       failure: record.failure,
+      ...(record.diagnostic ? { diagnostic: record.diagnostic } : {}),
       updateId: record.updateId,
       updatedAt: record.updatedAt,
     };
@@ -312,21 +316,19 @@ export class PostgresUpgradePreparation {
       try {
         await this.options.backup!.capturePreUpdate();
       } catch (error) {
-        this.options.onError?.(error);
-        // Stopped by the Server shutting down, not by the destination.
-        const interrupted =
-          error instanceof Error &&
-          (error.name === 'AbortError' || error.message === 'Backup service is closed');
+        const diagnostic = diagnose(error, 'preparation');
+        const interrupted = diagnostic.reason === 'interrupted';
         release();
-        await this.persist(
-          this.record(
+        await this.persist({
+          ...this.record(
             input,
             'failed',
             null,
             interrupted ? 'backup-interrupted' : 'backup-failed',
             null,
           ),
-        );
+          diagnostic,
+        });
         return;
       }
       const capturedAt = new Date(this.now()).toISOString();

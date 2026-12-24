@@ -58,12 +58,18 @@ describe('confirmed host-only backup state', () => {
       }));
       await restarted.update((state) => ({
         ...state,
-        schedule: { ...state.schedule, lastAttempt: 2000, failures: 1 },
+        schedule: {
+          ...state.schedule,
+          lastAttempt: 2000,
+          attempt: { startedAt: 2000, failure: { stage: 'identity', reason: 'identity-timeout' } },
+          failures: 1,
+        },
       }));
       expect((await store.load())!.schedule).toMatchObject({
         paused: true,
         failures: 1,
         lastAttempt: 2000,
+        attempt: { startedAt: 2000, failure: { stage: 'identity', reason: 'identity-timeout' } },
       });
       await expect(new BackupStateStore(root, randomUUID()).load()).rejects.toThrow(
         'state is invalid',

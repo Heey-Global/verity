@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+export const backupDiagnosticSchema = z.object({
+  stage: z.string().max(32),
+  reason: z.string().max(40),
+});
 /** A restore probe as the server reports it. The server keeps no key in it.
  *  `status` and `phase` stay plain strings so a newer server's values do not
  *  make the whole backup status unreadable. */
@@ -24,6 +28,13 @@ export const backupStatusSchema = z.discriminatedUnion('available', [
     paused: z.boolean().optional(),
     intervalMs: z.number().optional(),
     lastSuccess: z.number().nullable().optional(),
+    attempt: z
+      .object({
+        startedAt: z.number().int().nonnegative(),
+        failure: backupDiagnosticSchema.nullable(),
+      })
+      .optional()
+      .catch(undefined),
     capturing: z.boolean().optional(),
     keyGeneration: z.number().optional(),
     lastProbe: z.object({ finishedAt: z.number(), sequence: z.number() }).nullable().optional(),
