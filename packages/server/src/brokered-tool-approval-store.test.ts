@@ -182,6 +182,12 @@ it('asks again for an identical request once an approved receipt expired unredee
   expect(fresh.id).not.toBe(pending.id);
   expect(fresh).toMatchObject({ status: 'pending', decidedAt: null, scope: null });
   expect(await store.listPending('session')).toEqual([fresh]);
+  // Retired, but still an answered once-only decision for the history.
+  expect(await store.get(pending.id, 'session')).toMatchObject({
+    status: 'consumed',
+    scope: 'once',
+    decidedBy: 'manager',
+  });
   // The expired receipt neither runs nor offers a second card through Review.
   expect(await store.consume(pending.id, input, 'redemption')).toBeUndefined();
   expect(await store.listReopenable('session')).toEqual([]);

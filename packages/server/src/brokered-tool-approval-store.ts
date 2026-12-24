@@ -170,10 +170,11 @@ export function createBrokeredToolApprovalStore(db: Kysely<Database>, now = Date
         }
         // An approved single-use receipt nobody redeemed in time can never run. Left in
         // place it would answer every identical retry with approval_expired, and only a
-        // manual Review would recover; retire it like Review does, so the retry asks anew.
+        // manual Review would recover; retire it, so the retry asks anew. The scope stays,
+        // so a decision whose notice is not recorded yet still reaches the history.
         await tx
           .updateTable('brokered_tool_approvals')
-          .set({ status: 'consumed', scope: null })
+          .set({ status: 'consumed' })
           .where('binding_digest', '=', digest)
           .where('status', '=', 'approved')
           .where('decided_at', '<=', new Date(now() - APPROVAL_REDEMPTION_TTL_MS))
