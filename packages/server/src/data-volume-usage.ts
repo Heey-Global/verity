@@ -58,6 +58,7 @@ export const REGULAR_REASONS = [
 ] as const;
 type RegularReason = (typeof REGULAR_REASONS)[number];
 export type DataVolumeSchedule = {
+  eventLoop?: ReturnType<MaintenanceLoad['diagnostics']>;
   mode: 'quiet' | 'regular';
   reason?: RegularReason;
   nextAt: string | null;
@@ -252,7 +253,7 @@ export class DataVolumeUsage {
       continueAfterMs?: number;
       /** Load signals; without them every continuation keeps the regular spacing. */
       load?: Pick<MaintenanceLoad, 'busy' | 'check' | 'settle'> &
-        Partial<Pick<MaintenanceLoad, 'watch'>>;
+        Partial<Pick<MaintenanceLoad, 'watch' | 'cancelPause' | 'diagnostics'>>;
       quietContinueAfterMs?: number;
       /** Test seams for filesystems and permissions a test cannot create. */
       lstat?: typeof lstat;
@@ -263,6 +264,7 @@ export class DataVolumeUsage {
 
   stop(): Promise<void> {
     this.shutdown.abort();
+    this.deps.load?.cancelPause?.();
     clearTimeout(this.continuation);
     this.continuation = undefined;
     this.plan = undefined;
@@ -274,6 +276,7 @@ export class DataVolumeUsage {
   runOnce(): Promise<void> {
     if (this.shutdown.signal.aborted) return Promise.resolve();
     if (this.flight) return this.flight;
+    this.deps.load?.cancelPause?.();
     clearTimeout(this.continuation);
     this.continuation = undefined;
     this.plan = undefined;
@@ -356,6 +359,7 @@ export class DataVolumeUsage {
       complete: this.lastComplete ?? null,
       round: this.progress(),
       schedule: {
+        ...(this.deps.load?.diagnostics ? { eventLoop: this.deps.load.diagnostics() } : {}),
         mode: this.plan?.mode ?? 'regular',
         ...(this.plan?.reason ? { reason: this.plan.reason } : {}),
         nextAt: this.plan ? new Date(this.plan.at).toISOString() : null,
@@ -408,7 +412,7 @@ export class DataVolumeUsage {
       // mostly measure this run's own work.
       const busy = this.deps.load.busy();
       if (busy) reason = `load-${busy}`;
-      this.deps.load.settle();
+      else this.deps.load.settle();
     }
     const quiet = Math.min(this.deps.quietContinueAfterMs ?? QUIET_CONTINUE_AFTER_MS, regular);
     return reason === undefined

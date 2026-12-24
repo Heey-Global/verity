@@ -807,6 +807,17 @@ it('retains storage pinning reasons through the diagnostics schema', async () =>
 
 it('keeps the cause and time of data volume checkpoint faults', () => {
   const dataVolume = {
+    schedule: {
+      mode: 'regular',
+      reason: 'load-event-loop',
+      nextAt: null,
+      lastRun: null,
+      eventLoop: {
+        utilizationLimit: 0.6,
+        p95LimitMs: 100,
+        lastPause: { measuredAt: new Date(0).toISOString(), utilization: 0.62, p95Ms: 22 },
+      },
+    },
     checkpointIssue: 'invalid',
     checkpointProblem: { at: new Date(0).toISOString(), kind: 'root-changed', reason: 'device' },
     checkpointWrittenAt: new Date(0).toISOString(),

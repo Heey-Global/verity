@@ -1,3 +1,4 @@
+import { MaintenanceLoad } from './maintenance-load.js';
 import { execFileSync } from 'node:child_process';
 import {
   linkSync,
@@ -788,6 +789,48 @@ describe('quiet continuation', () => {
   }
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('measures only eligible pauses and releases monitors on replacement, check and stop', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { root } = fixture();
+    const disable = vi.fn();
+    const measure = vi.fn(() => ({ active: 43, idle: 57, utilization: 0.43 }));
+    let building = true;
+    const load = new MaintenanceLoad({
+      builds: () => building,
+      inFlight: () => [],
+      cpus: () => 4,
+      loadavg: () => [1],
+      eventLoop: measure,
+      delayMonitor: () => ({
+        enable: () => true,
+        disable,
+        reset: () => undefined,
+        count: 100,
+        percentile: () => 21e6,
+      }),
+    });
+    const scan = new DataVolumeUsage({ root, entryBudget: 1, load });
+    await scan.runOnce();
+    expect(measure).not.toHaveBeenCalled();
+    building = false;
+    await scan.runOnce();
+    expect(measure).toHaveBeenCalledTimes(1);
+    await scan.runOnce();
+    expect(disable).toHaveBeenCalledTimes(1);
+    await advance(scan, 4);
+    expect(measure).toHaveBeenCalledTimes(2);
+    await advance(scan, 1);
+    // The pause monitor and the separate in-run pressure monitor both stop.
+    expect(disable).toHaveBeenCalledTimes(3);
+    expect(scan.diagnostics().schedule.eventLoop).toEqual({
+      utilizationLimit: 0.6,
+      p95LimitMs: 100,
+      lastPause: { utilization: 0.43, p95Ms: 21, measuredAt: new Date().toISOString() },
+    });
+    await scan.stop();
+    expect(disable).toHaveBeenCalledTimes(4);
   });
 
   it('continues after five quiet minutes and at least doubles entries per hour with identical totals', async () => {

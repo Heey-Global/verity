@@ -16,10 +16,12 @@ const hasTools = ['jq', 'timeout', 'flock'].every(
 const describeHost = hasTools ? describe : describe.skip;
 function collect(
   options: {
+    cancellations?: boolean;
     structured?: boolean;
     failRuntime?: boolean;
     many?: boolean;
     bytes?: boolean;
+    oversized?: boolean;
     events?: boolean;
   } = {},
 ) {
@@ -32,19 +34,33 @@ function collect(
   writeFileSync(
     join(bin, 'journalctl'),
     `#!/usr/bin/env node
+if(!process.argv.includes('--reverse')) process.exit(2);
 const kernel = process.argv.includes('_TRANSPORT=kernel');
 if (!kernel && process.env.TEST_FAIL_RUNTIME === '1') process.exit(1);
 const message = kernel ? 'Killed process 123 (private-name), docker-${'a'.repeat(64)}.scope credential' : 'containerManager.WaitPID failed EOF credential';
 // Keep generated timestamps distinct when emission crosses a second boundary.
 const now = Date.now();
-const row = (index) => JSON.stringify({ __REALTIME_TIMESTAMP: String((now - 5000 - index * 1000) * 1000), MESSAGE: message });
+const row = (index) => JSON.stringify({ __REALTIME_TIMESTAMP: String((now - 5000 - index * 1000) * 1000), MESSAGE: !kernel && index===0 && (process.env.TEST_MANY==='1'||process.env.TEST_BYTES==='1') ? 'dockerd error credential' : message });
+if (!kernel && process.env.TEST_CANCELLATIONS === '1') {
+  const request = 'time="2026-12-24T15:11:42.460161467+01:00" level=info msg="request cancelled by client" ' +
+    'error="write unix /run/docker.sock->@: write: broken pipe" method=GET module=api ' +
+    'request-url="/v1.56/events?filters=%7B%22type%22%3A%7B%22container%22%3Atrue%7D%7D' +
+    '&since=1798121380.000000000&until=1798121501.000000000" status=499 vars="map[version:1.56]"';
+  const messages = [request, request.replace('level=info','level=error'), request.replace('499','500'),
+    request.replace('/events?', '/containers/json?'), request.replace('broken pipe','connection reset'), request];
+  for (const [index,MESSAGE] of messages.entries()) {
+    console.log(JSON.stringify({...JSON.parse(row(index)), MESSAGE,
+      _SYSTEMD_UNIT: index === 5 ? 'containerd.service' : 'docker.service'}));
+  }
+  process.exit(0);
+}
 if(!kernel && process.env.TEST_STRUCTURED==='1'){
   for(const [index,level] of [30,40,50].entries()) console.log(JSON.stringify({...JSON.parse(row(index)),MESSAGE:JSON.stringify({level,msg:'activity',failed:2,error:'credential'})}));
   process.exit(0);
 }
 const count = process.env.TEST_MANY === '1' ? 2001 : 1;
 for (let index = 0; index < count; index++) process.stdout.write(row(index) + '\\n');
-if (process.env.TEST_BYTES === '1') process.stdout.write(JSON.stringify({__REALTIME_TIMESTAMP: String((now - 5000) * 1000), MESSAGE: 'x'.repeat(1048576)}) + '\\n');
+if (process.env.TEST_BYTES === '1') process.stdout.write(JSON.stringify({__REALTIME_TIMESTAMP: String((now - 9000) * 1000), MESSAGE: 'x'.repeat(1048576)}) + '\\n');
 `,
     { mode: 0o755 },
   );
@@ -55,6 +71,11 @@ if (process.env.TEST_EVENTS !== '1') process.exit(1);
 for (const [Action, Attributes] of [['die', {exitCode:'137', secret:'credential'}], ['kill', {signal:'9'}], ['oom', {}]]) {
   console.log(JSON.stringify({Type:'container', Action, time:Math.floor(Date.now()/1000)-5, Actor:{ID:'${'b'.repeat(64)}', Attributes}}));
 }
+if (process.env.TEST_OVERSIZED === '1') {
+  process.stdout.write(JSON.stringify({padding:'x'.repeat(2097152)}), () => {
+    require('node:fs').writeFileSync(process.env.VERITY_HOST_DIAGNOSTIC_DIR + '/finished', 'yes');
+  });
+}
 `,
     { mode: 0o755 },
   );
@@ -64,10 +85,12 @@ for (const [Action, Attributes] of [['die', {exitCode:'137', secret:'credential'
       PATH: `${bin}:${process.env.PATH}`,
       VERITY_HOST_DIAGNOSTIC_DIR: state,
       VERITY_HOST_RUNTIME_DIR: runtime,
+      TEST_CANCELLATIONS: options.cancellations ? '1' : '0',
       TEST_STRUCTURED: options.structured ? '1' : '0',
       TEST_FAIL_RUNTIME: options.failRuntime ? '1' : '0',
       TEST_MANY: options.many ? '1' : '0',
       TEST_BYTES: options.bytes ? '1' : '0',
+      TEST_OVERSIZED: options.oversized ? '1' : '0',
       TEST_EVENTS: options.events ? '1' : '0',
     },
     encoding: 'utf8',
@@ -75,6 +98,32 @@ for (const [Action, Attributes] of [['die', {exitCode:'137', secret:'credential'
   return { root, state, runtime, result };
 }
 describeHost('host diagnostic exporter', () => {
+  it('drains oversized event streams while retaining only capped complete records', () => {
+    const host = collect({ events: true, oversized: true });
+    try {
+      expect(host.result.status, host.result.stderr).toBe(0);
+      expect(readFileSync(join(host.state, 'finished'), 'utf8')).toBe('yes');
+      const snapshot = hostDiagnosticSnapshotSchema.parse(
+        JSON.parse(readFileSync(join(host.state, 'snapshot.json'), 'utf8')),
+      );
+      expect(snapshot.truncated).toBe(true);
+      expect(snapshot.records.filter((record) => record.source === 'docker')).toHaveLength(3);
+    } finally {
+      rmSync(host.root, { recursive: true, force: true });
+    }
+  });
+  it('excludes only the Docker info cancellation for bounded container events', () => {
+    const host = collect({ cancellations: true });
+    try {
+      expect(host.result.status, host.result.stderr).toBe(0);
+      const raw = readFileSync(join(host.state, 'snapshot.json'), 'utf8');
+      const snapshot = hostDiagnosticSnapshotSchema.parse(JSON.parse(raw));
+      expect(snapshot.records.filter((record) => record.code === 'runtime_error')).toHaveLength(5);
+      expect(raw).not.toContain('broken pipe');
+    } finally {
+      rmSync(host.root, { recursive: true, force: true });
+    }
+  });
   it('ignores structured counters but keeps warning and error events', () => {
     const host = collect({ structured: true });
     try {
@@ -244,6 +293,10 @@ if (Date.now()-since > 120000) {
       });
       expect(snapshot.truncated).toBe(true);
       expect(snapshot.records).toHaveLength(2);
+      expect(snapshot.records).toContainEqual(
+        expect.objectContaining({ source: 'runtime', code: 'runtime_error' }),
+      );
+      expect(JSON.stringify(snapshot)).not.toContain('credential');
     } finally {
       rmSync(host.root, { recursive: true, force: true });
     }
@@ -302,6 +355,10 @@ if (Date.now()-since > 120000) {
       );
       expect(snapshot.truncated).toBe(true);
       expect(snapshot.records).toHaveLength(400);
+      expect(snapshot.records).toContainEqual(
+        expect.objectContaining({ source: 'runtime', code: 'runtime_error' }),
+      );
+      expect(JSON.stringify(snapshot)).not.toContain('credential');
     } finally {
       rmSync(host.root, { recursive: true, force: true });
     }

@@ -11,7 +11,9 @@ export type LoadCheck = { quiet: true } | { quiet: false; reason: LoadReason };
 // availableParallelism can be limited by process affinity or container quotas.
 const CPU_QUIET = 1.5;
 /** Share of time the event loop may be busy between checks. */
-const EVENT_LOOP_QUIET = 0.3;
+// Leave 40% headroom while allowing ordinary background work. Delay
+// independently vetoes a busy pause even below this provisional limit.
+const EVENT_LOOP_QUIET = 0.6;
 /**
  * During a quiet run, the share of the CPU time the scan leaves that other work
  * takes, and that pauses the run once it holds for FOREIGN_CPU_WINDOWS windows in
@@ -135,13 +137,87 @@ export class MaintenanceLoad {
     return undefined;
   }
 
-  /** Starts the event loop interval the next {@link check} judges, leaving earlier work out. */
+  private pauseMonitor: DelayMonitor | undefined;
+  private lastPause: {
+    measuredAt: string;
+    utilization: number | null;
+    p95Ms: number | null;
+  } | null = null;
+
+  diagnostics() {
+    return {
+      utilizationLimit: EVENT_LOOP_QUIET,
+      p95LimitMs: EVENT_LOOP_PRESSURE_MS,
+      lastPause: this.lastPause,
+    };
+  }
+
+  cancelPause(): void {
+    this.utilization = undefined;
+    try {
+      this.pauseMonitor?.disable();
+    } catch {
+      // The interval is discarded even if the monitor cannot be stopped.
+    }
+    this.pauseMonitor = undefined;
+  }
+
+  /** Start both measurements after the scan has finished. */
   settle(): void {
+    this.cancelPause();
+    try {
+      this.pauseMonitor = this.deps.delayMonitor
+        ? this.deps.delayMonitor()
+        : monitorEventLoopDelay({ resolution: 20 });
+      if (this.pauseMonitor.enable() === false) this.cancelPause();
+    } catch {
+      this.cancelPause();
+    }
     try {
       this.utilization = (this.deps.eventLoop ?? ((p) => performance.eventLoopUtilization(p)))();
     } catch {
       this.utilization = undefined;
     }
+  }
+
+  private finishPause() {
+    let utilization: number | null = null;
+    let p95Ms: number | null = null;
+    try {
+      if (this.utilization) {
+        const sample = this.deps.eventLoop
+          ? this.deps.eventLoop(this.utilization)
+          : performance.eventLoopUtilization(this.utilization);
+        if (
+          sample.active >= 0 &&
+          sample.idle >= 0 &&
+          Number.isFinite(sample.active + sample.idle) &&
+          sample.active + sample.idle > 0 &&
+          sample.utilization >= 0 &&
+          sample.utilization <= 1
+        )
+          utilization = sample.utilization;
+      }
+    } catch {
+      /* Keep the independent delay reading. */
+    }
+    try {
+      const monitor = this.pauseMonitor;
+      if (monitor && Number.isSafeInteger(monitor.count) && monitor.count >= PRESSURE_MIN_SAMPLES) {
+        const delay = monitor.percentile(95) / 1e6;
+        if (Number.isFinite(delay) && delay > 0) p95Ms = delay;
+      }
+    } catch {
+      /* Missing delay vetoes acceleration. */
+    } finally {
+      this.cancelPause();
+    }
+    this.lastPause = {
+      measuredAt: new Date((this.deps.now ?? Date.now)()).toISOString(),
+      utilization,
+      p95Ms,
+    };
+    return this.lastPause;
   }
 
   /**
@@ -218,11 +294,12 @@ export class MaintenanceLoad {
     };
   }
 
-  /** All signals; call it between runs, since the event loop share covers the time since the last call. */
+  /** Consume the pause once, even when another signal vetoes the start. */
   check(): LoadCheck {
-    const busy = this.busy();
-    if (busy) return { quiet: false, reason: busy };
     try {
+      const { utilization, p95Ms } = this.finishPause();
+      const busy = this.busy();
+      if (busy) return { quiet: false, reason: busy };
       const average = (this.deps.loadavg ?? loadavg)()[0];
       const cpus = this.deps.cpus ? this.deps.cpus() : cpuInfo().length;
       // A platform without load averages reports zeros: no signal, not idle.
@@ -235,17 +312,9 @@ export class MaintenanceLoad {
       )
         return { quiet: false, reason: 'unknown' };
       if (average / cpus >= CPU_QUIET) return { quiet: false, reason: 'cpu' };
-      const measure =
-        this.deps.eventLoop ??
-        ((previous?: EventLoopUtilization) => performance.eventLoopUtilization(previous));
-      const total = measure();
-      const previous = this.utilization;
-      this.utilization = total;
-      // The first check has no interval behind it.
-      if (!previous) return { quiet: false, reason: 'unknown' };
-      const share = measure(previous).utilization;
-      if (!Number.isFinite(share)) return { quiet: false, reason: 'unknown' };
-      if (share >= EVENT_LOOP_QUIET) return { quiet: false, reason: 'event-loop' };
+      if (utilization === null || p95Ms === null) return { quiet: false, reason: 'unknown' };
+      if (utilization >= EVENT_LOOP_QUIET || p95Ms >= EVENT_LOOP_PRESSURE_MS)
+        return { quiet: false, reason: 'event-loop' };
     } catch {
       return { quiet: false, reason: 'unknown' };
     }
