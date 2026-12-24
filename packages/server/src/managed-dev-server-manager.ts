@@ -816,7 +816,7 @@ export class ManagedDevServerManager {
     if (projectId === null) return 'clean';
     return this.locked(projectId, async () => {
       const project = await this.options.store.getProject(projectId);
-      if (!project) return 'clean';
+      if (!project || snapshot.instanceIds.length === 0) return 'clean';
       if (project.state !== 'active' || !project.containerName) return 'deferred';
       for (const instanceId of snapshot.instanceIds) {
         const instance = await this.servers.getInstance(instanceId);

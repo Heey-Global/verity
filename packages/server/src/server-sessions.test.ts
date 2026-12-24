@@ -772,6 +772,36 @@ describe('DELETE /sessions/:id', () => {
     },
   );
 
+  it.each([
+    ['clean', false, 'termination_unconfirmed'],
+    ['not-applicable', false, 'termination_unconfirmed'],
+    ['absent', true, 'worktree_owned'],
+    ['absent', false, undefined],
+  ] as const)('resumes without runner identity (%s, shared=%s)', async (result, shared, reason) => {
+    const session = { sessionId: 'old', projectId: null, worktree: '/wt/shared', model: 'm' };
+    if (shared) await ctx.store.createSession({ ...session, sessionId: 'owner' });
+    await ctx.store.queueSessionDeletion('old', JSON.stringify({ session, previewIds: [] }));
+    const remove = vi.fn(async () => {});
+    const server = buildServer({
+      eventStore: ctx.store,
+      bus,
+      conductor,
+      cleanupDeletedSessionRuntime: async () => result,
+      worktrees: { add: async () => '/unused', remove },
+    });
+    try {
+      await server.ready();
+      await vi.waitFor(async () => {
+        const row = await ctx.store.getSessionDeletion('old');
+        if (reason) expect(JSON.parse(row!.payload).reason).toBe(reason);
+        else expect(row?.cleanupPending).toBe(false);
+      });
+      expect(remove).toHaveBeenCalledTimes(reason ? 0 : 1);
+    } finally {
+      await server.close();
+    }
+  });
+
   it('returns 404 for an unknown session', async () => {
     const res = await app.inject({ method: 'DELETE', url: '/sessions/missing' });
     expect(res.statusCode).toBe(404);
