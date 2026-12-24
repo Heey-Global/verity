@@ -1,3 +1,4 @@
+import type { CleanupReason } from './deletion-diagnostics.js';
 import type { EventStore, SessionRecord } from '@verity/store';
 
 export interface SessionDeletionPayload {
@@ -9,6 +10,8 @@ export interface SessionDeletionPayload {
   legacyArtifactsRequired?: boolean;
   legacyArtifactsPurged?: boolean;
   purgedArtifactBindings?: { backend: string; backendSessionId: string }[];
+  reason?: CleanupReason;
+  queuedAt?: number;
   retryAt?: number;
   failures?: number;
   managed?: { sessionId: string; projectId: string | null; instanceIds: string[] };
@@ -67,7 +70,14 @@ export function createSessionDeletionManager(options: {
   beforeDelete?: (id: string, payload: SessionDeletionPayload) => Promise<void>;
   cleanup: (payload: SessionDeletionPayload, terminationConfirmed: boolean) => Promise<boolean>;
   releasePublications?: (payload: SessionDeletionPayload) => Promise<boolean>;
-  report: (id: string, phase: string, outcome: string, elapsedMs: number, error?: unknown) => void;
+  report: (
+    id: string,
+    phase: string,
+    outcome: string,
+    elapsedMs: number,
+    error?: unknown,
+    reason?: CleanupReason,
+  ) => void;
   deadlineMs?: number;
   stopDeadlineMs?: number;
 }) {
@@ -82,7 +92,12 @@ export function createSessionDeletionManager(options: {
   let closing = false;
   const maxConcurrentCleanups = 2;
   let physicalCleanups = 0;
-  const phase = async <T>(id: string, name: string, work: () => Promise<T>): Promise<T> => {
+  const phase = async <T>(
+    id: string,
+    name: string,
+    work: () => Promise<T>,
+    blocker?: () => CleanupReason | undefined,
+  ): Promise<T> => {
     const started = Date.now();
     options.report(id, name, 'started', 0);
     const watchdog = setTimeout(
@@ -92,7 +107,10 @@ export function createSessionDeletionManager(options: {
     watchdog.unref();
     try {
       const result = await work();
-      options.report(id, name, 'completed', Date.now() - started);
+      if (result === false && blocker)
+        options.report(id, name, 'deferred', Date.now() - started, undefined, blocker());
+      else if (result !== false || name !== 'stop-turn')
+        options.report(id, name, 'completed', Date.now() - started);
       return result;
     } catch (error) {
       options.report(id, name, 'failed', Date.now() - started, error);
@@ -176,51 +194,75 @@ export function createSessionDeletionManager(options: {
     if (existing) return existing;
     const work = Promise.resolve()
       .then(async () => {
+        payload.reason = 'closing';
         if (closing) return false;
+        payload.reason = 'publications';
         if (
           options.releasePublications &&
-          !(await phase(id, 'publication-cleanup', () => options.releasePublications!(payload)))
+          !(await phase(
+            id,
+            'publication-cleanup',
+            () => options.releasePublications!(payload),
+            () => payload.reason,
+          ))
         )
           return false;
+        payload.reason = 'legacy_purge';
         await artifactPurges.get(id);
+        payload.reason = 'capacity';
         // Uncancellable filesystem work retains ownership and bounded capacity;
         // publication shutdown must continue even when both physical slots are held.
         if (physicalCleanups >= maxConcurrentCleanups) return false;
         physicalCleanups += 1;
         try {
-          return await phase(id, 'runner-cleanup', async () => {
-            // A captured turn may finish after the bounded stop and the DB cascade.
-            // Only the conductor's exact-handle settlement can supply this evidence.
-            if (!payload.terminationConfirmed && options.terminationConfirmed?.(id)) {
-              payload.terminationConfirmed = true;
-              confirmed.add(id);
-              await options.store.updateSessionDeletionPayload(id, JSON.stringify(payload));
-            }
-            const complete = await options.store.withSessionDeletionCleanup(
-              id,
-              async (retained) => {
-                Object.assign(payload, JSON.parse(retained) as SessionDeletionPayload);
-                if (needsLegacyPurge(payload)) {
-                  if (
-                    !(confirmed.has(id) || payload.terminationConfirmed) &&
-                    (await options.confirmTermination?.(payload))
-                  ) {
-                    payload.terminationConfirmed = true;
-                    confirmed.add(id);
-                    await options.store.updateSessionDeletionPayload(id, JSON.stringify(payload));
+          payload.reason = 'ownership';
+          return await phase(
+            id,
+            'runner-cleanup',
+            async () => {
+              // A captured turn may finish after the bounded stop and the DB cascade.
+              // Only the conductor's exact-handle settlement can supply this evidence.
+              if (!payload.terminationConfirmed && options.terminationConfirmed?.(id)) {
+                payload.terminationConfirmed = true;
+                confirmed.add(id);
+                await options.store.updateSessionDeletionPayload(id, JSON.stringify(payload));
+              }
+              const complete = await options.store.withSessionDeletionCleanup(
+                id,
+                async (retained) => {
+                  Object.assign(payload, JSON.parse(retained) as SessionDeletionPayload);
+                  if (needsLegacyPurge(payload)) {
+                    payload.reason = 'termination_unconfirmed';
+                    if (
+                      !(confirmed.has(id) || payload.terminationConfirmed) &&
+                      (await options.confirmTermination?.(payload))
+                    ) {
+                      payload.terminationConfirmed = true;
+                      confirmed.add(id);
+                      await options.store.updateSessionDeletionPayload(id, JSON.stringify(payload));
+                    }
+                    if (!(confirmed.has(id) || payload.terminationConfirmed)) return false;
+                    payload.reason = options.beforeDelete ? 'legacy_purge' : 'legacy_unavailable';
+                    await purgeLegacy(id, payload);
                   }
-                  if (!(confirmed.has(id) || payload.terminationConfirmed)) return false;
-                  await purgeLegacy(id, payload);
-                }
-                return options.cleanup(
-                  payload,
-                  confirmed.has(id) || payload.terminationConfirmed === true,
-                );
-              },
-            );
-            if (!complete) options.report(id, 'runner-cleanup', 'deferred', 0);
-            return complete;
-          });
+                  payload.reason = 'cleanup_error';
+                  const done = await options.cleanup(
+                    payload,
+                    confirmed.has(id) || payload.terminationConfirmed === true,
+                  );
+                  if (!done && payload.reason === 'cleanup_error')
+                    payload.reason =
+                      confirmed.has(id) || payload.terminationConfirmed
+                        ? 'cleanup_pending'
+                        : 'termination_unconfirmed';
+                  if (done) payload.reason = 'ownership';
+                  return done;
+                },
+              );
+              return complete;
+            },
+            () => payload.reason,
+          );
         } finally {
           physicalCleanups -= 1;
         }
@@ -235,7 +277,7 @@ export function createSessionDeletionManager(options: {
         },
         (error: unknown) => {
           const deferred = defer(id, payload);
-          options.report(id, 'runner-cleanup', 'deferred', 0, error);
+          options.report(id, 'runner-cleanup', 'deferred', 0, error, payload.reason);
           return deferred;
         },
       );
@@ -247,8 +289,8 @@ export function createSessionDeletionManager(options: {
   };
   const defer = async (id: string, payload: SessionDeletionPayload) => {
     const count = Math.max(failures.get(id) ?? 0, payload.failures ?? 0) + 1;
-    failures.set(id, Math.min(count, 7));
-    payload.failures = Math.min(count, 7);
+    failures.set(id, Math.min(count, Number.MAX_SAFE_INTEGER));
+    payload.failures = Math.min(count, Number.MAX_SAFE_INTEGER);
     payload.retryAt = Date.now() + Math.min(1_800_000, 30_000 * 2 ** Math.min(count - 1, 6));
     retryAt.set(id, payload.retryAt);
     await options.store.updateSessionDeletionPayload(id, JSON.stringify(payload));
@@ -274,6 +316,7 @@ export function createSessionDeletionManager(options: {
       admissions.set(record.sessionId, admission);
       void work
         .catch((error: unknown) => {
+          payload.reason = 'logical_delete';
           void defer(record.sessionId, payload).catch((error: unknown) =>
             options.report(record.sessionId, 'cleanup-schedule', 'failed', 0, error),
           );
@@ -305,6 +348,7 @@ export function createSessionDeletionManager(options: {
             await phase(session.sessionId, 'cleanup-schedule', () =>
               options.prepare(session.sessionId),
             );
+          if (!saved) payload.queuedAt = Date.now();
           await phase(session.sessionId, 'admission', () =>
             options.store.queueSessionDeletion(session.sessionId, JSON.stringify(payload)),
           );

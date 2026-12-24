@@ -111,6 +111,9 @@ export interface ServerDeps {
     | ((
         sessionId: string,
         projectId: string | null,
+        blocked?: (
+          reason: 'runtime_waiting' | 'artifact_parked' | 'home_retry' | 'artifact_retry',
+        ) => void,
       ) => Promise<'clean' | 'absent' | 'deferred' | 'not-applicable'>)
     | undefined;
   /**

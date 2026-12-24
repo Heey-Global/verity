@@ -496,3 +496,44 @@ it('gives the supervisor more time than its own broker storage budget', async ()
     (await supervisorBrokerBudgetMs()) + 10_000,
   );
 });
+
+it('resolves personal backend keys from the cascade before artifact cleanup', async () => {
+  const f = await cleanupFixture();
+  try {
+    f.state('ready');
+    const bindings = [{ backend: 'codex#u0123456789abcdef', backendSessionId: 'thread' }];
+    const purgeArtifacts = vi.fn(f.options.purgeArtifacts);
+    await createSessionCleanupProcessor({
+      ...f.options,
+      refreshBindings: async () => bindings,
+      purgeArtifacts,
+    }).runSession(f.record.sessionId, { ...f.record, bindings });
+    expect(purgeArtifacts).toHaveBeenCalledWith(
+      'project',
+      expect.objectContaining({ bindings: [{ backend: 'codex', backendSessionId: 'thread' }] }),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+it('isolates targeted cleanup from an invalid sibling without accepting the invalid record', async () => {
+  const f = await cleanupFixture();
+  try {
+    await queueSessionCleanup(f.root, {
+      ...f.record,
+      sessionId: 'invalid',
+      runnerProjectIds: ['../outside'],
+    });
+    f.state('ready');
+    const processor = createSessionCleanupProcessor(f.options);
+    await processor.runSession(f.record.sessionId);
+    expect(f.deleteHome).toHaveBeenCalledOnce();
+    await expect(processor.runSession('invalid')).rejects.toThrow(
+      'Invalid pending session cleanup',
+    );
+    expect(f.deleteHome).toHaveBeenCalledOnce();
+  } finally {
+    await f.close();
+  }
+});

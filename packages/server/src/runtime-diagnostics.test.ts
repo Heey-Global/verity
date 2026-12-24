@@ -822,3 +822,25 @@ it('keeps the cause and time of data volume checkpoint faults', () => {
     }),
   ).toThrow();
 });
+
+it('classifies structured severity and messages without scanning payloads', () => {
+  for (const msg of ['verity: docker exec activity diagnostic', 'verity: session delete phase']) {
+    expect(
+      classifyRuntimeLog(
+        JSON.stringify({
+          level: 30,
+          msg,
+          failed: 1,
+          outcome: 'failed',
+          nested: { error: 'panic' },
+        }),
+      ),
+    ).toBeUndefined();
+  }
+  for (const level of [40, 50, 'warn', 'error'])
+    expect(classifyRuntimeLog(JSON.stringify({ level, message: 'connection lost' }))).toBe(
+      'runtime_error',
+    );
+  expect(classifyRuntimeLog('{"level":50,"msg":"no space left on device"}')).toBe('disk_pressure');
+  expect(classifyRuntimeLog('operation failed')).toBe('runtime_error');
+});

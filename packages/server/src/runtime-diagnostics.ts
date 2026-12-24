@@ -1,3 +1,4 @@
+import { deletionDiagnosticsSchema } from './deletion-diagnostics.js';
 import { REGULAR_REASONS, RUN_STOPS } from './data-volume-usage.js';
 import { LOAD_REASONS } from './maintenance-load.js';
 import { recoveryResults } from './recovery-witness.js';
@@ -343,6 +344,7 @@ const storageReclamationSchema = z.object({
     .extend({ coverage: runnerEvidenceCoverage.optional() })
     .nullable()
     .optional(),
+  sessionDeletions: deletionDiagnosticsSchema.nullable().optional(),
   // Optional: diagnostics from servers before the data-volume breakdown omit it.
   dataVolume: z
     .object({
@@ -623,6 +625,22 @@ function object(value: unknown): Record<string, unknown> {
 
 /** Only allowlisted classifications escape; raw log text and arbitrary JSON fields never do. */
 export function classifyRuntimeLog(message: string): Evidence['code'] | undefined {
+  let severe = false;
+  if (message.trimStart().startsWith('{')) {
+    try {
+      const record = JSON.parse(message) as Record<string, unknown>;
+      const level = record.level ?? record.severity;
+      severe =
+        typeof level === 'number'
+          ? level >= 40
+          : typeof level === 'string' &&
+            /^(?:warn(?:ing)?|error|fatal|panic|critical|[4-6]0)$/iu.test(level);
+      const body = record.msg ?? record.message;
+      message = typeof body === 'string' ? body : '';
+    } catch {
+      // Truncated JSON still has the plain text fallback.
+    }
+  }
   if (/out of memory|oom-kill|killed process|memory cgroup out of memory/iu.test(message))
     return 'oom_kill';
   if (/memory pressure|memory allocation failed/iu.test(message)) return 'memory_pressure';
@@ -659,7 +677,7 @@ export function classifyRuntimeLog(message: string): Evidence['code'] | undefine
   if (/(?:image|sandbox|server).*update.*(?:failed|error)/iu.test(message)) return 'update_failed';
   if (/(?:image|sandbox|server).*update.*(?:started|starting)/iu.test(message))
     return 'update_started';
-  if (/\b(?:error|failed|fatal|panic)\b/iu.test(message)) return 'runtime_error';
+  if (severe || /\b(?:error|failed|fatal|panic)\b/iu.test(message)) return 'runtime_error';
   return undefined;
 }
 

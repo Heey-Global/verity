@@ -136,14 +136,18 @@ export function createEmbeddedSessionCleanupBindings(ctx: {
     ? {}
     : {
         scheduleSessionCleanup: () => sessionCleanupWorker?.run(),
-        cleanupDeletedSessionRuntime: async (sessionId: string, projectId: string | null) => {
+        cleanupDeletedSessionRuntime: async (
+          sessionId: string,
+          projectId: string | null,
+          blocked,
+        ) => {
           if (
             config.runnerSupervisor !== true ||
             (projectId === null && !config.controlPlaneRunner)
           )
             return 'not-applicable' as const;
           const cleanupRoot = join(dataVolumeRoot!, 'pending-session-cleanup');
-          const before = (await pendingSessionCleanups(cleanupRoot)).find(
+          const before = (await pendingSessionCleanups(cleanupRoot, sessionId)).find(
             (record) => record.sessionId === sessionId,
           );
           const deletion = await eventStore.getSessionDeletion(sessionId);
@@ -171,8 +175,23 @@ export function createEmbeddedSessionCleanupBindings(ctx: {
                   bindings: retained.artifactBindings ?? [],
                 };
           await cleanupProcessor?.runSession(sessionId, captured);
-          const pending = await pendingSessionCleanups(cleanupRoot);
-          if (pending.some((record) => record.sessionId === sessionId)) return 'deferred' as const;
+          const pending = await pendingSessionCleanups(cleanupRoot, sessionId);
+          if (pending[0]) {
+            const steps = Object.values(pending[0].progress ?? {});
+            const retry = steps.find(
+              (step) => step.failures && !(step.homeDeleted && step.artifactsDeleted),
+            );
+            blocked?.(
+              steps.some((step) => step.parked)
+                ? 'artifact_parked'
+                : retry
+                  ? retry.homeDeleted
+                    ? 'artifact_retry'
+                    : 'home_retry'
+                  : 'runtime_waiting',
+            );
+            return 'deferred' as const;
+          }
           if (
             projectId !== null &&
             (await eventStore.getProject(projectId)) === undefined &&
