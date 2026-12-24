@@ -24,7 +24,7 @@ collect() {
   else
     # Retain one sentinel byte to distinguish a full response from a capped one.
     # A producer's SIGPIPE at the cap must not erase earlier complete entries.
-    timeout 10s journalctl --no-pager --quiet --output=json \
+    timeout 10s journalctl --reverse --no-pager --quiet --output=json \
       --output-fields=__REALTIME_TIMESTAMP,MESSAGE,_BOOT_ID --since="$since" --until="$until" \
       -n 2001 "$@" | head -c 1048577 >"$work_dir/$source.raw" || pipeline_failed=true
     if [[ $(wc -c <"$work_dir/$source.raw") -gt 1048576 ]]; then
@@ -62,8 +62,8 @@ collect() {
             ($level | tostring | test("^(warn(ing)?|error|fatal|panic|critical|[4-6]0)$"; "i"))
          then "runtime_error" else null end)
       else textcode end;
-    . as $input |
-    [ .[] | select((.MESSAGE | type) == "string") |
+    reverse as $input |
+    [ $input[] | select((.MESSAGE | type) == "string") |
       (.MESSAGE | code) as $code | select($code != null) |
       select(.__REALTIME_TIMESTAMP | type == "string") |
       {at: ((.__REALTIME_TIMESTAMP | tonumber / 1000000) | floor | strftime("%Y-%m-%dT%H:%M:%SZ")), source: $source, code: $code} +

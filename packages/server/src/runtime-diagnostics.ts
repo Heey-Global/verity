@@ -364,6 +364,19 @@ const storageReclamationSchema = z.object({
           mode: z.enum(['quiet', 'regular']),
           reason: z.enum(REGULAR_REASONS).optional(),
           nextAt: timestamp.nullable(),
+          eventLoop: z
+            .object({
+              utilizationLimit: z.number().min(0).max(1),
+              p95LimitMs: z.number().positive(),
+              lastPause: z
+                .object({
+                  measuredAt: timestamp,
+                  utilization: z.number().min(0).max(1).nullable(),
+                  p95Ms: z.number().positive().nullable(),
+                })
+                .nullable(),
+            })
+            .optional(),
           lastRun: z
             .object({
               startedAt: timestamp,

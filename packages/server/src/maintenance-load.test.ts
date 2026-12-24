@@ -3,6 +3,16 @@ import { MaintenanceLoad, beginSessionStart, type LoadReason } from './maintenan
 
 type Deps = Partial<ConstructorParameters<typeof MaintenanceLoad>[0]>;
 
+function delay(count = 100, ms = 20) {
+  return {
+    enable: () => true,
+    disable: () => true,
+    reset: () => undefined,
+    count,
+    percentile: () => ms * 1e6,
+  };
+}
+
 function load(overrides: Deps = {}) {
   let busy = 0;
   let idle = 0;
@@ -11,6 +21,7 @@ function load(overrides: Deps = {}) {
     now: () => 1_000_000,
     loadavg: () => [0.2, 0.2, 0.2],
     cpus: () => 4,
+    delayMonitor: () => delay(),
     // Each call advances: 10 ms busy per 1 s.
     eventLoop: (previous) => {
       busy += 10;
@@ -30,6 +41,7 @@ describe('maintenance load', () => {
   it('is quiet only after an event loop interval with all signals low', () => {
     const quiet = load();
     expect(quiet.check()).toEqual({ quiet: false, reason: 'unknown' });
+    quiet.settle();
     expect(quiet.check()).toEqual({ quiet: true });
   });
 
@@ -45,6 +57,23 @@ describe('maintenance load', () => {
       'unknown',
     ],
     ['an active build', { builds: () => true }, 'build'],
+    ['high delay', { delayMonitor: () => delay(100, 100) }, 'event-loop'],
+    ['too few samples', { delayMonitor: () => delay(9) }, 'unknown'],
+    ['invalid delay', { delayMonitor: () => delay(100, NaN) }, 'unknown'],
+    [
+      'failed monitor',
+      {
+        delayMonitor: () => {
+          throw new Error('failed');
+        },
+      },
+      'unknown',
+    ],
+    [
+      'invalid utilization',
+      { eventLoop: () => ({ active: 1, idle: 0, utilization: 1.1 }) },
+      'unknown',
+    ],
     ['no CPUs', { cpus: () => 0 }, 'unknown'],
     ['invalid CPU count', { cpus: () => Infinity }, 'unknown'],
     ['invalid load', { loadavg: () => [Infinity] }, 'unknown'],
@@ -52,13 +81,13 @@ describe('maintenance load', () => {
     ['high load', { loadavg: () => [6, 2, 2] }, 'cpu'],
     [
       'a busy event loop',
-      { eventLoop: () => ({ active: 1, idle: 1, utilization: 0.5 }) },
+      { eventLoop: () => ({ active: 1, idle: 1, utilization: 0.6 }) },
       'event-loop',
     ],
   ];
   it.each(cases)('is not quiet with %s', (_, overrides, reason) => {
     const busy = load(overrides);
-    busy.check();
+    busy.settle();
     expect(busy.check()).toEqual({ quiet: false, reason });
   });
 
@@ -75,8 +104,18 @@ describe('maintenance load', () => {
     // A scan keeps the loop busy, then a quiet pause follows.
     total = { active: 20_000, idle: 0, utilization: 1 };
     quiet.settle();
-    total = { active: 23_000, idle: 297_000, utilization: 0 };
+    total = { active: 149_000, idle: 171_000, utilization: 0 };
     expect(quiet.check()).toEqual({ quiet: true });
+  });
+
+  it('reports an unavailable delay separately from zero utilization', () => {
+    const probe = load({
+      delayMonitor: () => delay(0),
+      eventLoop: () => ({ active: 0, idle: 1, utilization: 0 }),
+    });
+    probe.settle();
+    expect(probe.check()).toEqual({ quiet: false, reason: 'unknown' });
+    expect(probe.diagnostics().lastPause).toMatchObject({ utilization: 0, p95Ms: null });
   });
 
   it('counts a start in flight for longer than five minutes until it ends', () => {
