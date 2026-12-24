@@ -102,6 +102,9 @@ export async function readArchive(directory: string, scope: string, binding: str
   return record;
 }
 
+export function recoveryScope(copy: string) {
+  return createHash('sha256').update(dirname(copy)).digest('hex');
+}
 const removalHold = z.object({
   reference: z.enum(['no-matching-reference', 'central-missing']).nullable(),
   blocker: z.enum([
@@ -129,6 +132,7 @@ export const recoveryAssessment = z.object({
   source: z.enum(['server-archive', 'none', 'unavailable']),
   status: z.enum(['legacy', 'missing', 'unavailable', 'mismatch', 'interrupted', 'verified']),
   // Older checkpoints predate per-copy causes and holds.
+  scope: digest.optional(),
   incarnation: digest.nullable().optional(),
   hold: removalHold.nullable().optional(),
   reason: z
@@ -174,7 +178,9 @@ export function recordAssessment(
   results: RecoveryResults,
   row: z.infer<typeof recoveryAssessment>,
 ) {
-  const index = results.rows.findIndex((x) => x.copy === row.copy);
+  const index = results.rows.findIndex(
+    (x) => x.copy === row.copy && (x.scope === row.scope || x.scope === undefined),
+  );
   if (index >= 0) results.rows.splice(index, 1);
   if (results.rows.length >= 100) {
     results.rows.shift();

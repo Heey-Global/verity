@@ -13,7 +13,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -514,4 +514,27 @@ it('does not reuse a verified assessment for a replacement with the same copy ID
   await mkdir(f.copy);
   await inspect(f.copy);
   expect(report.recoveryAssessment!.rows[0]?.reason).toBe('receipt-missing');
+});
+
+it('separates duplicate IDs in different worktrees', async () => {
+  const f = await fixture();
+  const other = join(
+    f.root,
+    '.git',
+    'worktrees',
+    'other',
+    'verity-dependencies-preserved',
+    basename(f.copy),
+  );
+  await mkdir(other, { recursive: true });
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  await recoveryInspector(f.config, f.root, f.workspace, f.signal, report)(f.copy);
+  await recoveryInspector(
+    f.config,
+    f.root,
+    join(dirname(f.workspace), 'other'),
+    f.signal,
+    report,
+  )(other);
+  expect(report.recoveryAssessment!.rows.map((x) => x.status)).toEqual(['verified', 'legacy']);
 });

@@ -5,6 +5,7 @@ import {
   linkKey,
   readArchive,
   recordAssessment,
+  recoveryScope,
   type RemovalHold,
 } from './recovery-witness.js';
 import { createHash } from 'node:crypto';
@@ -537,6 +538,7 @@ export async function inspectRecovery(
 ) {
   const row: import('./recovery-witness.js').RecoveryResults['rows'][number] = {
     copy: basename(copy),
+    scope: recoveryScope(copy),
     identity: null,
     observedAt: new Date().toISOString(),
     source: 'none',
@@ -733,6 +735,7 @@ export function recoveryInspector(
     // A full fingerprint per retained copy on every pass would starve the
     // sweep's budget; one settled assessment a day is enough for diagnostics.
     const id = basename(copy);
+    const scope = recoveryScope(copy);
     const incarnation = await lstat(copy, { bigint: true })
       .then((stat) =>
         stat.isDirectory() && stat.birthtimeNs > 0n
@@ -740,8 +743,10 @@ export function recoveryInspector(
           : null,
       )
       .catch(() => null);
-    const current = report.recoveryAssessment?.rows.find((row) => row.copy === id);
-    const prior = current ?? previous?.rows.find((row) => row.copy === id);
+    const current = report.recoveryAssessment?.rows.find(
+      (row) => row.copy === id && row.scope === scope,
+    );
+    const prior = current ?? previous?.rows.find((row) => row.copy === id && row.scope === scope);
     // An interrupted assessment is retried hourly, not on every pass.
     const age = prior ? Date.now() - Date.parse(prior.observedAt) : Infinity;
     if (

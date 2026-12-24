@@ -16,7 +16,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { digest } from './dependency-sharing.js';
 import { readBoundedJson } from './dependency-recovery.js';
 import type { WorkspaceDependencyLinks } from './dependency-workspace-links.js';
-import type { RemovalHold } from './recovery-witness.js';
+import { recoveryScope, type RemovalHold } from './recovery-witness.js';
 import type { SessionStorageReport } from './session-storage.js';
 import {
   describeHold,
@@ -625,7 +625,10 @@ export async function reclaimPreservedDependencies(
         // A simulated or actual removal supersedes earlier holds in this report.
         if (observed[entry.name] === undefined && report.recoveryAssessment) {
           const results = report.recoveryAssessment;
-          results.rows = results.rows.filter((row) => row.copy !== entry.name);
+          const scope = recoveryScope(copy);
+          results.rows = results.rows.filter(
+            (row) => row.copy !== entry.name || (row.scope !== undefined && row.scope !== scope),
+          );
         }
       }
       // Only inspect retained copies. No diagnostic result enters the removal decision.
