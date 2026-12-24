@@ -6,6 +6,22 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.138.1](https://github.com/Heey-Global/verity/compare/v4.138.0...v4.138.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* call the project container a sandbox in user-facing text ([#3703](https://github.com/Heey-Global/verity/issues/3703)) ([37997a6](https://github.com/Heey-Global/verity/commit/37997a64e526cfaee01b2915788a00e8482050b1))
+* **deploy:** call the host builder the sandbox image builder in installer output ([#3704](https://github.com/Heey-Global/verity/issues/3704)) ([78008d4](https://github.com/Heey-Global/verity/commit/78008d44e0d3460dad3aea624612bb835800d8c6))
+* **deps:** update dependency @opencode/cli to v2.6.6 ([#3694](https://github.com/Heey-Global/verity/issues/3694)) ([1d7a98a](https://github.com/Heey-Global/verity/commit/1d7a98aa9f44b9030c380b5cf3071a13e6c22ced))
+* **deps:** update dependency age-encryption to v0.4.0 ([#3695](https://github.com/Heey-Global/verity/issues/3695)) ([e7e91e5](https://github.com/Heey-Global/verity/commit/e7e91e5a9f7fc0a069de29aac06f5813aabf2ca8))
+* **deps:** update gvisor runtime to v20261221 ([#3696](https://github.com/Heey-Global/verity/issues/3696)) ([826bed4](https://github.com/Heey-Global/verity/commit/826bed417551e187ce9a3bda64f7b96404a9e064))
+* **secrets:** ask again instead of refusing a request whose approval expired unused ([#3701](https://github.com/Heey-Global/verity/issues/3701)) ([b4edd2c](https://github.com/Heey-Global/verity/commit/b4edd2c02f62758b1384c59c3a66af345405654f))
+* **server:** allow accelerated volume inventory under moderate load ([#3692](https://github.com/Heey-Global/verity/issues/3692)) ([e5ef9fd](https://github.com/Heey-Global/verity/commit/e5ef9fd626765325c9ef25591d84c5e316f57d12))
+* **server:** explain preserved dependency holds and shared storage ([#3700](https://github.com/Heey-Global/verity/issues/3700)) ([9aa035f](https://github.com/Heey-Global/verity/commit/9aa035f179219be1e449a22cd985dcae247afc48))
+* **server:** recover deferred session cleanup and classify structured runtime logs ([#3699](https://github.com/Heey-Global/verity/issues/3699)) ([64218aa](https://github.com/Heey-Global/verity/commit/64218aa3f85b15c992e4fa3292af609d3c0466fe))
+* **server:** resume interrupted runner cache rounds and report blocked attempts ([#3693](https://github.com/Heey-Global/verity/issues/3693)) ([268fe7c](https://github.com/Heey-Global/verity/commit/268fe7ceacc07ed25c743bb6252a9f5727c48f78))
+
 ## [4.138.0](https://github.com/Heey-Global/verity/compare/v4.137.0...v4.138.0) (2026-12-23)
 
 
