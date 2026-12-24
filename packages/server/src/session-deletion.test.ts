@@ -439,12 +439,13 @@ it('serves capacity misses first after restart without repeating the cascade or 
     expect(JSON.parse(records.get('c')!)).toMatchObject({
       reason: 'capacity',
       queuedAt: first,
-      retryAt: first + 1800000,
+      failures: 10,
+      retryAt: first + 30000,
     });
     release();
     await vi.advanceTimersByTimeAsync(0);
     manager.close();
-    await vi.advanceTimersByTimeAsync(1800000);
+    await vi.advanceTimersByTimeAsync(30000);
     const restarted = createSessionDeletionManager(options);
     await restarted.resume();
     await vi.advanceTimersByTimeAsync(0);

@@ -223,7 +223,16 @@ export function createSessionDeletionManager(options: {
         payload.reason = 'capacity';
         // Uncancellable filesystem work retains ownership and bounded capacity;
         // publication shutdown must continue even when both physical slots are held.
-        if (physicalCleanups >= maxConcurrentCleanups) return false;
+        if (physicalCleanups >= maxConcurrentCleanups) {
+          // No physical attempt. Keep the queue position and failure budget.
+          payload.retryAt = Date.now() + 30_000;
+          retryAt.set(id, payload.retryAt);
+          await options.store.updateSessionDeletionPayload(
+            id,
+            JSON.stringify({ reason: 'capacity', retryAt: payload.retryAt }),
+          );
+          return false;
+        }
         physicalCleanups += 1;
         const slotAt = Date.now();
         admitted?.();
@@ -287,7 +296,7 @@ export function createSessionDeletionManager(options: {
             retryAt.delete(id);
             failures.delete(id);
             confirmed.delete(id);
-          } else return defer(id, payload);
+          } else if (payload.reason !== 'capacity') return defer(id, payload);
         },
         (error: unknown) => {
           const deferred = defer(id, payload);
@@ -343,6 +352,7 @@ export function createSessionDeletionManager(options: {
         );
       }
       if (
+        (payload.reason === 'capacity' && physicalCleanups >= maxConcurrentCleanups) ||
         Math.max(retryAt.get(record.sessionId) ?? 0, payload.retryAt ?? 0) > Date.now() ||
         logical.has(record.sessionId) ||
         cleaning.has(record.sessionId)

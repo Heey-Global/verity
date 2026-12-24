@@ -82,7 +82,7 @@ it('does not count an out-of-root path or dangling symlink as absent', async () 
   symlinkSync(target, link);
   for (const path of [target, link]) {
     await expect(provisioner.remove(path).catch(worktreeRemovalReason)).resolves.toBe(
-      'worktree_invalid',
+      path === target ? 'worktree_root_mismatch' : 'worktree_invalid',
     );
   }
 });
@@ -118,4 +118,17 @@ it('retains a locked registration when its checkout has disappeared', async () =
     'worktree_registered',
   );
   expect(existsSync(lock)).toBe(true);
+});
+
+it('ignores unrelated regular files but retains ambiguous registration metadata', async () => {
+  const { repoDir, worktreeRoot, provisioner } = fixture();
+  const admin = join(repoDir, '.git', 'worktrees');
+  mkdirSync(admin);
+  const path = join(worktreeRoot, 'gone');
+  writeFileSync(join(admin, 'stray'), '');
+  await expect(provisioner.remove(path)).resolves.toBeUndefined();
+  mkdirSync(join(admin, 'other'));
+  await expect(provisioner.remove(path).catch(worktreeRemovalReason)).resolves.toBe(
+    'worktree_metadata_invalid',
+  );
 });

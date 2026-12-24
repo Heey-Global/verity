@@ -111,7 +111,9 @@ it('parks sleeping cleanup without requests or file deletion and finishes on nat
   const f = await cleanupFixture();
   try {
     const processor = createSessionCleanupProcessor(f.options);
-    await processor.run();
+    const waiting = vi.fn();
+    await processor.runSession(f.record.sessionId, undefined, waiting);
+    expect(waiting).toHaveBeenCalledWith('sleeping');
     await processor.run();
     expect(f.purgeArtifacts).not.toHaveBeenCalled();
     expect(f.deleteHome).not.toHaveBeenCalled();
@@ -181,7 +183,9 @@ it('never treats an unavailable retained runtime as absent, but completes verifi
   try {
     f.state('unavailable');
     const processor = createSessionCleanupProcessor(f.options);
-    await processor.run();
+    const waiting = vi.fn();
+    await processor.runSession(f.record.sessionId, undefined, waiting);
+    expect(waiting).toHaveBeenCalledWith('unavailable');
     expect(f.deleteHome).not.toHaveBeenCalled();
     expect(await pendingSessionCleanups(f.root)).toHaveLength(1);
     f.state('absent');
