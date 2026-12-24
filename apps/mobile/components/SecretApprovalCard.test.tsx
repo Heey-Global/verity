@@ -48,13 +48,40 @@ it('renders the answered card with the original binding and without approval con
   await render(<SecretApprovalCard request={request} decision="once" />);
 
   expect(screen.getByText('Allowed once')).toBeTruthy();
-  expect(screen.queryByText('HEALTH_TOKEN')).toBeNull();
+  // Folded, the card still names the secret it shared.
+  expect(screen.getByText('HEALTH_TOKEN')).toBeTruthy();
+  expect(screen.queryByText('From Doppler · example, stg')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: /^Expand request/ }));
   expect(screen.getByText('HEALTH_TOKEN')).toBeTruthy();
   expect(screen.getByText('From Doppler · example, stg')).toBeTruthy();
   expect(screen.queryByText(/The agent sees the answer/)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull();
   expect(screen.getByText('GET staging.example.com/health')).toBeTruthy();
+});
+
+it('names the shared secrets when folded and the approval id when unfolded', async () => {
+  await render(
+    <SecretApprovalCard
+      approvalId="065b7642-0000-4000-8000-000000000000"
+      request={{
+        tool: 'verity_secret_run',
+        input: {
+          command: ['/usr/local/bin/cluster-inspect', 'namespace', 'web'],
+          secrets: [
+            { secretAlias: 'KUBECONFIG', env: 'KUBECONFIG_FILE', injection: 'file' },
+            { secretAlias: 'TAILNET_KEY', env: 'TAILNET_FILE', injection: 'file' },
+          ],
+        },
+      }}
+      decision="session"
+    />,
+  );
+
+  expect(screen.getByText('/usr/local/bin/cluster-inspect namespace web')).toBeTruthy();
+  expect(screen.getByText('KUBECONFIG, TAILNET_KEY')).toBeTruthy();
+  expect(screen.queryByText(/Approval ID/)).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: /^Expand request/ }));
+  expect(screen.getByText('Approval ID 065b7642-0000-4000-8000-000000000000')).toBeTruthy();
 });
 
 it('shows the full command and the plaintext hint before approval', async () => {
