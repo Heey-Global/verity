@@ -14,7 +14,7 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
 import { DOCS_BASE_URL } from '@verity/events';
-import { Image, Linking, Modal, View } from 'react-native';
+import { Image, Linking, Modal, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
@@ -346,43 +346,45 @@ function BackupFailedView({
   const [starting, setStarting] = useState(false);
   return (
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-      <View style={styles.center} accessibilityLiveRegion="polite">
-        <View style={styles.tile}>
-          <BrandTile tone="attention">
-            <Icon name="alert-circle" size={40} color={theme.colors.attention} />
-          </BrandTile>
-        </View>
-        <Text style={styles.headline} accessibilityRole="header">
-          Backup failed
-        </Text>
-        <Text style={styles.lead}>
-          {`The upgrade hasn’t started. Verity is still running on PostgreSQL ${String(upgrade.fromMajor)} and your data is unchanged.`}
-        </Text>
-        {issue ? (
-          <View style={styles.details}>
-            <Text variant="title" style={styles.centered}>
-              {issue.title}
-            </Text>
-            <Text style={styles.lead}>{issue.message}</Text>
+      <ScrollView contentContainerStyle={styles.failureScroll}>
+        <View style={styles.failureCenter} accessibilityLiveRegion="polite">
+          <View style={styles.tile}>
+            <BrandTile tone="attention">
+              <Icon name="alert-circle" size={40} color={theme.colors.attention} />
+            </BrandTile>
           </View>
-        ) : null}
-      </View>
-      <View style={styles.footer}>
-        <Text variant="footnote" tone="muted" style={styles.centered}>
-          Continuing skips the backup for this upgrade.
-        </Text>
-        <Button
-          label="Upgrade without backup"
-          loading={starting}
-          disabled={starting}
-          onPress={() => {
-            setStarting(true);
-            void onWithoutBackup().finally(() => setStarting(false));
-          }}
-          fullWidth
-        />
-        <Button label="Cancel" variant="secondary" onPress={onCancel} fullWidth />
-      </View>
+          <Text style={styles.headline} accessibilityRole="header">
+            Backup failed
+          </Text>
+          <Text style={styles.lead}>
+            {`The upgrade hasn’t started. Verity is still running on PostgreSQL ${String(upgrade.fromMajor)} and your data is unchanged.`}
+          </Text>
+          {issue ? (
+            <View style={styles.details}>
+              <Text variant="title" style={styles.centered}>
+                {issue.title}
+              </Text>
+              <Text style={styles.lead}>{issue.message}</Text>
+            </View>
+          ) : null}
+        </View>
+        <View style={styles.footer}>
+          <Text variant="footnote" tone="muted" style={styles.centered}>
+            Continuing skips the backup for this upgrade.
+          </Text>
+          <Button
+            label="Upgrade without backup"
+            loading={starting}
+            disabled={starting}
+            onPress={() => {
+              setStarting(true);
+              void onWithoutBackup().finally(() => setStarting(false));
+            }}
+            fullWidth
+          />
+          <Button label="Cancel" variant="secondary" onPress={onCancel} fullWidth />
+        </View>
+      </ScrollView>
     </View>
   );
 }
@@ -392,6 +394,14 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     backgroundColor: theme.colors.background,
     paddingHorizontal: theme.spacing.lg,
+  },
+  failureScroll: { flexGrow: 1 },
+  failureCenter: {
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.sm,
+    paddingTop: theme.spacing.lg,
   },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: theme.spacing.sm },
   tile: { marginBottom: theme.spacing.md },

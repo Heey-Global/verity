@@ -123,9 +123,16 @@ export class BackupService {
     this.replacement = new BackupKeyReplacement(state);
     this.scheduler = new BackupScheduler({
       load: async () => (await this.configured()).schedule,
-      update: async (change) =>
-        (await state.update((current) => ({ ...current, schedule: change(current.schedule) })))
-          .schedule,
+      update: async (change) => {
+        let attempt: Attempt | undefined;
+        const updated = await state.update((current) => {
+          const { attempt: result, ...schedule } = change(current.schedule);
+          attempt = result;
+          return { ...current, schedule };
+        });
+        if (attempt) await state.saveAttempt(updated, attempt).catch(options.onError);
+        return updated.schedule;
+      },
       capture: async (signal, onStage) => {
         await this.capture(signal, onStage);
       },
@@ -415,7 +422,6 @@ export class BackupService {
           lastProbe: null,
           schedule: {
             ...previous.schedule,
-            attempt: undefined,
             lastSuccess: null,
             lastAttempt: null,
             failures: 0,
@@ -548,11 +554,8 @@ export class BackupService {
           );
         } catch (error) {
           const failure = recordFailure('pre-update', startedAt, error, stage, combined);
-          await this.state
-            .update((current) => ({
-              ...current,
-              schedule: { ...current.schedule, attempt: { startedAt, failure } },
-            }))
+          await this.configured()
+            .then((current) => this.state.saveAttempt(current, { startedAt, failure }))
             .catch(this.options.onError);
           throw new PreUpdateFailure(failure, error);
         } finally {
@@ -566,11 +569,13 @@ export class BackupService {
             ...current,
             schedule: {
               ...current.schedule,
-              attempt: { startedAt, failure: null },
               lastSuccess: Date.now(),
               failures: 0,
             },
           }));
+          await this.state
+            .saveAttempt(finished, { startedAt, failure: null })
+            .catch(this.options.onError);
           // Retention keeps the last two pre-update snapshots.
           if (!finished.schedule.paused) await this.maintain();
         } catch (error) {
@@ -633,7 +638,9 @@ export class BackupService {
     secretsKey?: SafeKeyEscrowStatus;
     alerts: string[];
   }> {
+    const busy = this.scheduler.capturing;
     const current = await this.state.load();
+    const attempt = current && !busy ? await this.state.loadAttempt(current) : undefined;
     // The escrow's records must not take the whole backup status down with them.
     const secretsKey = current
       ? await this.options.safeKeyEscrow
@@ -659,7 +666,7 @@ export class BackupService {
           paused: current.schedule.paused,
           intervalMs: current.schedule.intervalMs,
           lastSuccess: current.schedule.lastSuccess,
-          attempt: this.scheduler.capturing ? undefined : current.schedule.attempt,
+          attempt: this.scheduler.capturing ? undefined : attempt,
           capturing: this.scheduler.capturing || this.preUpdateCapturing,
           keyGeneration: current.keyGeneration,
           lastProbe: current.lastProbe,

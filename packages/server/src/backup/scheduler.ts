@@ -94,46 +94,50 @@ export class BackupScheduler {
     if (!due(state)) return;
     // Reserve an attempt before starting work. A crash is retried after the first backoff.
     let reserved = false;
-    const started = await this.dependencies.update((current) => {
-      validateScheduleState(current);
-      if (!due(current)) return current;
-      reserved = true;
-      return {
-        ...current,
-        lastAttempt: now,
-        attempt: { startedAt: now, failure: { stage: 'preparation', reason: 'interrupted' } },
-        failures: Math.min(current.failures + 1, 1000000),
-      };
-    });
-    if (!reserved || started.paused) return;
+    let finished: BackupScheduleState;
     this.capturingNow = true;
-    const signal = AbortSignal.timeout(BACKUP_RUN_TIMEOUT_MS);
-    let stage: CaptureStage = 'preparation';
     try {
-      await this.dependencies.capture(signal, (value) => {
-        stage = value;
+      const started = await this.dependencies.update((current) => {
+        validateScheduleState(current);
+        if (!due(current)) return current;
+        reserved = true;
+        return {
+          ...current,
+          lastAttempt: now,
+          attempt: { startedAt: now, failure: { stage: 'preparation', reason: 'interrupted' } },
+          failures: Math.min(current.failures + 1, 1000000),
+        };
       });
-      signal.throwIfAborted();
-    } catch (error) {
-      const failure = recordFailure('scheduled', now, error, stage, signal);
-      await this.dependencies.update((current) => ({
-        ...current,
-        attempt: { startedAt: now, failure },
-      }));
-      // The attempt was durably recorded already. Never prune after a failed capture.
-      return;
+      if (!reserved || started.paused) return;
+
+      const signal = AbortSignal.timeout(BACKUP_RUN_TIMEOUT_MS);
+      let stage: CaptureStage = 'preparation';
+      try {
+        await this.dependencies.capture(signal, (value) => {
+          stage = value;
+        });
+        signal.throwIfAborted();
+      } catch (error) {
+        const failure = recordFailure('scheduled', now, error, stage, signal);
+        await this.dependencies.update((current) => ({
+          ...current,
+          attempt: { startedAt: now, failure },
+        }));
+        // The attempt was durably recorded already. Never prune after a failed capture.
+        return;
+      }
+      finished = await this.dependencies.update((current) => {
+        validateScheduleState(current);
+        return {
+          ...current,
+          attempt: { startedAt: now, failure: null },
+          lastSuccess: this.now(),
+          failures: 0,
+        };
+      });
     } finally {
       this.capturingNow = false;
     }
-    const finished = await this.dependencies.update((current) => {
-      validateScheduleState(current);
-      return {
-        ...current,
-        attempt: { startedAt: now, failure: null },
-        lastSuccess: this.now(),
-        failures: 0,
-      };
-    });
     // A pause selected during capture also prevents its subsequent retention and GC.
     if (!finished.paused) await this.dependencies.maintain();
   }
