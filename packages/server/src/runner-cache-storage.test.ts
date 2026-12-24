@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { MaintenanceImageError } from './maintenance-image.js';
-import { evidenceSchema, storageEvidence } from './storage-evidence.js';
+import { evidenceId, evidenceSchema, storageEvidence } from './storage-evidence.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   RunnerCacheStorage,
@@ -486,6 +486,10 @@ describe('unowned session home usage', () => {
     });
     await storage.runOnce();
     const samples = storage.lastReport?.coverage?.samples ?? [];
+    expect(storage.lastReport?.coverage?.measured).toMatchObject({
+      unownedHomes: { projects: 1, completeProjects: 0, bytes: 5000 },
+      idleUnownedHomes: { projects: 1, completeProjects: 0, bytes: 2000 },
+    });
     // Unowned bytes count toward a sample's size, so that runtime ranks first.
     expect(samples[0]?.unownedHomes).toEqual(usage);
     expect(samples[1]?.unownedHomes).toBeUndefined();
@@ -719,6 +723,7 @@ describe('durable runner queue', () => {
         await storage.runOnce();
         await storage.stop();
         expect(await readFile(checkpoint, 'utf8')).not.toContain('session' + pass);
+        if (pass === 2) expect(storage.scope?.open).toEqual([]);
       }
       expect(seen).toEqual(['asession0', 'bsession1', 'csession2', 'asession3']);
     } finally {
@@ -889,4 +894,216 @@ it('finishes four long broker scans despite expiry under sustained load', async 
   }
   await storage.stop();
   expect([...finished].sort()).toEqual(['a', 'b', 'c', 'd']);
+});
+
+it('closes coverage with 26 successes and four blocked attempts while retaining cleanup debt', async () => {
+  const storage = new RunnerCacheStorage({
+    now: () => 1000,
+    listRuntimes: async () =>
+      Array.from({ length: 30 }, (_, i) => ({ projectId: String(i), sessionIds: [] })),
+    request: async (id) => {
+      if (Number(id) >= 27)
+        throw Object.assign(new Error(), { runnerCacheFailure: { code: 'runtime-not-idle' } });
+      if (id === '26') throw new Error();
+      return response();
+    },
+  });
+  await storage.runOnce();
+  expect(storage.lastReport?.coverage).toMatchObject({ visited: 30, pending: 4 });
+  expect(storage.lastReport?.usageComplete).toBe(false);
+  expect(storage.scope?.done).toHaveLength(30);
+  expect(storage.lastReport?.coverage?.measured).toMatchObject({
+    shared: { bytes: 780, projects: 26 },
+    legacy: { bytes: 260, projects: 26 },
+    unownedHomes: { bytes: null, projects: 0 },
+  });
+  expect(storage.scope?.open).toEqual([]);
+  await storage.runOnce();
+  expect(storage.lastReport?.coverage).toMatchObject({ visited: 29, deferred: 1, pending: 4 });
+});
+
+it('resumes just the unreached tail after a deadline, then goes quiet', async () => {
+  vi.useFakeTimers();
+  let time = 0;
+  const seen: string[] = [];
+  const storage = new RunnerCacheStorage({
+    now: () => time,
+    listRuntimes: async () => ['a', 'b', 'c'].map((projectId) => ({ projectId, sessionIds: [] })),
+    request: async (id) => {
+      seen.push(id);
+      if (id === 'a') time += 60000;
+      return response();
+    },
+  });
+  try {
+    await storage.runOnce();
+    expect(storage.lastReport?.coverage?.outstanding).toEqual(
+      ['b', 'c'].map((id) => ({ project: evidenceId(id), reason: 'not-reached', ageMs: 60000 })),
+    );
+    await vi.advanceTimersByTimeAsync(61000);
+    expect(seen).toEqual(['a', 'b', 'c']);
+    expect(storage.scope?.open).toEqual([]);
+    expect(storage.resumeDelay).toBeNull();
+    expect(storage.lastReport?.sharedBytes).toBeNull();
+  } finally {
+    await storage.stop();
+    vi.useRealTimers();
+  }
+});
+
+it('does not reschedule an inventory that consumed the entire budget', async () => {
+  let time = 0;
+  const storage = new RunnerCacheStorage({
+    now: () => time,
+    listRuntimes: async () => {
+      time += 60000;
+      return [{ projectId: 'a', sessionIds: [] }];
+    },
+    request: vi.fn(),
+  });
+  await storage.runOnce();
+  expect(storage.resumeDelay).toBeNull();
+  expect(storage.scope?.open).toEqual([evidenceId('a')]);
+});
+
+it('retries only the matching project mutation once, even when it came due during the pass', async () => {
+  vi.useFakeTimers();
+  const seen: string[] = [];
+  const storage = new RunnerCacheStorage({
+    listRuntimes: async () => ['a', 'b', 'c'].map((projectId) => ({ projectId, sessionIds: [] })),
+    request: async (id) => {
+      seen.push(id);
+      if (id === 'c') {
+        vi.setSystemTime(Date.now() + 20000);
+        return response();
+      }
+      throw Object.assign(new Error('project a already has a mutation in progress'), {
+        name: 'ProvisioningError',
+      });
+    },
+  });
+  try {
+    await storage.runOnce();
+    expect(storage.lastReport?.coverage?.outstanding).toEqual([
+      { project: evidenceId('a'), reason: 'project-mutation-in-progress', ageMs: 20000 },
+      { project: evidenceId('b'), reason: 'unclassified-failure', ageMs: 20000 },
+    ]);
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(seen).toEqual(['a', 'b', 'c', 'a']);
+    expect(storage.resumeDelay).toBeNull();
+    expect(storage.scope?.open).toEqual([]);
+  } finally {
+    await storage.stop();
+    vi.useRealTimers();
+  }
+});
+
+it('restores unresolved failures and identifies ownership counts without blocker text', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const root = await mkdtemp(tmpdir() + '/lap-');
+  let time = 0;
+  const seen: string[] = [];
+  try {
+    const create = () =>
+      new RunnerCacheStorage({
+        checkpoint: root + '/progress',
+        now: () => time,
+        listRuntimes: async () => ['a', 'b'].map((projectId) => ({ projectId, sessionIds: [] })),
+        request: async (id) => {
+          seen.push(id);
+          if (id === 'a') {
+            time += 60000;
+            throw Object.assign(new Error(), { runnerCacheFailure: { code: 'runtime-not-idle' } });
+          }
+          return response({
+            turnOwnershipCounts: { missingState: 1, invalidState: 0, unsettledWithoutSession: 0 },
+            usageComplete: false,
+          });
+        },
+      });
+    const first = create();
+    await first.runOnce();
+    await first.stop();
+    time += 5000;
+    const next = create();
+    await next.runOnce();
+    await next.stop();
+    expect(seen).toEqual(['a', 'b']);
+    expect(next.lastReport?.coverage?.outstanding).toEqual([
+      { project: evidenceId('a'), reason: 'runtime-not-idle', ageMs: 5000 },
+      { project: evidenceId('b'), reason: 'turn-ownership-unknown', ageMs: 0 },
+    ]);
+    const afterRound = create();
+    await afterRound.runOnce();
+    await afterRound.stop();
+    expect(afterRound.lastReport?.coverage?.outstanding).toContainEqual({
+      project: evidenceId('a'),
+      reason: 'runtime-not-idle',
+      ageMs: 65000,
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('keeps failure age independent of later coverage gaps and ambiguous owners', async () => {
+  let time = 0;
+  let pass = 0;
+  const storage = new RunnerCacheStorage({
+    now: () => time,
+    listRuntimes: async () =>
+      (++pass === 3 ? ['a', 'b', 'c', 'c'] : ['a', 'b']).map((projectId) => ({
+        projectId,
+        sessionIds: [],
+      })),
+    request: async (id) => {
+      if (id === 'a') {
+        if (pass === 2) time += 60000;
+        return response();
+      }
+      throw Object.assign(new Error(), { runnerCacheFailure: { code: 'runtime-not-idle' } });
+    },
+  });
+  try {
+    await storage.runOnce();
+    time += 5000;
+    await storage.runOnce();
+    const issue = { project: evidenceId('b'), reason: 'runtime-not-idle', ageMs: 65000 };
+    expect(storage.lastReport?.coverage?.outstanding).toEqual([
+      issue,
+      { project: evidenceId('b'), reason: 'not-reached', ageMs: 60000 },
+    ]);
+    await storage.runOnce();
+    expect(storage.lastReport?.coverage?.outstanding).toEqual([issue]);
+  } finally {
+    await storage.stop();
+  }
+});
+
+it('alternates sustained broker continuations with ordinary work above the lap limit', async () => {
+  vi.useFakeTimers();
+  let time = 0;
+  const seen: string[] = [];
+  const storage = new RunnerCacheStorage({
+    now: () => time,
+    listRuntimes: async () =>
+      Array.from({ length: 1001 }, (_, i) => ({
+        projectId: String(i).padStart(4, '0'),
+        sessionIds: [],
+      })),
+    request: async (id) => {
+      seen.push(id);
+      time += 60000;
+      return { ...response(), maintenancePending: id === '0000' };
+    },
+  });
+  try {
+    await storage.runOnce();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(seen).toEqual(['0000', '0000', '0001', '0000', '0002']);
+  } finally {
+    await storage.stop();
+    vi.useRealTimers();
+  }
 });

@@ -19,6 +19,12 @@ const runnerEntry = z.object({
   /** Read-only usage of session homes no session owns, from brokers that report it. */
   unownedHomes: runnerHomeUsage.nullable().optional(),
 });
+const measurement = z.object({
+  bytes: count.nullable(),
+  projects: count,
+  completeProjects: count,
+  oldestAt: timestamp.nullable(),
+});
 export const runnerEvidenceCoverage = z.object({
   total: count.optional(),
   deferred: count.optional(),
@@ -30,6 +36,19 @@ export const runnerEvidenceCoverage = z.object({
   cursor: id.nullable(),
   samples: z.array(runnerEntry).max(20),
   omitted: count,
+  outstanding: z
+    .array(z.object({ project: id, reason: z.string().max(128), ageMs: count }))
+    .max(100)
+    .optional(),
+  outstandingOmitted: count.optional(),
+  measured: z
+    .object({
+      shared: measurement,
+      legacy: measurement,
+      unownedHomes: measurement,
+      idleUnownedHomes: measurement,
+    })
+    .optional(),
   retryAfter: z.array(z.object({ project: id, at: timestamp })).max(100),
 });
 export type RunnerObservation = RunnerCacheReclamationReport & {
@@ -39,6 +58,33 @@ export function rememberRunnerSample(
   coverage: z.infer<typeof runnerEvidenceCoverage>,
   sample: z.infer<typeof runnerEntry>,
 ) {
+  // Count each project once before truncating the per-pass sample list.
+  const empty = () => ({ bytes: null, projects: 0, completeProjects: 0, oldestAt: null });
+  const totals = (coverage.measured ??= {
+    shared: empty(),
+    legacy: empty(),
+    unownedHomes: empty(),
+    idleUnownedHomes: empty(),
+  });
+  function add(
+    row: z.infer<typeof measurement>,
+    value: number | null | undefined,
+    complete = sample.complete,
+  ) {
+    if (value == null) return;
+    const sum = (row.bytes ?? 0) + value;
+    if (!row.projects || row.bytes !== null) row.bytes = Number.isSafeInteger(sum) ? sum : null;
+    row.projects++;
+    if (complete) row.completeProjects++;
+    if (!row.oldestAt || Date.parse(sample.observedAt) < Date.parse(row.oldestAt))
+      row.oldestAt = sample.observedAt;
+  }
+  add(totals.shared, sample.sharedBytes);
+  add(totals.legacy, sample.legacyBytes);
+  if (sample.unownedHomes && (sample.unownedHomes.measured || sample.unownedHomes.complete)) {
+    add(totals.unownedHomes, sample.unownedHomes.bytes, sample.unownedHomes.complete);
+    add(totals.idleUnownedHomes, sample.unownedHomes.idleBytes, sample.unownedHomes.complete);
+  }
   const size = (s: typeof sample) =>
     (s.sharedBytes ?? 0) + (s.legacyBytes ?? 0) + (s.unownedHomes?.bytes ?? 0);
   coverage.samples.push(sample);

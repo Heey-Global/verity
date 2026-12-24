@@ -102,8 +102,28 @@ const safeBlockers = new Set([
   'Retained non-cacache npm cache entries have unknown allocation',
   'Runner sessions have unsettled turns; their legacy package caches were retained',
 ]);
+const withheld = '[unclassified-cache-blocker] Details withheld';
+// A journal can supply scheduling hints, never arbitrary diagnostic text.
+const restoredReasons = new Set([
+  ...safeBlockers,
+  withheld,
+  ...maintenanceFailure.shape.code.options,
+  'scan-pending',
+  'session-limit',
+  'retry-deferred',
+  'usage-incomplete',
+  'project-mutation-in-progress',
+  'supervisor-access-denied',
+  'supervisor-unavailable',
+  'supervisor-timeout',
+  'unclassified-failure',
+  'image-unavailable',
+  'image-preparation-failed',
+  'image-preparation-timeout',
+  'image-preparation-cancelled',
+]);
 function safeBlocker(blocker: string): string {
-  return safeBlockers.has(blocker) ? blocker : '[unclassified-cache-blocker] Details withheld';
+  return safeBlockers.has(blocker) ? blocker : withheld;
 }
 
 /** An unset environment value leaves the embedded default in force. */
@@ -147,7 +167,16 @@ export class RunnerCacheStorage {
   private readonly pendingProjects = new Set<string>();
   private continuationTimer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
-  private readonly retries = new Map<string, { failures: number; after: number }>();
+  private readonly retries = new Map<string, { failures: number; after: number; wake?: boolean }>();
+  private lap: { started: number; reached: string[] } | undefined;
+  private readonly issues = new Map<string, { reason: string; since: number }>();
+  private continueLap = false;
+  private issue(project: string, reason: string, now: number) {
+    if (!this.issues.has(project) && this.issues.size >= MAX_RUNTIMES)
+      this.issues.delete(this.issues.keys().next().value!);
+    if (this.issues.get(project)?.reason !== reason)
+      this.issues.set(project, { reason, since: now });
+  }
 
   constructor(
     private readonly deps: {
@@ -176,16 +205,29 @@ export class RunnerCacheStorage {
   }
 
   runOnce(): Promise<void> {
+    return this.run(false);
+  }
+
+  private run(automatic: boolean): Promise<void> {
     if (this.stopped) return Promise.resolve();
     if (this.flight) return this.flight;
-    this.flight = this.collect().finally(() => {
+    clearTimeout(this.continuationTimer);
+    this.continuationTimer = undefined;
+    this.continueLap = false;
+    this.flight = this.collect(automatic).finally(() => {
       this.flight = undefined;
-      if (!this.stopped && this.pendingProjects.size > 0 && this.continuationTimer === undefined) {
-        this.resumeAt = Date.now() + 1000;
+      const now = (this.deps.now ?? Date.now)();
+      const visited = this.report?.coverage?.visited ?? 0;
+      let delay = (this.pendingProjects.size && visited) || this.continueLap ? 1000 : Infinity;
+      for (const retry of this.retries.values())
+        if (retry.wake && (retry.after > now || visited))
+          delay = Math.min(delay, Math.max(1000, retry.after - now));
+      if (!this.stopped && Number.isFinite(delay)) {
+        this.resumeAt = Date.now() + delay;
         this.continuationTimer = setTimeout(() => {
           this.continuationTimer = undefined;
-          void this.runOnce().catch(() => undefined);
-        }, 1000);
+          void this.run(true).catch(() => undefined);
+        }, delay);
         this.continuationTimer.unref();
       }
       this.onPass?.();
@@ -193,7 +235,7 @@ export class RunnerCacheStorage {
     return this.flight;
   }
 
-  private async collect(): Promise<void> {
+  private async collect(automatic: boolean): Promise<void> {
     const now = this.deps.now ?? Date.now;
     const startedAt = now();
     const deadline = startedAt + PASS_BUDGET_MS;
@@ -219,6 +261,7 @@ export class RunnerCacheStorage {
       omitted: 0,
       retryAfter: [],
     };
+    const previousScope = this.scope;
     this.scope = undefined;
     const remaining = new Set<string>(),
       done: string[] = [];
@@ -234,6 +277,21 @@ export class RunnerCacheStorage {
           at: new Date(retry.after).toISOString(),
         });
       }
+      // An unreached project may also have an older unresolved failure.
+      const issues = [...this.issues];
+      if (this.lap && this.scope)
+        for (const key of remaining)
+          issues.push([
+            key,
+            { reason: 'not-reached', since: Math.min(startedAt, this.lap.started) },
+          ]);
+      issues.sort((a, b) => a[1].since - b[1].since);
+      coverage.outstanding = issues.slice(0, 100).map(([project, { reason, since }]) => ({
+        project,
+        reason,
+        ageMs: Math.max(0, now() - since),
+      }));
+      coverage.outstandingOmitted = Math.max(0, issues.length - 100);
       this.report = { ...report, coverage };
     };
     const incomplete = (reason: string) => {
@@ -248,6 +306,15 @@ export class RunnerCacheStorage {
       try {
         const saved = await restoreRunnerQueue(checkpoint);
         this.nextProject = saved?.next;
+        this.lap = saved?.lap;
+
+        for (const { project, reason, since } of saved?.issues ?? []) {
+          this.issue(
+            project,
+            restoredReasons.has(reason) ? reason : 'unclassified-failure',
+            Math.min(startedAt, since),
+          );
+        }
         for (const id of saved?.pending ?? []) this.pendingProjects.add(id);
       } catch {
         this.checkpointFailed = true;
@@ -297,6 +364,16 @@ export class RunnerCacheStorage {
               );
         const rotated = [...ordered.slice(start), ...ordered.slice(0, start)];
         const present = new Set(ordered.map((runtime) => runtime.projectId));
+        const bounded = ordered.length === runtimes.length && ordered.length <= MAX_RUNTIMES;
+        const currentKeys = bounded ? remaining : new Set([...seen].map(evidenceId));
+        for (const key of this.issues.keys()) if (!currentKeys.has(key)) this.issues.delete(key);
+        const lap = bounded
+          ? (this.lap ?? (automatic ? undefined : { started: startedAt, reached: [] }))
+          : undefined;
+        // A targeted retry after a finished lap does not reopen the whole inventory.
+        for (const key of lap?.reached ?? (automatic ? previousScope?.done : undefined) ?? [])
+          if (remaining.delete(key)) done.push(key);
+        const initial = done.length;
         for (const projectId of this.pendingProjects)
           if (!present.has(projectId)) this.pendingProjects.delete(projectId);
         for (const projectId of this.retries.keys())
@@ -314,7 +391,22 @@ export class RunnerCacheStorage {
         this.prioritize = !priority;
         this.nextProject = rotated[0]?.projectId;
         const queue = priority ? [priority, ...rotated.filter((r) => r !== priority)] : rotated;
-        for (const runtime of queue.slice(0, MAX_RUNTIMES)) {
+        // Without a bounded lap, keep alternating live scans with ordinary rotation.
+        // A targeted retry alone must never move that rotation past skipped projects.
+        const rotateOverflow = !bounded && this.pendingProjects.size > 0;
+        const work = queue.filter(({ projectId }) => {
+          const retry = this.retries.get(projectId);
+          return (
+            rotateOverflow ||
+            (!automatic && !initial) ||
+            (lap && remaining.has(evidenceId(projectId))) ||
+            this.pendingProjects.has(projectId) ||
+            (retry?.wake && retry.after <= now())
+          );
+        });
+        if (work.length < ordered.length)
+          incomplete('Runner cache continuation covers only outstanding projects.');
+        for (const runtime of work.slice(0, MAX_RUNTIMES)) {
           if (this.stopped || now() >= deadline) {
             coverage.interrupted = true;
             incomplete(
@@ -330,10 +422,18 @@ export class RunnerCacheStorage {
             }
             this.credits--;
           }
-          if (runtime !== priority || runtime === rotated[0])
+          if (
+            (!automatic || lap || rotateOverflow) &&
+            (runtime !== priority || runtime === rotated[0])
+          )
             this.nextProject = rotated[(rotated.indexOf(runtime) + 1) % rotated.length]?.projectId;
+          const key = evidenceId(runtime.projectId);
+          // Coverage records a scheduling decision, independent of cleanup success.
+          if (remaining.delete(key)) done.push(key);
           const sessionIds = [...new Set(runtime.sessionIds)];
           if (sessionIds.length > MAX_SESSIONS) {
+            this.issue(key, 'session-limit', now());
+            this.retries.delete(runtime.projectId);
             this.pendingProjects.delete(runtime.projectId);
             this.livePending.delete(runtime.projectId);
             incomplete(
@@ -343,6 +443,7 @@ export class RunnerCacheStorage {
           }
           const retry = this.retries.get(runtime.projectId);
           if (retry && retry.after > now()) {
+            if (!this.issues.has(key)) this.issue(key, 'retry-deferred', now());
             coverage.deferred = (coverage.deferred ?? 0) + 1;
             incomplete(
               `Project ${runtime.projectId}: runner cache maintenance retry deferred until ${new Date(retry.after).toISOString()}; caches retained where unverified.`,
@@ -386,8 +487,6 @@ export class RunnerCacheStorage {
             }
             if (!response.maintenancePending) {
               coverage.pending--;
-              const key = evidenceId(runtime.projectId);
-              if (remaining.delete(key)) done.push(key);
             }
             rememberRunnerSample(coverage, {
               project: evidenceId(runtime.projectId),
@@ -422,6 +521,18 @@ export class RunnerCacheStorage {
             }
             if (project.unownedSessionHomes && !reports.has(homeReason)) reports.set(homeReason, 0);
             if (unknownTurn && !reports.has(turnReason)) reports.set(turnReason, 0);
+            const reason = response.maintenancePending
+              ? 'scan-pending'
+              : unknownTurn
+                ? 'turn-ownership-unknown'
+                : (reports.keys().next().value ??
+                  (!project.usageComplete ||
+                  project.sharedBytes === null ||
+                  project.legacyBytes === null
+                    ? 'usage-incomplete'
+                    : undefined));
+            if (reason) this.issue(key, reason, now());
+            else this.issues.delete(key);
             for (const [blocker, total] of reports) {
               if (report.blockers.length >= 100) break;
               const detail =
@@ -449,27 +560,39 @@ export class RunnerCacheStorage {
             }
           } catch (error) {
             this.livePending.delete(runtime.projectId);
+            const conflict =
+              error instanceof Error &&
+              error.name === 'ProvisioningError' &&
+              error.message === `project ${runtime.projectId} already has a mutation in progress`;
+            const reason = conflict ? '[project-mutation-in-progress]' : failureReason(error);
+            this.issue(key, reason.split(']')[0]!.slice(1), now());
             if (isStateRefusal(error)) this.retries.delete(runtime.projectId);
             else {
               const failures = Math.min((retry?.failures ?? 0) + 1, 10);
+              const wake = conflict && failures === 1;
               this.retries.set(runtime.projectId, {
+                wake,
                 failures,
-                after: now() + Math.min(5 * 60_000 * 2 ** (failures - 1), 60 * 60_000),
+                after:
+                  now() + (wake ? 15_000 : Math.min(5 * 60_000 * 2 ** (failures - 1), 60 * 60_000)),
               });
             }
             this.pendingProjects.delete(runtime.projectId);
             this.deps.onFailure?.({
               projectId: runtime.projectId,
-              reason: failureReason(error),
+              reason,
               ...(this.retries.has(runtime.projectId)
                 ? { retryAfter: new Date(this.retries.get(runtime.projectId)!.after).toISOString() }
                 : {}),
             });
             incomplete(
-              `Project ${runtime.projectId}: ${failureReason(error)} runner cache maintenance unavailable or invalid; caches retained where unverified.`,
+              `Project ${runtime.projectId}: ${reason} runner cache maintenance unavailable or invalid; caches retained where unverified.`,
             );
           }
         }
+        this.lap = lap && remaining.size ? { started: lap.started, reached: done } : undefined;
+        // A priority scan can finish just as the deadline expires, leaving the ordinary tail intact.
+        this.continueLap = !!this.lap && (done.length > initial || coverage.visited > 0);
       }
     } catch {
       this.pendingProjects.clear();
@@ -479,7 +602,9 @@ export class RunnerCacheStorage {
     }
     if (checkpoint && this.restored) {
       try {
-        await saveRunnerQueue(checkpoint, this.nextProject, this.pendingProjects);
+        const lap = this.lap;
+        const issues = [...this.issues].map(([project, issue]) => ({ project, ...issue }));
+        await saveRunnerQueue(checkpoint, this.nextProject, this.pendingProjects, lap, issues);
         if (this.pendingProjects.size > MAX_RUNTIMES) {
           this.checkpointFailed = true;
           incomplete('Runner cache checkpoint pending list truncated; rotation preserved.');
