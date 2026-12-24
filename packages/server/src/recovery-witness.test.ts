@@ -2,6 +2,8 @@ import {
   chmod,
   cp,
   link,
+  lstat,
+  open,
   mkdir,
   mkdtemp,
   readFile,
@@ -11,16 +13,35 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { afterEach, expect, it } from 'vitest';
-import { inspectRecovery, witness, readProof } from './dependency-proof.js';
+import { afterEach, expect, it, vi } from 'vitest';
+import { recoveryInspector, inspectRecovery, witness, readProof } from './dependency-proof.js';
 import { archiveWitness, recordAssessment, type RecoveryResults } from './recovery-witness.js';
 import { saveSweep, restoreSweep } from './session-storage-checkpoint.js';
 import { reclaimPreservedDependencies } from './preserved-dependencies.js';
+import { UNPROVEN_RETENTION_MS } from './unproven-dependencies.js';
+const withoutBirth = vi.hoisted(() => ({ path: '' }));
+const afterStat = vi.hoisted(() => vi.fn<(path: unknown) => Promise<void>>());
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...fs,
+    open: vi.fn(fs.open),
+    async lstat(...args: Parameters<typeof fs.lstat>) {
+      const stat = await fs.lstat(...args);
+      await afterStat(args[0]);
+      if (withoutBirth.path === args[0] && stat)
+        Object.defineProperty(stat, 'birthtimeNs', { value: 0n });
+      return stat;
+    },
+  };
+});
 const bases: string[] = [];
 afterEach(async () => {
+  afterStat.mockReset();
+  withoutBirth.path = '';
   for (const root of bases.splice(0)) await rm(root, { recursive: true, force: true });
 });
 const commands = ['edge', 'connector'];
@@ -126,10 +147,18 @@ it('fails closed on a replacement generation or workspace and on redirected link
   const name = join(f.copy, '.bin/verity-preview-edge');
   await rm(name);
   await symlink('/outside', name);
-  expect((await f.inspect()).status).not.toBe('verified');
+  expect(await f.inspect()).toMatchObject({
+    reason: 'path-mismatch',
+    next: 'validate-path',
+    protected: true,
+  });
   await chmod(join(f.copy, receipt), 0o644);
   await writeFile(join(f.copy, receipt), JSON.stringify({ identity, generation: 'c'.repeat(36) }));
-  expect((await f.inspect()).status).toBe('missing');
+  expect(await f.inspect()).toMatchObject({
+    status: 'missing',
+    reason: 'archive-missing',
+    next: 'obtain-original',
+  });
 });
 it('preserves interrupted results across restart, replaces retries and rejects corrupt evidence', async () => {
   const f = await fixture();
@@ -150,7 +179,11 @@ it('preserves interrupted results across restart, replaces retries and rejects c
     results,
   );
   const resumed = (await restoreSweep(path))!.recoveryAssessment!;
-  expect(resumed.rows[0]?.status).toBe('interrupted');
+  expect(resumed.rows[0]).toMatchObject({
+    status: 'interrupted',
+    reason: 'interrupted',
+    next: 'retry',
+  });
   recordAssessment(resumed, await f.inspect());
   recordAssessment(resumed, await f.inspect());
   expect(resumed.rows).toHaveLength(1);
@@ -195,18 +228,23 @@ it('does not trust a receipt when the server evidence directory is inaccessible'
   const f = await fixture();
   expect(await inspectRecovery(undefined, f.root, f.workspace, f.copy, f.signal)).toMatchObject({
     status: 'unavailable',
-    next: 'check-server-access',
+    reason: 'proof-config-missing',
+    next: 'configure-proof',
   });
   const alias = join(f.base, 'alias');
   await symlink(f.config.directory, alias);
   expect(
     await inspectRecovery({ ...f.config, directory: alias }, f.root, f.workspace, f.copy, f.signal),
-  ).toMatchObject({ status: 'unavailable', protected: true });
+  ).toMatchObject({ status: 'unavailable', reason: 'path-mismatch', protected: true });
+  await rename(f.config.directory, join(f.base, 'moved'));
+  expect(
+    await inspectRecovery({ ...f.config, directory: alias }, f.root, f.workspace, f.copy, f.signal),
+  ).toMatchObject({ reason: 'path-mismatch', next: 'validate-path' });
+  expect(await f.inspect()).toMatchObject({ reason: 'archive-missing' });
 });
 
 // A full fingerprint of every retained copy on every pass starved the sweep.
 it('assesses a retained copy at most once a day unless it was interrupted', async () => {
-  const { recoveryInspector } = await import('./dependency-proof.js');
   const f = await fixture();
   const report: { recoveryAssessment?: RecoveryResults } = {};
   const inspect = recoveryInspector(f.config, f.root, f.workspace, f.signal, report);
@@ -217,4 +255,302 @@ it('assesses a retained copy at most once a day unless it was interrupted', asyn
   first.observedAt = new Date(Date.now() - 25 * 60 * 60_000).toISOString();
   await inspect(f.copy);
   expect(report.recoveryAssessment!.rows[0]).not.toBe(first);
+});
+
+it('separates receipt failures from server and path failures without leaking content', async () => {
+  const f = await fixture();
+  const file = join(f.copy, receipt);
+  await rm(file);
+  expect(await f.inspect()).toMatchObject({
+    reason: 'receipt-missing',
+    next: 'obtain-receipt',
+    protected: true,
+  });
+  for (const body of [
+    '{private',
+    'x'.repeat(4097),
+    JSON.stringify({ identity, generation: 'bad' }),
+  ]) {
+    await writeFile(file, body);
+    const row = await f.inspect();
+    expect(row).toMatchObject({ reason: 'receipt-invalid', next: 'obtain-receipt' });
+    expect(JSON.stringify(row)).not.toContain('private');
+  }
+  await rm(file);
+  await symlink(join(f.shared, receipt), file);
+  expect(await f.inspect()).toMatchObject({ reason: 'path-mismatch', next: 'validate-path' });
+  expect(await inspectRecovery(f.config, f.root, f.root, f.copy, f.signal)).toMatchObject({
+    reason: 'path-mismatch',
+  });
+});
+
+it('reports denied access without returning the underlying exception', async () => {
+  const f = await fixture();
+  vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error(f.copy), { code: 'EACCES' }));
+  const row = await f.inspect();
+  expect(row).toMatchObject({ reason: 'permission-denied', next: 'check-permissions' });
+  expect(JSON.stringify(row)).not.toContain(f.copy);
+});
+
+it('counts internal names once and external links separately without following symlinks', async () => {
+  const f = await fixture();
+  await rm(join(f.copy, receipt));
+  const file = join(f.copy, 'tool');
+  await link(file, join(f.copy, 'second'));
+  await symlink(f.base, join(f.copy, 'outside'));
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  const inspect = recoveryInspector(f.config, f.root, f.workspace, f.signal, report);
+  await inspect(f.copy);
+  const first = report.recoveryAssessment!.rows[0]!;
+  expect(first).toMatchObject({
+    reason: 'receipt-missing',
+    externalLinkBytes: 0,
+    internalBytes: first.allocatedBytes,
+    reclaimableBytes: null,
+  });
+  await link(file, join(f.base, 'external'));
+  first.observedAt = new Date(0).toISOString();
+  await inspect(f.copy);
+  const bytes = (await lstat(file)).blocks * 512;
+  expect(bytes).toBeGreaterThan(0);
+  expect(report.recoveryAssessment!.rows[0]).toMatchObject({
+    allocatedBytes: first.allocatedBytes,
+    externalLinkBytes: bytes,
+    internalBytes: first.allocatedBytes! - bytes,
+  });
+});
+
+it('keeps first sightings across interrupted sweeps and refreshes cached holds independently', async () => {
+  const f = await fixture();
+  await rm(dirname(f.shared), { recursive: true });
+  const second = f.copy.slice(0, -1) + '2';
+  await cp(f.copy, second, { recursive: true, verbatimSymlinks: true });
+  const logs = join(f.base, 'logs');
+  const now = Date.now();
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  const inspect = recoveryInspector(f.config, f.root, f.workspace, f.signal, report);
+  const pass = (
+    at: number,
+    signal: AbortSignal,
+    observer?: Parameters<typeof reclaimPreservedDependencies>[6],
+  ) =>
+    reclaimPreservedDependencies(
+      f.root,
+      f.git,
+      { blockers: [], dependenciesRemoved: [], comparedDependencyBytes: 0 },
+      signal,
+      at,
+      at >= now + UNPROVEN_RETENTION_MS,
+      observer,
+      logs,
+    );
+  await pass(now, f.signal);
+  const stop = new AbortController();
+  await expect(
+    pass(now + 1000, stop.signal, async () => {
+      stop.abort();
+    }),
+  ).rejects.toThrow();
+  await pass(now + 2000, f.signal, inspect);
+  const rows = report.recoveryAssessment!.rows;
+  expect(rows).toHaveLength(2);
+  for (const row of rows)
+    expect(row.hold).toEqual({
+      reference: 'central-missing',
+      blocker: 'first-seen',
+      recheckAt: new Date(now + UNPROVEN_RETENTION_MS).toISOString(),
+    });
+  await writeFile(join(f.copy, 'change'), 'changed');
+  await pass(now + UNPROVEN_RETENTION_MS, f.signal, inspect);
+  const row = rows.find((x) => f.copy.endsWith(x.copy))!;
+  expect(row.hold?.blocker).toBe('last-change');
+  expect(Date.parse(row.hold!.recheckAt!)).toBeGreaterThan(now + UNPROVEN_RETENTION_MS);
+});
+
+it('keeps the same live decision with absent, successful and failing inspectors', async () => {
+  const f = await fixture();
+  const run = async (inspect?: Parameters<typeof reclaimPreservedDependencies>[6]) => {
+    const report = { blockers: [], dependenciesRemoved: [], comparedDependencyBytes: 0 };
+    await reclaimPreservedDependencies(f.root, f.git, report, f.signal, Date.now(), true, inspect);
+    return report;
+  };
+  const expected = await run();
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  expect(await run(recoveryInspector(f.config, f.root, f.workspace, f.signal, report))).toEqual(
+    expected,
+  );
+  expect(report.recoveryAssessment!.rows[0]).toMatchObject({
+    status: 'verified',
+    hold: { blocker: 'entries-differ', recheckAt: null },
+  });
+  expect(
+    await run(async () => {
+      throw new Error('diagnostic failure');
+    }),
+  ).toEqual(expected);
+  const results = report.recoveryAssessment!;
+  for (let i = 0; i < 101; i++)
+    recordAssessment(results, { ...results.rows[0]!, copy: String(i).padStart(36, '0') });
+  expect(results.rows).toHaveLength(100);
+  expect(results.truncated).toBe(true);
+});
+
+it('withholds fallback sizes when an external hardlink appears after measurement', async () => {
+  const f = await fixture();
+  await rm(join(f.copy, receipt));
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  afterStat.mockImplementation(async (path) => {
+    if (String(path).endsWith('/tool')) {
+      afterStat.mockReset();
+      await link(join(f.copy, 'tool'), join(f.base, 'new-link'));
+    }
+  });
+  await recoveryInspector(f.config, f.root, f.workspace, f.signal, report)(f.copy);
+  expect((await lstat(join(f.copy, 'tool'))).nlink).toBe(2);
+  expect(report.recoveryAssessment!.rows[0]).toMatchObject({
+    reason: 'receipt-missing',
+    allocatedBytes: null,
+    externalLinkBytes: null,
+    internalBytes: null,
+  });
+});
+
+it('retries a cancelled metadata scan hourly even when receipt inspection settled', async () => {
+  const f = await fixture();
+  await rm(join(f.copy, receipt));
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  const stop = new AbortController();
+  afterStat.mockImplementation(async (path) => {
+    if (String(path).endsWith('/tool')) stop.abort();
+  });
+  await recoveryInspector(f.config, f.root, f.workspace, stop.signal, report)(f.copy);
+  const row = report.recoveryAssessment!.rows[0]!;
+  expect(row).toMatchObject({
+    status: 'interrupted',
+    next: 'retry',
+    reason: 'receipt-missing',
+    allocatedBytes: null,
+  });
+  row.observedAt = new Date(Date.now() - 61 * 60_000).toISOString();
+  await recoveryInspector(f.config, f.root, f.workspace, f.signal, report)(f.copy);
+  expect(report.recoveryAssessment!.rows[0]).toMatchObject({
+    status: 'legacy',
+    allocatedBytes: expect.any(Number),
+  });
+});
+
+it('reuses settled observations across cycles only for copies reached again', async () => {
+  const f = await fixture();
+  const previous: RecoveryResults = { rows: [], truncated: false };
+  await recoveryInspector(f.config, f.root, f.workspace, f.signal, {
+    recoveryAssessment: previous,
+  })(f.copy);
+  const first = previous.rows[0]!;
+  recordAssessment(previous, { ...first, copy: '0'.repeat(36) });
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  const hold = { blocker: 'entries-differ' as const, reference: null, recheckAt: null };
+  await recoveryInspector(f.config, f.root, f.workspace, f.signal, report, previous)(f.copy, hold);
+  expect(report.recoveryAssessment?.rows).toEqual([{ ...first, hold }]);
+  expect(first.hold).toBeNull();
+});
+
+it('does not date a first sighting that a dry run cannot persist', async () => {
+  const f = await fixture();
+  await rm(dirname(f.shared), { recursive: true });
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  await reclaimPreservedDependencies(
+    f.root,
+    f.git,
+    { blockers: [], dependenciesRemoved: [], comparedDependencyBytes: 0 },
+    f.signal,
+    Date.now(),
+    true,
+    recoveryInspector(f.config, f.root, f.workspace, f.signal, report),
+    join(f.base, 'logs'),
+  );
+  expect(report.recoveryAssessment!.rows[0]?.hold).toMatchObject({
+    blocker: 'first-seen',
+    recheckAt: null,
+  });
+});
+
+it('withholds uncommitted dates and clears old holds after simulated removal', async () => {
+  const f = await fixture();
+  await rm(dirname(f.shared), { recursive: true });
+  const report = {
+    blockers: [],
+    dependenciesRemoved: [],
+    comparedDependencyBytes: 0,
+    recoveryAssessment: { rows: [], truncated: false } as RecoveryResults,
+  };
+  const inspect = recoveryInspector(f.config, f.root, f.workspace, f.signal, report);
+  const now = Date.now();
+  const pass = (dry: boolean, at: number) =>
+    reclaimPreservedDependencies(
+      f.root,
+      f.git,
+      report,
+      f.signal,
+      at,
+      dry,
+      inspect,
+      join(f.base, 'logs'),
+    );
+  const journal = join(f.git, 'verity-dependencies-preserved.observed.json');
+  await mkdir(journal);
+  await expect(pass(false, now)).rejects.toThrow();
+  expect.soft(report.recoveryAssessment.rows[0]?.hold?.recheckAt).toBeNull();
+  await rm(journal, { recursive: true });
+  await pass(false, now);
+  await pass(true, now + 2 * UNPROVEN_RETENTION_MS);
+  expect(report.dependenciesRemoved).toContain(f.copy);
+  expect(report.recoveryAssessment.rows).toHaveLength(0);
+  expect((await lstat(f.copy)).isDirectory()).toBe(true);
+});
+
+it('does not reuse a verified assessment for a replacement with the same copy ID', async () => {
+  const f = await fixture();
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  const inspect = recoveryInspector(f.config, f.root, f.workspace, f.signal, report);
+  await inspect(f.copy);
+  expect(report.recoveryAssessment!.rows[0]?.status).toBe('verified');
+  await rename(f.copy, join(f.base, 'old'));
+  await mkdir(f.copy);
+  await inspect(f.copy);
+  expect(report.recoveryAssessment!.rows[0]?.reason).toBe('receipt-missing');
+});
+
+it('separates duplicate IDs in different worktrees', async () => {
+  const f = await fixture();
+  const other = join(
+    f.root,
+    '.git',
+    'worktrees',
+    'other',
+    'verity-dependencies-preserved',
+    basename(f.copy),
+  );
+  await mkdir(other, { recursive: true });
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  await recoveryInspector(f.config, f.root, f.workspace, f.signal, report)(f.copy);
+  await recoveryInspector(
+    f.config,
+    f.root,
+    join(dirname(f.workspace), 'other'),
+    f.signal,
+    report,
+  )(other);
+  expect(report.recoveryAssessment!.rows.map((x) => x.status)).toEqual(['verified', 'legacy']);
+});
+
+it('throttles metadata scans on filesystems without a birth time', async () => {
+  const f = await fixture();
+  await rm(join(f.copy, receipt));
+  withoutBirth.path = f.copy;
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  const inspect = recoveryInspector(f.config, f.root, f.workspace, f.signal, report);
+  await inspect(f.copy);
+  const first = report.recoveryAssessment!.rows[0]!;
+  await inspect(f.copy);
+  expect(report.recoveryAssessment!.rows[0]).toBe(first);
 });

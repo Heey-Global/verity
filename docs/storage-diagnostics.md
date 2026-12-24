@@ -178,6 +178,27 @@ never authorizes a mutation.
 | mismatch | Investigate local changes and preserve the copy. |
 | verified | The copy matched its activation witness. Check live host holds separately. |
 
+Read `reason` and `next` together. Missing or invalid receipts require
+independent evidence of the original activation. Check permissions for access
+denials, validate canonical paths for redirects and check server proof
+configuration when absent. An installation made before archiving, without a
+successful activation comparison, or with a failed archive write has no
+server witness from that activation.
+
+The live collector refreshes `hold` even when the proof replay is cached.
+`reference` distinguishes a missing central inventory from a copy with no
+matching reference. `blocker` describes the current hold. `recheckAt` is the
+earliest end of the active clock. Other checks can still block removal.
+A null deadline means no date is established. Older checkpoints can lack
+these fields.
+
+A matching live reference can establish redundancy. Differences from an
+existing original stay protected regardless of age. For unmatched copies,
+the first sighting lives in the worktree Git directory independently of the
+sweep checkpoint. An interrupted pass keeps unvisited sightings. A missing
+or corrupt journal restarts the window. The two-day continuity rule for idle
+installations does not apply to preserved copies.
+
 The broker observes sealed central workspace declarations before activation.
 The helper can add missing command links when npm skipped unbuilt workspace
 executables. A separate comparison accepts just the declared command and exact
@@ -198,7 +219,14 @@ parent sweep budget. Mount changes, ambiguous links and incomplete reads
 cannot result in a verified match.
 
 `allocatedBytes` counts blocks once per inode within a copy. `externalLinkBytes`
-is the subset with additional names outside it. Both can be unknown. Never
+is the subset with additional names outside it. `internalBytes` counts the
+rest, including files with several names entirely inside the copy. Reflinks
+can still share physical storage. When a receipt, archive or configuration
+is missing, a metadata scan can report totals for up to 4,096 entries within
+the same budget. Incomplete scans leave totals unknown. Each inode is
+rechecked during the walk. These are observations over an interval, not an
+atomic filesystem snapshot. A link can change after its last observation.
+Never
 sum across copies without deduplicating inodes. All rows retain
 `protected: true` and `reclaimableBytes: null`. A separate live operation would
 require explicit authorization, fresh authenticated evidence, exclusion of
@@ -214,7 +242,7 @@ runtime snapshot, and deletes nothing outside its stated conditions.
 | Category | Rule | Where to read the result |
 | --- | --- | --- |
 | Shared dependency files | Activation hardlinks every unchanged file of the sealed central inventory, executables included. Only npm command targets (`.bin` link targets and `bin` / `directories.bin` of a package manifest) and top-level receipts stay private copies, because npm resets their mode. The session sweep links existing byte-identical copies the same way. | `storageReclamation.worktrees.sharedDependencyBytes` |
-| Dependency trees without a provable original | An idle installation or a preserved recovery copy whose named central inventory is gone, and for which no proof exists at all, is removed once it has not changed for 14 days and was first seen in that state at least 14 days earlier, in sightings no more than two days apart. Dry runs record no sighting. An unreadable or rejected proof keeps the tree. A copy that differs from an existing original is kept. Before removal, a create-only log in `<data volume>/dependency-removals/` records size, file count and every path that exists only locally, only in the nearest inventory, or with a different type or size. | `storageReclamation.worktrees.unprovenRemovals` |
+| Dependency trees without a provable original | An unmatched preserved copy without its original or an idle installation without a provable reference must pass both 14-day windows for first sighting and last change. Only idle installations require sightings no more than two days apart. Dry runs record no sighting. An unreadable or rejected live installation proof keeps an idle installation. Preserved-copy archive inspection runs only after the live decision and cannot change it. A copy that differs from an existing original is kept. Before removal, a create-only log in `<data volume>/dependency-removals/` records size, file count and every path that exists only locally, only in the nearest inventory, or with a different type or size. | `storageReclamation.worktrees.unprovenRemovals` |
 | containerd leases | Every six hours the Server runs `ctr` from its own digest-pinned image in a helper container without network that mounts only containerd's runtime directory with its socket, read-only. Leases without any label that are older than seven days and do not belong to an existing container are deleted; containerd then collects the content nothing else references. Set `VERITY_CONTAINERD_LEASE_SWEEP=off` on the Server to turn the sweep off. | `storageReclamation.maintenance.containerdLeases` |
 | Runner frame ledger | Hourly, rows of turns with a terminal frame, no running marker and no recovery fence are deleted once their newest frame is older than ten days. Each pruned turn keeps its terminal claim, so ingestion answers any later replay of the turn as a duplicate, also from a frame file the Runner supervisor kept longer. The walk follows the primary key in bounded batches. Transcripts, events and attachments are session history and are only deleted with their session. | `storageReclamation.maintenance.runnerFrames` |
 | Devcontainer images | A protected build reuses its derived tag when the tag resolves to the image ID the Server recorded for its own successful build of the same project, tag and input hash. Image collection removes an untagged image only when its ID is recorded as a Verity build and no container or project references it, after one hour. Other untagged images are kept with the reason `unproven-untagged`. A project's last selected image protects it only while the project has a sandbox: a sleeping, absent or failed project resolves its image afresh on its next start, so only an explicit image override stays protected. Each repository keeps its two newest builds as generations. When no running container, selection or reservation uses any build of a repository, only the newest stays; older builds go after one hour. A stopped container keeps its own image but no rollback build beside it. | `storageReclamation.lastGc` |

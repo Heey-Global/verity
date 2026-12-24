@@ -16,6 +16,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { digest } from './dependency-sharing.js';
 import { readBoundedJson } from './dependency-recovery.js';
 import type { WorkspaceDependencyLinks } from './dependency-workspace-links.js';
+import { recoveryScope, type RemovalHold } from './recovery-witness.js';
 import type { SessionStorageReport } from './session-storage.js';
 import {
   describeHold,
@@ -279,6 +280,29 @@ interface RecoveryReference {
  *  tree walk, so the bound keeps a maintenance pass bounded. */
 const MAX_CANDIDATE_INVENTORIES = 8;
 
+function removalBlocker(message: string): RemovalHold['blocker'] {
+  switch (message) {
+    case 'Dependency directory entries differ':
+      return 'entries-differ';
+    case 'Dependency has local edits or no shared copy':
+      return 'local-edits-or-no-shared-copy';
+    case 'Dependency directory permissions differ':
+      return 'permissions-differ';
+    case 'Dependency shares a file that may have changed since central installation':
+      return 'shared-file-changed';
+    case 'Dependency link differs':
+    case 'Workspace dependency link differs from its declared source':
+    case 'Dependency link resolves to different source trees':
+      return 'link-differs';
+    case 'Dependency entry changed during comparison':
+      return 'changed';
+    case UNAVAILABLE:
+      return 'central-unavailable';
+    default:
+      return message.startsWith('Dependency tree contains a mount:') ? 'mount' : 'unknown';
+  }
+}
+
 const UNAVAILABLE = 'Central installation for preserved dependencies is unavailable';
 
 /** The sealed central inventory `identity`: its own receipt names it. Undefined
@@ -408,12 +432,16 @@ export async function reclaimPreservedDependencies(
   gitDir: string,
   report: Pick<
     SessionStorageReport,
-    'blockers' | 'comparedDependencyBytes' | 'dependenciesRemoved' | 'unprovenRemovals'
+    | 'blockers'
+    | 'comparedDependencyBytes'
+    | 'dependenciesRemoved'
+    | 'unprovenRemovals'
+    | 'recoveryAssessment'
   >,
   signal: AbortSignal,
   now: number,
   dryRun = false,
-  inspect?: (copy: string) => Promise<void>,
+  inspect?: (copy: string, hold: RemovalHold) => Promise<void>,
   /** Where removals of copies without a provable original are logged; none disables them. */
   removalLogs?: string,
 ): Promise<void> {
@@ -429,6 +457,7 @@ export async function reclaimPreservedDependencies(
     throw new Error('Preserved dependency directory is symlinked');
   const seen = await readObservations(journal);
   const observed: Record<string, number> = {};
+  const pendingDates: { diagnostic: RemovalHold; date: string }[] = [];
   let reachedAll = false;
   try {
     for (const entry of await readdir(preserved, { withFileTypes: true })) {
@@ -438,6 +467,9 @@ export async function reclaimPreservedDependencies(
       // A clock that moved backwards must not extend the window indefinitely.
       const since = Math.min(seen[entry.name] ?? now, now);
       observed[entry.name] = since;
+      let hold: UnprovenHold | undefined;
+      let reference: RemovalHold['reference'] = null;
+      let blocker: RemovalHold['blocker'] = 'unknown';
       const watchers: FSWatcher[] = [];
       let changed = false;
       let watchQuotaReached = false;
@@ -470,6 +502,9 @@ export async function reclaimPreservedDependencies(
           copy,
           evidence,
         );
+        // The named inventory is already known to be absent even if a mount
+        // prevents checking whether any alternative reference matches.
+        if (unmatched?.startsWith(UNAVAILABLE)) reference = 'central-missing';
         if (process.platform === 'linux') {
           const mount = dependencyTreeMount(copy, await readFile('/proc/self/mountinfo', 'utf8'));
           if (mount) throw new Error('Dependency tree contains a mount: ' + mount);
@@ -508,7 +543,8 @@ export async function reclaimPreservedDependencies(
         // one that differs from its existing original keeps a real edit.
         if (bytes === undefined) {
           const reason = unmatched ?? UNAVAILABLE;
-          let hold: UnprovenHold | undefined;
+          if (unmatched && !reference) reference = 'no-matching-reference';
+
           const removed =
             unmatched === undefined
               ? undefined
@@ -578,6 +614,7 @@ export async function reclaimPreservedDependencies(
           }
         }
       } catch (error) {
+        if (error instanceof Error) blocker = removalBlocker(error.message);
         report.blockers.push({
           path: copy,
           reason: error instanceof Error ? error.message : String(error),
@@ -585,9 +622,35 @@ export async function reclaimPreservedDependencies(
         signal.throwIfAborted();
       } finally {
         for (const watcher of watchers) watcher.close();
+        // A simulated or actual removal supersedes earlier holds in this report.
+        if (observed[entry.name] === undefined && report.recoveryAssessment) {
+          const results = report.recoveryAssessment;
+          const scope = recoveryScope(copy);
+          results.rows = results.rows.filter(
+            (row) => row.copy !== entry.name || (row.scope !== undefined && row.scope !== scope),
+          );
+        }
       }
       // Only inspect retained copies. No diagnostic result enters the removal decision.
-      if (inspect && observed[entry.name] !== undefined) await inspect(copy).catch(() => undefined);
+      if (inspect && observed[entry.name] !== undefined) {
+        const diagnostic: RemovalHold = {
+          reference,
+          blocker: hold?.clock ?? blocker,
+          recheckAt: null,
+        };
+        if (hold && hold.clock !== 'no-log') {
+          const date = new Date(hold.until).toISOString();
+          if (hold.clock === 'first-seen' && seen[entry.name] !== since) {
+            // The inspector stores this object on the row. Publish new dates
+            // only after the journal is durable, bounded like the report.
+            if (!dryRun) {
+              if (pendingDates.length >= 100) pendingDates.shift();
+              pendingDates.push({ diagnostic, date });
+            }
+          } else diagnostic.recheckAt = date;
+        }
+        await inspect(copy, diagnostic).catch(() => undefined);
+      }
     }
     reachedAll = true;
   } finally {
@@ -595,6 +658,9 @@ export async function reclaimPreservedDependencies(
     // its budget or fails, so an interrupted pass never resets their clock.
     const next = { ...(reachedAll ? {} : seen), ...observed };
     // Rewrite only on change: continuation passes would otherwise sync every journal.
-    if (!dryRun && JSON.stringify(next) !== JSON.stringify(seen)) await atomicJson(journal, next);
+    if (!dryRun && JSON.stringify(next) !== JSON.stringify(seen)) {
+      await atomicJson(journal, next);
+      for (const { diagnostic, date } of pendingDates) diagnostic.recheckAt = date;
+    }
   }
 }

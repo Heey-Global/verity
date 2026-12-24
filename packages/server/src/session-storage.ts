@@ -258,6 +258,7 @@ export class SessionStorage {
   private continuation: ReturnType<typeof setTimeout> | undefined;
   private readonly sessionCursors = new Map<string, string>();
   private cycle: SessionStorageCycle | undefined;
+  private priorRecovery: RecoveryResults | undefined;
   lastReport?: SessionStorageReport;
   private activeReport: SessionStorageReport | undefined;
   constructor(
@@ -695,6 +696,7 @@ export class SessionStorage {
       usageComplete: false,
       dryRun: this.deps.dryRun ?? false,
     };
+    if (!this.cycle) this.priorRecovery = this.lastReport?.recoveryAssessment;
     if (this.cycle && this.lastReport?.recoveryAssessment)
       report.recoveryAssessment = structuredClone(this.lastReport.recoveryAssessment);
     this.activeReport = report;
@@ -705,6 +707,7 @@ export class SessionStorage {
         const saved = await restoreSweep(checkpoint, this.deps);
         if (saved) {
           this.cycle = saved.cycle;
+          if (!saved.cycle) this.priorRecovery = saved.recoveryAssessment;
           if (saved.cycle && saved.recoveryAssessment)
             report.recoveryAssessment = saved.recoveryAssessment;
           this.proofsTruncated = saved.proofsTruncated ?? false;
@@ -1160,7 +1163,7 @@ export class SessionStorage {
       signal,
       this.passStartedAt,
       this.deps.dryRun,
-      recoveryInspector(this.deps.proofs, root, path, signal, report),
+      recoveryInspector(this.deps.proofs, root, path, signal, report, this.priorRecovery),
       this.deps.removalLogs,
     );
   }

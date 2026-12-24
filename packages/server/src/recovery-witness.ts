@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, open, opendir, realpath } from 'node:fs/promises';
+import { lstat, mkdir, open, opendir, realpath } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { readBoundedJson } from './dependency-recovery.js';
@@ -60,14 +60,17 @@ export async function declaredBins(
   return bins;
 }
 
+export class ArchivePathError extends Error {}
 async function folder(directory: string, scope: string, create: boolean) {
-  if ((await realpath(directory)) !== directory) throw new Error('Invalid proof directory');
+  if ((await lstat(directory)).isSymbolicLink() || (await realpath(directory)) !== directory)
+    throw new ArchivePathError('Invalid proof directory');
   const dir = join(directory, 'recovery-' + digest.parse(scope));
   if (create)
     await mkdir(dir, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => {
       if (e.code !== 'EEXIST') throw e;
     });
-  if ((await realpath(dir)) !== dir) throw new Error('Invalid recovery archive');
+  if ((await lstat(dir)).isSymbolicLink() || (await realpath(dir)) !== dir)
+    throw new ArchivePathError('Invalid recovery archive');
   return dir;
 }
 // A separate, create-only namespace. Never consumed by active proof approval.
@@ -99,13 +102,59 @@ export async function readArchive(directory: string, scope: string, binding: str
   return record;
 }
 
+export function recoveryScope(copy: string) {
+  return createHash('sha256').update(dirname(copy)).digest('hex');
+}
+const removalHold = z.object({
+  reference: z.enum(['no-matching-reference', 'central-missing']).nullable(),
+  blocker: z.enum([
+    'first-seen',
+    'last-change',
+    'no-log',
+    'entries-differ',
+    'local-edits-or-no-shared-copy',
+    'link-differs',
+    'permissions-differ',
+    'shared-file-changed',
+    'mount',
+    'changed',
+    'central-unavailable',
+    'unknown',
+  ]),
+  recheckAt: z.iso.datetime().nullable(),
+});
+export type RemovalHold = z.infer<typeof removalHold>;
+
 export const recoveryAssessment = z.object({
   copy: z.string().regex(/^[a-f0-9-]{36}$/u),
   identity: digest.nullable(),
   observedAt: z.iso.datetime(),
   source: z.enum(['server-archive', 'none', 'unavailable']),
   status: z.enum(['legacy', 'missing', 'unavailable', 'mismatch', 'interrupted', 'verified']),
+  // Older checkpoints predate per-copy causes and holds.
+  scope: digest.optional(),
+  incarnation: digest.nullable().optional(),
+  hold: removalHold.nullable().optional(),
+  reason: z
+    .enum([
+      'receipt-missing',
+      'receipt-invalid',
+      'permission-denied',
+      'path-mismatch',
+      'proof-config-missing',
+      'archive-missing',
+      'archive-invalid',
+      'interrupted',
+      'comparison-mismatch',
+      'unavailable',
+    ])
+    .nullable()
+    .optional(),
   next: z.enum([
+    'configure-proof',
+    'validate-path',
+    'obtain-receipt',
+    'check-permissions',
     'obtain-original',
     'check-server-access',
     'retry',
@@ -115,6 +164,8 @@ export const recoveryAssessment = z.object({
   links: z.number().int().min(0).max(64).nullable(),
   allocatedBytes: z.number().int().nonnegative().nullable(),
   externalLinkBytes: z.number().int().nonnegative().nullable(),
+  // Hardlink accounting cannot tell whether reflinks share physical extents.
+  internalBytes: z.number().int().nonnegative().nullable().optional(),
   reclaimableBytes: z.null(),
   protected: z.literal(true),
 });
@@ -127,7 +178,9 @@ export function recordAssessment(
   results: RecoveryResults,
   row: z.infer<typeof recoveryAssessment>,
 ) {
-  const index = results.rows.findIndex((x) => x.copy === row.copy);
+  const index = results.rows.findIndex(
+    (x) => x.copy === row.copy && (x.scope === row.scope || x.scope === undefined),
+  );
   if (index >= 0) results.rows.splice(index, 1);
   if (results.rows.length >= 100) {
     results.rows.shift();
