@@ -467,3 +467,37 @@ it('does not date a first sighting that a dry run cannot persist', async () => {
     recheckAt: null,
   });
 });
+
+it('withholds uncommitted dates and clears old holds after simulated removal', async () => {
+  const f = await fixture();
+  await rm(dirname(f.shared), { recursive: true });
+  const report = {
+    blockers: [],
+    dependenciesRemoved: [],
+    comparedDependencyBytes: 0,
+    recoveryAssessment: { rows: [], truncated: false } as RecoveryResults,
+  };
+  const inspect = recoveryInspector(f.config, f.root, f.workspace, f.signal, report);
+  const now = Date.now();
+  const pass = (dry: boolean, at: number) =>
+    reclaimPreservedDependencies(
+      f.root,
+      f.git,
+      report,
+      f.signal,
+      at,
+      dry,
+      inspect,
+      join(f.base, 'logs'),
+    );
+  const journal = join(f.git, 'verity-dependencies-preserved.observed.json');
+  await mkdir(journal);
+  await expect(pass(false, now)).rejects.toThrow();
+  expect.soft(report.recoveryAssessment.rows[0]?.hold?.recheckAt).toBeNull();
+  await rm(journal, { recursive: true });
+  await pass(false, now);
+  await pass(true, now + 2 * UNPROVEN_RETENTION_MS);
+  expect(report.dependenciesRemoved).toContain(f.copy);
+  expect(report.recoveryAssessment.rows).toHaveLength(0);
+  expect((await lstat(f.copy)).isDirectory()).toBe(true);
+});

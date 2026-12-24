@@ -457,6 +457,7 @@ export async function reclaimPreservedDependencies(
     throw new Error('Preserved dependency directory is symlinked');
   const seen = await readObservations(journal);
   const observed: Record<string, number> = {};
+  const pendingDates: { diagnostic: RemovalHold; date: string }[] = [];
   let reachedAll = false;
   try {
     for (const entry of await readdir(preserved, { withFileTypes: true })) {
@@ -621,24 +622,32 @@ export async function reclaimPreservedDependencies(
         signal.throwIfAborted();
       } finally {
         for (const watcher of watchers) watcher.close();
-        // Both removal paths clear the observation only after successful removal.
-        if (!dryRun && observed[entry.name] === undefined && report.recoveryAssessment) {
+        // A simulated or actual removal supersedes earlier holds in this report.
+        if (observed[entry.name] === undefined && report.recoveryAssessment) {
           const results = report.recoveryAssessment;
           results.rows = results.rows.filter((row) => row.copy !== entry.name);
         }
       }
       // Only inspect retained copies. No diagnostic result enters the removal decision.
-      if (inspect && observed[entry.name] !== undefined)
-        await inspect(copy, {
+      if (inspect && observed[entry.name] !== undefined) {
+        const diagnostic: RemovalHold = {
           reference,
           blocker: hold?.clock ?? blocker,
-          recheckAt:
-            hold &&
-            hold.clock !== 'no-log' &&
-            !(dryRun && hold.clock === 'first-seen' && seen[entry.name] !== since)
-              ? new Date(hold.until).toISOString()
-              : null,
-        }).catch(() => undefined);
+          recheckAt: null,
+        };
+        if (hold && hold.clock !== 'no-log') {
+          const date = new Date(hold.until).toISOString();
+          if (hold.clock === 'first-seen' && seen[entry.name] !== since) {
+            // The inspector stores this object on the row. Publish new dates
+            // only after the journal is durable, bounded like the report.
+            if (!dryRun) {
+              if (pendingDates.length >= 100) pendingDates.shift();
+              pendingDates.push({ diagnostic, date });
+            }
+          } else diagnostic.recheckAt = date;
+        }
+        await inspect(copy, diagnostic).catch(() => undefined);
+      }
     }
     reachedAll = true;
   } finally {
@@ -646,6 +655,9 @@ export async function reclaimPreservedDependencies(
     // its budget or fails, so an interrupted pass never resets their clock.
     const next = { ...(reachedAll ? {} : seen), ...observed };
     // Rewrite only on change: continuation passes would otherwise sync every journal.
-    if (!dryRun && JSON.stringify(next) !== JSON.stringify(seen)) await atomicJson(journal, next);
+    if (!dryRun && JSON.stringify(next) !== JSON.stringify(seen)) {
+      await atomicJson(journal, next);
+      for (const { diagnostic, date } of pendingDates) diagnostic.recheckAt = date;
+    }
   }
 }
