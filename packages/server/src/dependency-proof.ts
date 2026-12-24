@@ -30,6 +30,10 @@ const identityPattern = /^[a-f0-9]{64}$/u;
 function requireProof(condition: unknown): asserts condition {
   if (!condition) throw new Error('Dependency comparison evidence unavailable or changed');
 }
+class LinkPathError extends Error {}
+function requireLinkPath(condition: unknown): asserts condition {
+  if (!condition) throw new LinkPathError('Dependency comparison evidence unavailable or changed');
+}
 function key(...fields: string[]) {
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
 }
@@ -159,7 +163,7 @@ async function fingerprint(
     } else if (stat.isSymbolicLink()) {
       const raw = await readlink(path, { encoding: 'buffer' });
       const target = raw.toString();
-      requireProof(!isAbsolute(target) && Buffer.from(target).equals(raw));
+      requireLinkPath(!isAbsolute(target) && Buffer.from(target).equals(raw));
       const logical = shadow?.logical ?? tree;
       const destination = resolve(logical, dirname(name), target);
       const local = relative(logical, destination);
@@ -167,12 +171,12 @@ async function fingerprint(
         const workspace = relative(dirname(logical), destination);
         const executable = /(?:^|\/)\.bin\/[^/]+$/u.test(name);
         const source = /^(apps|packages)\/[^/]+/u.exec(workspace)?.[0];
-        requireProof(
+        requireLinkPath(
           source && (executable ? workspace.startsWith(source + '/') : workspace === source),
         );
         const workspaceRoot = join(dirname(logical), source);
-        if (logical === tree) requireProof((await realpath(workspaceRoot)) === workspaceRoot);
-        requireProof(target === relative(dirname(join(logical, name)), destination));
+        if (logical === tree) requireLinkPath((await realpath(workspaceRoot)) === workspaceRoot);
+        requireLinkPath(target === relative(dirname(join(logical, name)), destination));
         if (!executable && shadow?.workspaces && shadow.workspaces.size < 128)
           shadow.workspaces.set(name, workspace);
         const extra =
@@ -698,6 +702,7 @@ export async function inspectRecovery(
         row.reason = 'permission-denied';
         row.next = 'check-permissions';
       } else if (
+        error instanceof LinkPathError ||
         error instanceof ArchivePathError ||
         code === 'ELOOP' ||
         code === 'ENOTDIR' ||

@@ -143,7 +143,11 @@ it('fails closed on a replacement generation or workspace and on redirected link
   const name = join(f.copy, '.bin/verity-preview-edge');
   await rm(name);
   await symlink('/outside', name);
-  expect((await f.inspect()).status).not.toBe('verified');
+  expect(await f.inspect()).toMatchObject({
+    reason: 'path-mismatch',
+    next: 'validate-path',
+    protected: true,
+  });
   await chmod(join(f.copy, receipt), 0o644);
   await writeFile(join(f.copy, receipt), JSON.stringify({ identity, generation: 'c'.repeat(36) }));
   expect(await f.inspect()).toMatchObject({
