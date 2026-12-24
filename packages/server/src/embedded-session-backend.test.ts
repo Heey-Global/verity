@@ -195,7 +195,12 @@ describe('embedded session backend', () => {
     );
     expect(f.store.sharedOpenCode.recordTurn).not.toHaveBeenCalled();
     expect(backend?.beforeTurnDispatch).toBeDefined();
-    const discard = await backend?.beforeTurnDispatch?.('runner-turn');
+    const { MaintenanceLoad } = await import('./maintenance-load.js');
+    const probe = new MaintenanceLoad({ builds: () => false });
+    const pending = backend?.beforeTurnDispatch?.('runner-turn');
+    expect(probe.busy()).toBe('start');
+    const discard = await pending;
+    expect(probe.busy()).toBeUndefined();
     expect(f.store.sharedOpenCode.recordTurn).toHaveBeenCalledWith({
       accessId: 'shared',
       userId: 'person',
@@ -203,6 +208,9 @@ describe('embedded session backend', () => {
       model: 'or/a',
       turnId: 'runner-turn',
     });
+    f.store.sharedOpenCode.recordTurn.mockRejectedValueOnce(new Error('unavailable'));
+    await backend?.beforeTurnDispatch?.('failed-write');
+    expect(probe.busy()).toBeUndefined();
     await discard?.();
     expect(f.store.sharedOpenCode.discardUnlaunchedTurn).toHaveBeenCalledWith('runner-turn');
   });

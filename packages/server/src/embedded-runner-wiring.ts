@@ -1,4 +1,4 @@
-import { beginSessionStart, noteSessionStart } from './maintenance-load.js';
+import { beginSessionStart } from './maintenance-load.js';
 import { legacyAdministratorId } from './view-state-routes.js';
 import { DockerExecBackend } from './project-backend.js';
 import { parseOpenCodeModel } from './opencode-access.js';
@@ -137,9 +137,7 @@ export function buildRunnerConductorWiring(deps: {
           ? {}
           : { controlPlaneProjectId: deps.controlPlaneProjectId }),
       }),
-      runner: async (backend, context) => {
-        // Every turn start, loopback or supervised; storage maintenance waits behind it.
-        noteSessionStart();
+      runner: trackRunnerSetup(async (backend, context) => {
         // Every supervised backend is an ACP one and vice versa (see
         // `RUNNER_SUPERVISOR_BACKENDS`), so ask the closed set rather than restating
         // its members here — a third and fourth agent were exactly the drift this
@@ -205,14 +203,14 @@ export function buildRunnerConductorWiring(deps: {
           if (isAcpBackend) {
             throw new Error('ACP control-plane turns require the dedicated control-plane runner.');
           }
-          return new LoopbackRunnerClient(backend);
+          return new TrackedLoopbackRunnerClient(backend);
         }
         // Only backends with a native worker adapter may cross this process boundary.
         // Nothing Verity ships lands here any more — OpenCode was the last backend
         // without one and now declares `opencode-acp` — so this is the fallback for a
         // backend that declares no supervisor protocol, including a test double.
         if (backend.runnerSupervisorBackend === undefined) {
-          return new LoopbackRunnerClient(backend);
+          return new TrackedLoopbackRunnerClient(backend);
         }
         // A project turn reaches the Runner of its own sandbox (ADR 0023 §4); the
         // control-plane runner and the project's original sandbox keep
@@ -256,7 +254,7 @@ export function buildRunnerConductorWiring(deps: {
               `ACP requires a reachable project supervisor; ${reason}. Repair the project before sending another message.`,
             );
           }
-          return new LoopbackRunnerClient(
+          return new TrackedLoopbackRunnerClient(
             backend,
             `## Native Verity tools unavailable\n\nThis project is running through the loopback runner because ${reason}. Native brokered tools such as \`verity_http_request\` and \`verity_secret_run\` are unavailable for this session. Report this reason when a request needs one of those tools; do not silently claim only that the tool is absent. Check the project's provision warning for the attestation detail.`,
           );
@@ -565,7 +563,7 @@ export function buildRunnerConductorWiring(deps: {
           },
         };
         return ephemeralClient;
-      },
+      }),
     };
   }
   if (deps.runnerTransport) {
@@ -657,4 +655,39 @@ export async function startEmbeddedRunnerRecovery({
     );
   }
   return () => Promise.resolve();
+}
+
+// Setup can await sandbox and supervisor readiness before startTurn takes over.
+function trackRunnerSetup(
+  factory: NonNullable<ConductorDeps['runner']>,
+): NonNullable<ConductorDeps['runner']> {
+  return async (backend, context) => {
+    const end = beginSessionStart();
+    try {
+      return await factory(backend, context);
+    } finally {
+      end();
+    }
+  };
+}
+
+// Loopback starts have no supervisor telemetry. The session callback signals readiness.
+class TrackedLoopbackRunnerClient extends LoopbackRunnerClient {
+  override startTurn(...[opts, hooks]: Parameters<LoopbackRunnerClient['startTurn']>) {
+    const end = beginSessionStart();
+    try {
+      const turn = super.startTurn(opts, {
+        ...hooks,
+        onSession: (id) => {
+          end();
+          return (hooks.onSession ?? opts.onSession)?.(id);
+        },
+      });
+      void turn.result.then(end, end);
+      return turn;
+    } catch (error) {
+      end();
+      throw error;
+    }
+  }
 }

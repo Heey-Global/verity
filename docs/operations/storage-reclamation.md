@@ -206,9 +206,8 @@ never reported as zero. Runs are sequential and stop at shutdown.
 While the Server is demonstrably quiet, the next run follows after 5 minutes
 instead of 15, with the same 20-second budget. Quiet means: no build of this
 Server holds, awaits or is being granted build storage (including one waiting
-out builder maintenance), no session start began or ended in the last
-5 minutes and none is still in flight (a start that never reports its end stops
-counting after 30 minutes), the one-minute load average is below half a load per CPU and the
+out builder maintenance), no session start is still in flight (a start that never reports its end stops
+counting after 30 minutes), the one-minute load average is below 1.5 per host CPU and the
 event loop was busy less than 30% of the time since the last check. A missing
 or failing signal is never quiet. The early continuation also requires that the
 previous run stopped at its budget, made progress, did not fail and wrote its

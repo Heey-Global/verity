@@ -374,7 +374,7 @@ describe('buildRunnerConductorWiring (Stage 5c runner cutover)', () => {
 
   it('tracks a supervised start in flight from startTurn to its end', async () => {
     const { MaintenanceLoad } = await import('./maintenance-load.js');
-    const probe = new MaintenanceLoad({ builds: () => false, lastStart: () => undefined });
+    const probe = new MaintenanceLoad({ builds: () => false });
     const projectId = 'proj-1';
     const runtime = join(dir, 'runners', projectId);
     await mkdir(runtime, { recursive: true });
@@ -382,9 +382,9 @@ describe('buildRunnerConductorWiring (Stage 5c runner cutover)', () => {
     servers.push(server);
     await new Promise<void>((resolve) => server.listen(join(runtime, 'supervisor.sock'), resolve));
     const wiring = buildRunnerConductorWiring({ ...baseDeps(), runnerSupervisor: true });
-    const client = await wiring.runner?.(backend, { sessionId: 's', projectId, worktree: '/wt' });
-    // Creating a client starts nothing in flight (the factory's own recent-start note
-    // is outside this probe, which stubs lastStart).
+    const pending = wiring.runner?.(backend, { sessionId: 's', projectId, worktree: '/wt' });
+    expect(probe.busy()).toBe('start');
+    const client = await pending;
     expect(probe.busy()).toBeUndefined();
     // A start that throws at once ends at once.
     expect(() => client!.startTurn({ cwd: '/wt' } as never, {})).toThrow(
@@ -588,13 +588,25 @@ describe('buildRunnerConductorWiring (Stage 5c runner cutover)', () => {
     await new Promise<void>((resolve) => server.listen(join(runtime, 'supervisor.sock'), resolve));
 
     const wiring = buildRunnerConductorWiring({ ...baseDeps(), runnerSupervisor: true });
-    const projectClient = await wiring.runner?.(nonSupervisorBackend, {
-      sessionId: 's',
-      projectId,
-      worktree: '/wt',
-    });
+    const run = vi.fn<Backend['run']>(() => new Promise(() => {}));
+    const projectClient = await wiring.runner?.(
+      { ...nonSupervisorBackend, run },
+      {
+        sessionId: 's',
+        projectId,
+        worktree: '/wt',
+      },
+    );
 
     expect(projectClient).toBeInstanceOf(LoopbackRunnerClient);
+    const { MaintenanceLoad } = await import('./maintenance-load.js');
+    const probe = new MaintenanceLoad({ builds: () => false });
+    const onSession = vi.fn();
+    projectClient!.startTurn({} as never, { onSession });
+    expect(probe.busy()).toBe('start');
+    await run.mock.calls[0]![0].onSession?.('ready');
+    expect(onSession).toHaveBeenCalledWith('ready');
+    expect(probe.busy()).toBeUndefined();
   });
 
   it('degrades to the transport/default posture when dataVolumeRoot is absent', () => {
