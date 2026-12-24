@@ -727,15 +727,28 @@ export function recoveryInspector(
   workspace: string,
   signal: AbortSignal,
   report: { recoveryAssessment?: import('./recovery-witness.js').RecoveryResults },
+  previous?: import('./recovery-witness.js').RecoveryResults,
 ) {
   return async (copy: string, hold: RemovalHold | null = null) => {
     // A full fingerprint per retained copy on every pass would starve the
     // sweep's budget; one settled assessment a day is enough for diagnostics.
-    const prior = report.recoveryAssessment?.rows.find((row) => row.copy === basename(copy));
+    const id = basename(copy);
+    const current = report.recoveryAssessment?.rows.find((row) => row.copy === id);
+    const prior = current ?? previous?.rows.find((row) => row.copy === id);
     // An interrupted assessment is retried hourly, not on every pass.
     const age = prior ? Date.now() - Date.parse(prior.observedAt) : Infinity;
-    if (prior && age >= 0 && age < (prior.status === 'interrupted' ? 60 : 24 * 60) * 60_000) {
-      prior.hold = hold;
+    if (
+      prior &&
+      prior.reason !== undefined &&
+      age >= 0 &&
+      age < (prior.status === 'interrupted' ? 60 : 24 * 60) * 60_000
+    ) {
+      if (current) current.hold = hold;
+      else
+        recordAssessment((report.recoveryAssessment ??= { rows: [], truncated: false }), {
+          ...prior,
+          hold,
+        });
       return;
     }
     const budget = AbortSignal.any([signal, AbortSignal.timeout(20000)]);

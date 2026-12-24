@@ -434,3 +434,16 @@ it('retries a cancelled metadata scan hourly even when receipt inspection settle
     allocatedBytes: expect.any(Number),
   });
 });
+
+it('reuses settled observations across cycles only for copies reached again', async () => {
+  const f = await fixture();
+  const previous: RecoveryResults = { rows: [], truncated: false };
+  const first = await f.inspect();
+  recordAssessment(previous, first);
+  recordAssessment(previous, { ...first, copy: '0'.repeat(36) });
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  const hold = { blocker: 'entries-differ' as const, reference: null, recheckAt: null };
+  await recoveryInspector(f.config, f.root, f.workspace, f.signal, report, previous)(f.copy, hold);
+  expect(report.recoveryAssessment?.rows).toEqual([{ ...first, hold }]);
+  expect(first.hold).toBeNull();
+});
