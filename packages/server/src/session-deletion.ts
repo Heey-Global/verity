@@ -295,6 +295,13 @@ export function createSessionDeletionManager(options: {
     retryAt.set(id, payload.retryAt);
     await options.store.updateSessionDeletionPayload(id, JSON.stringify(payload));
   };
+  const deferLogical = async (id: string, payload: SessionDeletionPayload, error: unknown) => {
+    payload.reason = 'logical_delete';
+    options.report(id, 'db', 'deferred', 0, error, payload.reason);
+    await defer(id, payload).catch((cause: unknown) =>
+      options.report(id, 'cleanup-schedule', 'failed', 0, cause),
+    );
+  };
   const resume = async () => {
     if (closing) return;
     for (const record of await options.store.listPendingSessionDeletions()) {
@@ -315,13 +322,7 @@ export function createSessionDeletionManager(options: {
       logical.set(record.sessionId, work);
       admissions.set(record.sessionId, admission);
       void work
-        .catch((error: unknown) => {
-          payload.reason = 'logical_delete';
-          void defer(record.sessionId, payload).catch((error: unknown) =>
-            options.report(record.sessionId, 'cleanup-schedule', 'failed', 0, error),
-          );
-          options.report(record.sessionId, 'db', 'deferred', 0, error);
-        })
+        .catch((error: unknown) => deferLogical(record.sessionId, payload, error))
         .finally(() => {
           logical.delete(record.sessionId);
           if (admissions.get(record.sessionId) === admission) admissions.delete(record.sessionId);
@@ -353,9 +354,14 @@ export function createSessionDeletionManager(options: {
             options.store.queueSessionDeletion(session.sessionId, JSON.stringify(payload)),
           );
           admission.admitted = true;
-          options.fence(session.sessionId);
-          onAdmitted?.();
-          await finishLogical(session.sessionId, payload);
+          try {
+            options.fence(session.sessionId);
+            onAdmitted?.();
+            await finishLogical(session.sessionId, payload);
+          } catch (error) {
+            await deferLogical(session.sessionId, payload, error);
+            throw error;
+          }
           void clean(session.sessionId, payload);
         })();
         logical.set(session.sessionId, work);

@@ -404,3 +404,13 @@ it('exposes only bounded deletion statistics and identifies legacy age gaps', as
     ],
   });
 });
+
+it('records the first logical failure once admission is durable', async () => {
+  const { options, records, manager } = setup();
+  options.store.deleteSession.mockRejectedValueOnce(new Error('database unavailable'));
+  await expect(manager.remove(session)).rejects.toThrow('database unavailable');
+  expect(JSON.parse(records.get('s')!)).toMatchObject({ reason: 'logical_delete', failures: 1 });
+  await manager.resume();
+  expect(options.store.deleteSession).toHaveBeenCalledOnce();
+  expect(options.cleanup).not.toHaveBeenCalled();
+});
