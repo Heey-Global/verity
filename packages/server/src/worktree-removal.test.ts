@@ -108,3 +108,14 @@ it('maps only known error codes without carrying exception details', () => {
   );
   expect(worktreeRemovalReason(new Error('private'))).toBe('worktree_remove');
 });
+
+it('retains a locked registration when its checkout has disappeared', async () => {
+  const { provisioner, repoDir } = fixture();
+  const path = await provisioner.add('agent/stale');
+  const lock = join(repoDir, '.git', 'worktrees', basename(path), 'locked');
+  rmSync(path, { recursive: true });
+  await expect(provisioner.remove(path).catch(worktreeRemovalReason)).resolves.toBe(
+    'worktree_registered',
+  );
+  expect(existsSync(lock)).toBe(true);
+});

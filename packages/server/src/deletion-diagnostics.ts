@@ -27,6 +27,7 @@ const reason = z.enum([
   'worktree_clone_missing',
   'worktree_unregistered',
   'worktree_remaining',
+  'worktree_registered',
   'logical_delete',
   'ownership',
 ]);

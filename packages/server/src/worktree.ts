@@ -18,7 +18,12 @@ import {
 } from 'node:fs';
 import { promisify } from 'node:util';
 import { minimatch } from 'minimatch';
-import { checkRemovalLock, checkoutPresent, WorktreeRemovalError } from './worktree-removal.js';
+import {
+  assertRegistrationAbsent,
+  checkRemovalLock,
+  checkoutPresent,
+  WorktreeRemovalError,
+} from './worktree-removal.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -1275,7 +1280,8 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
       return worktreePath;
     },
     remove: async (worktreePath) => {
-      if (!checkoutPresent(opts.worktreeRoot, worktreePath)) return;
+      if (!checkoutPresent(opts.worktreeRoot, worktreePath))
+        return assertRegistrationAbsent(opts.repoDir, worktreePath);
       const gitFile = join(worktreePath, '.git');
       const entry = lstatSync(gitFile, { throwIfNoEntry: false });
       if (entry && !entry.isFile()) throw new WorktreeRemovalError('worktree_invalid');
@@ -1315,6 +1321,9 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
           'git worktree remove left the checkout directory behind',
         );
       }
+
+      if (lstatSync(admin, { throwIfNoEntry: false }))
+        throw new WorktreeRemovalError('worktree_registered');
 
       // A session's branch outlives its worktree, so merged branches pile up in
       // the source repo. Drop it once the worktree is gone — `-d` (safe) only

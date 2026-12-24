@@ -1339,6 +1339,10 @@ describe('createGitWorktreeProvisioner', () => {
     expect(git).not.toHaveBeenCalled();
   });
 
+  function simulateRemoval(worktree: string, admin: string) {
+    for (const path of [worktree, admin]) rmSync(path, { recursive: true });
+  }
+
   it('deletes the now-orphan branch after removing its worktree', async () => {
     const repo = tempRoot();
     const root = join(repo, '.verity-sessions');
@@ -1346,8 +1350,7 @@ describe('createGitWorktreeProvisioner', () => {
     // whose HEAD names the branch. Read before removal to know what to drop.
     const worktreePath = join(root, 'agent-done');
     const adminDir = join(repo, '.git', 'worktrees', 'agent-done');
-    mkdirSync(worktreePath, { recursive: true });
-    mkdirSync(adminDir, { recursive: true });
+    for (const dir of [worktreePath, adminDir]) mkdirSync(dir, { recursive: true });
     writeFileSync(join(worktreePath, '.git'), `gitdir: ${adminDir}\n`);
     writeFileSync(join(adminDir, 'gitdir'), join(worktreePath, '.git'));
     writeFileSync(join(adminDir, 'HEAD'), 'ref: refs/heads/agent/done\n');
@@ -1355,7 +1358,7 @@ describe('createGitWorktreeProvisioner', () => {
     const calls: string[][] = [];
     const git: GitRunner = async (args) => {
       calls.push([...args]);
-      if (args.includes('remove')) rmSync(worktreePath, { recursive: true, force: true });
+      if (args.includes('remove')) simulateRemoval(worktreePath, adminDir);
     };
     const provisioner = createGitWorktreeProvisioner({
       repoDir: repo,
@@ -1377,8 +1380,7 @@ describe('createGitWorktreeProvisioner', () => {
     const root = join(repo, '.verity-sessions');
     const worktreePath = join(root, 'main');
     const adminDir = join(repo, '.git', 'worktrees', 'main');
-    mkdirSync(worktreePath, { recursive: true });
-    mkdirSync(adminDir, { recursive: true });
+    for (const dir of [worktreePath, adminDir]) mkdirSync(dir, { recursive: true });
     writeFileSync(join(worktreePath, '.git'), `gitdir: ${adminDir}\n`);
     writeFileSync(join(adminDir, 'gitdir'), join(worktreePath, '.git'));
     writeFileSync(join(adminDir, 'HEAD'), 'ref: refs/heads/main\n');
@@ -1386,7 +1388,7 @@ describe('createGitWorktreeProvisioner', () => {
     const calls: string[][] = [];
     const git: GitRunner = async (args) => {
       calls.push([...args]);
-      if (args.includes('remove')) rmSync(worktreePath, { recursive: true, force: true });
+      if (args.includes('remove')) simulateRemoval(worktreePath, adminDir);
     };
     const provisioner = createGitWorktreeProvisioner({
       repoDir: repo,
@@ -1407,8 +1409,7 @@ describe('createGitWorktreeProvisioner', () => {
     const root = join(repo, '.verity-sessions');
     const worktreePath = join(root, 'detached');
     const adminDir = join(repo, '.git', 'worktrees', 'detached');
-    mkdirSync(worktreePath, { recursive: true });
-    mkdirSync(adminDir, { recursive: true });
+    for (const dir of [worktreePath, adminDir]) mkdirSync(dir, { recursive: true });
     writeFileSync(join(worktreePath, '.git'), `gitdir: ${adminDir}\n`);
     writeFileSync(join(adminDir, 'gitdir'), join(worktreePath, '.git'));
     // A detached HEAD is a raw SHA, not `ref: refs/heads/...` — nothing to drop.
@@ -1417,7 +1418,7 @@ describe('createGitWorktreeProvisioner', () => {
     const calls: string[][] = [];
     const git: GitRunner = async (args) => {
       calls.push([...args]);
-      if (args.includes('remove')) rmSync(worktreePath, { recursive: true, force: true });
+      if (args.includes('remove')) simulateRemoval(worktreePath, adminDir);
     };
     const provisioner = createGitWorktreeProvisioner({
       repoDir: repo,
@@ -1438,8 +1439,7 @@ describe('createGitWorktreeProvisioner', () => {
     const root = join(repo, '.verity-sessions');
     const worktreePath = join(root, 'agent-unmerged');
     const adminDir = join(repo, '.git', 'worktrees', 'agent-unmerged');
-    mkdirSync(worktreePath, { recursive: true });
-    mkdirSync(adminDir, { recursive: true });
+    for (const dir of [worktreePath, adminDir]) mkdirSync(dir, { recursive: true });
     writeFileSync(join(worktreePath, '.git'), `gitdir: ${adminDir}\n`);
     writeFileSync(join(adminDir, 'gitdir'), join(worktreePath, '.git'));
     writeFileSync(join(adminDir, 'HEAD'), 'ref: refs/heads/agent/unmerged\n');
@@ -1447,7 +1447,7 @@ describe('createGitWorktreeProvisioner', () => {
     const calls: string[][] = [];
     const git: GitRunner = async (args) => {
       calls.push([...args]);
-      if (args.includes('remove')) rmSync(worktreePath, { recursive: true, force: true });
+      if (args.includes('remove')) simulateRemoval(worktreePath, adminDir);
       if (args.includes('branch')) throw new Error('error: branch not fully merged');
     };
     const provisioner = createGitWorktreeProvisioner({

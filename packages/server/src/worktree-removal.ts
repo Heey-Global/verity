@@ -1,5 +1,5 @@
-import { lstatSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 
 type RemovalReason =
   | 'worktree_remove'
@@ -8,6 +8,7 @@ type RemovalReason =
   | 'worktree_locked'
   | 'worktree_clone_missing'
   | 'worktree_unregistered'
+  | 'worktree_registered'
   | 'worktree_remaining';
 
 export class WorktreeRemovalError extends Error {
@@ -70,4 +71,29 @@ export function checkRemovalLock(repo: string, adminName: string | undefined): s
   )
     throw new WorktreeRemovalError('worktree_locked');
   return admin;
+}
+
+// A missing checkout can still reserve its branch in Git. Never prune the
+// clone or unlock a registration whose checkout cannot prove ownership.
+export function assertRegistrationAbsent(repo: string, checkout: string): void {
+  const git = join(repo, '.git');
+  const registrations = join(git, 'worktrees');
+  for (const dir of [git, registrations]) {
+    const entry = lstatSync(dir, { throwIfNoEntry: false });
+    if (!entry) return;
+    if (!entry.isDirectory()) throw new WorktreeRemovalError('worktree_invalid');
+  }
+  for (const entry of readdirSync(registrations, { withFileTypes: true })) {
+    if (!entry.isDirectory()) throw new WorktreeRemovalError('worktree_invalid');
+    const admin = join(registrations, entry.name);
+    const link = join(admin, 'gitdir');
+    if (!lstatSync(link).isFile()) throw new WorktreeRemovalError('worktree_invalid');
+    const target = resolve(admin, readFileSync(link, 'utf8').trim());
+    // Also recognize the other mount namespace by the session-root suffix.
+    if (
+      target === join(checkout, '.git') ||
+      target.endsWith('/' + join(basename(dirname(checkout)), basename(checkout), '.git'))
+    )
+      throw new WorktreeRemovalError('worktree_registered');
+  }
 }
