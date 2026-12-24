@@ -341,7 +341,7 @@ it.each([
   },
 );
 
-it('names an expired granted receipt and asks for explicit review without executing', async () => {
+it('names an expired granted receipt and asks for a fresh request without executing', async () => {
   const consume = vi.fn();
   const { gateway, invokeTool } = harness({
     authorizationSnapshot: async () => 'original',
@@ -362,7 +362,7 @@ it('names an expired granted receipt and asks for explicit review without execut
   });
   const response = await gateway.handle({ projectId: 'p1', token: 'session-token', body: call() });
   expect(resultOf(response.body).content[0]?.text).toContain('approval_expired');
-  expect(resultOf(response.body).content[0]?.text).toContain('Previous secret requests');
+  expect(resultOf(response.body).content[0]?.text).toContain('identical request once more');
   expect(consume).not.toHaveBeenCalled();
   expect(invokeTool).not.toHaveBeenCalled();
 });

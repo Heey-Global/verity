@@ -168,6 +168,16 @@ export function createBrokeredToolApprovalStore(db: Kysely<Database>, now = Date
           );
           if (legacy) return record(legacy);
         }
+        // An approved single-use receipt nobody redeemed in time can never run. Left in
+        // place it would answer every identical retry with approval_expired, and only a
+        // manual Review would recover; retire it like Review does, so the retry asks anew.
+        await tx
+          .updateTable('brokered_tool_approvals')
+          .set({ status: 'consumed', scope: null })
+          .where('binding_digest', '=', digest)
+          .where('status', '=', 'approved')
+          .where('decided_at', '<=', new Date(now() - APPROVAL_REDEMPTION_TTL_MS))
+          .execute();
         // A retry has a new invocation/MAC but must find the original unanswered consent.
         const result = await sql<ApprovalRow>`insert into brokered_tool_approvals (
           id, project_id, session_id, invocation_id, consumed_invocation_id, tool_name, canonical_input,
