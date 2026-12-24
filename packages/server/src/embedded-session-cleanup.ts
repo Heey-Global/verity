@@ -184,13 +184,14 @@ export function createEmbeddedSessionCleanupBindings(ctx: {
                     }),
                   bindings: retained.artifactBindings ?? [],
                 };
-          await cleanupProcessor?.runSession(sessionId, captured);
+          const waiting = new Set<string>();
+          await cleanupProcessor?.runSession(sessionId, captured, (state) => waiting.add(state));
           const pending = await pendingSessionCleanups(cleanupRoot, sessionId);
           if (pending[0]) {
             const steps = Object.values(pending[0].progress ?? {}).filter(
               (step) => !(step.homeDeleted && step.artifactsDeleted),
             );
-            const retry = steps.find((step) => step.failures);
+            const retry = steps.find((step) => step.failures && (step.retryAt ?? 0) > Date.now());
             blocked?.(
               steps.some((step) => step.parked)
                 ? 'artifact_parked'
@@ -198,7 +199,11 @@ export function createEmbeddedSessionCleanupBindings(ctx: {
                   ? retry.homeDeleted
                     ? 'artifact_retry'
                     : 'home_retry'
-                  : 'runtime_waiting',
+                  : waiting.has('unavailable')
+                    ? 'runtime_unavailable'
+                    : waiting.has('sleeping')
+                      ? 'runtime_sleeping'
+                      : 'runtime_waiting',
             );
             return 'deferred' as const;
           }

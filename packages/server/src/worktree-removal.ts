@@ -4,6 +4,8 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 type RemovalReason =
   | 'worktree_remove'
   | 'worktree_invalid'
+  | 'worktree_root_mismatch'
+  | 'worktree_metadata_invalid'
   | 'worktree_permission'
   | 'worktree_locked'
   | 'worktree_clone_missing'
@@ -31,11 +33,15 @@ export function worktreeRemovalReason(error: unknown): RemovalReason {
 export function checkoutPresent(root: string, checkout: string): boolean {
   // Provisioned names are single segments. Follow neither a replaced root nor a
   // dangling checkout link. Unlike existsSync, lstat propagates access errors.
+  if (dirname(resolve(checkout)) !== resolve(root))
+    throw new WorktreeRemovalError(
+      'worktree_root_mismatch',
+      'refusing to remove an invalid or symlinked worktree path',
+    );
   const rel = relative(root, checkout);
   if (
     !rel ||
     rel.startsWith('..') ||
-    dirname(resolve(checkout)) !== resolve(root) ||
     resolve(checkout) !== checkout ||
     lstatSync(root, { throwIfNoEntry: false })?.isSymbolicLink()
   )
@@ -84,10 +90,14 @@ export function assertRegistrationAbsent(repo: string, checkout: string): void {
     if (!entry.isDirectory()) throw new WorktreeRemovalError('worktree_invalid');
   }
   for (const entry of readdirSync(registrations, { withFileTypes: true })) {
-    if (!entry.isDirectory()) throw new WorktreeRemovalError('worktree_invalid');
+    // A regular file cannot hold Git metadata. Directories with unreadable
+    // backlinks and symlinks remain ambiguous even under a different name.
+    if (entry.isFile() && entry.name !== basename(checkout)) continue;
+    if (!entry.isDirectory()) throw new WorktreeRemovalError('worktree_metadata_invalid');
     const admin = join(registrations, entry.name);
     const link = join(admin, 'gitdir');
-    if (!lstatSync(link).isFile()) throw new WorktreeRemovalError('worktree_invalid');
+    if (!lstatSync(link, { throwIfNoEntry: false })?.isFile())
+      throw new WorktreeRemovalError('worktree_metadata_invalid');
     const target = resolve(admin, readFileSync(link, 'utf8').trim());
     // Also recognize the other mount namespace by the session-root suffix.
     if (

@@ -157,6 +157,8 @@ export async function pendingSessionCleanups(
   return records;
 }
 
+type RuntimeWait = (state: 'sleeping' | 'unavailable') => void;
+
 /** Retain step ownership across sleep and retry without widening filesystem permissions. */
 export function createSessionCleanupProcessor(options: {
   root: string;
@@ -178,13 +180,18 @@ export function createSessionCleanupProcessor(options: {
   stopped?: () => boolean;
 }): {
   run: (readyProjectId?: string) => Promise<void>;
-  runSession: (sessionId: string, captured?: PendingSessionCleanup) => Promise<void>;
+  runSession: (
+    sessionId: string,
+    captured?: PendingSessionCleanup,
+    waiting?: RuntimeWait,
+  ) => Promise<void>;
 } {
   const tails = new Map<string, Promise<void>>();
   const now = options.now ?? Date.now;
   const processRecord = async (
     record: PendingSessionCleanup,
     readyProjectId?: string,
+    waiting?: RuntimeWait,
   ): Promise<void> => {
     if (options.stopped?.() || (await options.sessionExists(record.sessionId))) return;
     // The session's absence proves the cascade-time snapshot committed. Read it
@@ -222,7 +229,10 @@ export function createSessionCleanupProcessor(options: {
       }
       const admission = projectId === readyProjectId;
       if (!admission && (step.retryAt ?? 0) > now()) continue;
-      if (!admission && state !== 'ready') continue;
+      if (!admission && state !== 'ready') {
+        waiting?.(state);
+        continue;
+      }
       // Older workers parked scoped backend keys as unknown. Recheck once
       // through the normal containment checks after the broker has fenced writers.
       const scoped =
@@ -301,6 +311,7 @@ export function createSessionCleanupProcessor(options: {
     readyProjectId?: string,
     sessionId?: string,
     captured?: PendingSessionCleanup,
+    waiting?: RuntimeWait,
   ): Promise<void> => {
     const records = await pendingSessionCleanups(options.root, sessionId);
     if (captured && !records.some((record) => record.sessionId === captured.sessionId))
@@ -341,7 +352,7 @@ export function createSessionCleanupProcessor(options: {
             // Recreate an earlier job that already finished before final capture.
             if (!saved || added) await queueSessionCleanup(options.root, current);
           }
-          await processRecord(current, readyProjectId);
+          await processRecord(current, readyProjectId, waiting);
         });
       tails.set(pending.sessionId, operation);
       try {
@@ -353,7 +364,7 @@ export function createSessionCleanupProcessor(options: {
   };
   return {
     run: (projectId) => scan(projectId),
-    runSession: (id, captured) => scan(undefined, id, captured),
+    runSession: (id, captured, waiting) => scan(undefined, id, captured, waiting),
   };
 }
 
