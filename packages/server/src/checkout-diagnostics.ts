@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { DataVolumeBreakdown } from './data-volume-usage.js';
 import type { Database } from '@verity/store';
 import type { Kysely } from 'kysely';
@@ -73,6 +73,11 @@ async function snapshot(db: Kysely<Database>) {
         .select(['session_id', 'worktree', 'project_id'])
         .limit(limit + 1)
         .execute(),
+      repositories: await tx
+        .selectFrom('project_repositories')
+        .select(['id', 'project_id'])
+        .limit(limit + 1)
+        .execute(),
       extras: await tx
         .selectFrom('session_repository_workspaces as w')
         .innerJoin('project_repositories as r', 'r.id', 'w.repository_id')
@@ -94,6 +99,7 @@ type Claim = {
   owner: 'existing' | 'extra' | 'pending';
   reason?: z.infer<typeof reason>;
   retryAt?: number | null;
+  pendingId?: string;
 };
 const payload = z.object({
   session: z.object({
@@ -116,14 +122,16 @@ export async function buildCheckoutReport(
   data: Snapshot,
   inventory?: Pick<SessionStorageReport, 'samples' | 'observedAt'>,
   now = Date.now(),
-  volume?: Pick<DataVolumeBreakdown, 'observedAt' | 'attribution'> | null,
+  volume?: Pick<DataVolumeBreakdown, 'startedAt' | 'observedAt' | 'attribution'> | null,
 ): Promise<Report> {
+  const rankedStart = Date.parse(volume?.startedAt ?? '');
   const rankedAt = Date.parse(volume?.observedAt ?? '');
   const largest = new Map(volume?.attribution?.largest.map((object) => [object.id, object]));
   const sampledAt = Date.parse(inventory?.observedAt ?? '');
   const truncated =
     data.sessions.length > limit ||
     data.extras.length > limit ||
+    data.repositories.length > limit ||
     data.pending.length > limit ||
     data.projects.length > 128;
   const report: Report = {
@@ -195,6 +203,11 @@ export async function buildCheckoutReport(
       s.worktree === join(clone, '.verity-repositories', slot(s.session_id), slot(s.repository_id));
     record(s.worktree, { project: valid ? s.project_id : null, owner: 'extra' });
   }
+  // The cascade removes workspace rows, but cleanup still owns the
+  // per-session repository root. Require a known repository slot as well.
+  const repos = new Set(data.repositories.map((r) => JSON.stringify([r.project_id, slot(r.id)])));
+  const pendingRoots = new Map<string, Claim[]>();
+  const matched = new Set<string>();
   for (const row of data.pending) {
     const state = parse(row.payload);
     const key = state?.session.projectId ?? null;
@@ -211,13 +224,25 @@ export async function buildCheckoutReport(
       row.worktree === state.session.worktree &&
       !live.has(row.session_id);
     if (!valid || !item.project) item.incomplete = report.incomplete = true;
-    if (row.worktree)
-      record(row.worktree, {
-        project: valid ? key : null,
-        owner: 'pending',
-        reason: why,
-        retryAt: state?.retryAt ?? null,
-      });
+    const claim: Claim = {
+      project: valid ? key : null,
+      owner: 'pending',
+      pendingId: row.session_id,
+      reason: why,
+      retryAt: state?.retryAt ?? null,
+    };
+    if (row.worktree) record(row.worktree, claim);
+    const clone = key && byProject.get(key);
+    if (
+      valid &&
+      clone &&
+      row.worktree &&
+      resolve(row.worktree) === row.worktree &&
+      dirname(row.worktree) === join(clone, '.verity-sessions')
+    ) {
+      const parent = join(clone, '.verity-repositories', slot(row.session_id));
+      pendingRoots.set(parent, [...(pendingRoots.get(parent) ?? []), claim]);
+    }
   }
   const budget = { remaining: 1024, deadline: Date.now() + 1500, incomplete: false };
   for (const [path, owners] of roots) {
@@ -239,12 +264,17 @@ export async function buildCheckoutReport(
       });
     for (const [checkout, modifiedAt] of result.paths) {
       const list = claims.get(checkout) ?? [];
+      if (repos.has(JSON.stringify([key, basename(checkout)])))
+        list.push(...(pendingRoots.get(dirname(checkout)) ?? []));
       const conflict = list.length > 1 || list.some((c) => c.project !== key);
       const claim =
         list.find((c) => c.owner === 'existing' && c.project === key) ??
         (!truncated && !conflict ? list[0] : undefined);
       const owner = claim?.owner ?? 'unknown';
-      if (owner === 'pending') item.unmatchedPending--;
+      if (claim?.pendingId && !matched.has(claim.pendingId)) {
+        matched.add(claim.pendingId);
+        item.unmatchedPending--;
+      }
       const sample = inventory?.samples?.get(checkout);
       // sampleUsage accounts multiply-linked files separately. Never add those
       // per path or infer physical savings from exclusive allocated blocks.
@@ -274,7 +304,7 @@ export async function buildCheckoutReport(
         dependencies: null,
         linked: null,
       };
-      if (rankedAt >= modifiedAt && rankedAt <= now) {
+      if (rankedStart >= modifiedAt && rankedAt >= rankedStart && rankedAt <= now) {
         for (const category of ['sources', 'dependencies'] as const) {
           const object = largest.get(
             category === 'sources' ? hash(...segments) : hash(...segments, 'node_modules'),

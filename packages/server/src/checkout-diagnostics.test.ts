@@ -32,6 +32,7 @@ function fixture() {
   const data: Parameters<typeof buildCheckoutReport>[1] = {
     projects: [{ id: 'secret-project', owner: 'private', repo: 'clone', clone_dir: null }],
     sessions: [],
+    repositories: [],
     extras: [],
     pending: [],
   };
@@ -58,6 +59,10 @@ it('joins exact paths, protects live and secondary owners and redacts Control ou
   mkdirSync(worktree, { recursive: true });
   data.extras.push({ ...live, repository_id: 'repo', worktree });
   pending('live');
+  data.repositories.push({ project_id: live.project_id, id: 'repo' });
+  mkdirSync(join(clone, '.verity-repositories', slot('deleted-old'), slot('repo')), {
+    recursive: true,
+  });
   pending('old');
   pending('missing');
   const old = add('old');
@@ -68,7 +73,7 @@ it('joins exact paths, protects live and secondary owners and redacts Control ou
   const schema =
     runtimeDiagnosticSnapshotSchema.shape.storageReclamation.unwrap().shape.checkoutOwnership;
   const result = schema.parse(await buildCheckoutReport(root + '/', data))!;
-  expect(result.entries).toHaveLength(4);
+  expect(result.entries).toHaveLength(5);
   expect(result.entries).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ owner: 'existing', conflict: true }),
@@ -78,6 +83,11 @@ it('joins exact paths, protects live and secondary owners and redacts Control ou
         retryAt: 123,
         registered: true,
         locked: true,
+      }),
+      expect.objectContaining({
+        owner: 'pending',
+        layout: 'repository',
+        reason: 'runtime_sleeping',
       }),
       expect.objectContaining({ owner: 'extra', layout: 'repository', registered: null }),
       expect.objectContaining({ owner: 'unknown' }),
@@ -141,6 +151,7 @@ it('keeps linked blocks out of group sums and volume rankings separate from inve
   await rank.prepare(async () => data.projects);
   rank.add(['workspaces', 'private-clone', '.verity-sessions', 'a'], 'sources', 42, false, false);
   const report = await buildCheckoutReport(root, data, inventory, Date.now(), {
+    startedAt: inventory.observedAt,
     observedAt: inventory.observedAt,
     attribution: rank.summary(),
   });
@@ -149,6 +160,12 @@ it('keeps linked blocks out of group sums and volume rankings separate from inve
     exclusiveBytes: inventory.samples!.get(a)!.bytes + inventory.samples!.get(b)!.bytes,
   });
   expect(report.entries.some((e) => e.rankedBytes.sources === 42)).toBe(true);
+  const stale = await buildCheckoutReport(root, data, inventory, Date.now(), {
+    startedAt: new Date(0).toISOString(),
+    observedAt: inventory.observedAt,
+    attribution: rank.summary(),
+  });
+  expect(stale.entries.every((e) => e.rankedBytes.sources === null)).toBe(true);
   inventory.observedAt = new Date(0).toISOString();
   expect(
     (await buildCheckoutReport(root, data, inventory)).entries.every(
