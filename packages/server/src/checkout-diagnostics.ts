@@ -58,6 +58,9 @@ export const checkoutDiagnosticsSchema = z.object({
   rankedAt: count.nullable(),
   sampledAt: count.nullable(),
   incomplete: z.boolean(),
+  // Ownership records themselves are missing or invalid, so `unknown` proves
+  // nothing. A clone that could not be read only hides checkouts.
+  claimsIncomplete: z.boolean().optional(),
   projects: z.array(project).max(129),
   entries: z.array(entry).max(1024),
   unmatched: z
@@ -180,6 +183,7 @@ export async function buildCheckoutReport(
     rankedAt: Number.isFinite(rankedAt) ? rankedAt : null,
     sampledAt: Number.isFinite(sampledAt) ? sampledAt : null,
     incomplete: truncated,
+    claimsIncomplete: truncated,
     projects: [],
     entries: [],
     unmatched: [],
@@ -292,7 +296,8 @@ export async function buildCheckoutReport(
       state.session.sessionId === row.session_id &&
       row.worktree === state.session.worktree &&
       !live.has(row.session_id);
-    if (!valid || !item.project) item.incomplete = report.incomplete = true;
+    if (!valid || !item.project)
+      item.incomplete = report.incomplete = report.claimsIncomplete = true;
     const claim: Claim = {
       project: valid ? key : null,
       owner: 'pending',

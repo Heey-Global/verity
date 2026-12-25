@@ -1,6 +1,10 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createIsolatedTestDb } from '@verity/store/testing';
 import { it, expect } from 'vitest';
 import { countUnowned, readAlerts, reconcileAlerts } from './checkout-alerts.js';
+import { buildCheckoutReport } from './checkout-diagnostics.js';
 
 it('keeps one incident through restart and incomplete coverage, ignoring late observations', async () => {
   const ctx = await createIsolatedTestDb();
@@ -22,20 +26,51 @@ it('keeps one incident through restart and incomplete coverage, ignoring late ob
   }
 });
 
-it('keeps counting while a deletion is stuck or another checkout is contested', () => {
+it('counts what it can vouch for when part of the installation is unreadable', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'alerts-'));
+  try {
+    const data: Parameters<typeof buildCheckoutReport>[1] = {
+      projects: ['healthy', 'missing'].map((repo) => ({
+        id: repo,
+        owner: 'team',
+        repo,
+        clone_dir: null,
+      })),
+      sessions: [],
+      reservations: [],
+      moves: [],
+      repositories: [],
+      extras: [],
+      pending: [],
+    };
+    const count = async () => countUnowned(await buildCheckoutReport(root, data));
+    const sessions = join(root, 'team-healthy', '.verity-sessions');
+    mkdirSync(sessions, { recursive: true });
+    // Zero next to an unreadable clone must not resolve an open incident.
+    expect(await count()).toEqual({ count: null, partial: true });
+    mkdirSync(join(sessions, 'left-behind'));
+    expect(await count()).toEqual({ count: 1, partial: true });
+    mkdirSync(join(root, 'team-missing'));
+    expect(await count()).toEqual({ count: 1, partial: false });
+    // A deletion whose checkout is already gone costs no coverage.
+    const worktree = join(sessions, 'gone');
+    const session = { sessionId: 'gone', projectId: 'healthy', worktree };
+    data.pending = [{ session_id: 'gone', worktree, payload: JSON.stringify({ session }) }];
+    expect(await count()).toEqual({ count: 1, partial: false });
+    // Without its claim, a checkout only looks unowned.
+    data.pending = [{ session_id: 'gone', worktree, payload: 'broken' }];
+    expect(await count()).toEqual({ count: null, partial: true });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('reports a lower bound next to a contested checkout', () => {
   type Report = Parameters<typeof countUnowned>[0];
-  const entry = (owner: string, conflict = false) =>
-    ({ owner, conflict }) as Report['entries'][number];
-  const project = (values: object) =>
-    ({ incomplete: false, unmatchedPending: 0, ...values }) as Report['projects'][number];
-  const count = (entries: Report['entries'], values = {}, incomplete = false) =>
-    countUnowned({ incomplete, entries, projects: [project(values)] });
-  const unknown = entry('unknown');
-  expect(count([unknown], { unmatchedPending: 1 })).toEqual({ count: 1, partial: false });
-  expect(count([], { unmatchedPending: 1 })).toEqual({ count: 0, partial: false });
-  expect(count([unknown, entry('unknown', true)])).toEqual({ count: 1, partial: true });
-  // Zero next to a contested checkout must not resolve an open incident.
-  expect(count([entry('unknown', true)])).toEqual({ count: null, partial: true });
-  expect(count([unknown], { incomplete: true })).toEqual({ count: null, partial: true });
-  expect(count([unknown], {}, true)).toEqual({ count: null, partial: true });
+  const entry = (conflict: boolean) =>
+    ({ owner: 'unknown', conflict }) as Report['entries'][number];
+  const count = (entries: Report['entries']) =>
+    countUnowned({ incomplete: false, claimsIncomplete: false, entries });
+  expect(count([entry(false), entry(true)])).toEqual({ count: 1, partial: true });
+  expect(count([entry(true)])).toEqual({ count: null, partial: true });
 });

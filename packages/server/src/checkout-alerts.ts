@@ -56,17 +56,18 @@ export async function reconcileAlerts(
 }
 
 /**
- * Unclaimed checkouts the report can vouch for. A pending deletion without a
- * checkout costs no coverage, and a contested checkout only makes the count a
- * lower bound: either would otherwise silence the alert exactly while cleanup
- * is stuck.
+ * Unclaimed checkouts the report can vouch for. An unreadable clone or a
+ * contested checkout only makes the count a lower bound: treating either as no
+ * coverage would silence the alert for every healthy project.
  */
 export function countUnowned(
-  report: Pick<z.infer<typeof checkoutDiagnosticsSchema>, 'incomplete' | 'entries' | 'projects'>,
+  report: Pick<
+    z.infer<typeof checkoutDiagnosticsSchema>,
+    'incomplete' | 'claimsIncomplete' | 'entries'
+  >,
 ): { count: number | null; partial: boolean } {
-  if (report.incomplete || report.projects.some((p) => p.incomplete))
-    return { count: null, partial: true };
-  const partial = report.entries.some((e) => e.conflict);
+  if (report.claimsIncomplete !== false) return { count: null, partial: true };
+  const partial = report.incomplete || report.entries.some((e) => e.conflict);
   const count = report.entries.filter((e) => e.owner === 'unknown' && !e.conflict).length;
   return { count: partial && count === 0 ? null : count, partial };
 }
