@@ -10,6 +10,14 @@ interface SessionCoordinationRequestsTable {
   result: JSONColumnType<Record<string, unknown> | null>;
 }
 
+interface CheckoutReservationsTable {
+  worktree: string;
+  session_id: string;
+  project_id: string | null;
+  created_at: Generated<Date>;
+}
+
 export interface SessionCoordinationDatabase {
+  checkout_reservations: CheckoutReservationsTable;
   session_coordination_requests: SessionCoordinationRequestsTable;
 }

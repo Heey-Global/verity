@@ -162,7 +162,7 @@ describe('Control diagnostics', () => {
       },
     })(input);
     expect(result.secretJobRuntime).toEqual({ state: 'not_ready' });
-    expect(result.capabilities.publicPreviewsEnabled).toBeNull();
+    expect(result.capabilities).toMatchObject({ publicPreviewsEnabled: null });
     expect(result.uplink).toEqual({ state: 'unknown' });
     expect(JSON.stringify(result)).not.toContain('credential');
   });

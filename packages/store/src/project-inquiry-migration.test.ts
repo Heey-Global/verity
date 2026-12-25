@@ -23,7 +23,9 @@ it('keeps undecided legacy changes available for approval after upgrading', asyn
         containerName: projectId,
         state: 'active',
       });
-      await store.createSession({ sessionId, projectId, worktree: `/${sessionId}`, model: 'test' });
+      // Not through the store: it writes the current schema, this one is older.
+      await sql`insert into sessions (session_id, project_id, worktree, model)
+        values (${sessionId}, ${projectId}, ${`/${sessionId}`}, 'test')`.execute(raw.db);
     }
     await sql`insert into project_inquiries
       (id, source_session_id, target_session_id, source_project_id, target_project_id,

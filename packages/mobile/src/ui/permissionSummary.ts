@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { END_PLANNING_TOOL, planningToolName } from '@verity/events';
 
 import { spellOutBidiControls } from './bidi.js';
@@ -122,6 +123,17 @@ export function permissionSummary(
   };
 }
 
+// Keep unknown fields visible in the raw approval, including on newer servers.
+const checkoutRetirement = z.strictObject({
+  projectId: z.string().min(1).max(128),
+  action: z.literal('remove_verified_checkouts'),
+  review: z.string().uuid(),
+  items: z
+    .array(z.string().regex(/^[0-9a-f]{16}$/))
+    .min(1)
+    .max(5),
+});
+
 function summarize(
   tool: string,
   input: unknown,
@@ -217,6 +229,26 @@ function summarize(
       title: `Read ${String(recent.count)} recent messages from session ${recent.sessionId}?`,
       lines: [],
     };
+  if (tool === 'verity_remove_checkouts') {
+    const request = checkoutRetirement.safeParse(input);
+    if (!request.success)
+      return { title: 'Review checkout retirement request', lines: [], covered: false };
+    const { projectId, items, review } = request.data;
+    return {
+      title:
+        items.length === 1 ? 'Retire this checkout?' : `Retire these ${items.length} checkouts?`,
+      lines: [
+        { kind: 'text', text: `Project: ${projectId}` },
+        {
+          kind: 'text',
+          text: 'Moves the selected checkouts out of active use after a fresh check. Recovery copies remain on disk. No disk space is freed.',
+        },
+        ...items.map((text) => ({ kind: 'code' as const, text })),
+        { kind: 'text', text: `Review: ${review}` },
+      ],
+      covered: true,
+    };
+  }
   const diagnostics = tool === 'verity_diagnostics' ? diagnosticsApprovalSummary(input) : null;
   if (diagnostics !== null)
     return {

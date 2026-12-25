@@ -1030,3 +1030,16 @@ migrations['0283_managed_dev_server_approval_scope'] = {
     await sql`alter table managed_dev_servers drop column approved_sessions`.execute(db);
   },
 };
+
+// No cascade. An interrupted allocation must survive deletion of its intended owner.
+migrations['0284_checkout_reservations'] = {
+  async up(db: Kysely<unknown>) {
+    await sql`create table checkout_reservations (
+ worktree text primary key, session_id text not null, project_id text,
+ created_at timestamptz not null default now()
+ )`.execute(db);
+  },
+  async down(db: Kysely<unknown>) {
+    await sql`drop table checkout_reservations`.execute(db);
+  },
+};

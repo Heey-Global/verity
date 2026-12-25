@@ -2,6 +2,11 @@ import { constants } from 'node:fs';
 import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 
+// Recovery copies stay beside the checkouts they came from, where Git, builds and
+// backups already treat the directory as Verity's. They are not checkouts.
+export const RETIRED_PREFIX = '.retired-';
+export const RETIRED_NAME = /^\.retired-[A-Za-z0-9]{6}$/;
+
 export interface InventoryBudget {
   remaining: number;
   deadline: number;
@@ -31,7 +36,7 @@ async function* entries(path: string, budget: InventoryBudget) {
   }
 }
 
-async function backlink(admin: string) {
+export async function backlink(admin: string) {
   const file = await open(
     join(admin, 'gitdir'),
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -65,6 +70,7 @@ export async function inspectClone(root: string, budget: InventoryBudget) {
     return { paths, registrations, unmatched, incomplete: true };
   }
   for await (const name of entries(base, local)) {
+    if (RETIRED_NAME.test(name)) continue;
     const path = join(base, name);
     const stat = await lstat(path).catch(() => undefined);
     if (!stat?.isDirectory()) {

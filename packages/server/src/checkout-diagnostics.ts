@@ -1,3 +1,11 @@
+import { reviewReceipts, type Selection } from './checkout-approval.js';
+
+import {
+  inspectCandidate,
+  reviewItem,
+  type Candidate,
+  type RemoteHead,
+} from './checkout-review.js';
 import { lstat } from 'node:fs/promises';
 import { sampleUsage } from './session-storage-usage.js';
 import { CONTROL_PLANE_PROJECT_ID } from './control-plane-project.js';
@@ -5,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { DataVolumeBreakdown } from './data-volume-usage.js';
 import type { Database } from '@verity/store';
-import type { Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import { z } from 'zod';
 import { reason } from './deletion-diagnostics.js';
 import { inspectClone } from './checkout-inventory.js';
@@ -14,7 +22,7 @@ import type { SessionStorageReport } from './session-storage.js';
 
 const count = z.number().int().nonnegative();
 const id = z.string().regex(/^[a-f0-9]{16}$/);
-const ownership = z.enum(['existing', 'pending', 'extra', 'unknown']);
+const ownership = z.enum(['existing', 'pending', 'extra', 'retained', 'unknown']);
 const project = z.object({
   project: id.nullable(),
   outsideCloneInventory: z.boolean().optional(),
@@ -23,7 +31,7 @@ const project = z.object({
   reasons: z.array(z.object({ reason, count })).max(reason.options.length),
   groups: z
     .array(z.object({ owner: ownership, count, measured: count, exclusiveBytes: count.nullable() }))
-    .max(4),
+    .max(5),
   incomplete: z.boolean(),
 });
 const ranked = z.object({
@@ -62,45 +70,70 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 const hash = (...keys: string[]) => digest(JSON.stringify(keys));
 const limit = 5000;
 async function snapshot(db: Kysely<Database>) {
-  return db
-    .transaction()
-    .setIsolationLevel('repeatable read')
-    .execute(async (tx) => ({
-      projects: await tx
-        .selectFrom('projects')
-        .select(['id', 'owner', 'repo', 'clone_dir'])
-        .orderBy('id')
-        .limit(129)
-        .execute(),
-      sessions: await tx
-        .selectFrom('sessions')
-        .select(['session_id', 'worktree', 'project_id'])
-        .limit(limit + 1)
-        .execute(),
-      repositories: await tx
-        .selectFrom('project_repositories')
-        .select(['id', 'project_id'])
-        .limit(limit + 1)
-        .execute(),
-      extras: await tx
-        .selectFrom('session_repository_workspaces as w')
-        .innerJoin('project_repositories as r', 'r.id', 'w.repository_id')
-        .whereRef('r.project_id', '=', 'w.project_id')
-        .select(['w.project_id', 'w.session_id', 'w.worktree', 'w.repository_id'])
-        .limit(limit + 1)
-        .execute(),
-      pending: await tx
-        .selectFrom('session_deletions')
-        .where('cleanup_pending', '=', true)
-        .select(['session_id', 'worktree', 'payload'])
-        .limit(limit + 1)
-        .execute(),
-    }));
+  return db.transaction().setIsolationLevel('repeatable read').execute(readClaims);
+}
+async function readClaims(tx: Kysely<Database>) {
+  return {
+    projects: await tx
+      .selectFrom('projects')
+      .select(['id', 'owner', 'repo', 'clone_dir'])
+      // Installation-only picker entries have no provisioned clone. Filter
+      // before applying the project cap. Session claims remain global.
+      .where((eb) =>
+        eb.or([
+          eb('kind', '!=', 'github'),
+          eb('state', '!=', 'absent'),
+          eb('overview_visible', '=', true),
+          eb('clone_dir', 'is not', null),
+        ]),
+      )
+      .orderBy('id')
+      .limit(129)
+      .execute(),
+    sessions: await tx
+      .selectFrom('sessions')
+      .select(['session_id', 'worktree', 'project_id'])
+      .limit(limit + 1)
+      .execute(),
+    reservations: await tx
+      .selectFrom('checkout_reservations')
+      .select(['worktree', 'session_id', 'project_id'])
+      .limit(limit + 1)
+      .execute(),
+    moves: await tx
+      .selectFrom('session_moves')
+      .select([
+        'session_id',
+        'source_project_id',
+        'source_worktree',
+        'target_project_id',
+        'target_worktree',
+      ])
+      .select((eb) => eb('result_json', 'is', null).as('prepared'))
+      .limit(limit + 1)
+      .execute(),
+    repositories: await tx
+      .selectFrom('project_repositories')
+      .select(['id', 'project_id'])
+      .limit(limit + 1)
+      .execute(),
+    extras: await tx
+      .selectFrom('session_repository_workspaces as w')
+      .select(['w.project_id', 'w.session_id', 'w.worktree', 'w.repository_id'])
+      .limit(limit + 1)
+      .execute(),
+    pending: await tx
+      .selectFrom('session_deletions')
+      .where('cleanup_pending', '=', true)
+      .select(['session_id', 'worktree', 'payload'])
+      .limit(limit + 1)
+      .execute(),
+  };
 }
 type Snapshot = Awaited<ReturnType<typeof snapshot>>;
 type Claim = {
   project: string | null;
-  owner: 'existing' | 'extra' | 'pending';
+  owner: 'existing' | 'extra' | 'pending' | 'retained';
   reason?: z.infer<typeof reason>;
   retryAt?: number | null;
   pendingId?: string;
@@ -127,6 +160,8 @@ export async function buildCheckoutReport(
   inventory?: Pick<SessionStorageReport, 'samples' | 'observedAt'>,
   now = Date.now(),
   volume?: Pick<DataVolumeBreakdown, 'startedAt' | 'observedAt' | 'attribution'> | null,
+  candidates?: Candidate[],
+  targetProject?: string,
 ): Promise<Report> {
   const rankedStart = Date.parse(volume?.startedAt ?? '');
   const rankedAt = Date.parse(volume?.observedAt ?? '');
@@ -134,6 +169,8 @@ export async function buildCheckoutReport(
   const sampledAt = Date.parse(inventory?.observedAt ?? '');
   const truncated =
     data.sessions.length > limit ||
+    data.reservations.length > limit ||
+    data.moves.length > limit ||
     data.extras.length > limit ||
     data.repositories.length > limit ||
     data.pending.length > limit ||
@@ -160,6 +197,21 @@ export async function buildCheckoutReport(
     const sibling = legacySessionCodePath(s.worktree, s.session_id);
     if (sibling) record(sibling, { project: s.project_id, owner: 'extra' });
   }
+  // The destination is reserved while a move is prepared. Once committed,
+  // the source is deliberately retained for work that was not transferred.
+  for (const move of data.moves) {
+    const worktree = move.prepared ? move.target_worktree : move.source_worktree;
+    const claim = {
+      project: move.prepared ? move.target_project_id : move.source_project_id,
+      owner: 'retained',
+    } as const;
+    record(worktree, claim);
+    const sibling = legacySessionCodePath(worktree, move.session_id);
+    // A converted session moved into its own sibling, which it claims itself.
+    if (sibling && resolve(sibling) !== resolve(move.target_worktree)) record(sibling, claim);
+  }
+  for (const claim of data.reservations)
+    record(claim.worktree, { project: claim.project_id, owner: 'retained' });
   const projects = new Map<string | null, z.infer<typeof project>>();
   const roots = new Map<string, string[]>();
   function group(key: string | null) {
@@ -220,7 +272,9 @@ export async function buildCheckoutReport(
   }
   // The cascade removes workspace rows, but cleanup still owns the
   // per-session repository root. Require a known repository slot as well.
-  const repos = new Set(data.repositories.map((r) => JSON.stringify([r.project_id, slot(r.id)])));
+  const protectedRoots = new Set(
+    [...data.sessions, ...data.reservations, ...data.moves].map((s) => slot(s.session_id)),
+  );
   const pendingRoots = new Map<string, Claim[]>();
   const matched = new Set<string>();
   for (const row of data.pending) {
@@ -266,7 +320,10 @@ export async function buildCheckoutReport(
     }
   }
   const budget = { remaining: 1024, deadline: Date.now() + 1500, incomplete: false };
+  // Always build global claims and detect shared roots. Only enumerate
+  // unrelated filesystems for the installation-wide inventory.
   for (const [path, owners] of roots) {
+    if (targetProject !== undefined && !owners.includes(targetProject)) continue;
     const key = owners[0]!;
     const item = group(key);
     if (owners.length !== 1 || budget.remaining <= 0 || Date.now() >= budget.deadline) {
@@ -294,8 +351,11 @@ export async function buildCheckoutReport(
       });
     for (const [checkout, modifiedAt] of result.paths) {
       const list = claims.get(checkout) ?? [];
-      if (repos.has(JSON.stringify([key, basename(checkout)])))
+      if (basename(dirname(dirname(checkout))) === '.verity-repositories') {
         list.push(...(pendingRoots.get(dirname(checkout)) ?? []));
+        if (!list.length && protectedRoots.has(basename(dirname(checkout))))
+          list.push({ owner: 'retained', project: key });
+      }
       const conflict = list.length > 1 || list.some((c) => c.project !== key);
       const claim =
         list.find((c) => c.owner === 'existing' && c.project === key) ??
@@ -351,6 +411,8 @@ export async function buildCheckoutReport(
           rankedBytes.linked = (rankedBytes.linked ?? 0) + object.linkedBytes;
         }
       }
+      if (owner === 'unknown' && !conflict)
+        candidates?.push({ root: path, path: checkout, project: key, id: hash(...segments) });
       report.entries.push({
         rankedBytes,
         project: projectId,
@@ -401,4 +463,175 @@ export function checkoutDiagnostics(db: Kysely<Database>, root: string | undefin
     }
     return cached;
   };
+}
+
+export function createCheckoutReview(
+  db: Kysely<Database>,
+  root: string | undefined,
+  remote: RemoteHead,
+) {
+  let running = false;
+  const receipts = reviewReceipts();
+  const review = async (project: string, offset: number) => {
+    if (running) throw new Error('Review busy');
+    running = true;
+    try {
+      const candidates: Candidate[] = [];
+      const report = await buildCheckoutReport(
+        root,
+        await snapshot(db),
+        undefined,
+        Date.now(),
+        null,
+        candidates,
+        project,
+      );
+      const unknown = report.entries
+        .filter((e) => e.project === digest(project) && e.owner === 'unknown')
+        .sort((a, b) => a.checkout.localeCompare(b.checkout));
+      const selected = unknown.slice(offset, offset + 5);
+      const signal = AbortSignal.timeout(8000);
+      const items: Array<
+        Awaited<ReturnType<typeof reviewItem>> & { modifiedAt: number | null; ageMs: number | null }
+      > = [];
+      for (const entry of selected) {
+        const c = candidates.find((v) => v.project === project && v.id === entry.checkout);
+        const fallback = {
+          id: entry.checkout,
+          bytes: null,
+          group: 'uncheckable' as const,
+          reason: 'ownership_incomplete' as const,
+          status: null,
+          outsideKnownRemotes: null,
+          fingerprint: null,
+        };
+        const item =
+          !c || entry.conflict || report.incomplete || signal.aborted
+            ? fallback
+            : await db
+                .transaction()
+                .execute(async (tx) => {
+                  const result = await sql<{
+                    locked: boolean;
+                  }>`select pg_try_advisory_xact_lock(hashtext(${'session-worktree:' + c.path})) as locked`.execute(
+                    tx,
+                  );
+                  if (!result.rows[0]?.locked) return fallback;
+                  const current: Candidate[] = [];
+                  const fresh = await buildCheckoutReport(
+                    root,
+                    await readClaims(tx),
+                    undefined,
+                    Date.now(),
+                    null,
+                    current,
+                    project,
+                  );
+                  if (
+                    fresh.incomplete ||
+                    signal.aborted ||
+                    !current.some(
+                      (v) => v.id === c.id && v.path === c.path && v.project === project,
+                    )
+                  )
+                    return fallback;
+                  return reviewItem(c, remote, signal);
+                })
+                .catch(() => fallback);
+        items.push({
+          ...item,
+          modifiedAt: entry.modifiedAt,
+          ageMs:
+            entry.modifiedAt === null ? null : Math.max(0, report.observedAt - entry.modifiedAt),
+        });
+      }
+      const groups = ['pushed', 'local', 'uncheckable'].map((group) => {
+        const members = items.filter((i) => i.group === group);
+        const measured = members.flatMap((i) => (i.bytes === null ? [] : [i.bytes]));
+        return {
+          group,
+          count: members.length,
+          measured: measured.length,
+          exclusiveBytes: measured.length ? measured.reduce((a, b) => a + b, 0) : null,
+        };
+      });
+      return {
+        observedAt: report.observedAt,
+        incomplete: report.incomplete,
+        total: unknown.length,
+        nextOffset: offset + items.length < unknown.length ? offset + items.length : null,
+        items,
+        pageGroups: groups,
+        approval: receipts.issue(project, items),
+      };
+    } finally {
+      running = false;
+    }
+  };
+
+  async function remove(request: Selection, authorize: () => Promise<void>) {
+    await authorize();
+    const selection = receipts.take(request);
+    const results = [];
+    for (const item of selection.entries) {
+      const signal = AbortSignal.timeout(8000);
+      const removed = await db
+        .transaction()
+        .execute(async (tx) => {
+          const lookup = async () => {
+            const paths: Candidate[] = [];
+            const report = await buildCheckoutReport(
+              root,
+              await readClaims(tx),
+              undefined,
+              Date.now(),
+              null,
+              paths,
+              request.projectId,
+            );
+            const matches = paths.filter(
+              (c) => c.id === item.id && c.project === request.projectId,
+            );
+            return !report.incomplete && matches.length === 1 ? matches[0] : undefined;
+          };
+          const c = await lookup();
+          if (!c || signal.aborted) return false;
+          const locked = await sql<{
+            locked: boolean;
+          }>`select pg_try_advisory_xact_lock(hashtext(${'session-worktree:' + c.path})) as locked`.execute(
+            tx,
+          );
+          if (!locked.rows[0]?.locked || (await lookup())?.path !== c.path) return false;
+          const fresh = await reviewItem(c, remote, signal);
+          if (
+            fresh.group !== 'pushed' ||
+            fresh.fingerprint !== item.fingerprint ||
+            fresh.bytes !== item.bytes
+          )
+            return false;
+          await authorize();
+          if (signal.aborted || Date.now() >= selection.expires) return false;
+          const final = await inspectCandidate(c, remote, signal);
+          if (
+            final.group !== 'pushed' ||
+            final.fingerprint !== item.fingerprint ||
+            signal.aborted ||
+            Date.now() >= selection.expires
+          )
+            return false;
+          await final.retire(async () => {
+            await authorize();
+            if (Date.now() >= selection.expires) throw new Error('Approval expired');
+          });
+          return true;
+        })
+        .catch(() => false);
+      results.push({
+        id: item.id,
+        outcome: removed ? 'retired_with_recovery' : 'skipped_or_unconfirmed',
+      });
+    }
+    return { results };
+  }
+  return Object.assign(review, { remove });
 }

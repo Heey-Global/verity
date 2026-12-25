@@ -1,3 +1,4 @@
+import { removalRequest } from './checkout-approval.js';
 import {
   brokeredExecutionClaimId,
   brokeredExecutionClaimIds,
@@ -355,6 +356,7 @@ const TOOL_SCHEMAS = {
       cursor: z.number().int().nonnegative().optional(),
     })
     .strict(),
+  verity_remove_checkouts: removalRequest,
   verity_diagnostics: diagnosticsRequestSchema,
   verity_list_sessions: listSessionsRequestSchema,
   verity_session_handoff: sessionHandoffRequestSchema,
@@ -545,6 +547,8 @@ const TOOL_DESCRIPTIONS: Record<GatewayToolName, string> = {
     'Read a bounded page of retained redacted output from an approved secret command in this project and session. Use invocationId from verity_secret_run and nextCursor to continue. ' +
     "Omit invocationId to list this session's retained runs, newest first, with invocationId, startedAt, complete, terminationReason and exitCode; use it when a verity_secret_run call was cut off before it returned, and read a run that is still running (complete: false) again later. " +
     'This never executes the command again; completed output expires after one hour.',
+  verity_remove_checkouts:
+    'Retire only the selected verified checkouts, retaining a recovery copy without reclaiming disk space, from one fresh Control review. First show the operator the counts, sizes and opaque item IDs. Keeping everything is the default. Requires a separate explicit approval card.',
   verity_diagnostics: DIAGNOSTICS_TOOL_DESCRIPTION,
   verity_list_sessions: LIST_SESSIONS_TOOL_DESCRIPTION,
   verity_session_handoff: SESSION_HANDOFF_TOOL_DESCRIPTION,
@@ -1040,7 +1044,8 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
     // or a plaintext call is covered only by a session grant for exactly the same change or
     // plaintext set, which their grant stores check (ADR 0006 Amendment 2, ADR 0036).
     const cardOnly =
-      toolName === 'verity_matrix' && matrixRequestSchema.parse(request.data).action === 'send';
+      toolName === 'verity_remove_checkouts' ||
+      (toolName === 'verity_matrix' && matrixRequestSchema.parse(request.data).action === 'send');
     if (cardOnly) standingAuthorization = false;
     const approvalStore = deps.detachedApprovals;
     if (approvalStore && secretTool) {

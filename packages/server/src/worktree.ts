@@ -1,3 +1,4 @@
+import { restoreInterruptedRetirements } from './checkout-retirement-recovery.js';
 import { execFile, execFileSync } from 'node:child_process';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
@@ -37,7 +38,10 @@ const execFileAsync = promisify(execFile);
  */
 export interface WorktreeProvisioner {
   /** Create a worktree on a NEW branch off the base; resolves its absolute path. */
-  add(branch: string): Promise<string>;
+  add(
+    branch: string,
+    reserve?: (path: string) => Promise<(absent: () => boolean) => Promise<void>>,
+  ): Promise<string>;
   /** Remove a worktree (best-effort cleanup of a failed/finished start). */
   remove(worktreePath: string): Promise<void>;
 }
@@ -686,6 +690,16 @@ export function healAdminGitdirsAtStartup(
   repoDir: string | undefined,
   hostCloneRoot: string | undefined,
 ): void {
+  // Checkouts are only ever retired from project clones, and have to be back in
+  // place before their registrations are judged.
+  for (const entry of hostCloneRoot ? safeReaddir(hostCloneRoot) : []) {
+    if (!entry.isDirectory()) continue;
+    try {
+      restoreInterruptedRetirements(join(hostCloneRoot!, entry.name));
+    } catch {
+      // ignore — one unreadable clone must not block the server
+    }
+  }
   for (const [root, heal] of [
     [repoDir, repairAdminGitdirs],
     [hostCloneRoot, repairProjectAdminGitdirs],
@@ -1215,7 +1229,7 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
   const baseBranch = opts.baseBranch ?? 'HEAD';
   const git = opts.git ?? defaultGitRunner;
   return {
-    add: async (branch) => {
+    add: async (branch, reserve) => {
       mkdirSync(opts.worktreeRoot, { recursive: true });
       // Heal the whole repo's admin links on every spawn, not just at startup: a
       // `gitdir` rots WHILE the server is up (a worktree created container-side
@@ -1249,7 +1263,15 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
           opts.fetchConnection,
         );
       }
-      await git(['-C', opts.repoDir, 'worktree', 'add', worktreePath, '-b', branch, base]);
+      const cancel = await reserve?.(worktreePath);
+      try {
+        await git(['-C', opts.repoDir, 'worktree', 'add', worktreePath, '-b', branch, base]);
+      } catch (error) {
+        await cancel?.(() => !lstatSync(worktreePath, { throwIfNoEntry: false })).catch(
+          () => undefined,
+        );
+        throw error;
+      }
       manageNewWorktree(opts.repoDir, worktreePath, worktreeName);
       // When we branched off a freshly-fetched tip (`base === 'FETCH_HEAD'`), FF
       // the LOCAL base ref up to it too, so a later `main...HEAD` review scope /
@@ -1378,12 +1400,18 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
  */
 export function createScratchProvisioner(opts: { worktreeRoot: string }): WorktreeProvisioner {
   return {
-    // Sync fs under the hood, but the interface is async (the git provisioner is)
-    // — return resolved promises rather than marking these `async` with no await.
-    add: (branch) => {
+    add: async (branch, reserve) => {
       const worktreePath = join(opts.worktreeRoot, dirNameFor(branch));
-      mkdirSync(worktreePath, { recursive: true });
-      return Promise.resolve(worktreePath);
+      const cancel = await reserve?.(worktreePath);
+      try {
+        mkdirSync(worktreePath, { recursive: true });
+      } catch (error) {
+        await cancel?.(() => !lstatSync(worktreePath, { throwIfNoEntry: false })).catch(
+          () => undefined,
+        );
+        throw error;
+      }
+      return worktreePath;
     },
     remove: (worktreePath) => {
       const rel = relative(resolve(opts.worktreeRoot), resolve(worktreePath));

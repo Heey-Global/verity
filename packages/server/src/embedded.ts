@@ -174,8 +174,7 @@ import { createEmbeddedModels, installEmbeddedModels } from './embedded-models.j
 
 import { buildControlPlane } from './app.js';
 import {
-  createEmbeddedRuntimeDiagnostics,
-  createEmbeddedDockerTool,
+  createDiagnosticBindings,
   installEmbeddedDockerExecDiagnostics,
 } from './embedded-runtime-diagnostics.js';
 import {
@@ -1177,7 +1176,7 @@ export async function buildEmbeddedServer(
     ...(config.devicePairing !== undefined ? { devicePairing: config.devicePairing } : {}),
     pushEnabled: config.pushEnabled === true,
     ...brokeredServerDeps,
-    runtimeDiagnostics: createEmbeddedRuntimeDiagnostics({
+    ...createDiagnosticBindings(eventStore, githubForge, {
       history,
       config,
       db,
@@ -1190,7 +1189,6 @@ export async function buildEmbeddedServer(
       getLastDockerGcReport: () => lastDockerGcReport,
       projectEgressHealth: () => projectEgressHealth(),
     }),
-    dockerTool: createEmbeddedDockerTool(config),
     ...(secretJobRuntimeReadiness !== undefined ? { secretJobRuntimeReadiness } : {}),
     ...(config.pushEnabled === true
       ? {

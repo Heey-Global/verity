@@ -11,6 +11,7 @@ export interface AgentCapability {
   inputSchema: Schema;
 }
 const domains: Record<string, string> = {
+  verity_remove_checkouts: 'checkout',
   verity_google_calendar: 'calendar',
   verity_google_contacts: 'contacts',
   verity_google_drive: 'drive',
@@ -59,11 +60,13 @@ export function capabilityVariants(legacyName: GatewayToolName, schema: Schema):
       const verb =
         legacyName === 'verity_end_planning'
           ? (value ?? 'implement')
-          : value === 'create_source_folder'
-            ? 'create_raw_source_folder'
-            : value === 'move_source'
-              ? 'move_raw_source'
-              : value;
+          : legacyName === 'verity_remove_checkouts' && value === 'remove_verified_checkouts'
+            ? 'retire'
+            : value === 'create_source_folder'
+              ? 'create_raw_source_folder'
+              : value === 'move_source'
+                ? 'move_raw_source'
+                : value;
       const name =
         legacyName === 'verity_end_planning'
           ? `verity_planning_${verb}`

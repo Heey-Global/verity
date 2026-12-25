@@ -141,6 +141,22 @@ export class SessionLifecycleStore {
           .executeTakeFirst();
         if (project?.hidden_at != null) throw new DeletedProjectError(projectId);
       }
+      const reservation = await tx
+        .selectFrom('checkout_reservations')
+        .selectAll()
+        .where('worktree', '=', resolve(session.worktree))
+        .executeTakeFirst();
+      if (reservation) {
+        if (
+          reservation.session_id !== session.sessionId ||
+          reservation.project_id !== (projectId ?? null)
+        )
+          throw new Error('Checkout reserved');
+        await tx
+          .deleteFrom('checkout_reservations')
+          .where('worktree', '=', reservation.worktree)
+          .execute();
+      }
       await tx.insertInto('sessions').values(values).execute();
       if (session.createdByUserId)
         await recordSessionCreator(tx, session.sessionId, session.createdByUserId);
@@ -195,6 +211,53 @@ export class SessionLifecycleStore {
       tx,
     );
     if (result.rows[0]?.locked !== true) throw new Error('Session worktree is being deleted');
+  }
+
+  async reserveCheckout(
+    worktree: string,
+    sessionId: string,
+    projectId: string | null,
+    available?: () => boolean,
+  ) {
+    if (resolve(worktree) !== worktree) throw new Error('Invalid checkout path');
+    await this.db.transaction().execute(async (tx) => {
+      await this.sessionWorktreeLock(tx, worktree);
+      const pending = await tx
+        .selectFrom('session_deletions')
+        .select('session_id')
+        .where('worktree', '=', worktree)
+        .where('cleanup_pending', '=', true)
+        .executeTakeFirst();
+      const existing = await tx
+        .selectFrom('sessions')
+        .select('session_id')
+        .where('worktree', '=', worktree)
+        .executeTakeFirst();
+      if (pending || existing || (available && !available()))
+        throw new Error('Checkout already claimed');
+      await tx
+        .insertInto('checkout_reservations')
+        .values({ worktree, session_id: sessionId, project_id: projectId })
+        .onConflict((c) => c.column('worktree').doNothing())
+        .execute();
+      const claim = await tx
+        .selectFrom('checkout_reservations')
+        .selectAll()
+        .where('worktree', '=', worktree)
+        .executeTakeFirstOrThrow();
+      if (claim.session_id !== sessionId || claim.project_id !== projectId)
+        throw new Error('Checkout reserved');
+    });
+    return async (absent: () => boolean) =>
+      this.db.transaction().execute(async (tx) => {
+        await this.sessionWorktreeLock(tx, worktree);
+        if (absent())
+          await tx
+            .deleteFrom('checkout_reservations')
+            .where('worktree', '=', worktree)
+            .where('session_id', '=', sessionId)
+            .execute();
+      });
   }
 
   async isWorktreeBeingDeleted(path: string): Promise<boolean> {

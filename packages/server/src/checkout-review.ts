@@ -1,0 +1,295 @@
+import { checkRemovalLock } from './worktree-removal.js';
+import { matchesPointer, retireVerified, verifiedFiles } from './checkout-retirement.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { lstat, realpath, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, basename, dirname, relative } from 'node:path';
+import { createHash } from 'node:crypto';
+import { openBackupPath } from './backup/git.js';
+import { sampleUsage } from './session-storage-usage.js';
+import type { SessionStorageReport } from './session-storage.js';
+
+export type Candidate = { root: string; path: string; project: string; id: string };
+export type RemoteHead = (project: string, branch: string) => Promise<string | undefined>;
+export function changes(status: string) {
+  const counts = { staged: 0, unstaged: 0, untracked: 0, ignored: 0 };
+  for (const item of status.split('\0')) {
+    if (!item) continue;
+    if (item.startsWith('?? ')) counts.untracked++;
+    else if (item.startsWith('!! ')) counts.ignored++;
+    else {
+      if (!/^[ MADTUC][ MADTUC] /.test(item)) throw new Error('Unsupported status');
+      if (item[0] !== ' ') counts.staged++;
+      if (item[1] !== ' ') counts.unstaged++;
+    }
+  }
+  return counts;
+}
+async function bounded(root: string, path: string, limit = 4096) {
+  const f = await openBackupPath(root, relative(root, path), false);
+  try {
+    const size = (await f.stat()).size;
+    if (size > limit) throw new Error('Metadata limit');
+    const buf = Buffer.alloc(size + 1);
+    if ((await f.read(buf)).bytesRead !== size) throw new Error('Metadata changed');
+    return buf.subarray(0, size);
+  } finally {
+    await f.close();
+  }
+}
+async function absent(path: string) {
+  return lstat(path).then(
+    () => false,
+    (e: NodeJS.ErrnoException) => e.code === 'ENOENT',
+  );
+}
+async function assertIdle(admin: string) {
+  for (const marker of [
+    'MERGE_HEAD',
+    'MERGE_AUTOSTASH',
+    'REBASE_HEAD',
+    'CHERRY_PICK_HEAD',
+    'REVERT_HEAD',
+    'BISECT_START',
+    'rebase-apply',
+    'rebase-merge',
+    'sequencer',
+    'index.lock',
+    'HEAD.lock',
+    'AUTO_MERGE',
+  ]) {
+    if (!(await absent(join(admin, marker)))) throw new Error('Git operation in progress');
+  }
+}
+
+export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal: AbortSignal) {
+  const { root, path } = c;
+  const stats = await lstat(path, { bigint: true });
+  if (
+    !stats.isDirectory() ||
+    dirname(path) !== join(root, '.verity-sessions') ||
+    (await realpath(path)) !== path
+  )
+    throw new Error('Invalid candidate');
+  const admin = checkRemovalLock(root, basename(path));
+  const common = join(root, '.git');
+  const read = async (p: string) => (await bounded(root, p)).toString().trim();
+  const verifyRegistration = async () => {
+    if (
+      (await read(join(admin, 'gitdir'))) !== join(path, '.git') ||
+      (await read(join(admin, 'commondir'))) !== '../..'
+    )
+      throw new Error('Registration mismatch');
+  };
+  if (!matchesPointer(await read(join(path, '.git')), path, admin))
+    throw new Error('Registration mismatch');
+  await verifyRegistration();
+  await assertIdle(admin);
+  const head = await read(join(admin, 'HEAD'));
+  if (!/^ref: refs\/heads\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(head) || head.includes('..'))
+    throw new Error('Unsupported branch');
+  const branch = head.slice('ref: refs/heads/'.length);
+  const objects = join(common, 'objects');
+  if (
+    (await realpath(objects)) !== objects ||
+    (await realpath(join(common, 'refs'))) !== join(common, 'refs') ||
+    !(await absent(join(objects, 'info', 'alternates'))) ||
+    !(await absent(join(common, 'shallow')))
+  )
+    throw new Error('Incomplete object store');
+  const scratch = await mkdtemp(join(tmpdir(), 'checkout-review-'));
+  try {
+    // Never load repository configuration, filters, hooks or the original index for writing.
+    const index = await bounded(root, join(admin, 'index'), 8 * 1024 * 1024);
+    await writeFile(join(scratch, 'index'), index);
+    await writeFile(join(scratch, 'HEAD'), head + '\n');
+    await symlink(objects, join(scratch, 'objects'));
+    await symlink(join(common, 'refs'), join(scratch, 'refs'));
+    if (!(await absent(join(common, 'packed-refs'))))
+      await writeFile(
+        join(scratch, 'packed-refs'),
+        await bounded(root, join(common, 'packed-refs'), 1024 * 1024),
+      );
+    const git = async (...args: string[]) => {
+      signal.throwIfAborted();
+      return (
+        await promisify(execFile)(
+          '/usr/bin/git',
+          [
+            '--no-optional-locks',
+            '--no-replace-objects',
+            '-c',
+            'core.hooksPath=/dev/null',
+            '-c',
+            'core.fsmonitor=false',
+            '-c',
+            'protocol.allow=never',
+            ...args,
+          ],
+          {
+            cwd: path,
+            env: {
+              GIT_DIR: scratch,
+              GIT_WORK_TREE: path,
+              GIT_CONFIG_NOSYSTEM: '1',
+              GIT_CONFIG_GLOBAL: '/dev/null',
+              GIT_NO_LAZY_FETCH: '1',
+              GIT_TERMINAL_PROMPT: '0',
+              LC_ALL: 'C',
+            },
+            signal,
+            timeout: 1500,
+            maxBuffer: 512 * 1024,
+          },
+        )
+      ).stdout;
+    };
+    const sha = (await git('rev-parse', '--verify', 'HEAD^{commit}')).trim();
+    const flags = await git('ls-files', '-v', '--stage', '-z');
+    if (flags.split('\0').some((s) => s && !/^H (?:100644|100755|120000) [a-f0-9]+ 0\t/.test(s)))
+      throw new Error('Unsupported index');
+    const raw = await git(
+      'status',
+      '--porcelain=v1',
+      '--no-renames',
+      '--untracked-files=all',
+      '--ignored',
+      '-z',
+    );
+    const metadata = '.verity-worktree.json';
+    let sidecar: string | undefined;
+    if (raw.includes('?? ' + metadata + '\0') || raw.includes('!! ' + metadata + '\0')) {
+      const text = (await bounded(root, join(path, metadata))).toString();
+      const facts = { adminName: basename(admin), headRef: head.slice(5) };
+      const recorded = /"headSha":"([a-f0-9]{40})"/u.exec(text)?.[1];
+      if (
+        text === JSON.stringify(facts) + '\n' ||
+        (recorded &&
+          text === JSON.stringify({ ...facts, headSha: recorded }) + '\n' &&
+          (recorded === sha ||
+            (await git('merge-base', '--is-ancestor', recorded, sha).then(
+              () => true,
+              () => false,
+            ))))
+      )
+        sidecar = text;
+    }
+    const status = changes(
+      sidecar === undefined
+        ? raw
+        : raw
+            .split('\0')
+            .filter((v) => v !== '?? ' + metadata && v !== '!! ' + metadata)
+            .join('\0'),
+    );
+
+    const outside = Number((await git('rev-list', '--count', 'HEAD', '--not', '--remotes')).trim());
+    if (!Number.isSafeInteger(outside) || outside < 0) throw new Error('Invalid history');
+    const dirty = Object.values(status).some((n) => n > 0);
+    signal.throwIfAborted();
+    const confirmed =
+      !dirty &&
+      (await new Promise<string | undefined>((resolve) => {
+        const abort = () => resolve(undefined);
+        signal.addEventListener('abort', abort, { once: true });
+        void remote(c.project, branch)
+          .then(resolve, abort)
+          .finally(() => signal.removeEventListener('abort', abort));
+      })) === sha;
+    signal.throwIfAborted();
+    const after = await lstat(path, { bigint: true });
+    if (
+      stats.ino !== after.ino ||
+      stats.dev !== after.dev ||
+      stats.ctimeNs !== after.ctimeNs ||
+      (await realpath(path)) !== path
+    )
+      throw new Error('Changed checkout');
+    const verifyMetadata = async () => {
+      signal.throwIfAborted();
+      const ref = head.slice(5);
+      const loose = join(common, ref);
+      let current: string | undefined;
+      if (await absent(loose)) {
+        const packed = await bounded(root, join(common, 'packed-refs'), 1024 * 1024);
+        current = packed
+          .toString()
+          .split('\n')
+          .find((line) => line.endsWith(' ' + ref))
+          ?.split(' ')[0];
+        if (!(await absent(loose))) throw new Error('Branch changed');
+      } else current = await read(loose);
+      if (current !== sha || (await read(join(admin, 'HEAD'))) !== head)
+        throw new Error('Branch changed');
+      if (!(await bounded(root, join(admin, 'index'), 8 * 1024 * 1024)).equals(index))
+        throw new Error('Index changed');
+      signal.throwIfAborted();
+    };
+    const tree = confirmed ? await git('ls-tree', '-rz', sha) : '';
+    if (confirmed) {
+      await verifiedFiles(path, tree, admin, signal, sidecar);
+      await verifyMetadata();
+      if (
+        (await git('rev-parse', '--verify', 'HEAD^{commit}')).trim() !== sha ||
+        (await read(join(admin, 'HEAD'))) !== head
+      )
+        throw new Error('Branch changed');
+    }
+    await assertIdle(admin);
+    const identity = [stats.dev, stats.ino, stats.ctimeNs].join('/');
+    const fingerprint = createHash('sha256')
+      .update(
+        JSON.stringify([
+          c.id,
+          String(stats.dev),
+          String(stats.ino),
+          String(stats.ctimeNs),
+          head,
+          sha,
+        ]),
+      )
+      .update(sidecar ?? '')
+      .update(index)
+      .digest('hex');
+    return {
+      retire: (authorize?: () => Promise<void>) =>
+        retireVerified(
+          c,
+          tree,
+          identity,
+          async () => {
+            await verifyMetadata();
+            await assertIdle(admin);
+            await authorize?.();
+            await verifyRegistration();
+            signal.throwIfAborted();
+          },
+          sidecar,
+          signal,
+        ),
+      fingerprint,
+      status,
+      outside,
+      group: dirty ? 'local' : confirmed ? 'pushed' : 'uncheckable',
+      reason: dirty ? 'changes' : confirmed ? 'verified' : 'remote_unconfirmed',
+    } as const;
+  } finally {
+    await rm(scratch, { force: true, recursive: true });
+  }
+}
+export async function reviewItem(c: Candidate, remote: RemoteHead, signal: AbortSignal) {
+  const usage = { blockers: [] } as unknown as SessionStorageReport;
+  await sampleUsage([c.path], usage, 10000, signal);
+  const sample = usage.samples?.get(c.path);
+  const result = await inspectCandidate(c, remote, signal).catch(() => undefined);
+  return {
+    id: c.id,
+    bytes: sample?.complete ? sample.bytes : null,
+    group: result?.group ?? 'uncheckable',
+    reason: result?.reason ?? ('inspection_failed' as string),
+    status: result?.status ?? null,
+    outsideKnownRemotes: result?.outside ?? null,
+    fingerprint: result?.fingerprint ?? null,
+  };
+}

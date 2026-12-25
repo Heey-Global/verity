@@ -56,7 +56,7 @@ import {
   type AssistantToolDeps,
 } from './assistant-tool.js';
 import { type GitBranchService } from './branches.js';
-import { createServerControlDiagnosticsTool } from './control-diagnostics-tool.js';
+import { createServerControlDiagnosticsTool, isControlTool } from './control-diagnostics-tool.js';
 import type { DockerSessionGrants } from './docker-session-grants.js';
 import { createServerDockerTool } from './docker-tool.js';
 import { qaApprovalPresentation } from './qa-approval-presentation.js';
@@ -770,6 +770,8 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
       deps,
       controlPlaneSessionTools,
       SERVER_VERSION,
+      runningTurnInitiator,
+      (id) => conductor.isPlanningTurn?.(id) === true,
     );
     const dockerTool = createServerDockerTool(deps, controlPlaneSessionTools);
     const planningApprovalRevisions = new WeakMap<object, number>();
@@ -1100,15 +1102,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           await requireAssistantSession(deps.eventStore, sessionId);
           return;
         }
-        if (
-          toolName !== 'verity_diagnostics' &&
-          toolName !== 'verity_docker' &&
-          toolName !== 'verity_list_sessions' &&
-          toolName !== 'verity_session_handoff' &&
-          toolName !== 'verity_session_progress' &&
-          toolName !== 'verity_recent_session_messages'
-        )
-          return;
+        if (!isControlTool(toolName)) return;
         await controlPlaneSessionTools.authorizeCaller({ projectId, sessionId });
       },
       authorizationSnapshot: async (input, signal) => {
@@ -1899,7 +1893,8 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           );
         if (input.toolName === 'verity_assistant')
           return executeAssistantTool(assistantToolDeps, input);
-        if (input.toolName === 'verity_diagnostics') return controlDiagnosticsTool(input);
+        if (input.toolName === 'verity_diagnostics' || input.toolName === 'verity_remove_checkouts')
+          return controlDiagnosticsTool(input);
         if (input.toolName === 'verity_docker') return dockerTool(input);
         if (input.toolName === 'verity_list_sessions')
           return controlPlaneSessionTools.listSessions(input);

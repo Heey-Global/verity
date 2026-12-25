@@ -1,3 +1,5 @@
+import { createCheckoutReview } from './checkout-diagnostics.js';
+import { projectForgeProvider } from './project-forge-provider.js';
 import { checkoutDiagnostics } from './checkout-diagnostics.js';
 import { deletionDiagnostics, pendingDeletionRows } from './deletion-diagnostics.js';
 import type { StorageHistory } from './storage-history.js';
@@ -125,7 +127,7 @@ export function installEmbeddedDockerExecDiagnostics(app: FastifyInstance): void
 
 /** `verity_docker` reads through the same GET-only transport as the diagnostics snapshot.
  *  Without a deadline that transport still bounds every single read at five seconds. */
-export function createEmbeddedDockerTool(
+function createEmbeddedDockerTool(
   config: Pick<
     EmbeddedServerConfig,
     'dockerBaseUrl' | 'hostCloneRoot' | 'diagnosticServerContainerId'
@@ -146,4 +148,22 @@ export function createEmbeddedDockerTool(
           selfContainer: config.diagnosticServerContainerId?.trim() || hostname(),
         }),
       });
+}
+
+export function createDiagnosticBindings(
+  eventStore: Parameters<typeof projectForgeProvider>[0],
+  githubForge: Parameters<typeof projectForgeProvider>[1],
+  ctx: Parameters<typeof createEmbeddedRuntimeDiagnostics>[0] & { config: EmbeddedServerConfig },
+) {
+  const { db, config } = ctx;
+  return {
+    runtimeDiagnostics: createEmbeddedRuntimeDiagnostics(ctx),
+    dockerTool: createEmbeddedDockerTool(config),
+    checkoutReview: createCheckoutReview(db, config.hostCloneRoot, async (id, branch) => {
+      const project = await eventStore.getProject(id);
+      if (!project || !['github', 'forgejo'].includes(project.kind ?? 'github')) return undefined;
+      const provider = await projectForgeProvider(eventStore, githubForge, project);
+      return provider?.repositoryOperations(project).branchHead(branch);
+    }),
+  };
 }

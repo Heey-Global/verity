@@ -170,3 +170,25 @@ describe('permissionSummary', () => {
     ).toBe('Retry delivery to s-2?');
   });
 });
+
+it('identifies the exact checkout selection and keeps unknown fields visible', () => {
+  const input = {
+    projectId: 'test-project',
+    action: 'remove_verified_checkouts',
+    review: '186f259d-0fa5-44bc-8cb4-7f6a11c4893a',
+    items: ['1234567890abcdef', 'abcdef1234567890'],
+  };
+  const summary = permissionSummary('verity_remove_checkouts', input);
+  expect(summary.covered).toBe(true);
+  expect(summary.title).toBe('Retire these 2 checkouts?');
+  expect(summary.lines.map((l) => l.text)).toEqual([
+    expect.stringContaining(input.projectId),
+    expect.stringContaining('Recovery copies'),
+    ...input.items,
+    expect.stringContaining(input.review),
+  ]);
+  expect(permissionSummary('verity_remove_checkouts', { ...input, extra: true }).covered).toBe(
+    false,
+  );
+  expect(permissionSummary('verity_remove_checkouts', { ...input, items: [] }).covered).toBe(false);
+});

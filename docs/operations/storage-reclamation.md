@@ -664,10 +664,17 @@ An interrupted removal or restoration can be retried safely; unknown paths are
 not recreated without a matching record.
 
 Registered orphan worktrees are discovered through Git's worktree inventory,
-not directory-name guesses. First observation is recorded durably; deletion
-requires another seven days and the same local-work and remote-reachability
-checks. Orphan recovery records and pinned commits remain available for manual
-recovery. Collection never force-removes a branch.
+not directory-name guesses. First observation is recorded durably. After another
+seven days they are reported as `Checkout requires explicit review`; collection
+never removes them on its own. A Control checkout review lists unclaimed
+checkouts, and retiring selected ones requires separate approval and repeats the
+local-work and remote-commit checks.
+
+Retirement moves the checkout to `.verity-sessions/.retired-*/checkout` in the
+project clone, with its Git registration beside it in `admin` and its former
+`.git` file in `git-pointer`. The branch stays. These copies free no disk space
+and are not purged automatically. If the server stops in the middle of a
+retirement, its next start puts the checkout back.
 
 ## Containers and release images
 

@@ -1,0 +1,14 @@
+[
+  {
+    "name": "verity_checkout_retire",
+    "title": "Verity · Checkout · Retire",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_remove_checkouts",
+      "action": "remove_verified_checkouts"
+    }
+  }
+]

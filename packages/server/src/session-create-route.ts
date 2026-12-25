@@ -1,3 +1,4 @@
+import { allocation } from './checkout-allocation.js';
 import { controlOpenCodeSelectionRefusal } from './opencode-access.js';
 import { parseSpawnRequestBody, type SpawnBody } from './session-create-schema.js';
 import { isLocalProject } from '@verity/store';
@@ -136,7 +137,12 @@ export function registerSessionCreateRoute(
       reply.code(400);
       return { error: deps.PROJECT_MODEL_ERROR };
     }
+    // A client-minted id (see `spawnBody.sessionId`) is used verbatim — the app has
+    // already opened the chat on it. That it cannot clash with an existing session
+    // is enforced by the route below, before this ever runs.
+    const sessionId = body.sessionId ?? randomUUID();
     let projectId: string | undefined;
+    const reserve = allocation(deps.eventStore, sessionId, () => projectId ?? null);
     let projectWorktree: string | undefined;
     let projectSettings: ProjectSettingsRecord | undefined;
     let projectWorktrees: WorktreeProvisioner | undefined;
@@ -212,6 +218,7 @@ export function registerSessionCreateRoute(
         projectWorktrees = deps.worktrees;
         projectWorktree = await projectWorktrees.add(
           deps.makeBranch(body.name ?? 'verity-control'),
+          reserve,
         );
       } else {
         if (!deps.provisioner || !deps.projectCloneRoot || !deps.projectBackend) {
@@ -447,7 +454,10 @@ export function registerSessionCreateRoute(
             ...worktreeOpts,
           });
         await deps.refreshProjectToken?.(project);
-        projectWorktree = await projectWorktrees.add(deps.makeBranch(body.name, body.issue));
+        projectWorktree = await projectWorktrees.add(
+          deps.makeBranch(body.name, body.issue),
+          reserve,
+        );
       }
     }
 
@@ -459,33 +469,33 @@ export function registerSessionCreateRoute(
       projectWorktree ??
       (await (async () => {
         allocatedWorktree = deps.worktrees;
-        return deps.worktrees.add(deps.makeBranch(body.name, body.issue));
+        return deps.worktrees.add(deps.makeBranch(body.name, body.issue), reserve);
       })());
     if (projectWorktree !== undefined && projectWorktrees !== undefined) {
       allocatedWorktree = projectWorktrees;
     }
-    if (effectiveModel === undefined && !controlRunner) {
-      const available = await deps.availableModels({
-        allowLegacyCodexFallback: true,
-        viewer,
-      });
-      const remembered = await deps.eventStore.getLastCreatedSessionModel(projectId ?? null);
-      const lastUsed =
-        remembered !== undefined && available.models.includes(remembered) ? remembered : undefined;
-      const candidate = lastUsed ?? available.default;
-      if (
-        candidate !== undefined &&
-        (projectId === undefined || deps.isProjectSessionModel(candidate))
-      ) {
-        effectiveModel = candidate;
-      }
-    }
-    // A client-minted id (see `spawnBody.sessionId`) is used verbatim — the app has
-    // already opened the chat on it. That it cannot clash with an existing session
-    // is enforced by the route below, before this ever runs.
-    const sessionId = body.sessionId ?? randomUUID();
-    const displayName = body.name?.trim();
+    let inserting = false;
     try {
+      if (effectiveModel === undefined && !controlRunner) {
+        const available = await deps.availableModels({
+          allowLegacyCodexFallback: true,
+          viewer,
+        });
+        const remembered = await deps.eventStore.getLastCreatedSessionModel(projectId ?? null);
+        const lastUsed =
+          remembered !== undefined && available.models.includes(remembered)
+            ? remembered
+            : undefined;
+        const candidate = lastUsed ?? available.default;
+        if (
+          candidate !== undefined &&
+          (projectId === undefined || deps.isProjectSessionModel(candidate))
+        ) {
+          effectiveModel = candidate;
+        }
+      }
+      const displayName = body.name?.trim();
+      inserting = true;
       await deps.eventStore.createSession({
         sessionId,
         worktree,
@@ -501,13 +511,14 @@ export function registerSessionCreateRoute(
             request.log.warn({ err: error }, 'verity: could not remember the last model'),
           );
     } catch (error) {
-      await deps.deleteSessionEverywhere(sessionId).catch(() => false);
+      if (inserting) await deps.deleteSessionEverywhere(sessionId).catch(() => false);
       if (
         allocatedWorktree !== undefined &&
         !(await deps.eventStore.isWorktreeBeingDeleted(worktree)) &&
         !(await deps.eventStore.listSessions()).some((owner) => owner.worktree === worktree)
       ) {
         await allocatedWorktree.remove(worktree).catch(() => undefined);
+        await reserve.failed(worktree);
       }
       // The project was deleted while this spawn was still provisioning, which
       // the check at the top of the route could not have seen — it read the
