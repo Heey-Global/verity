@@ -78,3 +78,45 @@ export const backupKeyOfferSchema = z.object({
   expiresAt: z.number(),
 });
 export type BackupKeyOffer = z.infer<typeof backupKeyOfferSchema>;
+
+type BackupRequest = (path: string, init: RequestInit) => Promise<Response>;
+
+// Bound the response body too. A transport that ignores abort must not stop
+// the status polling loop or cause an automatic retry of the start request.
+async function boundedRequest(
+  send: BackupRequest,
+  path: string,
+  init: RequestInit,
+): Promise<unknown> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      send(path, { ...init, signal: controller.signal }).then(
+        (response) => response.json() as Promise<unknown>,
+      ),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('Backup request timed out'));
+          controller.abort();
+        }, 15000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+export async function requestBackupStart(send: BackupRequest) {
+  return backupStartSchema.parse(
+    await boundedRequest(send, '/api/backups/start', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }),
+  );
+}
+export async function requestBackupStatus(send: BackupRequest) {
+  return backupStatusSchema.parse(
+    await boundedRequest(send, '/api/backups/status', { method: 'GET' }),
+  );
+}

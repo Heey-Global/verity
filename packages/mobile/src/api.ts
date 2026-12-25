@@ -89,9 +89,9 @@ import { uploadBodyWithMimeType } from './upload-body.js';
 import { withConditionalReads } from './conditionalReads.js';
 export * from './backup-api.js';
 import {
-  backupStartSchema,
+  requestBackupStart,
   backupProbeJobSchema,
-  backupStatusSchema,
+  requestBackupStatus,
   backupKeyOfferSchema,
   type BackupKeyOffer,
   type BackupProbeJob,
@@ -3965,11 +3965,10 @@ export class VerityClient {
   }
 
   async getBackupStatus(): Promise<BackupStatus> {
-    const res = await this.request('/api/backups/status', { method: 'GET' });
-    return backupStatusSchema.parse(await res.json());
+    return requestBackupStatus(this.send);
   }
   async startBackupNow(): Promise<{ startedAt: number }> {
-    return backupStartSchema.parse(await this.backupPost('/api/backups/start'));
+    return requestBackupStart(this.send);
   }
   async beginBackupSetup(): Promise<BackupKeyOffer> {
     return backupKeyOfferSchema.parse(await this.backupPost('/api/backups/setup'));

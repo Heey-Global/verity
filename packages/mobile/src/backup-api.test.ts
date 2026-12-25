@@ -136,3 +136,19 @@ it('only advertises manual backup with valid status data', async () => {
     backupStatusSchema.parse({ ...status, manual: { ...manual, availableBytes: 'unknown' } }),
   ).toEqual(status);
 });
+
+it('bounds a stalled status request and allows the next poll', async () => {
+  vi.useFakeTimers();
+  try {
+    const status = { available: false, reason: 'installer-required' };
+    const { client: api, fetch } = client(status);
+    fetch.mockImplementationOnce(() => new Promise<Response>(() => {}));
+    const failure = expect(api.getBackupStatus()).rejects.toThrow('timed out');
+    await vi.advanceTimersByTimeAsync(15000);
+    await failure;
+    expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(await api.getBackupStatus()).toEqual(status);
+  } finally {
+    vi.useRealTimers();
+  }
+});
