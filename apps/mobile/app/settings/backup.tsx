@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
+import { ManualBackupCard } from '../../components/settings/backup/ManualBackupCard';
 import { diagnosticText } from '../../components/settings/backup/diagnosticText';
 import { Confetti } from '../../components/premium/Confetti';
 import { RecoveryKeyStep, removeKeyFile } from '../../components/settings/backup/RecoveryKeyStep';
@@ -67,7 +68,10 @@ function BackupView({ client }: { client: VerityClient }) {
   const [step, setStep] = useState<Step>({ kind: 'status' });
   const [watching, setWatching] = useState(false);
   // The success step watches the first capture start and finish.
-  const { state, reload } = useBackupStatus(client, { poll: watching });
+  const { state, reload } = useBackupStatus(client, {
+    poll: watching,
+    watchManual: step.kind === 'status',
+  });
   const firstDone =
     state.kind === 'ready' && state.status.available && state.status.lastSuccess != null;
   useEffect(() => {
@@ -220,6 +224,15 @@ function BackupView({ client }: { client: VerityClient }) {
 
   return (
     <SettingsScaffold title="Backup" detail state={banner} onRetry={retry}>
+      {state.kind === 'ready' && state.stale && status.manual ? (
+        <HintBox
+          title="Status unavailable"
+          message="Showing the last known status. The current backup result is unknown. We’ll keep checking."
+        />
+      ) : null}
+      {status.manual ? (
+        <ManualBackupCard status={status} manual={status.manual} client={client} reload={reload} />
+      ) : null}
       <BackupStatusView status={status} />
     </SettingsScaffold>
   );
@@ -320,11 +333,33 @@ function SetupSuccess({ status }: { status: BackupStatus | undefined }) {
 function BackupStatusView({ status }: { status: Available }) {
   const rows = backupStatusRows(status);
   const replaced = secretsKeyReplacedNotice(status);
+  // The manual action card already shows the attempt and any space warning.
+  const alerts =
+    status.manual && !status.capturing
+      ? status.alerts.filter((code) => {
+          if (
+            code === 'insufficient-space' &&
+            (status.manual?.blocked || status.manual?.insufficient)
+          )
+            return false;
+          return (
+            !status.attempt?.failure ||
+            !(
+              code === 'consecutive-failures' ||
+              (code === 'stale-backup' && status.lastSuccess == null)
+            )
+          );
+        })
+      : status.alerts;
   return (
     <>
-      {status.alerts.length > 0 || status.attempt?.failure ? (
-        <ProblemCard status={status} />
-      ) : status.attempt && status.lastSuccess != null && !status.lastProbe && !status.capturing ? (
+      {alerts.length > 0 || (!status.manual && status.attempt?.failure) ? (
+        <ProblemCard status={status.manual ? { ...status, alerts, attempt: undefined } : status} />
+      ) : !status.manual &&
+        status.attempt &&
+        status.lastSuccess != null &&
+        !status.lastProbe &&
+        !status.capturing ? (
         <Card stacked>
           <CardHead
             title="Backup complete"
@@ -339,7 +374,7 @@ function BackupStatusView({ status }: { status: Available }) {
       {replaced ? <HintBox title={replaced.title} message={replaced.message} /> : null}
       <SettingsGroup title="Status">
         <Group>
-          {status.attempt ? (
+          {status.attempt && !status.manual ? (
             <Row
               title="Last attempt started"
               subtitle={formatBackupTime(status.attempt.startedAt)}
@@ -355,10 +390,12 @@ function BackupStatusView({ status }: { status: Available }) {
             <Row
               key={row.title}
               title={
-                row.title === 'Last backup' && status.attempt ? 'Last successful backup' : row.title
+                row.title === 'Last backup' && (status.attempt || status.manual)
+                  ? 'Last successful backup'
+                  : row.title
               }
               trailing={
-                row.title === 'Next backup' ? (
+                row.title === 'Next backup' || (status.manual && row.title === 'Last backup') ? (
                   <Text variant="body" tone="muted">
                     {row.value}
                   </Text>

@@ -29,6 +29,7 @@ it('checks current administrator authority on every registered backup route', as
     })),
     confirmKeyReplacement: vi.fn(async () => undefined),
     cancelKeyReplacement: vi.fn(async () => undefined),
+    startManual: vi.fn(async (): Promise<number | 'busy' | 'space' | 'unconfigured'> => 123),
     setPolicy: vi.fn(async () => undefined),
     startProbe: vi.fn(async () => {
       throw new Error('not configured');
@@ -72,6 +73,23 @@ it('checks current administrator authority on every registered backup route', as
     expect(
       (await app.inject({ method: 'POST', url: '/api/backups/setup', headers })).json(),
     ).toHaveProperty('recoveryKey');
+    const start = () =>
+      app.inject({ method: 'POST', url: '/api/backups/start', headers, payload: {} });
+    const accepted = await start();
+    expect(accepted.statusCode).toBe(202);
+    service.startManual.mockRejectedValueOnce(new Error('private'));
+    const unavailable = await start();
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.body).not.toContain('private');
+    expect(accepted.json()).toEqual({ startedAt: 123 });
+    for (const [result, code] of [
+      ['busy', 409],
+      ['space', 507],
+      ['unconfigured', 400],
+    ] as const) {
+      service.startManual.mockResolvedValueOnce(result);
+      expect((await start()).statusCode).toBe(code);
+    }
     const confirmation = { id: randomUUID(), recoveryKey: 'test-recovery-key' };
     expect(
       (
@@ -188,6 +206,7 @@ it('requires installer resources, validates input and never echoes recovery mate
     })),
     confirmKeyReplacement: vi.fn(async () => undefined),
     cancelKeyReplacement: vi.fn(async () => undefined),
+    startManual: vi.fn(async (): Promise<number | 'busy' | 'space' | 'unconfigured'> => 123),
     setPolicy: vi.fn(async () => undefined),
     startProbe: vi.fn(async () => {
       throw new Error('not configured');
@@ -281,6 +300,7 @@ it('starts, polls and cancels probe jobs with current admin checks and safe fail
     })),
     confirmKeyReplacement: vi.fn(async () => undefined),
     cancelKeyReplacement: vi.fn(async () => undefined),
+    startManual: vi.fn(async (): Promise<number | 'busy' | 'space' | 'unconfigured'> => 123),
     setPolicy: vi.fn(async () => undefined),
     startProbe: vi.fn(async () => job),
     probeStatus: vi.fn((requested) => (requested === id ? job : null)),

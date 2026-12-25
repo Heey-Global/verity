@@ -507,3 +507,233 @@ it('shows the failed attempt without guessing a storage problem', async () => {
   expect(screen.getByText('Last attempt started')).toBeOnTheScreen();
   expect(screen.queryByText(/disk space/i)).toBeNull();
 });
+
+describe('one-time backup', () => {
+  function manual() {
+    return {
+      startedAt: null,
+      nextAttemptAt: Date.now() + HOUR,
+      availableBytes: '86000000000',
+      estimate: { at: Date.now() - HOUR, bytes: '28000000000' },
+      blocked: false,
+      insufficient: false,
+      sameDisk: true,
+    };
+  }
+  const action = () => screen.getByRole('button', { name: 'Back up now' });
+
+  it('only offers the action when the configured server advertises it', async () => {
+    const client = backupClient();
+    await render(<BackupScreen />);
+    await screen.findByText('Options');
+    expect(screen.queryByText('Back up now')).toBeNull();
+    client.getBackupStatus.mockResolvedValue(configured({ configured: false, manual: manual() }));
+    await act(async () => refocus());
+    expect(screen.getByText('Set up backup')).toBeOnTheScreen();
+    expect(screen.queryByText('Back up now')).toBeNull();
+  });
+
+  it('shows capacity and retry time and reports fast success without leaving the screen', async () => {
+    const data = manual();
+    const startedAt = Date.now();
+    const client = backupClient({
+      getBackupStatus: jest.fn().mockResolvedValue(configured({ manual: data, lastSuccess: null })),
+      startBackupNow: jest.fn().mockResolvedValue({ startedAt }),
+    });
+    await render(<BackupScreen />);
+    expect(await screen.findByText(/28.0 GB.*86.0 GB/s)).toBeOnTheScreen();
+    expect(screen.getByText(/shares the server disk/)).toBeOnTheScreen();
+    expect(screen.getByText(formatBackupTime(data.nextAttemptAt))).toBeOnTheScreen();
+    const nextAttemptAt = startedAt + 6 * HOUR;
+    client.getBackupStatus.mockResolvedValue(
+      configured({
+        manual: { ...data, nextAttemptAt },
+        lastSuccess: startedAt,
+        attempt: { startedAt, failure: null },
+      }),
+    );
+    await fireEvent.press(action());
+    expect(await screen.findByText('Backup complete')).toBeOnTheScreen();
+    expect(screen.getByText(formatBackupTime(nextAttemptAt))).toBeOnTheScreen();
+    expect(client.startBackupNow).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires a matching attempt before attributing a success to a manual start', async () => {
+    const startedAt = Date.now();
+    const client = backupClient({
+      getBackupStatus: jest
+        .fn()
+        .mockResolvedValue(configured({ manual: manual(), lastSuccess: null })),
+      startBackupNow: jest.fn().mockResolvedValue({ startedAt }),
+    });
+    await render(<BackupScreen />);
+    await screen.findByText('Options');
+    client.getBackupStatus.mockResolvedValue(configured({ manual: manual(), lastSuccess: null }));
+    await fireEvent.press(action());
+    expect(await screen.findByText('Outcome unknown')).toBeOnTheScreen();
+    client.getBackupStatus.mockResolvedValue(
+      configured({
+        manual: manual(),
+        lastSuccess: startedAt + 50,
+        attempt: { startedAt: startedAt + 20, failure: null },
+      }),
+    );
+    await act(async () => refocus());
+    expect(screen.queryByText('Backup complete')).toBeNull();
+    expect(screen.getByText('Outcome unknown')).toBeOnTheScreen();
+    client.getBackupStatus.mockResolvedValue(
+      configured({ manual: manual(), lastSuccess: startedAt + 100 }),
+    );
+    await act(async () => refocus());
+    expect(screen.getByText('Outcome unknown')).toBeOnTheScreen();
+    expect(screen.getByText(formatBackupTime(startedAt + 100))).toBeOnTheScreen();
+    client.getBackupStatus.mockResolvedValue(
+      configured({
+        manual: manual(),
+        lastSuccess: startedAt + 100,
+        attempt: { startedAt, failure: null },
+      }),
+    );
+    await act(async () => refocus());
+    expect(await screen.findByText('Backup complete')).toBeOnTheScreen();
+    client.getBackupStatus.mockResolvedValue(
+      configured({
+        manual: manual(),
+        lastSuccess: startedAt + 500,
+        attempt: { startedAt: startedAt + 200, failure: null },
+      }),
+    );
+    await act(async () => refocus());
+    expect(screen.queryByText('Outcome unknown')).toBeNull();
+    expect(screen.getByText('Backup complete')).toBeOnTheScreen();
+  });
+
+  it('keeps a paused schedule paused and follows the capture through failure', async () => {
+    jest.useFakeTimers();
+    const startedAt = Date.now();
+    const data = { ...manual(), estimate: null, nextAttemptAt: null, sameDisk: null };
+    const initial = configured({ paused: true, manual: data, lastSuccess: null });
+    let accept!: (result: { startedAt: number }) => void;
+    const client = backupClient({
+      getBackupStatus: jest.fn().mockResolvedValue(initial),
+      startBackupNow: jest.fn(
+        () =>
+          new Promise((resolve) => {
+            accept = resolve;
+          }),
+      ),
+    });
+    await render(<BackupScreen />);
+    expect(await screen.findByText(/No size estimate yet/)).toBeOnTheScreen();
+    expect(screen.getByText(/keeps the schedule paused/)).toBeOnTheScreen();
+    await fireEvent.press(action());
+    await fireEvent.press(action());
+    expect(client.startBackupNow).toHaveBeenCalledTimes(1);
+    client.getBackupStatus.mockResolvedValueOnce({ ...initial });
+    await act(async () => {
+      jest.advanceTimersByTime(15000);
+    });
+    client.getBackupStatus.mockRejectedValueOnce(new Error('temporary'));
+    await act(async () => accept({ startedAt }));
+    expect(screen.getByText('Backing up…')).toBeOnTheScreen();
+    expect(screen.getByText('Status unavailable')).toBeOnTheScreen();
+    client.getBackupStatus.mockResolvedValue({
+      ...initial,
+      capturing: true,
+      manual: { ...data, startedAt },
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(15000);
+    });
+    expect(screen.getByText(/Started today/)).toBeOnTheScreen();
+    expect(screen.queryByText('Status unavailable')).toBeNull();
+    expect(screen.queryByText('Back up now')).toBeNull();
+    client.getBackupStatus.mockResolvedValue({
+      ...initial,
+      attempt: { startedAt, failure: { stage: 'identity', reason: 'identity-timeout' } },
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(3000);
+    });
+    expect(screen.getByText('Identity check timed out')).toBeOnTheScreen();
+    expect(screen.getByText('Try again')).toBeOnTheScreen();
+    expect(screen.getByText('Paused')).toBeOnTheScreen();
+    expect(client.setBackupPolicy).not.toHaveBeenCalled();
+  });
+
+  it('blocks only known reserve shortfalls and warns even if the estimate lacks a date', async () => {
+    const data = { ...manual(), estimate: null, insufficient: true, availableBytes: '32000000' };
+    const client = backupClient({
+      getBackupStatus: jest
+        .fn()
+        .mockResolvedValue(configured({ manual: { ...data, blocked: true } })),
+    });
+    await render(<BackupScreen />);
+    expect(await screen.findByText('Not enough space')).toBeOnTheScreen();
+    expect(action()).toBeDisabled();
+    client.getBackupStatus.mockResolvedValue(
+      configured({ manual: { ...data, availableBytes: '1000000000' } }),
+    );
+    await act(async () => refocus());
+    expect(screen.getByText(/may not fit/)).toBeOnTheScreen();
+    expect(action()).toBeEnabled();
+  });
+
+  it('clears a reserve rejection when a poll confirms free space', async () => {
+    const data = manual();
+    const client = backupClient({
+      getBackupStatus: jest.fn().mockResolvedValue(configured({ manual: data })),
+      startBackupNow: jest.fn().mockRejectedValue(new VerityApiError(507, 'private')),
+    });
+    await render(<BackupScreen />);
+    await screen.findByText('Options');
+    client.getBackupStatus.mockRejectedValueOnce(new Error('temporary'));
+    await fireEvent.press(action());
+    expect(await screen.findByText('Backup request')).toBeOnTheScreen();
+    expect(action()).toBeDisabled();
+    client.getBackupStatus.mockResolvedValue(configured({ manual: manual() }));
+    await act(async () => refocus());
+    expect(screen.queryByText('Backup request')).toBeNull();
+    expect(action()).toBeEnabled();
+    client.getBackupStatus.mockResolvedValue(
+      configured({ manual: { ...manual(), availableBytes: null } }),
+    );
+    await act(async () => refocus());
+    expect(action()).toBeEnabled();
+  });
+
+  it('reports contention safely and picks up a remote start while idle', async () => {
+    jest.useFakeTimers();
+    const data = manual();
+    const client = backupClient({
+      getBackupStatus: jest.fn().mockResolvedValue(
+        configured({
+          manual: data,
+          lastSuccess: Date.now() - HOUR,
+          attempt: { startedAt: Date.now() - 2 * HOUR, failure: null },
+        }),
+      ),
+      startBackupNow: jest.fn().mockRejectedValue(new VerityApiError(409, 'private detail')),
+    });
+    await render(<BackupScreen />);
+    await screen.findByText('Options');
+    await fireEvent.press(action());
+    expect(screen.getByText(/Another backup operation/)).toBeOnTheScreen();
+    expect(screen.queryByText(/private detail/)).toBeNull();
+    expect(screen.queryByText('Backup complete')).toBeNull();
+    await act(async () => {
+      jest.advanceTimersByTime(15000);
+    });
+    expect(screen.queryByText(/Another backup operation/)).toBeNull();
+    expect(screen.queryByText('Backup complete')).toBeNull();
+    client.getBackupStatus.mockResolvedValue(
+      configured({ capturing: true, manual: { ...data, startedAt: Date.now() } }),
+    );
+    await act(async () => {
+      jest.advanceTimersByTime(15000);
+    });
+    expect(screen.getByText('Backing up…')).toBeOnTheScreen();
+    expect(screen.queryByText(/Another backup operation/)).toBeNull();
+    expect(screen.queryByText('Backup complete')).toBeNull();
+  });
+});

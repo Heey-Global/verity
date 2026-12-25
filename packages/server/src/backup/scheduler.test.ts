@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   BackupScheduler,
   backupScheduleAlerts,
+  nextAttemptAt,
   DEFAULT_BACKUP_INTERVAL_MS,
   type BackupScheduleState,
 } from './scheduler.js';
@@ -205,4 +206,76 @@ it('keeps the safe log and crash marker if persisting a failure fails', async ()
   } finally {
     log.mockRestore();
   }
+});
+
+it('reserves a manual retry during backoff, retaining failures until success', async () => {
+  const f = fixture();
+  const now = f.dependencies.now();
+  f.change({ lastAttempt: now - 1, lastSuccess: now - 5000, failures: 2 });
+  expect(nextAttemptAt(f.state())).toBe(now - 1 + 30 * 60000);
+  const scheduler = new BackupScheduler(f.dependencies);
+  await scheduler.tick();
+  const reserved = vi.fn();
+  f.setCapture(async () => {
+    throw new Error('test failure');
+  });
+  await scheduler.tick(reserved);
+  expect(reserved).toHaveBeenCalledWith(now);
+  expect(f.state()).toMatchObject({ failures: 3, lastSuccess: now - 5000 });
+  expect(nextAttemptAt(f.state())).toBe(now + 60 * 60000);
+  f.change({ paused: true });
+  f.setCapture(async () => {
+    f.events.push('capture');
+  });
+  await scheduler.tick(reserved);
+  expect(f.state()).toMatchObject({ paused: true, lastSuccess: now, failures: 0 });
+  expect(nextAttemptAt(f.state())).toBeNull();
+  expect(f.events).toEqual(['revocations', 'revocations', 'revocations', 'capture']);
+  f.change({ paused: false });
+  expect(nextAttemptAt(f.state())).toBe(now + DEFAULT_BACKUP_INTERVAL_MS);
+});
+
+it('records manual preparation failure without starting capture or maintenance', async () => {
+  const f = fixture();
+  const scheduler = new BackupScheduler({
+    ...f.dependencies,
+    syncRevocations: async () => {
+      throw Object.assign(new Error('private'), { code: 'EACCES' });
+    },
+  });
+  const reserved = vi.fn();
+  await scheduler.tick(reserved);
+  expect(reserved).toHaveBeenCalledOnce();
+  expect(f.state().attempt?.failure).toEqual({ stage: 'preparation', reason: 'unreadable' });
+  expect(f.events).toEqual([]);
+});
+it('marks a manual attempt interrupted on shutdown and releases the active slot', async () => {
+  const f = fixture();
+  const controller = new AbortController();
+  const scheduler = new BackupScheduler({ ...f.dependencies, shutdown: controller.signal });
+  f.setCapture(async (signal) => {
+    controller.abort();
+    signal.throwIfAborted();
+  });
+  await scheduler.tick(vi.fn());
+  expect(f.state().attempt?.failure?.reason).toBe('interrupted');
+  expect(scheduler.startedAt).toBeNull();
+});
+
+it('releases the manual slot on abort even while shared revocations are pending', async () => {
+  const f = fixture();
+  const controller = new AbortController();
+  const syncRevocations = vi.fn(async () => new Promise<void>(() => {}));
+  const scheduler = new BackupScheduler({
+    ...f.dependencies,
+    shutdown: controller.signal,
+    syncRevocations,
+  });
+  const run = scheduler.tick(vi.fn());
+  await vi.waitFor(() => expect(syncRevocations).toHaveBeenCalledOnce());
+  controller.abort();
+  await run;
+  expect(f.state().attempt?.failure?.reason).toBe('interrupted');
+  expect(scheduler.capturing).toBe(false);
+  expect(f.events).toEqual([]);
 });

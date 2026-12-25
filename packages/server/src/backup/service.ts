@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { captureInstallation } from './capture.js';
 import type { BackupKind } from './format.js';
+import { manualCapacity, sharesServerDisk } from './manual-capacity.js';
 import { BackupDestination, BackupSpaceError } from './destination.js';
 import { readCaptureInventory, UNASSIGNED_BACKUP_SCOPE } from './inventory.js';
 import { backupHelperSupportsHybrid, requestBackupIdentity } from './identity-request.js';
@@ -25,8 +26,10 @@ import {
 } from './revocations.js';
 import {
   BackupScheduler,
+  settledUnlessAborted,
   DEFAULT_BACKUP_INTERVAL_MS,
   backupScheduleAlerts,
+  nextAttemptAt,
   validateScheduleState,
 } from './scheduler.js';
 import { BackupSetup } from './setup.js';
@@ -39,28 +42,6 @@ import { createProbeExecution, type ProbeRuntimeOptions } from './probe-runtime.
 
 /** ADR 0025: the pre-update snapshot gets one hour, against six for a scheduled run. */
 const PRE_UPDATE_TIMEOUT_MS = 60 * 60 * 1000;
-
-/** Resolves when `work` settles either way; rejects once `signal` aborts first. */
-function settledUnlessAborted(work: Promise<unknown>, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const abort = (): void => {
-      try {
-        signal.throwIfAborted();
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    };
-    if (signal.aborted) return abort();
-    signal.addEventListener('abort', abort, { once: true });
-    // The listener goes with the wait, so repeated waits do not pile up on the signal.
-    void work
-      .catch(() => undefined)
-      .then(() => {
-        signal.removeEventListener('abort', abort);
-        resolve();
-      });
-  });
-}
 
 /** Least time between escrow retries that the status starts. */
 const ESCROW_RETRY_MS = 60_000;
@@ -103,7 +84,8 @@ export class BackupService {
   private timer: ReturnType<typeof setInterval> | undefined;
   private closed = false;
   private lastEscrowRetry = 0;
-  private preUpdateCapturing = false;
+  private sharedDisk: boolean | null = null;
+  private preUpdateStarted: number | null = null;
   private healthActive: Promise<void> | undefined;
   private readonly unsubscribeRevocations: () => void;
   private revocationActive: Promise<void> | undefined;
@@ -122,6 +104,7 @@ export class BackupService {
     this.replacementSetup = new BackupSetup(configured, Date.now, true, supportsHybrid);
     this.replacement = new BackupKeyReplacement(state);
     this.scheduler = new BackupScheduler({
+      shutdown: this.shutdown.signal,
       load: async () => (await this.configured()).schedule,
       update: async (change) => {
         let attempt: Attempt | undefined;
@@ -133,8 +116,8 @@ export class BackupService {
         if (attempt) await state.saveAttempt(updated, attempt).catch(options.onError);
         return updated.schedule;
       },
-      capture: async (signal, onStage) => {
-        await this.capture(signal, onStage);
+      capture: async (signal, onStage, kind) => {
+        await this.capture(signal, onStage, kind);
       },
       maintain: () => this.maintain(),
       syncRevocations: () => this.syncRevocations(),
@@ -229,6 +212,7 @@ export class BackupService {
     const destination = await BackupDestination.open(options.destination, capabilities.targetId);
     const service = new BackupService(options, state, destination);
     try {
+      service.sharedDisk = await sharesServerDisk(destination, options.root).catch(() => null);
       service.alerts = await BackupOperationalAlerts.open(state.root);
       if (current) await service.run(() => service.resumeReplacement());
       if (current) await registerBackupGeneration(state.root, current);
@@ -533,7 +517,7 @@ export class BackupService {
     // Reported as capturing from the request on, also while it waits for a scheduled run.
     const startedAt = Date.now();
     let stage: CaptureStage = 'waiting';
-    this.preUpdateCapturing = true;
+    this.preUpdateStarted = startedAt;
     try {
       // No await between the last check of `active` and `run`, which claims it.
       for (let busy = this.active; busy !== undefined; busy = this.active) {
@@ -559,7 +543,7 @@ export class BackupService {
             .catch(this.options.onError);
           throw new PreUpdateFailure(failure, error);
         } finally {
-          this.preUpdateCapturing = false;
+          this.preUpdateStarted = null;
         }
         // A committed snapshot is a committed snapshot: it settles staleness and failure
         // alerts exactly as a scheduled one does. Bookkeeping that fails afterwards is
@@ -589,7 +573,7 @@ export class BackupService {
         error,
       );
     } finally {
-      this.preUpdateCapturing = false;
+      this.preUpdateStarted = null;
     }
   }
   async startProbe(recoveryKey: string): Promise<ProbeJob> {
@@ -603,16 +587,34 @@ export class BackupService {
     if (this.closed || !this.probes) throw new Error('Restore probe unavailable');
     return this.probes.cancel(id);
   }
+  /** Keep the operation lock through completion, but acknowledge the durable reservation. */
+  async startManual(): Promise<number | 'busy' | 'unconfigured' | 'space'> {
+    if (this.active || this.preUpdateStarted !== null) return 'busy';
+    return new Promise((resolve, reject) => {
+      const work = this.run(async () => {
+        if (!(await this.state.load())) return resolve('unconfigured');
+        const capacity = await manualCapacity(this.destination, this.sharedDisk, this.alerts);
+        if (capacity.blocked) return resolve('space');
+        this.shutdown.signal.throwIfAborted();
+        await this.runScheduled(resolve);
+      });
+      void work.catch((error: unknown) => {
+        reject(error instanceof Error ? error : new Error('Backup start failed'));
+        this.options.onError(error);
+      });
+    });
+  }
+  private async runScheduled(manual?: (startedAt: number) => void): Promise<void> {
+    try {
+      await this.resumeReplacement();
+      await this.scheduler.tick(manual);
+    } finally {
+      await this.health();
+    }
+  }
   async tick(): Promise<void> {
     if (!(await this.state.load())) return;
-    return this.run(async () => {
-      try {
-        await this.resumeReplacement();
-        await this.scheduler.tick();
-      } finally {
-        await this.health();
-      }
-    });
+    return this.run(() => this.runScheduled());
   }
   start(): void {
     if (this.closed) throw new Error('Backup service is closed');
@@ -632,15 +634,23 @@ export class BackupService {
     lastSuccess?: number | null;
     attempt?: Attempt | undefined;
     capturing?: boolean;
+    manual?: Awaited<ReturnType<typeof manualCapacity>> & {
+      startedAt: number | null;
+      nextAttemptAt: number | null;
+    };
     keyGeneration?: number;
     lastProbe?: BackupState['lastProbe'];
     probe?: ProbeJob | null;
     secretsKey?: SafeKeyEscrowStatus;
     alerts: string[];
   }> {
-    const busy = this.scheduler.capturing;
+    const capacity = await manualCapacity(this.destination, this.sharedDisk, this.alerts);
+    // Keep an overlapping run visible for this poll if it finishes while reading
+    // state. The next idle poll will read its committed schedule and diagnostics.
+    const observedStart = this.scheduler.startedAt ?? this.preUpdateStarted;
     const current = await this.state.load();
-    const attempt = current && !busy ? await this.state.loadAttempt(current) : undefined;
+    const attempt =
+      current && observedStart === null ? await this.state.loadAttempt(current) : undefined;
     // The escrow's records must not take the whole backup status down with them.
     const secretsKey = current
       ? await this.options.safeKeyEscrow
@@ -659,15 +669,21 @@ export class BackupService {
         void this.escrowSafeKey().catch(this.options.onError);
       }
     }
+    const startedAt = this.scheduler.startedAt ?? this.preUpdateStarted ?? observedStart;
     return current
       ? {
           ...(secretsKey === undefined ? {} : { secretsKey }),
           configured: true,
+          manual: {
+            ...capacity,
+            startedAt,
+            nextAttemptAt: nextAttemptAt(current.schedule),
+          },
           paused: current.schedule.paused,
           intervalMs: current.schedule.intervalMs,
           lastSuccess: current.schedule.lastSuccess,
-          attempt: this.scheduler.capturing ? undefined : attempt,
-          capturing: this.scheduler.capturing || this.preUpdateCapturing,
+          attempt: startedAt === null ? attempt : undefined,
+          capturing: startedAt !== null,
           keyGeneration: current.keyGeneration,
           lastProbe: current.lastProbe,
           probe: this.probes?.status() ?? null,
