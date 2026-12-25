@@ -58,7 +58,6 @@ export function ManualBackupCard({
   const [accepted, setAccepted] = useState<{
     startedAt: number;
     previous: Available;
-    priorSuccess: Available['lastSuccess'];
   }>();
   const [error, setError] = useState<{
     message: string;
@@ -101,7 +100,6 @@ export function ManualBackupCard({
       setAccepted({
         startedAt: (await client.startBackupNow()).startedAt,
         previous: latest.current,
-        priorSuccess: status.lastSuccess,
       });
     } catch (reason) {
       setError({
@@ -140,13 +138,8 @@ export function ManualBackupCard({
     !busy &&
     !requestError &&
     status.lastSuccess != null &&
-    (attempt
-      ? (!accepted || attempt.startedAt === accepted.startedAt) &&
-        attempt.startedAt !== previousAttempt &&
-        attempt.failure === null
-      : accepted != null &&
-        status.lastSuccess >= accepted.startedAt &&
-        status.lastSuccess !== accepted.priorSuccess);
+    attempt?.failure === null &&
+    (accepted ? attempt.startedAt === accepted.startedAt : attempt.startedAt !== previousAttempt);
   const unknown =
     !busy && accepted != null && !done && (!attempt || attempt.startedAt !== accepted.startedAt);
   const low = manual.blocked || manual.insufficient;

@@ -558,7 +558,7 @@ describe('one-time backup', () => {
     expect(client.startBackupNow).toHaveBeenCalledTimes(1);
   });
 
-  it('shows a new success even if optional diagnostics are missing', async () => {
+  it('requires a matching attempt before attributing a success to a manual start', async () => {
     const startedAt = Date.now();
     const client = backupClient({
       getBackupStatus: jest
@@ -583,6 +583,16 @@ describe('one-time backup', () => {
     expect(screen.getByText('Outcome unknown')).toBeOnTheScreen();
     client.getBackupStatus.mockResolvedValue(
       configured({ manual: manual(), lastSuccess: startedAt + 100 }),
+    );
+    await act(async () => refocus());
+    expect(screen.getByText('Outcome unknown')).toBeOnTheScreen();
+    expect(screen.getByText(formatBackupTime(startedAt + 100))).toBeOnTheScreen();
+    client.getBackupStatus.mockResolvedValue(
+      configured({
+        manual: manual(),
+        lastSuccess: startedAt + 100,
+        attempt: { startedAt, failure: null },
+      }),
     );
     await act(async () => refocus());
     expect(await screen.findByText('Backup complete')).toBeOnTheScreen();
