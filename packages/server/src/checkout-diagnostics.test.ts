@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { createHash } from 'node:crypto';
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -324,6 +325,35 @@ it('keeps a converted session the only owner of its code checkout, live and pend
   const deleted = await buildCheckoutReport(root, data);
   expect(deleted.entries).toMatchObject([{ owner: 'pending', conflict: false }]);
   expect(deleted.projects[0]?.unmatchedPending).toBe(0);
+});
+
+it('opens an abandoned allocation for review after a day, unless its session exists', async () => {
+  const ctx = await createIsolatedTestDb();
+  try {
+    const { root, add } = fixture();
+    await ctx.store.createProject({
+      id: 'p',
+      owner: 'private',
+      repo: 'clone',
+      containerName: 'clone',
+      state: 'active',
+    });
+    await ctx.store.createSession({ sessionId: 'live', worktree: '/elsewhere', model: 'test' });
+    await ctx.store.reserveCheckout(add('a-crashed'), 'crashed', 'p');
+    await ctx.store.reserveCheckout(add('b-live'), 'live', 'p');
+    // Diagnostics cache their result, so every read needs a reader of its own.
+    const owners = async () => {
+      const report = await checkoutDiagnostics(ctx.db, root)();
+      return report?.entries.map((e) => e.owner).sort();
+    };
+    expect(await owners()).toEqual(['retained', 'retained']);
+    await sql`update checkout_reservations set created_at = now() - interval '25 hours'`.execute(
+      ctx.db,
+    );
+    expect(await owners()).toEqual(['retained', 'unknown']);
+  } finally {
+    await ctx.close();
+  }
 });
 
 it('retains interrupted allocations and transfers only to their intended owner', async () => {

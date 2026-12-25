@@ -95,6 +95,22 @@ export async function sanitizeRestoredDatabase(
         session.session_id,
       ]);
     }
+    // Reservations name checkouts by path too. One outside the data scopes has
+    // no restored checkout to protect.
+    const reservations = await client.query<{
+      worktree: string;
+      session_id: string;
+      project_id: string | null;
+      created_at: Date;
+    }>('DELETE FROM checkout_reservations RETURNING *');
+    for (const row of reservations.rows) {
+      const local = relative(options.sourceRoot, row.worktree);
+      if (!/^(sessions|workspaces)\//.test(local)) continue;
+      await client.query(
+        'INSERT INTO checkout_reservations(worktree,session_id,project_id,created_at) VALUES ($1,$2,$3,$4)',
+        [join(options.liveRoot, local), row.session_id, row.project_id, row.created_at],
+      );
+    }
     for (const table of RESTORE_EPHEMERAL_TABLES) await client.query(`DELETE FROM ${table}`);
     await client.query("UPDATE session_automations SET status = 'paused', next_run_at = NULL");
     await client.query("UPDATE live_meetings SET state = 'interrupted' WHERE state = 'active'");
