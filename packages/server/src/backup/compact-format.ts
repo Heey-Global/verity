@@ -39,6 +39,9 @@ const record = z.discriminatedUnion('type', [
       caKeyPath: path,
     })
     .strict(),
+  z
+    .object({ type: z.literal('finished'), finishedAt: z.string().datetime({ offset: true }) })
+    .strict(),
   z.object({ type: z.literal('directory'), path, mode }).strict(),
   z
     .object({ type: z.literal('link'), path, target: text.refine((t) => !t.includes('\0')) })
@@ -148,10 +151,13 @@ export class RecordCheck {
   private total = 0;
   private count = 0;
   private incomplete = false;
+  private finished = false;
   private previous = '';
   private directory = false;
   accept(input: unknown) {
+    if (this.finished) throw new Error('Unexpected data after V2 capture');
     const item = record.parse(input);
+    this.finished = item.type === 'finished';
     if (++this.count > 100_000_000) throw new Error('V2 record budget exceeded');
     if (
       item.type === 'capture' &&

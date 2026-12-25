@@ -14,7 +14,7 @@ import {
 } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { captureMetadataSchema, type CaptureMetadata } from './capture-metadata.js';
+import { compactMetadataSchema, type CaptureMetadata } from './capture-metadata.js';
 import type { CompactRecord } from './compact-format.js';
 import { readCompact } from './compact-store.js';
 import { restoreBlobs } from './compact-blobs.js';
@@ -72,6 +72,9 @@ async function inspect(source: Source) {
         if (budget < 0) throw new Error('Oversized compact topology');
       }
       switch (item.type) {
+        case 'finished':
+          header.finishedAt = item.finishedAt;
+          break;
         case 'project':
           if (projects.has(item.id)) throw new Error('Duplicate compact project');
           projects.set(item.id, {
@@ -150,7 +153,7 @@ async function inspect(source: Source) {
     keyGeneration,
     caKeyPath,
   } = header;
-  const metadata = captureMetadataSchema.parse({
+  const metadata = compactMetadataSchema.parse({
     startedAt,
     finishedAt,
     databaseAt,

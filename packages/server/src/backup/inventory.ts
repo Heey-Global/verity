@@ -12,6 +12,7 @@ export async function readCaptureInventory(
   client: PoolClient,
   root: string,
   expectedSchema?: string,
+  compact = false,
 ): Promise<CaptureInventory> {
   if (root !== posix.normalize(root) || !root.startsWith('/'))
     throw new Error('Invalid capture root');
@@ -36,7 +37,8 @@ export async function readCaptureInventory(
   const turns = await client.query<{ session_id: string }>(
     'SELECT session_id FROM running_turns ORDER BY session_id',
   );
-  if (projects.rows.length >= 10000 || sessions.rows.length > 50000 || turns.rows.length > 50000)
+  const limit = compact ? 500_000 : 50000;
+  if (projects.rows.length >= 10000 || sessions.rows.length > limit || turns.rows.length > limit)
     throw new Error('Backup inventory limit exceeded');
   const inventory = new Map(
     projects.rows.map((row) => [
@@ -91,7 +93,7 @@ export async function readCaptureInventory(
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
       throw error;
     }
-    if (entries.length > 50000) throw new Error('Backup filesystem inventory limit exceeded');
+    if (entries.length > limit) throw new Error('Backup filesystem inventory limit exceeded');
     for (const name of entries.sort()) {
       const path = `${scope}/${name}`;
       validateBackupPath(path);

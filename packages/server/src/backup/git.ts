@@ -228,6 +228,7 @@ export async function freezeGitDirectory(
   stagingParent: string,
   allowedPaths?: readonly string[],
   signal?: AbortSignal,
+  compact = false,
 ): Promise<FrozenGit> {
   const directory = await mkdtemp(join(stagingParent, 'git-'));
   let source: FileHandle | undefined;
@@ -247,6 +248,7 @@ export async function freezeGitDirectory(
     source = await openBackupPath(projectRoot, gitPath, true);
     for await (const entry of captureTree(`/proc/self/fd/${source.fd}/.`, {
       prefix: 'git',
+      compactRestore: compact,
       signal,
       excludeRegenerable: false,
       requireStableIdentity: true,

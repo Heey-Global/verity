@@ -489,7 +489,8 @@ export class BackupService {
       repository: this.repository(current),
       lifecycle: backupLifecycle,
       destination: this.destination,
-      inventory: (client) => readCaptureInventory(client, this.options.root, this.options.schema),
+      inventory: (client, compact) =>
+        readCaptureInventory(client, this.options.root, this.options.schema, compact),
       repoKey: (projectId, path) =>
         this.options.store.backupGitRepositoryKey(
           projectId === UNASSIGNED_BACKUP_SCOPE ? null : projectId,
