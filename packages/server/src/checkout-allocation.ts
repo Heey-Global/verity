@@ -11,7 +11,12 @@ export function allocation(
   let cancel: Awaited<ReturnType<EventStore['reserveCheckout']>> | undefined;
   let reserved: string | undefined;
   const reserve = async (path: string) => {
-    cancel = await store.reserveCheckout(path, sessionId, project());
+    cancel = await store.reserveCheckout(
+      path,
+      sessionId,
+      project(),
+      () => !lstatSync(path, { throwIfNoEntry: false }),
+    );
     reserved = path;
     return cancel;
   };

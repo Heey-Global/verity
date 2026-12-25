@@ -213,7 +213,12 @@ export class SessionLifecycleStore {
     if (result.rows[0]?.locked !== true) throw new Error('Session worktree is being deleted');
   }
 
-  async reserveCheckout(worktree: string, sessionId: string, projectId: string | null) {
+  async reserveCheckout(
+    worktree: string,
+    sessionId: string,
+    projectId: string | null,
+    available?: () => boolean,
+  ) {
     if (resolve(worktree) !== worktree) throw new Error('Invalid checkout path');
     await this.db.transaction().execute(async (tx) => {
       await this.sessionWorktreeLock(tx, worktree);
@@ -228,7 +233,8 @@ export class SessionLifecycleStore {
         .select('session_id')
         .where('worktree', '=', worktree)
         .executeTakeFirst();
-      if (pending || existing) throw new Error('Checkout already claimed');
+      if (pending || existing || (available && !available()))
+        throw new Error('Checkout already claimed');
       await tx
         .insertInto('checkout_reservations')
         .values({ worktree, session_id: sessionId, project_id: projectId })

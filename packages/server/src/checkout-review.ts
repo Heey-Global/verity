@@ -58,6 +58,25 @@ export async function retireControl(root: string, path: string) {
   await result.retire();
 }
 
+async function assertIdle(admin: string) {
+  for (const marker of [
+    'MERGE_HEAD',
+    'MERGE_AUTOSTASH',
+    'REBASE_HEAD',
+    'CHERRY_PICK_HEAD',
+    'REVERT_HEAD',
+    'BISECT_START',
+    'rebase-apply',
+    'rebase-merge',
+    'sequencer',
+    'index.lock',
+    'HEAD.lock',
+    'AUTO_MERGE',
+  ]) {
+    if (!(await absent(join(admin, marker)))) throw new Error('Git operation in progress');
+  }
+}
+
 async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: AbortSignal) {
   const { root, path } = c;
   const stats = await lstat(path, { bigint: true });
@@ -76,6 +95,7 @@ async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: Abo
     (await read(join(admin, 'commondir'))) !== '../..'
   )
     throw new Error('Registration mismatch');
+  await assertIdle(admin);
   const head = await read(join(admin, 'HEAD'));
   if (!/^ref: refs\/heads\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(head) || head.includes('..'))
     throw new Error('Unsupported branch');
@@ -227,6 +247,7 @@ async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: Abo
       )
         throw new Error('Branch changed');
     }
+    await assertIdle(admin);
     const identity = [stats.dev, stats.ino, stats.ctimeNs].join('/');
     const fingerprint = createHash('sha256')
       .update(
@@ -243,7 +264,20 @@ async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: Abo
       .update(index)
       .digest('hex');
     return {
-      retire: () => retireVerified(c, tree, identity, verifyMetadata, sidecar, signal),
+      retire: (authorize?: () => Promise<void>) =>
+        retireVerified(
+          c,
+          tree,
+          identity,
+          async () => {
+            await verifyMetadata();
+            await assertIdle(admin);
+            await authorize?.();
+            signal.throwIfAborted();
+          },
+          sidecar,
+          signal,
+        ),
       fingerprint,
       status,
       outside,

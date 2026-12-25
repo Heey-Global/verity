@@ -614,7 +614,10 @@ export function createCheckoutReview(
             Date.now() >= selection.expires
           )
             return false;
-          await final.retire();
+          await final.retire(async () => {
+            await authorize();
+            if (Date.now() >= selection.expires) throw new Error('Approval expired');
+          });
           return true;
         })
         .catch(() => false);

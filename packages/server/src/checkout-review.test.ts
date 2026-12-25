@@ -1,3 +1,4 @@
+import { allocation } from './checkout-allocation.js';
 import { chmodSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, renameSync, symlinkSync } from 'node:fs';
@@ -30,6 +31,10 @@ it('requires fresh host evidence and ignores checkout filters', async () => {
     const c = { root, path, id: 'item', project: 'project' };
     const signal = AbortSignal.timeout(6000);
     const admin = join(root, '.git', 'worktrees', 'agent-12345678');
+    const marker = join(admin, 'MERGE_HEAD');
+    writeFileSync(marker, sha);
+    await expect(inspectCandidate(c, async () => sha, signal)).rejects.toThrow('Git operation');
+    rmSync(marker);
     const index = readFileSync(join(admin, 'index'));
     await expect(
       inspectCandidate(
@@ -209,6 +214,19 @@ it('rechecks ownership and local changes after review before any Git removal', a
     expect(changed.results[0]?.outcome).toBe('skipped_or_unconfirmed');
     expect(readFileSync(join(path, 'ignored'), 'utf8')).toBe('late');
     rmSync(join(path, 'ignored'));
+    const revoked = await request();
+    let attempts = 0;
+    expect(
+      (
+        await review.remove(revoked, async () => {
+          if (++attempts === 3) throw new Error('Revoked');
+        })
+      ).results[0]?.outcome,
+    ).toBe('skipped_or_unconfirmed');
+    expect(attempts).toBe(3);
+    await expect(allocation(ctx.store, 'collision', () => 'p')(path)).rejects.toThrow(
+      'already claimed',
+    );
     const second = await request();
     await ctx.store.reserveCheckout(path, 'new-session', 'p');
     expect((await review.remove(second, authorize)).results[0]?.outcome).toBe(
