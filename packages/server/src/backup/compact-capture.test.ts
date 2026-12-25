@@ -62,6 +62,8 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
       GIT_COMMITTER_NAME: 'Test',
       GIT_COMMITTER_EMAIL: 'test@example.com',
     };
+    await mkdir(join(project, 'replaced'));
+    await writeFile(join(project, 'replaced/tracked'), 'original');
     await exec('git', ['init', project], { env });
     await exec('git', ['-C', project, 'add', '.'], { env });
     await exec('git', ['-C', project, 'commit', '-m', 'initial'], { env });
@@ -165,6 +167,8 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     await mkdir(join(project, 'node_modules'));
     await writeFile(join(project, 'node_modules/cache'), 'generated');
     await writeFile(join(project, 'session/file'), 'dirty');
+    await rm(join(project, 'replaced'), { recursive: true });
+    await writeFile(join(project, 'replaced'), 'replacement');
     const index = await readFile(join(project, '.git/index'));
     const base = join(root, 'backup'),
       state = join(root, 'host-state');
@@ -179,12 +183,17 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     expect(kinds.get('workspaces/project/index-only')).toBe('deleted');
     expect(kinds.get('workspaces/project/node_modules')).toBe('excluded');
     await captureCompactInstallation(options, { store, sequence: 2 });
+    await writeFile(join(project, 'session/.git'), 'gitdir: /outside\n');
+    await expect(captureCompactInstallation(options, { store, sequence: 3 })).rejects.toThrow(
+      /path|pointer/i,
+    );
     await rm(source, { recursive: true });
     await rm(state, { recursive: true });
     await probeCompact(
       { base, name: repositoryName, key: recoveryKey, sequence: 2, destination: root },
       async ({ root: restored }) => {
         const work = join(restored, 'workspaces/project');
+        expect(await readFile(join(work, 'replaced'), 'utf8')).toBe('replacement');
         expect(await readFile(join(work, '.git/index'))).toEqual(index);
         expect(await readFile(join(work, '.env'), 'utf8')).toBe('uncommitted private value');
         expect(await readFile(join(work, 'session/file'), 'utf8')).toBe('dirty');

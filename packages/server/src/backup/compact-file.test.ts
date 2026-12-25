@@ -72,3 +72,16 @@ async function collect<T>(input: AsyncIterable<T>) {
   for await (const item of input) result.push(item);
   return result;
 }
+it('applies the restore topology budget during capture', () => {
+  const check = new RecordCheck();
+  const item = {
+    type: 'project',
+    id: 'a'.repeat(256),
+    state: 'b'.repeat(256),
+    size: 0,
+    archived: false,
+  };
+  expect(() => {
+    for (let n = 0; n < 65000; n++) check.accept(item);
+  }).toThrow('Oversized compact topology');
+});

@@ -53,7 +53,7 @@ async function inspect(source: Source) {
   const repositories = new Map<string, CaptureMetadata['git'][number]>();
   let header: Header | undefined;
   let previous: string[] = [];
-  let budget = 32 * 1024 * 1024;
+
   const manifest = await readCompact(
     base,
     name,
@@ -67,10 +67,6 @@ async function inspect(source: Source) {
         header = item;
       }
       if (!header) throw new Error('Missing compact capture header');
-      if (['project', 'ownership', 'git', 'pointer'].includes(item.type)) {
-        budget -= Buffer.byteLength(JSON.stringify(item));
-        if (budget < 0) throw new Error('Oversized compact topology');
-      }
       switch (item.type) {
         case 'finished':
           header.finishedAt = item.finishedAt;
@@ -292,7 +288,8 @@ async function extract(
       const local = String(path);
       if (kind === 'deleted') {
         const existing = await lstat(join(root, local)).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== 'ENOENT') throw error;
+          // A file replacing a directory also removes its tracked children.
+          if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
         });
         if (existing) throw new Error('Conflicting compact deletion');
         continue;

@@ -1,3 +1,6 @@
+import { gitFileTarget } from './restore-git.js';
+import { openBackupPath } from './git.js';
+import { compactMetadataSchema } from './capture-metadata.js';
 import { join } from 'node:path';
 import type { CompleteCaptureOptions } from './capture.js';
 import type { CaptureMetadata } from './capture-metadata.js';
@@ -27,6 +30,7 @@ export async function publishCompact(
 ) {
   const { signal, release, schema, kind } = options;
   const { startedAt, databaseAt, barrierMs, sourceRoot, architecture, image, caKey } = metadata;
+  compactMetadataSchema.parse({ ...metadata, activeTurns: [] });
   const index = new CompactIndex(run);
 
   const owner = new Map(
@@ -44,7 +48,25 @@ export async function publishCompact(
       else if (file.kind === 'symlink')
         yield { type: 'link', path: file.path, target: file.target };
       else {
-        for await (const item of compactFile(file, run, signal, candidate)) {
+        const pointer = work && file.path.endsWith('/.git');
+        if (pointer && (!file.sizeBytes || file.sizeBytes > 4108n))
+          throw new Error('Invalid Git pointer size');
+        for await (const item of compactFile(file, run, signal, pointer ? undefined : candidate)) {
+          if (pointer && item.type === 'data') {
+            const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+              Buffer.from(item.bytes, 'base64'),
+            );
+            const local = gitFileTarget(metadata, file.path, text, true);
+            const repo = frozen.find((g) => local.startsWith(g.path + '/'));
+            if (!repo) throw new Error('Unowned Git pointer');
+            const target = await openBackupPath(
+              repo.copy.git,
+              local.slice(repo.path.length + 1),
+              true,
+            );
+            await target.close();
+          }
+
           if (work && (item.type === 'file' || item.type === 'blob')) {
             const project = owner.get(file.path.split('/', 2).join('/'));
             if (project) project.bytes = String(BigInt(project.bytes) + BigInt(item.size));

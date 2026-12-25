@@ -150,6 +150,7 @@ export class RecordCheck {
   private expected = '';
   private total = 0;
   private count = 0;
+  private topologyBytes = 0;
   private incomplete = false;
   private finished = false;
   private previous = '';
@@ -157,6 +158,10 @@ export class RecordCheck {
   accept(input: unknown) {
     if (this.finished) throw new Error('Unexpected data after V2 capture');
     const item = record.parse(input);
+    if (['project', 'ownership', 'git', 'pointer'].includes(item.type)) {
+      this.topologyBytes += Buffer.byteLength(JSON.stringify(item));
+      if (this.topologyBytes > 32 * 1024 * 1024) throw new Error('Oversized compact topology');
+    }
     this.finished = item.type === 'finished';
     if (++this.count > 100_000_000) throw new Error('V2 record budget exceeded');
     if (
