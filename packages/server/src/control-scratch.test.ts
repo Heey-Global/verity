@@ -83,14 +83,18 @@ it('preserves ignored Control files and retires a clean checkout without deletin
     git('add', '.gitignore');
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'initial');
     const path = join(repo, '.verity-sessions', 'agent-12345678');
-    git('worktree', 'add', '-q', '-b', 'test', path);
+    const managed = createGitWorktreeProvisioner({
+      repoDir: repo,
+      worktreeRoot: join(repo, '.verity-sessions'),
+    });
+    expect(await managed.add('agent/12345678')).toBe(path);
     const provisioner = createGitWorktreeProvisioner(controlCheckout(root, path)!);
     writeFileSync(join(path, 'ignored'), 'late');
     await expect(provisioner.remove(path)).rejects.toThrow('Local changes');
     rmSync(join(path, 'ignored'));
     await provisioner.remove(path);
     await provisioner.remove(path);
-    expect(git('rev-parse', 'test')).toBe(git('rev-parse', 'HEAD'));
+    expect(git('rev-parse', 'agent/12345678')).toBe(git('rev-parse', 'HEAD'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

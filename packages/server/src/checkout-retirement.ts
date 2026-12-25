@@ -5,13 +5,17 @@ import { openBackupPath } from './backup/git.js';
 import { checkRemovalLock, assertRegistrationAbsent } from './worktree-removal.js';
 import type { Candidate } from './checkout-review.js';
 
-// Only files whose bytes match the pushed tree may be unlinked. Never run Git
-// against the original configuration or recursively delete a checkout.
+export function matchesPointer(text: string, original: string, admin: string) {
+  return text === 'gitdir: ' + admin || text === 'gitdir: ' + relative(original, admin);
+}
+// Never run Git against the original configuration or recursively delete a checkout.
 export async function verifiedFiles(
   root: string,
   tree: string,
   admin: string,
   signal: AbortSignal,
+  sidecar: string | undefined,
+  original = root,
 ) {
   const files = new Map<string, string>();
   for (const line of tree.split('\0')) {
@@ -33,6 +37,20 @@ export async function verifiedFiles(
         continue;
       }
       const name = relative(root, path);
+      if (name === '.verity-worktree.json' && sidecar !== undefined) {
+        const file = await openBackupPath(root, name, false);
+        try {
+          const buf = Buffer.alloc(Buffer.byteLength(sidecar) + 1);
+          if (
+            (await file.read(buf)).bytesRead !== buf.length - 1 ||
+            buf.subarray(0, -1).toString() !== sidecar
+          )
+            throw new Error('Recovery metadata changed');
+        } finally {
+          await file.close();
+        }
+        continue;
+      }
       if (!entry.isFile() || (!files.has(name) && name !== '.git'))
         throw new Error('Unexpected file');
       const f = await openBackupPath(root, name, false);
@@ -44,7 +62,7 @@ export async function verifiedFiles(
         if ((await f.read(bytes)).bytesRead !== stat.size) throw new Error('File changed');
         const content = bytes.subarray(0, stat.size);
         if (name === '.git') {
-          if (content.toString().trim() !== 'gitdir: ' + admin)
+          if (!matchesPointer(content.toString().trim(), original, admin))
             throw new Error('Git pointer changed');
         } else if (
           createHash('sha1')
@@ -68,13 +86,14 @@ export async function retireVerified(
   c: Candidate,
   tree: string,
   identity: string,
+  sidecar: string | undefined,
   signal: AbortSignal,
 ) {
   const name = basename(c.path);
   const admin = checkRemovalLock(c.root, name);
   if ((await realpath(admin)) !== admin || (await realpath(c.path)) !== c.path)
     throw new Error('Invalid path');
-  await verifiedFiles(c.path, tree, admin, signal);
+  await verifiedFiles(c.path, tree, admin, signal, sidecar);
   const current = await lstat(c.path, { bigint: true });
   if ([current.dev, current.ino, current.ctimeNs].join('/') !== identity)
     throw new Error('Checkout changed');
@@ -89,7 +108,7 @@ export async function retireVerified(
     const moved = await lstat(path, { bigint: true });
     if (moved.dev !== current.dev || moved.ino !== current.ino)
       throw new Error('Checkout replaced');
-    await verifiedFiles(path, tree, admin, signal);
+    await verifiedFiles(path, tree, admin, signal, sidecar, c.path);
     checkRemovalLock(c.root, name);
     await rename(admin, join(recovery, 'admin'));
   } catch (error) {

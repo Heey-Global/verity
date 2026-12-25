@@ -1,4 +1,4 @@
-import { retireVerified, verifiedFiles } from './checkout-retirement.js';
+import { matchesPointer, retireVerified, verifiedFiles } from './checkout-retirement.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { lstat, realpath, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
@@ -70,7 +70,7 @@ async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: Abo
   const common = join(root, '.git');
   const read = async (p: string) => (await bounded(root, p)).toString().trim();
   if (
-    (await read(join(path, '.git'))) !== 'gitdir: ' + admin ||
+    !matchesPointer(await read(join(path, '.git')), path, admin) ||
     (await read(join(admin, 'gitdir'))) !== join(path, '.git') ||
     (await read(join(admin, 'commondir'))) !== '../..'
   )
@@ -138,16 +138,31 @@ async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: Abo
     const flags = await git('ls-files', '-v', '--stage', '-z');
     if (flags.split('\0').some((s) => s && !/^H (?:100644|100755|120000) [a-f0-9]+ 0\t/.test(s)))
       throw new Error('Unsupported index');
-    const status = changes(
-      await git(
-        'status',
-        '--porcelain=v1',
-        '--no-renames',
-        '--untracked-files=all',
-        '--ignored',
-        '-z',
-      ),
+    const raw = await git(
+      'status',
+      '--porcelain=v1',
+      '--no-renames',
+      '--untracked-files=all',
+      '--ignored',
+      '-z',
     );
+    const metadata = '.verity-worktree.json';
+    let sidecar: string | undefined;
+    if (raw.includes('?? ' + metadata + '\0') || raw.includes('!! ' + metadata + '\0')) {
+      const text = (await bounded(root, join(path, metadata))).toString();
+      const facts = { adminName: basename(admin), headRef: head.slice(5) };
+      if ([facts, { ...facts, headSha: sha }].some((v) => JSON.stringify(v) + '\n' === text))
+        sidecar = text;
+    }
+    const status = changes(
+      sidecar === undefined
+        ? raw
+        : raw
+            .split('\0')
+            .filter((v) => v !== '?? ' + metadata && v !== '!! ' + metadata)
+            .join('\0'),
+    );
+
     const outside = Number((await git('rev-list', '--count', 'HEAD', '--not', '--remotes')).trim());
     if (!Number.isSafeInteger(outside) || outside < 0) throw new Error('Invalid history');
     const dirty = Object.values(status).some((n) => n > 0);
@@ -173,7 +188,7 @@ async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: Abo
       throw new Error('Changed checkout');
     const tree = confirmed ? await git('ls-tree', '-rz', sha) : '';
     if (confirmed) {
-      await verifiedFiles(path, tree, admin, signal);
+      await verifiedFiles(path, tree, admin, signal, sidecar);
       if (
         (await git('rev-parse', '--verify', 'HEAD^{commit}')).trim() !== sha ||
         (await read(join(admin, 'HEAD'))) !== head
@@ -192,10 +207,11 @@ async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: Abo
           sha,
         ]),
       )
+      .update(sidecar ?? '')
       .update(index)
       .digest('hex');
     return {
-      retire: () => retireVerified(c, tree, identity, signal),
+      retire: () => retireVerified(c, tree, identity, sidecar, signal),
       fingerprint,
       status,
       outside,
