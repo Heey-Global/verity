@@ -1,0 +1,219 @@
+import { opendir } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { dirname, join, relative, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { backupCommand } from './priority.js';
+import type { FrozenGit } from './git.js';
+import type { CompactRecord } from './compact-format.js';
+
+export type Freeze = { path: string; projectId: string; repoKey: string; copy: FrozenGit };
+
+// Never invoke Git in the source checkout. Both commands operate on the
+// sanitized freeze and read only index entries or full object IDs.
+function command(git: string, args: string[], signal: AbortSignal) {
+  signal.throwIfAborted();
+  const [exe, argv] = backupCommand('/usr/bin/git', [
+    '-c',
+    'protocol.allow=never',
+    '-c',
+    'core.hooksPath=/dev/null',
+    '-c',
+    'core.fsmonitor=false',
+    ...args,
+  ]);
+  const child = spawn(exe, argv, {
+    cwd: git,
+    env: {
+      PATH: '/usr/bin:/bin',
+      GIT_DIR: git,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_NO_REPLACE_OBJECTS: '1',
+      GIT_NO_LAZY_FETCH: '1',
+      GIT_TERMINAL_PROMPT: '0',
+    },
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  const closed = once(child, 'close').catch(() => [1]);
+  const stop = () => child.kill('SIGKILL');
+  child.stdin.on('error', stop);
+  signal.addEventListener('abort', stop, { once: true });
+  return {
+    child,
+    async finish() {
+      signal.removeEventListener('abort', stop);
+      stop();
+      await closed;
+    },
+    async check() {
+      if ((await closed)[0] !== 0) throw new Error('Frozen Git index read failed');
+    },
+  };
+}
+
+async function* entries(git: string, signal: AbortSignal) {
+  const proc = command(git, ['ls-files', '--stage', '-z'], signal);
+  try {
+    proc.child.stdin.end();
+    let tail = Buffer.alloc(0);
+    for await (const part of proc.child.stdout as AsyncIterable<Buffer>) {
+      const block = Buffer.concat([tail, part]);
+      let start = 0,
+        end;
+      while ((end = block.indexOf(0, start)) >= 0) {
+        const raw = block.subarray(start, end);
+        const line = raw.toString();
+        if (!raw.equals(Buffer.from(line)) || raw.length > 4300)
+          throw new Error('Invalid frozen Git path');
+        const match = /^100(?:644|755) ([0-9a-f]{40}|[0-9a-f]{64}) 0\t([\s\S]+)$/.exec(line);
+        if (match) yield { oid: match[1]!, path: match[2]! };
+        start = end + 1;
+      }
+      tail = Buffer.from(block.subarray(start));
+      if (tail.length > 4300) throw new Error('Oversized frozen Git path');
+    }
+    if (tail.length) throw new Error('Truncated frozen index');
+    await proc.check();
+  } finally {
+    await proc.finish();
+    signal.throwIfAborted();
+  }
+}
+
+async function indexCheckout(
+  db: DatabaseSync,
+  git: string,
+  prefix: string,
+  target: string,
+  signal: AbortSignal,
+) {
+  const proc = command(git, ['cat-file', '--batch'], signal);
+  const stream = proc.child.stdout[Symbol.asyncIterator]();
+  let pending: Buffer = Buffer.alloc(0);
+  async function take(n: number) {
+    if (!pending.length) {
+      const next = await stream.next();
+      if (next.done) throw new Error('Truncated frozen object');
+      pending = next.value as Buffer;
+    }
+    const result = pending.subarray(0, n);
+    pending = pending.subarray(result.length);
+    return result;
+  }
+  const cached = db.prepare('SELECT digest,size FROM blobs WHERE git=? AND oid=?');
+  const save = db.prepare('INSERT INTO blobs VALUES(?,?,?,?)');
+  const add = db.prepare('INSERT INTO files VALUES(?,?,?)');
+  try {
+    for await (const entry of entries(git, signal)) {
+      signal.throwIfAborted();
+      const { oid, path } = entry;
+      if (!cached.get(target, oid)) {
+        proc.child.stdin.write(oid + '\n');
+        let header = '';
+        while (!header.endsWith('\n') && header.length < 100)
+          header += (await take(1)).toString('latin1');
+        const match = /^([a-f0-9]+) blob (\d+)\n$/.exec(header);
+        if (!match || match[1] !== oid) throw new Error('Invalid frozen Git object');
+        const size = Number(match[2]);
+        if (!Number.isSafeInteger(size) || size > 2 ** 44)
+          throw new Error('Oversized frozen Git object');
+        const hash = createHash('sha256');
+        for (let left = size; left;) {
+          const bytes = await take(left);
+          hash.update(bytes);
+          left -= bytes.length;
+        }
+        if ((await take(1))[0] !== 10) throw new Error('Malformed frozen object');
+        save.run(target, oid, hash.digest('hex'), size);
+      }
+      add.run(prefix + '/' + path, target, oid);
+    }
+    proc.child.stdin.end();
+    await proc.check();
+  } finally {
+    await proc.finish();
+    signal.throwIfAborted();
+  }
+}
+
+export class CompactIndex {
+  private db: DatabaseSync;
+  constructor(run: string) {
+    this.db = new DatabaseSync(join(run, 'comparison.sqlite'));
+    this.db.exec(
+      'PRAGMA cache_size=-4096; CREATE TABLE omissions(path TEXT PRIMARY KEY,size INTEGER) WITHOUT ROWID; CREATE TABLE names(depth INTEGER,key BLOB,name TEXT,PRIMARY KEY(depth,key)) WITHOUT ROWID; CREATE TABLE blobs(git TEXT,oid TEXT,digest TEXT,size INTEGER,PRIMARY KEY(git,oid)) WITHOUT ROWID; CREATE TABLE files(path TEXT PRIMARY KEY,git TEXT,oid TEXT) WITHOUT ROWID; BEGIN',
+    );
+  }
+  async *names(directory: string, depth: number, signal?: AbortSignal) {
+    const insert = this.db.prepare('INSERT INTO names VALUES(?,?,?)');
+    for await (const entry of await opendir(directory)) {
+      signal?.throwIfAborted();
+      const name = entry.name;
+      if (name.includes('\uFFFD')) throw new Error('Invalid UTF-8 backup path');
+      insert.run(depth, Buffer.from(name, 'utf16le').swap16(), name);
+    }
+    const next = this.db.prepare(
+      'SELECT key,name FROM names WHERE depth=? AND key>? ORDER BY key LIMIT 1',
+    );
+    let key: Uint8Array = Buffer.alloc(0);
+    for (;;) {
+      const row = next.get(depth, key);
+      if (!row) break;
+      key = row.key as Uint8Array;
+      yield { name: String(row.name) };
+    }
+    this.db.prepare('DELETE FROM names WHERE depth=?').run(depth);
+  }
+  async load(root: string, frozen: Freeze[], signal: AbortSignal) {
+    for (const { path, copy } of frozen) {
+      if (copy.status !== 'validated') throw new Error('Unvalidated compact Git freeze');
+      await indexCheckout(this.db, copy.git, dirname(path), path, signal);
+      for (const pointer of copy.pointers) {
+        if (!/^worktrees\/[^/]+\/gitdir$/.test(pointer.path)) continue;
+        const local = relative(root, resolve(root, path, dirname(pointer.path), pointer.target));
+        if (local.endsWith('/.git'))
+          await indexCheckout(
+            this.db,
+            join(copy.git, dirname(pointer.path)),
+            dirname(local),
+            path,
+            signal,
+          );
+      }
+    }
+  }
+  private lookup() {
+    return this.db.prepare(
+      'SELECT git,oid,digest,size FROM files JOIN blobs USING(git,oid) WHERE path=?',
+    );
+  }
+  private find?: ReturnType<CompactIndex['lookup']>;
+  private remove?: ReturnType<DatabaseSync['prepare']>;
+  consume(path: string) {
+    const row = (this.find ??= this.lookup()).get(path);
+    if (!row) return;
+    (this.remove ??= this.db.prepare('DELETE FROM files WHERE path=?')).run(path);
+    return {
+      git: String(row.git),
+      oid: String(row.oid),
+      digest: String(row.digest),
+      size: Number(row.size),
+    };
+  }
+  exclude(path: string, size: bigint) {
+    this.db.prepare('INSERT INTO omissions VALUES(?,?)').run(path, size);
+  }
+  *excluded(): Generator<CompactRecord> {
+    for (const row of this.db.prepare('SELECT path,size FROM omissions ORDER BY path').iterate())
+      yield { type: 'excluded', path: String(row.path), size: Number(row.size), lowerBound: true };
+  }
+  *deleted(): Generator<CompactRecord> {
+    for (const row of this.db.prepare('SELECT path FROM files ORDER BY path').iterate())
+      yield { type: 'deleted', path: String(row.path) };
+  }
+  close() {
+    this.db.close();
+  }
+}

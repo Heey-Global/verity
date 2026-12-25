@@ -1,8 +1,10 @@
+import { publishCompact, type CompactOutput } from './compact-capture.js';
+import type { CompactRoot } from './compact-format.js';
 import { BackupFileChangedError } from './capture-errors.js';
 import { withBackupWork } from './priority.js';
 import { constants } from 'node:fs';
 import { Readable } from 'node:stream';
-import { open, rm } from 'node:fs/promises';
+import { open, rm, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { beginDatabaseExport } from './database.js';
@@ -46,7 +48,7 @@ export interface CompleteCaptureOptions {
   lifecycle: BackupLifecycleCoordinator;
   destination: BackupDestination;
   /** Read through this same dedicated snapshot client before opening a COPY stream. */
-  inventory: (client: PoolClient) => Promise<CaptureInventory>;
+  inventory: (client: PoolClient, compact?: boolean) => Promise<CaptureInventory>;
   /** Persisted project bookkeeping; never trust a sandbox marker or inode as identity. */
   repoKey: (projectId: string, path: string) => Promise<string>;
   signal: AbortSignal;
@@ -89,7 +91,33 @@ export async function captureInstallation(
   );
 }
 
-async function captureInRun(options: CompleteCaptureOptions, run: string): Promise<BackupManifest> {
+// Deliberately separate from scheduled and pre-update capture until activation.
+export function captureCompactInstallation(options: CompleteCaptureOptions, output: CompactOutput) {
+  options.signal.throwIfAborted();
+  return withBackupWork(() =>
+    withCaptureStaging(options.root, (run) => captureInRun(options, run, output)),
+  );
+}
+function captureInRun(options: CompleteCaptureOptions, run: string): Promise<BackupManifest>;
+function captureInRun(
+  options: CompleteCaptureOptions,
+  run: string,
+  output: CompactOutput,
+): Promise<CompactRoot>;
+async function captureInRun(
+  options: CompleteCaptureOptions,
+  run: string,
+  output?: CompactOutput,
+): Promise<BackupManifest | CompactRoot> {
+  const scopes: string[] = [...DATA_SCOPES];
+  if (output) {
+    try {
+      await lstat(join(options.root, 'archives'));
+      scopes.push('archives');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
   const { signal, lifecycle } = options;
   signal.throwIfAborted();
   options.onStage?.('destination');
@@ -130,14 +158,16 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
       // snapshot until the advisory filesystem walk is complete.
       let estimate = 0n;
       options.onStage?.('files');
-      for (const scope of DATA_SCOPES) {
+      for (const scope of scopes) {
+        const work = !output || scope === 'workspaces' || scope === 'sessions';
         for await (const entry of captureTree(join(options.root, scope), {
           signal,
           prefix: scope,
-          excludeRegenerable: true,
+          compactRestore: !!output,
+          excludeRegenerable: work,
           skipExcludedSize: true,
           onExcluded: () => undefined,
-          onGit: (path, kind) => discoveries.set(path, kind),
+          ...(work ? { onGit: (path, kind) => discoveries.set(path, kind) } : {}),
         })) {
           signal.throwIfAborted();
           if (entry.kind !== 'directory' && entry.kind !== 'symlink')
@@ -150,7 +180,7 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
       database = await beginDatabaseExport(client, { signal, deadline });
       metadata.databaseAt = database.catalog.capturedAt;
       options.onStage?.('inventory');
-      const inventory = await options.inventory(client);
+      const inventory = await options.inventory(client, !!output);
       metadata.projects = inventory.projects.map((project) => ({
         ...project,
         bytes: '0',
@@ -178,6 +208,7 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
         }
         const repoKey = await options.repoKey(project.id, gitPath);
         if (kind === 'symlink') {
+          if (output) throw new Error('Unsupported compact Git symlink');
           metadata.git.push({
             repoKey,
             projectId: project.id,
@@ -188,10 +219,18 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
           });
           continue;
         }
-        const copy = await freezeGitDirectory(options.root, gitPath, run, project.paths, signal);
+        const copy = await freezeGitDirectory(
+          options.root,
+          gitPath,
+          run,
+          project.paths,
+          signal,
+          !!output,
+        );
         for await (const entry of captureTree(copy.directory, {
           signal,
           prefix: 'estimate',
+          compactRestore: !!output,
           excludeRegenerable: false,
           onExcluded: () => undefined,
         }))
@@ -218,6 +257,7 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
             run,
             metadata.projects.find((project) => project.id === git.projectId)!.paths,
             signal,
+            !!output,
           ),
         );
         await rm(old.directory, { recursive: true, force: true });
@@ -273,6 +313,9 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
           onExcluded,
         });
       }
+      yield* identityEntries();
+    }
+    async function* identityEntries(): AsyncGenerator<CaptureEntry> {
       options.onStage?.('identity');
       const identity = new Map<string, Buffer>();
       for (const name of IDENTITY_FILES)
@@ -285,15 +328,25 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
         options.keyGeneration,
         options.repository.host.recipient,
       );
-      for (const [name, bytes] of identity) {
+      identity.set('ca-key.age', encryptedCa);
+      for (const [name, bytes] of output
+        ? [...identity].sort(([a], [b]) => (a < b ? -1 : 1))
+        : identity) {
         yield { path: `identity/${name}`, mode: 0o600, source: Readable.from([bytes]) };
       }
-      yield {
-        path: 'identity/ca-key.age',
-        mode: 0o600,
-        source: Readable.from([encryptedCa]),
-      };
     }
+    if (output)
+      return await publishCompact(
+        options,
+        output,
+        run,
+        metadata,
+        frozen,
+        discoveries,
+        database!.files,
+        identityEntries,
+        scopes,
+      );
     async function* measured(): AsyncGenerator<CaptureEntry> {
       for await (const entry of entries()) {
         signal.throwIfAborted();

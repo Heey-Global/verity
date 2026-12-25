@@ -3,7 +3,11 @@ import { mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { captureTree } from './filesystem.js';
 import { openBackupPath, runBackupGit, sanitizedGitConfig } from './git.js';
-import { captureMetadataSchema, type CaptureMetadata } from './capture-metadata.js';
+import {
+  compactMetadataSchema,
+  captureMetadataSchema,
+  type CaptureMetadata,
+} from './capture-metadata.js';
 import { validateBackupPath } from './format.js';
 
 async function readControl(root: string, path: string): Promise<string> {
@@ -58,6 +62,30 @@ function movedTarget(
     throw new Error('Restored Git pointer escapes its project');
   return local;
 }
+export function gitFileTarget(
+  metadata: CaptureMetadata,
+  path: string,
+  text: string,
+  compact: boolean,
+) {
+  const match = /^gitdir: ([^\0\r\n]+)\r?\n?$/.exec(text);
+  if (!match) throw new Error('Invalid restored .git file');
+  const project = metadata.projects.find((candidate) =>
+    candidate.paths.some((parent) => path.startsWith(parent + '/')),
+  );
+  if (!project) throw new Error('Restored worktree has no project');
+  const local = movedTarget(metadata, dirname(path), match[1]!, project.id);
+  if (
+    compact &&
+    !metadata.git.some(
+      (repo) =>
+        repo.projectId === project.id &&
+        (local.startsWith(repo.path + '/modules/') || local.startsWith(repo.path + '/worktrees/')),
+    )
+  )
+    throw new Error('Untrusted compact Git pointer');
+  return local;
+}
 async function assertDirectoryParent(root: string, path: string): Promise<void> {
   const parent = await openBackupPath(root, dirname(path), true);
   await parent.close();
@@ -72,7 +100,7 @@ export async function prepareRestoredGit(
   reconstruct?: () => Promise<void>,
 ): Promise<string[]> {
   signal?.throwIfAborted();
-  metadata = captureMetadataSchema.parse(metadata);
+  metadata = (reconstruct ? compactMetadataSchema : captureMetadataSchema).parse(metadata);
   if (!isAbsolute(liveRoot) || resolve(liveRoot) !== liveRoot)
     throw new Error('Invalid live restore root');
   const pointerUpdates = new Map<string, string>();
@@ -164,23 +192,7 @@ export async function prepareRestoredGit(
       if (entry.kind === 'directory' || entry.kind === 'symlink' || !entry.path.endsWith('/.git'))
         continue;
       const text = await readControl(root, entry.path);
-      const match = /^gitdir: ([^\0\r\n]+)\r?\n?$/.exec(text);
-      if (!match) throw new Error('Invalid restored .git file');
-      const project = metadata.projects.find((candidate) =>
-        candidate.paths.some((path) => entry.path.startsWith(path + '/')),
-      );
-      if (!project) throw new Error('Restored worktree has no project');
-      const local = movedTarget(metadata, dirname(entry.path), match[1]!, project.id);
-      if (
-        reconstruct &&
-        !metadata.git.some(
-          (repo) =>
-            repo.projectId === project.id &&
-            (local.startsWith(repo.path + '/modules/') ||
-              local.startsWith(repo.path + '/worktrees/')),
-        )
-      )
-        throw new Error('Untrusted compact Git pointer');
+      const local = gitFileTarget(metadata, entry.path, text, !!reconstruct);
       const target = await openBackupPath(root, local, true);
       await target.close();
       await replaceControl(root, entry.path, `gitdir: ${join(root, local)}\n`);

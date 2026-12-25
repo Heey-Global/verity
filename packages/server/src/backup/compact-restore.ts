@@ -14,7 +14,7 @@ import {
 } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { captureMetadataSchema, type CaptureMetadata } from './capture-metadata.js';
+import { compactMetadataSchema, type CaptureMetadata } from './capture-metadata.js';
 import type { CompactRecord } from './compact-format.js';
 import { readCompact } from './compact-store.js';
 import { restoreBlobs } from './compact-blobs.js';
@@ -53,7 +53,7 @@ async function inspect(source: Source) {
   const repositories = new Map<string, CaptureMetadata['git'][number]>();
   let header: Header | undefined;
   let previous: string[] = [];
-  let budget = 32 * 1024 * 1024;
+
   const manifest = await readCompact(
     base,
     name,
@@ -67,11 +67,10 @@ async function inspect(source: Source) {
         header = item;
       }
       if (!header) throw new Error('Missing compact capture header');
-      if (['project', 'ownership', 'git', 'pointer'].includes(item.type)) {
-        budget -= Buffer.byteLength(JSON.stringify(item));
-        if (budget < 0) throw new Error('Oversized compact topology');
-      }
       switch (item.type) {
+        case 'finished':
+          header.finishedAt = item.finishedAt;
+          break;
         case 'project':
           if (projects.has(item.id)) throw new Error('Duplicate compact project');
           projects.set(item.id, {
@@ -119,7 +118,11 @@ async function inspect(source: Source) {
         case 'deleted': {
           // The queue stores paths in both the table and indexes, including
           // deletion tombstones that do not materialize a file.
-          if (item.type !== 'file')
+          if (
+            item.type !== 'file' ||
+            item.path.endsWith('/.git') ||
+            /\/git\/.*\/(gitdir|commondir)$/.test('/' + item.path)
+          )
             bytes += 512n + BigInt(Buffer.byteLength(JSON.stringify(item)) * 5);
           if (item.type === 'deleted') break;
           const parts = item.path.split('/');
@@ -150,7 +153,7 @@ async function inspect(source: Source) {
     keyGeneration,
     caKeyPath,
   } = header;
-  const metadata = captureMetadataSchema.parse({
+  const metadata = compactMetadataSchema.parse({
     startedAt,
     finishedAt,
     databaseAt,
@@ -235,7 +238,16 @@ async function extract(
         await mkdir(dirname(path), { recursive: true, mode: 0o700 });
         if (item.type === 'file') {
           file = await open(path, 'wx', 0o600);
-          await file.chmod(item.mode);
+          // Git rewrites these private controls during relocation and repair.
+          // Preserve their original permissions only after the final rewrite.
+          const control = /^git\/([^/]+)\/git\/((?:.*\/)?(?:gitdir|commondir))$/.exec(item.path);
+          if (work && item.path.endsWith('/.git'))
+            defer.run('mode', '', item.path, String(item.mode));
+          else if (control) {
+            const repo = plan.metadata.git.find((g) => g.repoKey === control[1]);
+            if (!repo) throw new Error('Unowned Git control');
+            defer.run('mode', '', repo.path + '/' + control[2], String(item.mode));
+          } else await file.chmod(item.mode);
           remaining = item.size;
           if (!remaining) {
             await file.close();
@@ -281,15 +293,20 @@ async function extract(
       await restoreBlobs(root, String(repo), records(), signal);
     }
   });
-  for (const phase of ['deleted', 'link', 'directory'])
+  for (const phase of ['mode', 'deleted', 'link', 'directory'])
     for (const { path, record, kind } of db
       .prepare('SELECT * FROM queue WHERE kind=? ORDER BY rowid DESC')
       .iterate(phase)) {
       signal?.throwIfAborted();
       const local = String(path);
+      if (kind === 'mode') {
+        await chmod(join(root, local), Number(record));
+        continue;
+      }
       if (kind === 'deleted') {
         const existing = await lstat(join(root, local)).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== 'ENOENT') throw error;
+          // A file replacing a directory also removes its tracked children.
+          if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
         });
         if (existing) throw new Error('Conflicting compact deletion');
         continue;

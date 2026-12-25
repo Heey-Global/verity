@@ -12,6 +12,7 @@ function relative(handle: FileHandle, name: string): string {
 export interface CaptureTreeOptions {
   prefix: string;
   compactRestore?: boolean;
+  ordered?: Pick<import('./compact-index.js').CompactIndex, 'names'>;
   signal?: AbortSignal | undefined;
   /** Estimation ignores excluded bytes. Capture records a lower bound if the accounting budget runs out. */
   skipExcludedSize?: boolean;
@@ -91,7 +92,10 @@ export async function* captureTree(
     depth: number,
   ): AsyncGenerator<CaptureEntry> {
     if (depth > 256) throw new Error('Backup directory depth exceeds limit');
-    const entries = await opendir(`/proc/self/fd/${parent.fd}`);
+    const dir = `/proc/self/fd/${parent.fd}`;
+    const entries = options.ordered
+      ? options.ordered.names(dir, depth, options.signal)
+      : await opendir(dir);
     for await (const entry of entries) {
       options.signal?.throwIfAborted();
       if (++count > (options.compactRestore ? 100_000_000 : 50000))
@@ -173,6 +177,16 @@ export async function* captureTree(
               yield Buffer.from(buffer.subarray(0, bytesRead));
             }
             const after = await file.stat({ bigint: true });
+            if (options.ordered) {
+              const current = await lstat(fdPath, { bigint: true });
+              if (
+                current.ino !== actual.ino ||
+                current.dev !== actual.dev ||
+                current.ctimeNs !== actual.ctimeNs ||
+                current.mode !== info.mode
+              )
+                throw new BackupFileChangedError();
+            }
             unstable =
               after.size !== actual.size ||
               after.mtimeNs !== actual.mtimeNs ||
