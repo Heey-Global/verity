@@ -137,6 +137,9 @@ export function registerSessionCreateRoute(
       reply.code(400);
       return { error: deps.PROJECT_MODEL_ERROR };
     }
+    // A client-minted id (see `spawnBody.sessionId`) is used verbatim — the app has
+    // already opened the chat on it. That it cannot clash with an existing session
+    // is enforced by the route below, before this ever runs.
     const sessionId = body.sessionId ?? randomUUID();
     let projectId: string | undefined;
     const reserve = allocation(deps.eventStore, sessionId, () => projectId ?? null);
@@ -471,28 +474,28 @@ export function registerSessionCreateRoute(
     if (projectWorktree !== undefined && projectWorktrees !== undefined) {
       allocatedWorktree = projectWorktrees;
     }
-    if (effectiveModel === undefined && !controlRunner) {
-      const available = await deps.availableModels({
-        allowLegacyCodexFallback: true,
-        viewer,
-      });
-      const remembered = await deps.eventStore.getLastCreatedSessionModel(projectId ?? null);
-      const lastUsed =
-        remembered !== undefined && available.models.includes(remembered) ? remembered : undefined;
-      const candidate = lastUsed ?? available.default;
-      if (
-        candidate !== undefined &&
-        (projectId === undefined || deps.isProjectSessionModel(candidate))
-      ) {
-        effectiveModel = candidate;
-      }
-    }
-    // A client-minted id (see `spawnBody.sessionId`) is used verbatim — the app has
-    // already opened the chat on it. That it cannot clash with an existing session
-    // is enforced by the route below, before this ever runs.
-
-    const displayName = body.name?.trim();
+    let inserting = false;
     try {
+      if (effectiveModel === undefined && !controlRunner) {
+        const available = await deps.availableModels({
+          allowLegacyCodexFallback: true,
+          viewer,
+        });
+        const remembered = await deps.eventStore.getLastCreatedSessionModel(projectId ?? null);
+        const lastUsed =
+          remembered !== undefined && available.models.includes(remembered)
+            ? remembered
+            : undefined;
+        const candidate = lastUsed ?? available.default;
+        if (
+          candidate !== undefined &&
+          (projectId === undefined || deps.isProjectSessionModel(candidate))
+        ) {
+          effectiveModel = candidate;
+        }
+      }
+      const displayName = body.name?.trim();
+      inserting = true;
       await deps.eventStore.createSession({
         sessionId,
         worktree,
@@ -508,7 +511,7 @@ export function registerSessionCreateRoute(
             request.log.warn({ err: error }, 'verity: could not remember the last model'),
           );
     } catch (error) {
-      await deps.deleteSessionEverywhere(sessionId).catch(() => false);
+      if (inserting) await deps.deleteSessionEverywhere(sessionId).catch(() => false);
       if (
         allocatedWorktree !== undefined &&
         !(await deps.eventStore.isWorktreeBeingDeleted(worktree)) &&
