@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { backupLifecycle } from './backup/lifecycle.js';
 import { PURGE_LIST, purgeRetired } from './checkout-purge.js';
 import { inspectCandidate } from './checkout-review.js';
@@ -173,4 +173,28 @@ it('gives up on a folder chain that would exhaust file descriptors', async () =>
   writeFileSync(join(f.recovery(), PURGE_LIST), JSON.stringify(['dist/d/']));
   expect(await f.purge()).toBe(1);
   expect(existsSync(deep)).toBe(true);
+});
+
+it('lets a backup start in the middle of a large folder', async () => {
+  const f = fixture();
+  await (await f.inspect()).retire();
+  const folder = join(f.recovery(), 'checkout', 'dist', 'large');
+  mkdirSync(folder);
+  for (let i = 0; i < 20; i++) writeFileSync(join(folder, String(i)), 'built');
+  writeFileSync(join(f.recovery(), PURGE_LIST), JSON.stringify(['dist/large/']));
+  // Every look at the clock costs a second, so each slice ends after one file.
+  let now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 1000));
+  try {
+    const purging = f.purge();
+    const capture = await backupLifecycle.beginCapture(() =>
+      Promise.resolve({ projectIds: ['p'], value: undefined }),
+    );
+    expect(readdirSync(folder).length).toBeGreaterThan(0);
+    capture.release();
+    expect(await purging).toBe(0);
+    expect(existsSync(folder)).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
 });

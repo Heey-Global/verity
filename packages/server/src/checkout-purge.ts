@@ -10,6 +10,7 @@ import { regenerableOutput } from './session-storage-usage.js';
 
 /** What an approved retirement still has to delete from its recovery copy. */
 export const PURGE_LIST = 'regenerable.json';
+const PURGE_SLICE_MS = 500;
 const maximumList = 1024 * 1024;
 const purgeList = z.array(z.string().min(1)).max(5000);
 
@@ -22,31 +23,47 @@ export async function writePurgeList(recovery: string, paths: readonly string[])
 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
+const gone = (error: unknown) => {
+  if (!missing(error)) throw error;
+  return undefined;
+};
+
 // Sandboxes can write below the clone, so a directory may turn into a link at
 // any moment. Every step goes through a descriptor instead of a path.
-async function removeEntry(parent: FileHandle, name: string, depth = 0): Promise<void> {
+/** @returns false when time ran out; calling again continues with what is left. */
+async function removeEntry(
+  parent: FileHandle,
+  name: string,
+  until: number,
+  depth = 0,
+): Promise<boolean> {
   // One descriptor per level; the same bound the backup walk uses.
   if (depth > 256) throw new Error('Directory depth exceeds limit');
   const path = `/proc/self/fd/${parent.fd}/${name}`;
-  const stat = await lstat(path).catch((error: unknown) => {
-    if (missing(error)) return undefined;
-    throw error;
-  });
-  if (!stat) return;
-  if (!stat.isDirectory()) return unlink(path);
+  const stat = await lstat(path).catch(gone);
+  if (!stat) return true;
+  if (!stat.isDirectory()) {
+    await unlink(path).catch(gone);
+    return true;
+  }
   const directory = await open(
     path,
     constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-  );
+  ).catch(gone);
+  if (!directory) return true;
   try {
     // Installed packages may be read-only directories.
     if ((stat.mode & 0o700) !== 0o700) await directory.chmod(stat.mode | 0o700);
-    for (const child of await readdir(`/proc/self/fd/${directory.fd}`))
-      await removeEntry(directory, child, depth + 1);
+    for (const child of await readdir(`/proc/self/fd/${directory.fd}`)) {
+      if (!(await removeEntry(directory, child, until, depth + 1))) return false;
+      // Checked after a removal, so that every slice makes progress.
+      if (Date.now() >= until) return false;
+    }
   } finally {
     await directory.close();
   }
-  await rmdir(path);
+  await rmdir(path).catch(gone);
+  return true;
 }
 
 /** @returns whether nothing is left to delete. */
@@ -64,28 +81,30 @@ async function purge(recovery: string, projectIds: string[]): Promise<boolean> {
     await file.close();
   }
   let done = true;
-  for (const listed of paths)
-    // A capture walks these folders too. Enter per entry, so that a long purge
-    // does not keep a backup from starting.
-    await backupLifecycle
-      .mutate(projectIds, () => purgeListed(recovery, listed))
-      .catch((error: unknown) => {
-        // Gone already, by an earlier interrupted run. Anything else is retried,
-        // without holding up the entries after it.
-        if (!missing(error)) done = false;
-      });
+  for (const listed of paths) {
+    try {
+      // A capture walks these folders too, and the barrier is shared by all
+      // projects: hold it briefly, however large the folder is.
+      while (!(await backupLifecycle.mutate(projectIds, () => purgeListed(recovery, listed))));
+    } catch {
+      // Retried on the next run, without holding up the entries after it.
+      done = false;
+    }
+  }
   if (done) await unlink(list);
   return done;
 }
 
-async function purgeListed(recovery: string, listed: string): Promise<void> {
+async function purgeListed(recovery: string, listed: string): Promise<boolean> {
   // The list lies where a sandbox can edit it, so it grants nothing by itself.
   if (!regenerableOutput(listed)) throw new Error('Unexpected purge entry');
   const path = 'checkout/' + listed.replace(/\/$/, '');
   validateBackupPath(path);
-  const parent = await openBackupPath(recovery, dirname(path), true);
+  // Gone already, by an earlier interrupted run.
+  const parent = await openBackupPath(recovery, dirname(path), true).catch(gone);
+  if (!parent) return true;
   try {
-    await removeEntry(parent, basename(path));
+    return await removeEntry(parent, basename(path), Date.now() + PURGE_SLICE_MS);
   } finally {
     await parent.close();
   }
