@@ -249,7 +249,9 @@ export async function freezeGitDirectory(
   allowedPaths?: readonly string[],
   signal?: AbortSignal,
   compact = false,
+  charge?: (bytes: number) => Promise<void> | undefined,
 ): Promise<FrozenGit> {
+  if (charge) await charge(5 * 4096);
   const directory = await mkdtemp(join(stagingParent, 'git-'));
   let source: FileHandle | undefined;
   const result: FrozenGit = {
@@ -285,6 +287,7 @@ export async function freezeGitDirectory(
       }),
       compact,
     )) {
+      if (charge) await charge(4096);
       const path = entry.path.slice(4);
       if (entry.kind === 'symlink') {
         result.findings.push(`symlink:${path}`);
@@ -305,6 +308,7 @@ export async function freezeGitDirectory(
           typeof entry.source === 'function' ? entry.source(2) : entry.source,
           compact,
         )) {
+          if (charge) await charge(chunk.byteLength);
           const work = backupWork();
           if (work) await work.call('file', chunk, { fd: file.fd });
           else await file.writeFile(chunk);

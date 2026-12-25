@@ -95,6 +95,7 @@ async function indexCheckout(
   prefix: string,
   target: string,
   signal: AbortSignal,
+  charge?: (bytes: number) => Promise<void> | undefined,
 ) {
   const proc = command(git, ['cat-file', '--batch'], signal);
   const stream = proc.child.stdout[Symbol.asyncIterator]();
@@ -119,6 +120,7 @@ async function indexCheckout(
     for await (const entry of entries(git, signal)) {
       signal.throwIfAborted();
       const { oid, path } = entry;
+      if (charge) await charge(1024 + Buffer.byteLength(path) * 2);
       if (!cached.get(target, oid)) {
         proc.child.stdin.write(oid + '\n');
         let header = '';
@@ -150,7 +152,10 @@ async function indexCheckout(
 
 export class CompactIndex {
   private db: DatabaseSync;
-  constructor(run: string) {
+  constructor(
+    run: string,
+    private charge?: (bytes: number) => Promise<void> | undefined,
+  ) {
     this.db = new DatabaseSync(join(run, 'comparison.sqlite'));
     this.db.exec(
       'PRAGMA cache_size=-4096; CREATE TABLE omissions(path TEXT PRIMARY KEY,size INTEGER) WITHOUT ROWID; CREATE TABLE names(depth INTEGER,key BLOB,name TEXT,PRIMARY KEY(depth,key)) WITHOUT ROWID; CREATE TABLE blobs(git TEXT,oid TEXT,digest TEXT,size INTEGER,PRIMARY KEY(git,oid)) WITHOUT ROWID; CREATE TABLE files(path TEXT PRIMARY KEY,git TEXT,oid TEXT) WITHOUT ROWID; BEGIN',
@@ -162,6 +167,7 @@ export class CompactIndex {
     const insert = this.db.prepare('INSERT INTO names VALUES(?,?,?)');
     for await (const entry of await opendir(directory)) {
       signal?.throwIfAborted();
+      if (this.charge) await this.charge(2048);
       const name = entry.name;
       if (name.includes('\uFFFD')) throw new Error('Invalid UTF-8 backup path');
       insert.run(depth, Buffer.from(name, 'utf16le').swap16(), name);
@@ -188,7 +194,7 @@ export class CompactIndex {
       if (copy.status !== 'validated') continue;
       this.db.exec('SAVEPOINT checkout');
       try {
-        await indexCheckout(this.db, copy.git, dirname(path), path, signal);
+        await indexCheckout(this.db, copy.git, dirname(path), path, signal, this.charge);
         for (const pointer of copy.pointers) {
           if (!/^worktrees\/[^/]+\/gitdir$/.test(pointer.path)) continue;
           const local = relative(root, resolve(root, path, dirname(pointer.path), pointer.target));
@@ -199,6 +205,7 @@ export class CompactIndex {
               dirname(local),
               path,
               signal,
+              this.charge,
             );
         }
         this.db.exec('RELEASE checkout');

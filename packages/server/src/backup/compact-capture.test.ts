@@ -9,7 +9,8 @@ import { expect, it } from 'vitest';
 import { type CompleteCaptureOptions } from './capture.js';
 import { writeBackupIdentityFixture } from './testing.js';
 import { generateBackupKeys } from './crypto.js';
-import { BackupDestination } from './destination.js';
+import type { CompactOutput } from './compact-capture.js';
+import { BackupSpaceError, BackupDestination } from './destination.js';
 import { BackupRepository } from './repository.js';
 import { BackupLifecycleCoordinator } from './lifecycle.js';
 const exec = promisify(execFile);
@@ -173,11 +174,40 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     const base = join(root, 'backup'),
       state = join(root, 'host-state');
     const store = new CompactStore(base, state, repositoryName, host);
-    await captureCompactInstallation(options, { store, sequence: 1 });
+    const output: CompactOutput = { store, sequence: 1 };
+    const key = vi.fn(options.repoKey);
+    const estimate = vi.fn(async (bytes: bigint) => {
+      expect(bytes).toBeGreaterThan(2n ** 60n);
+    });
+    await expect(
+      captureCompactInstallation(
+        {
+          ...options,
+          repoKey: key,
+          onEstimate: estimate,
+          connect: async () =>
+            ({
+              query: async () => ({ rows: [{ bytes: String(2n ** 60n) }] }),
+            }) as unknown as pg.PoolClient,
+        },
+        output,
+      ),
+    ).rejects.toThrow(BackupSpaceError);
+    expect(key).not.toHaveBeenCalled();
+    expect(estimate).toHaveBeenCalledOnce();
+    await expect(
+      readFile(join(base, 'compact-v2', repositoryName, 'snapshot-1')),
+    ).rejects.toMatchObject({ code: 'ENOENT' });
+    await captureCompactInstallation(options, output);
+    expect(output.metrics?.sharedFilesystem).toBe(true);
+    expect(output.metrics?.addedBytes).toBeGreaterThan(0n);
+    const warnings: string[] = [];
     const kinds = new Map<string, string>();
     await readCompact(base, repositoryName, 1, recoveryKey, async (item) => {
+      if (item.type === 'warning') warnings.push(item.message);
       if ('path' in item && item.path) kinds.set(item.path, item.type);
     });
+    expect(warnings.join(' ')).toContain('Disk failure');
     expect(kinds.get('workspaces/project/file')).toBe('blob');
     expect(kinds.get('workspaces/project/session/file')).toBe('file');
     expect(kinds.get('workspaces/project/index-only')).toBe('deleted');

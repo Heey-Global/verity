@@ -1,3 +1,5 @@
+import { CompactSpace } from './compact-space.js';
+import type { BackupDestination } from './destination.js';
 import { createHmac } from 'node:crypto';
 import { mkdir, opendir, lstat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -53,13 +55,15 @@ async function directory<T>(
   }
 }
 
-async function object(root: string, id: string, bytes?: Buffer) {
+async function object(root: string, id: string, bytes?: Buffer, space?: CompactSpace) {
   if (!objectName.test(id)) throw new Error('Invalid V2 object ID');
   return directory(root, id.slice(0, 2), !!bytes, async (shard) => {
     const path = join(shard, id);
     if (bytes) {
       try {
+        await space?.charge(bytes.length + 4096);
         await writeDurable(path, bytes, true);
+        if (space) space.added += BigInt(bytes.length);
         return bytes;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
@@ -175,6 +179,9 @@ export class CompactStore {
   ) {
     validateRepositoryName(name);
   }
+  spaceGuard(destination: BackupDestination, run: string) {
+    return new CompactSpace(destination, run, this.base, join(this.state, 'compact-v2', this.name));
+  }
   private async locked<T>(fn: (root: string, db: DatabaseSync) => Promise<T>) {
     const local = join(this.state, 'compact-v2', this.name);
     await mkdir(local, { recursive: true, mode: 0o700 });
@@ -217,8 +224,10 @@ export class CompactStore {
     info: Pick<CompactRoot, 'sequence' | 'capturedAt' | 'kind'> & { complete?: boolean },
     records: AsyncIterable<CompactRecord>,
     signal?: AbortSignal,
+    space?: CompactSpace,
   ) {
     return this.locked(async (root, db) => {
+      await space?.check(root);
       const mac = (bytes: Uint8Array | string) =>
         createHmac('sha256', Buffer.from(this.host.fingerprintKey, 'base64url'))
           .update(
@@ -240,7 +249,7 @@ export class CompactStore {
       async function flush() {
         const block = Buffer.concat(ids);
         const id = digest(block);
-        await object(root, id, block);
+        await object(root, id, block, space);
         blocks.push(id);
         ids = [];
       }
@@ -268,7 +277,7 @@ export class CompactStore {
         if (!id) {
           const bytes = await sealMetadata(this.host, page);
           id = digest(bytes);
-          await object(root, id, bytes);
+          await object(root, id, bytes, space);
           save.run(key, id, mac(key + ':' + id));
         }
         ids.push(Buffer.from(id, 'hex'));
@@ -289,7 +298,10 @@ export class CompactStore {
       if (previous.some((p) => p.sequence >= manifest.sequence))
         throw new Error('Out of order partial snapshot');
       signal?.throwIfAborted();
+      await space?.check(root);
+      signal?.throwIfAborted();
       await writeDurable(join(root, 'snapshot-' + manifest.sequence), envelope, true);
+      if (space) space.added += BigInt(envelope.length);
       // The scheduler skips normal maintenance on failure. Keep the latest
       // three rescue roots here. Shared pages remain subject to normal GC.
       for (const old of previous.slice(2)) {
