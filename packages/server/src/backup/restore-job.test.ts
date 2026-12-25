@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import {
   InstallerRestoreJob,
+  sameRestoreSelection,
   type RestoreJobAdapters,
   type RestoreSelection,
 } from './restore-job.js';
@@ -193,3 +194,16 @@ it.each(['promoted', 'accepting'] as const)(
     }
   },
 );
+
+it('treats omitted and explicit V1 as the same checkpoint without allowing a switch to V2', async () => {
+  const f = await fixture();
+  try {
+    const { selection } = await f.manager.begin(f.input);
+    expect(sameRestoreSelection(selection, { ...f.input, format: 1 })).toBe(true);
+    expect(sameRestoreSelection({ ...f.input, format: 1 }, selection)).toBe(true);
+    expect(sameRestoreSelection(selection, { ...f.input, format: 2 })).toBe(false);
+    expect(sameRestoreSelection(selection, { ...f.input, newIdentity: true })).toBe(false);
+  } finally {
+    await f.remove();
+  }
+});

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { mkdir, open, realpath } from 'node:fs/promises';
@@ -73,6 +74,10 @@ const record = z
   );
 export type RestoreJob = z.infer<typeof record>;
 export type RestoreSelection = z.infer<typeof selection>;
+export function sameRestoreSelection(a: RestoreSelection, b: RestoreSelection) {
+  return isDeepStrictEqual({ ...a, format: a.format ?? 1 }, { ...b, format: b.format ?? 1 });
+}
+
 export interface RestoreJobAdapters {
   /** Authenticate the entire snapshot and signed release before creating any live resource. */
   verify(
