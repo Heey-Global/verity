@@ -251,3 +251,20 @@ it('keeps Control deletion counts outside the clone inventory without inventing 
     groups: [],
   });
 });
+
+it('counts and measures the mounted Control clone using server paths', async () => {
+  const { root, data } = fixture();
+  const projectId = 'verity-control';
+  data.projects = [{ id: projectId, owner: 'verity', repo: 'control', clone_dir: null }];
+  const worktree = join(root, projectId, '.verity-sessions', 'agent-12345678');
+  mkdirSync(worktree, { recursive: true });
+  writeFileSync(join(worktree, 'file'), 'content');
+  const session = { sessionId: 'old', projectId, worktree };
+  data.pending.push({ session_id: 'old', worktree, payload: JSON.stringify({ session }) });
+  const report = await buildCheckoutReport(root, data);
+  expect(report.projects[0]).toMatchObject({
+    unmatchedPending: 0,
+    groups: [{ owner: 'pending', count: 1, measured: 1 }],
+  });
+  expect(report.entries[0]?.exclusiveBytes).toBeGreaterThan(0);
+});

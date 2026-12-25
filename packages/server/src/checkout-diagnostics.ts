@@ -1,3 +1,5 @@
+import { lstat } from 'node:fs/promises';
+import { sampleUsage } from './session-storage-usage.js';
 import { CONTROL_PLANE_PROJECT_ID } from './control-plane-project.js';
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -178,11 +180,18 @@ export async function buildCheckoutReport(
   }
   for (const p of data.projects.slice(0, 128)) {
     const item = group(p.id);
-    if (p.id === CONTROL_PLANE_PROJECT_ID) {
+    if (
+      p.id === CONTROL_PLANE_PROJECT_ID &&
+      (!root ||
+        !(await lstat(join(root, p.id)).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') item.incomplete = report.incomplete = true;
+          return undefined;
+        })))
+    ) {
       item.outsideCloneInventory = true;
       continue;
     }
-    const name = p.clone_dir ?? p.owner + '-' + p.repo;
+    const name = p.id === CONTROL_PLANE_PROJECT_ID ? p.id : (p.clone_dir ?? p.owner + '-' + p.repo);
     if (
       !root ||
       !name ||
@@ -267,6 +276,15 @@ export async function buildCheckoutReport(
     }
     const result = await inspectClone(path, budget);
     item.incomplete ||= result.incomplete;
+    const controlSamples = { blockers: [] } as unknown as SessionStorageReport;
+    if (key === CONTROL_PLANE_PROJECT_ID) {
+      await sampleUsage(
+        [...result.paths.keys()],
+        controlSamples,
+        10000,
+        AbortSignal.timeout(Math.max(0, Math.min(200, budget.deadline - Date.now()))),
+      );
+    }
     const projectId = digest(key);
     for (const reg of result.unmatched)
       report.unmatched.push({
@@ -290,11 +308,13 @@ export async function buildCheckoutReport(
       const sample = inventory?.samples?.get(checkout);
       // sampleUsage accounts multiply-linked files separately. Never add those
       // per path or infer physical savings from exclusive allocated blocks.
-      const bytes =
-        sample?.complete &&
-        report.sampledAt !== null &&
-        report.sampledAt >= modifiedAt &&
-        report.sampledAt <= now
+      const fresh = controlSamples.samples?.get(checkout);
+      const bytes = fresh?.complete
+        ? fresh.bytes
+        : sample?.complete &&
+            report.sampledAt !== null &&
+            report.sampledAt >= modifiedAt &&
+            report.sampledAt <= now
           ? sample.bytes
           : null;
       let totals = item.groups.find((g) => g.owner === owner);

@@ -51,6 +51,8 @@ const defaultGitRunner: GitRunner = async (args) => {
 };
 
 export interface GitWorktreeOptions {
+  /** Require intact registration and preserve dirty checkouts and local branches. */
+  strictRemoval?: boolean;
   /** The source repository to branch from (e.g. /work — the Verity repo). */
   repoDir: string;
   /** Directory the worktrees are created under (e.g. /work/.verity-sessions). */
@@ -1296,8 +1298,10 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
       // A host/container prefix mismatch can make git report success while
       // leaving the checkout behind; a prune can erase its registration entirely.
       // Restore the target's registration before asking git to remove it.
-      rebuildWorktreeAdminDir(opts.repoDir, worktreePath);
-      repairAdminGitdirs(opts.repoDir, opts.worktreeRoot);
+      if (!opts.strictRemoval) {
+        rebuildWorktreeAdminDir(opts.repoDir, worktreePath);
+        repairAdminGitdirs(opts.repoDir, opts.worktreeRoot);
+      }
       // Do not unlock a different registration, or a manual lock. The
       // reverse link must identify this exact checkout after repair.
       const backlink = join(admin, 'gitdir');
@@ -1313,8 +1317,37 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
       // Unlock first: `git worktree remove` refuses a locked worktree (would
       // need `--force` twice), so drop any lock before removing. Best-effort —
       // an unlocked worktree makes `unlock` error, which we ignore.
-      await git(['-C', opts.repoDir, 'worktree', 'unlock', worktreePath]).catch(() => undefined);
-      await git(['-C', opts.repoDir, 'worktree', 'remove', worktreePath, '--force']);
+      const managed =
+        opts.strictRemoval && !!lstatSync(join(admin, 'locked'), { throwIfNoEntry: false });
+      if (managed) await git(['-C', opts.repoDir, 'worktree', 'unlock', worktreePath]);
+      else if (!opts.strictRemoval)
+        await git(['-C', opts.repoDir, 'worktree', 'unlock', worktreePath]).catch(() => undefined);
+      try {
+        await git([
+          '-C',
+          opts.repoDir,
+          'worktree',
+          'remove',
+          worktreePath,
+          ...(opts.strictRemoval ? [] : ['--force']),
+        ]);
+      } finally {
+        if (
+          managed &&
+          lstatSync(admin, { throwIfNoEntry: false })?.isDirectory() &&
+          checkoutPresent(opts.worktreeRoot, worktreePath)
+        ) {
+          await git([
+            '-C',
+            opts.repoDir,
+            'worktree',
+            'lock',
+            '--reason',
+            'Verity session: managed by server',
+            worktreePath,
+          ]);
+        }
+      }
       if (checkoutPresent(opts.worktreeRoot, worktreePath)) {
         throw new WorktreeRemovalError(
           'worktree_remaining',
@@ -1330,7 +1363,7 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
       // deletes a branch already merged into its upstream/HEAD, so unmerged work
       // and the base branch itself survive. Best-effort: a refusal (unmerged,
       // still checked out elsewhere) must not fail teardown.
-      if (branch !== undefined && branch !== baseBranch) {
+      if (!opts.strictRemoval && branch !== undefined && branch !== baseBranch) {
         await git(['-C', opts.repoDir, 'branch', '-d', branch]).catch(() => undefined);
       }
     },
