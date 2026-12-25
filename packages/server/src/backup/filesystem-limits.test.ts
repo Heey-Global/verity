@@ -83,3 +83,28 @@ it('bounds excluded dependency enumeration across the full capture', async () =>
   expect(control.visited).toBeLessThan(1000001);
   expect(onExcluded).not.toHaveBeenCalled();
 });
+it('limits only excluded size accounting and still captures included files', async () => {
+  root = await mkdtemp(join(tmpdir(), 'excluded-estimate-'));
+  await mkdir(join(root, 'node_modules'));
+  await writeFile(join(root, 'keep'), 'important');
+  control.synthetic = true;
+  const onExcluded = vi.fn();
+  const onExcludedSizeLimit = vi.fn();
+  const collect = async (skipExcludedSize: boolean) => {
+    const paths: string[] = [];
+    for await (const entry of captureTree(root!, {
+      prefix: 'sessions/project',
+      excludeRegenerable: true,
+      onExcluded,
+      onExcludedSizeLimit,
+      skipExcludedSize,
+    }))
+      paths.push(entry.path);
+    return paths;
+  };
+  expect(await collect(true)).toEqual(['sessions/project', 'sessions/project/keep']);
+  expect(control.visited).toBe(0);
+  expect(await collect(false)).toEqual(['sessions/project', 'sessions/project/keep']);
+  expect(onExcludedSizeLimit).toHaveBeenCalledOnce();
+  expect(onExcluded).toHaveBeenLastCalledWith('sessions/project/node_modules', 999999n);
+});

@@ -116,8 +116,8 @@ export class BackupService {
         if (attempt) await state.saveAttempt(updated, attempt).catch(options.onError);
         return updated.schedule;
       },
-      capture: async (signal, onStage, kind) => {
-        await this.capture(signal, onStage, kind);
+      capture: async (signal, onStage, kind, deadline) => {
+        await this.capture(signal, onStage, kind, deadline);
       },
       maintain: () => this.maintain(),
       syncRevocations: () => this.syncRevocations(),
@@ -460,7 +460,8 @@ export class BackupService {
   private async capture(
     signal: AbortSignal,
     onStage: (stage: CaptureStage) => void,
-    kind: BackupKind = 'scheduled',
+    kind: BackupKind,
+    deadline: number,
   ): Promise<void> {
     await this.resumeReplacement();
     // Before the database is read, so the snapshot holds the escrow of the current key.
@@ -471,6 +472,7 @@ export class BackupService {
     const caCiphertext = await this.identity(current, combined);
     onStage('staging');
     await captureInstallation({
+      deadline,
       onStage,
       root: this.options.root,
       identityRoot: this.options.identityRoot,
@@ -511,6 +513,7 @@ export class BackupService {
    */
   async capturePreUpdate(signal?: AbortSignal): Promise<void> {
     if (this.closed) throw new Error('Backup service is closed');
+    const deadline = performance.now() + PRE_UPDATE_TIMEOUT_MS;
     const limit = AbortSignal.timeout(PRE_UPDATE_TIMEOUT_MS);
     // The Server shutting down ends the wait too, not only the capture.
     const combined = AbortSignal.any([limit, this.shutdown.signal, ...(signal ? [signal] : [])]);
@@ -535,6 +538,7 @@ export class BackupService {
               stage = value;
             },
             'pre-update',
+            deadline,
           );
         } catch (error) {
           const failure = recordFailure('pre-update', startedAt, error, stage, combined);

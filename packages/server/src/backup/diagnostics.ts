@@ -74,6 +74,7 @@ export function diagnose(error: unknown, stage: CaptureStage, signal?: AbortSign
         (cause?.cause instanceof Error && cause.cause.name === 'TimeoutError'))
     )
       return 'identity-timeout';
+    if (cause?.name === 'TimeoutError') return 'deadline';
     if (cause?.name === 'AbortError' || message === 'Backup service is closed')
       return 'interrupted';
     if (code === 'ENOSPC' || code === 'EDQUOT')

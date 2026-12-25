@@ -209,3 +209,31 @@ it.skipIf(!adminUrl)('rolls back a COPY interrupted by a probe cancellation', as
     await pool.end();
   }
 });
+it.skipIf(!adminUrl)('disposes of an aborted snapshot even before its first COPY', async () => {
+  const pool = new pg.Pool({ connectionString: adminUrl!, max: 1, connectionTimeoutMillis: 5000 });
+  try {
+    const client = await pool.connect();
+    const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!
+      .pid;
+    const controller = new AbortController();
+    const snapshot = await beginDatabaseExport(client, {
+      signal: controller.signal,
+      deadline: performance.now() + 30000,
+    });
+    const timeout = (
+      await client.query<{ ms: number }>(
+        "select setting::int as ms from pg_settings where name='idle_in_transaction_session_timeout'",
+      )
+    ).rows[0]!.ms;
+    expect(timeout).toBeGreaterThan(0);
+    expect(timeout).toBeLessThanOrEqual(30000);
+    controller.abort();
+    await expect(snapshot.files.next()).rejects.toThrow('closed');
+    await snapshot.close();
+    expect(
+      (await pool.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid,
+    ).not.toBe(pid);
+  } finally {
+    await pool.end();
+  }
+});

@@ -228,3 +228,46 @@ administrator authentication and device inspection/review; it does not register
 the normal application API or start background workers. Its short-lived recovery
 session is consumed by completed device review and is never a paired-device
 token. Ordinary server startup refuses a pending recovery marker.
+
+## Planning a first capture
+
+Use the installer-managed host directory. A separate mounted disk can provide
+capacity. A copy on the original disk cannot protect against loss of that disk.
+For host loss, keep a consistent off-host copy of the complete backup directory
+as described in [ADR 0025](adr/0025-encrypted-backup-and-installer-recovery.md).
+Keep the recovery key separately.
+
+Before setup, estimate the sum of database size, retained workspace, session
+and knowledge files and Git data, counting Git once. Exclude regenerable
+dependency and cache trees. Leave room for encryption, retention and growth.
+The destination check uses this estimate plus 64 MiB. Database COPY text can
+expand binary data and omits indexes, so on-disk database size is only a proxy.
+Allow separate local space for frozen Git trees, an overlapping retry copy
+and the host index. A restore test also stages all plaintext plus a 64 MiB
+reserve and needs room for a disposable database.
+
+Scheduled and manual captures have six hours. Pre-update capture has one hour including
+queue time. Prefer a regular first capture before upgrading. The initial filesystem estimate
+runs under the lifecycle barrier before opening the database transaction.
+Inventory, Git ownership and COPY still share one repeatable-read snapshot.
+The dedicated transaction's idle limit uses the remaining budget. Cancellation
+discards the connection. A long snapshot can delay vacuum reclamation of dead
+row versions until COPY finishes.
+
+Each tree walk permits 50,000 visited entries. A separate million-entry
+budget per walk counts descendants of already excluded trees. Exhaustion
+records a warning and lower-bound sizes while retaining every excluded root.
+The complete snapshot permits 50,000 exclusions and 50,000 combined manifest
+paths. The writer budgets 7 MiB for paths and object references. The serialized
+manifest must fit 8 MiB. COPY objects use a 768 KiB minimum except for the
+final chunk per table and retain the 1 MiB maximum. Changed boundaries may
+reduce reuse on the first run after updating. Path or manifest overflow still
+prevents publication.
+
+In Settings → Backup, confirm that the latest attempt succeeded and the last
+successful backup time advanced. Check stored secrets separately. On a trusted
+server, select Test restore, supply the matching recovery key and confirm
+that Last test shows Passed for the new backup. The test verifies the newest
+snapshot without replacing the running installation. Writable sandbox layers,
+services running inside sandboxes, external custom mounts, regenerable caches
+and dependencies, and agent gateway sign-ins are outside the backup.

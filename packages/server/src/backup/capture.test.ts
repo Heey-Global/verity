@@ -2,11 +2,11 @@ import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import pg from 'pg';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { captureInstallation } from './capture.js';
+import { captureInstallation, type CompleteCaptureOptions } from './capture.js';
 import { writeBackupIdentityFixture } from './testing.js';
 import { probeSnapshot, type BackupProbeOptions } from './probe.js';
 import { decodeRecoveryKey, generateBackupKeys } from './crypto.js';
@@ -114,7 +114,7 @@ describe.skipIf(!adminUrl)('integrated capture components with PostgreSQL', () =
       );
       await repository.initialize();
       const repoKey = randomUUID();
-      const manifest = await captureInstallation({
+      const options: CompleteCaptureOptions = {
         root: source,
         identityRoot: join(identityFixture, 'identity'),
         caCiphertext: join(identityFixture, 'ca.age'),
@@ -124,8 +124,12 @@ describe.skipIf(!adminUrl)('integrated capture components with PostgreSQL', () =
         release: 'v1',
         schema: '0001_initial',
         architecture: 'amd64',
-        kind: 'manual',
-        connect: () => database.connect(),
+        kind: 'scheduled',
+        connect: async () => {
+          const client = await database.connect();
+          await client.query("SET idle_in_transaction_session_timeout='150ms'");
+          return client;
+        },
         repository,
         destination,
         lifecycle: new BackupLifecycleCoordinator(),
@@ -154,8 +158,13 @@ describe.skipIf(!adminUrl)('integrated capture components with PostgreSQL', () =
             ],
           };
         },
-        repoKey: async () => repoKey,
-      });
+        repoKey: async () => {
+          // Simulate slow Git preparation between snapshot creation and COPY.
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          return repoKey;
+        },
+      };
+      const manifest = await captureInstallation(options);
       expect(manifest.capture!.git[0]!.status).toBe('validated');
       expect(manifest.capture!.projects[1]!.bytes).toBe('11');
       expect(manifest.capture!.activeTurns).toEqual(['session-active']);
@@ -164,6 +173,34 @@ describe.skipIf(!adminUrl)('integrated capture components with PostgreSQL', () =
         false,
       );
       expect(manifest.files.some((file) => file.path === `git/${repoKey}/git/HEAD`)).toBe(true);
+      // A failure after the freeze must free the lease and discard the client.
+      const stop = new AbortController();
+      await expect(
+        captureInstallation({
+          ...options,
+          kind: 'pre-update',
+          signal: stop.signal,
+          onStage(stage) {
+            if (stage === 'publication') stop.abort(new Error('cancel publication'));
+          },
+        }),
+      ).rejects.toThrow();
+      expect(stop.signal.aborted).toBe(true);
+      await options.lifecycle.mutate(['project'], async () => undefined);
+      expect(database.totalCount).toBe(0);
+      // Do not publish both the frozen directory and a replacement pointer.
+      await expect(
+        captureInstallation({
+          ...options,
+          onEstimate: async () => {
+            await rename(join(project, '.git'), join(root, 'moved-git'));
+            await writeFile(join(project, '.git'), 'gitdir: ../other');
+          },
+        }),
+      ).rejects.toThrow('Backup file changed during capture');
+      await options.lifecycle.mutate(['project'], async () => undefined);
+      expect(database.totalCount).toBe(0);
+      expect(await readdir(join(repository.root, 'snapshots'))).toEqual(['1-scheduled']);
       await rm(source, { recursive: true });
       await rm(identityFixture, { recursive: true });
       await rm(join(root, 'host-state'), { recursive: true });
@@ -172,6 +209,7 @@ describe.skipIf(!adminUrl)('integrated capture components with PostgreSQL', () =
         repositoryName,
         manifest.sequence,
         recoveryKey,
+        manifest.kind,
       );
       const restored = await stageSnapshot(
         join(root, 'staging'),
@@ -242,7 +280,7 @@ describe.skipIf(!adminUrl)('integrated capture components with PostgreSQL', () =
         backupRoot: join(root, 'backup'),
         repository: repositoryName,
         sequence: manifest.sequence,
-        kind: 'manual',
+        kind: 'scheduled',
         recoveryKey,
         stagingParent: join(root, 'staging'),
         architecture: 'amd64',
