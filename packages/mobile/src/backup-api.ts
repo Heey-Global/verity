@@ -20,6 +20,21 @@ export type BackupProbeJob = z.infer<typeof backupProbeJobSchema>;
 
 const timestamp = z.number().int().nonnegative().max(8_640_000_000_000_000);
 const byteCount = z.string().max(32).regex(/^\d+$/);
+const count = z.number().int().nonnegative().safe();
+const compactSchema = z.object({
+  direct: count,
+  rebuilt: count,
+  excluded: count,
+  large: count,
+  projects: count,
+  affected: count,
+  directBytes: byteCount,
+  rebuiltBytes: byteCount,
+  estimate: byteCount.nullable(),
+  addedBytes: byteCount.nullable(),
+  projectRefs: z.array(z.union([z.string().uuid(), z.string().regex(/^#[1-9]\d{0,15}$/)])).max(10),
+  reasons: z.array(z.enum(['invalid-git', 'unstable', 'unreadable'])).max(3),
+});
 const backupStartSchema = z.object({ startedAt: timestamp });
 
 /** The presence of a valid manual block advertises support for one-time backups. */
@@ -50,6 +65,7 @@ export const backupStatusSchema = z.discriminatedUnion('available', [
       })
       .optional()
       .catch(undefined),
+    compact: compactSchema.optional().catch(undefined),
     manual: manualBackupSchema.optional().catch(undefined),
     capturing: z.boolean().optional(),
     keyGeneration: z.number().optional(),

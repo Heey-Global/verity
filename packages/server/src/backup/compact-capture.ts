@@ -16,6 +16,7 @@ import type { CheckoutIssues } from './compact-issues.js';
 
 export interface CompactOutput {
   store: CompactStore;
+  progress?: import('./compact-progress.js').CompactProgress;
   metrics?: SpaceReport;
   sequence: number;
 }
@@ -210,14 +211,21 @@ export async function publishCompact(
     yield { type: 'finished', finishedAt: new Date().toISOString() };
     options.onStage?.('publication');
   }
+  async function* monitored() {
+    for await (const item of records()) {
+      output.progress?.observe(item);
+      yield item;
+    }
+  }
   try {
     const snapshot = await output.store.write(
       { sequence: output.sequence, capturedAt: databaseAt, kind },
-      records(),
+      monitored(),
       signal,
       space,
     );
     if (output.metrics) output.metrics.addedBytes = space.added;
+    output.progress?.published(space.added);
     if (!snapshot.complete) throw new IncompleteBackupError(snapshot.sequence);
     return snapshot;
   } finally {

@@ -199,6 +199,12 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
       readFile(join(base, 'compact-v2', repositoryName, 'snapshot-1')),
     ).rejects.toMatchObject({ code: 'ENOENT' });
     await captureCompactInstallation(options, output);
+    expect(output.progress?.read()).toMatchObject({
+      affected: 0,
+      addedBytes: String(output.metrics?.addedBytes),
+      estimate: String(output.metrics?.targetRequiredBytes),
+    });
+    expect(output.progress?.read().rebuilt).toBeGreaterThan(0);
     expect(output.metrics?.sharedFilesystem).toBe(true);
     expect(output.metrics?.addedBytes).toBeGreaterThan(0n);
     const warnings: string[] = [];
@@ -216,9 +222,16 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     await captureCompactInstallation(options, { store, sequence: 2 });
     await chmod(join(project, 'session/.git'), 0o600);
     await writeFile(join(project, 'session/.git'), 'gitdir: /outside\n');
+    const failed: CompactOutput = { store, sequence: 3 };
     await expect(
-      captureCompactInstallation({ ...options, kind: 'pre-update' }, { store, sequence: 3 }),
+      captureCompactInstallation({ ...options, kind: 'pre-update' }, failed),
     ).rejects.toMatchObject({ name: 'IncompleteBackupError', sequence: 3 });
+    expect(failed.progress?.read()).toMatchObject({
+      affected: 1,
+      reasons: ['invalid-git'],
+      projectRefs: [expect.stringMatching(/^#\d+$/)],
+    });
+    expect(JSON.stringify(failed.progress?.read())).not.toContain('workspaces/');
     const partial = {
       base,
       name: repositoryName,

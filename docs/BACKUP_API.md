@@ -271,3 +271,30 @@ that Last test shows Passed for the new backup. The test verifies the newest
 snapshot without replacing the running installation. Writable sandbox layers,
 services running inside sandboxes, external custom mounts, regenerable caches
 and dependencies, and agent gateway sign-ins are outside the backup.
+
+## Compact backup status
+
+The optional `compact` object on the administrator status response describes
+one attempt in the current process and key generation. It is absent with the
+active V1 writer and after restart. Ignore missing or malformed details.
+Use `capturing` for activity and `lastSuccess` for the last full success.
+An `incomplete` failure and `incomplete-backup` alert indicate a partial
+publication. Retry after remediation. Normal restore tests require a full backup.
+
+- `direct` and `rebuilt` count file records processed directly and by frozen
+  Git reference. `directBytes` and `rebuiltBytes` are logical decimal byte
+  strings. Progress describes processed records, without a percentage.
+- `excluded` counts exclusion records. `large` counts direct workspace and
+  session files of at least 100 MiB, including ignored files. It does not
+  classify Git ignore rules.
+- `projects` counts project records processed near the end. `affected` counts
+  distinct incomplete projects. `projectRefs` contains up to ten project UUIDs
+  or snapshot ordinals. `reasons` contains distinct `unstable`, `unreadable`
+  or `invalid-git` codes. Never forward raw warnings, paths or filenames.
+- `estimate` is destination demand including colocated temporary and cache
+  demand before reserve. `addedBytes` is gross repository growth from objects,
+  blocks and manifests before cleanup, excluding local cache. Both use decimal
+  byte strings and remain null until estimated or published respectively.
+
+See [compact recovery](BACKUP_RECOVERY_CONCEPT.md#compact-storage-and-rollback)
+for dependency reinstallation, verified volume moves and V1 fallback.

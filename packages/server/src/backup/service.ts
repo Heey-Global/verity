@@ -1,3 +1,4 @@
+import type { CompactProgress } from './compact-progress.js';
 import {
   maintainBackupGenerations,
   registerBackupGeneration,
@@ -72,6 +73,7 @@ export interface BackupServiceOptions {
 
 /** Internal runtime composition. Routes remain gated until full fresh-host acceptance passes. */
 export class BackupService {
+  private compact: { generation: number; progress: CompactProgress } | undefined;
   private alerts!: BackupOperationalAlerts;
   private probes: BackupProbeJobs | undefined;
   private readonly setup: BackupSetup;
@@ -468,12 +470,16 @@ export class BackupService {
     await this.escrowSafeKey();
     const current = await this.configured();
     const combined = AbortSignal.any([signal, this.shutdown.signal]);
+    this.compact = undefined;
     onStage('identity');
     const caCiphertext = await this.identity(current, combined);
     onStage('staging');
     await captureInstallation({
       deadline,
       onStage,
+      onCompact: (progress) => {
+        this.compact = { generation: current.keyGeneration, progress };
+      },
       root: this.options.root,
       identityRoot: this.options.identityRoot,
       caCiphertext,
@@ -647,6 +653,7 @@ export class BackupService {
     configured: boolean;
     paused?: boolean;
     intervalMs?: number;
+    compact?: ReturnType<CompactProgress['read']>;
     lastSuccess?: number | null;
     attempt?: Attempt | undefined;
     capturing?: boolean;
@@ -690,6 +697,9 @@ export class BackupService {
       ? {
           ...(secretsKey === undefined ? {} : { secretsKey }),
           configured: true,
+          ...(this.compact?.generation === current.keyGeneration
+            ? { compact: this.compact.progress.read() }
+            : {}),
           manual: {
             ...capacity,
             startedAt,

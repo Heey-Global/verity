@@ -152,3 +152,28 @@ it('bounds a stalled status request and allows the next poll', async () => {
     vi.useRealTimers();
   }
 });
+
+it('drops unsafe compact details without losing the last complete success', () => {
+  const status = { available: true, configured: true, lastSuccess: 2, alerts: [] };
+  const compact = {
+    direct: 3,
+    rebuilt: 5,
+    large: 0,
+    excluded: 0,
+    projects: 1,
+    affected: 1,
+    directBytes: '100',
+    rebuiltBytes: '200',
+    estimate: null,
+    addedBytes: null,
+    reasons: ['unstable'],
+    projectRefs: ['#1'],
+  };
+  expect(backupStatusSchema.parse({ ...status, compact })).toMatchObject({ compact });
+  expect(
+    backupStatusSchema.parse({
+      ...status,
+      compact: { ...compact, projectRefs: ['/private/file'] },
+    }),
+  ).toEqual(status);
+});
