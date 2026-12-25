@@ -24,18 +24,22 @@ export async function manualCapacity(
 ) {
   let work = pending.get(destination);
   if (!work) {
-    work = inspect(destination, root).finally(() => {
+    // Cache the bounded result until the filesystem actually responds. Later
+    // polls share the timeout too, without attaching listeners to a hung read.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = inspect(destination, root).finally(() => {
+      clearTimeout(timer);
       pending.delete(destination);
     });
+    work = Promise.race([
+      read,
+      new Promise<Awaited<ReturnType<typeof inspect>>>((resolve) => {
+        timer = setTimeout(() => resolve({ capacity: null, sameDisk: null }), 1000);
+      }),
+    ]);
     pending.set(destination, work);
   }
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const { capacity, sameDisk } = await Promise.race([
-    work,
-    new Promise<Awaited<ReturnType<typeof inspect>>>((resolve) => {
-      timer = setTimeout(() => resolve({ capacity: null, sameDisk: null }), 1000);
-    }),
-  ]).finally(() => clearTimeout(timer));
+  const { capacity, sameDisk } = await work;
   const bytes = alerts.requiredBytes();
   const at = alerts.estimateTime();
   return {
