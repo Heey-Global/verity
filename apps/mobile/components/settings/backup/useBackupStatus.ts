@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { probeRunning } from './backupText';
 
 const POLL_MS = 3000;
+const IDLE_POLL_MS = 15000;
 
 export type BackupStatusState =
   | { kind: 'loading' }
@@ -16,7 +17,7 @@ export type BackupStatusState =
 
 export function useBackupStatus(
   client: VerityClient,
-  { poll = false }: { poll?: boolean } = {},
+  { poll = false, watchManual = false }: { poll?: boolean; watchManual?: boolean } = {},
 ): {
   state: BackupStatusState;
   reload: () => Promise<void>;
@@ -29,24 +30,31 @@ export function useBackupStatus(
       mounted.current = false;
     };
   }, []);
+  // A pre-start GET can resolve after the first refresh of a manual capture.
+  const revision = useRef(0);
+  const pending = useRef(false);
   const reload = useCallback(async () => {
+    const request = ++revision.current;
+    pending.current = true;
     try {
       const status = await client.getBackupStatus();
-      if (mounted.current) setState({ kind: 'ready', status });
+      if (mounted.current && request === revision.current) setState({ kind: 'ready', status });
     } catch (error) {
-      if (!mounted.current) return;
+      if (!mounted.current || request !== revision.current) return;
+      const denied = error instanceof VerityApiError && error.status === 403;
       // One failed poll keeps the last good status (and the polling) in place.
       setState((previous) =>
-        previous.kind === 'ready'
+        previous.kind === 'ready' && !denied
           ? previous
           : {
               kind: 'error',
-              message:
-                error instanceof VerityApiError && error.status === 403
-                  ? 'Only administrators can manage backups.'
-                  : 'Could not load the backup status.',
+              message: denied
+                ? 'Only administrators can manage backups.'
+                : 'Could not load the backup status.',
             },
       );
+    } finally {
+      if (request === revision.current) pending.current = false;
     }
   }, [client]);
   useFocusEffect(
@@ -59,10 +67,23 @@ export function useBackupStatus(
     (state.kind === 'ready' &&
       state.status.available &&
       (state.status.capturing === true || probeRunning(state.status.probe)));
-  useEffect(() => {
-    if (!moving) return;
-    const timer = setInterval(() => void reload(), POLL_MS);
-    return () => clearInterval(timer);
-  }, [moving, reload]);
+  const watch =
+    watchManual &&
+    state.kind === 'ready' &&
+    state.status.available &&
+    state.status.configured &&
+    state.status.manual !== undefined;
+  useFocusEffect(
+    useCallback(() => {
+      if (!moving && !watch) return;
+      const timer = setInterval(
+        () => {
+          if (!pending.current) void reload();
+        },
+        moving ? POLL_MS : IDLE_POLL_MS,
+      );
+      return () => clearInterval(timer);
+    }, [moving, watch, reload]),
+  );
   return { state, reload };
 }

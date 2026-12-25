@@ -6,6 +6,7 @@ import { BackupSetupExpiredError } from './setup.js';
 type BackupApi = Pick<
   BackupService,
   | 'status'
+  | 'startManual'
   | 'beginSetup'
   | 'confirmSetup'
   | 'cancelSetup'
@@ -68,6 +69,19 @@ export function registerBackupRoutes(app: FastifyInstance, deps: BackupRouteDepe
       if (!deps.service)
         return { available: false, reason: deps.unavailableReason?.() ?? 'installer-required' };
       return execute(reply, async () => ({ available: true, ...(await deps.service!.status()) }));
+    });
+    app.post('/api/backups/start', { bodyLimit: 1024 }, async (request, reply) => {
+      if (!z.object({}).strict().safeParse(request.body).success)
+        return reply.code(400).send({ error: 'invalid backup request' });
+      return execute(reply, async () => {
+        const result = await deps.service!.startManual();
+        if (typeof result === 'number') {
+          reply.code(202);
+          return { startedAt: result };
+        }
+        reply.code(result === 'space' ? 507 : result === 'busy' ? 409 : 400);
+        return { error: result };
+      });
     });
     app.post('/api/backups/setup', { bodyLimit: 16384 }, async (_request, reply) =>
       execute(reply, () => deps.service!.beginSetup()),

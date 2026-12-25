@@ -17,6 +17,7 @@ it('persists sanitized alert episodes, retries delivery and clears resolved cond
     alerts = await BackupOperationalAlerts.open(root);
     alerts.setNotifier(notify);
     expect(alerts.requiredBytes()).toBe(1000n);
+    expect(alerts.estimateTime()).toBeGreaterThan(0);
     expect(alerts.status()).toEqual(['insufficient-space']);
     await alerts.refresh(['insufficient-space']);
     expect(notify).toHaveBeenCalledTimes(1);

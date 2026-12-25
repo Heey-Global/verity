@@ -128,7 +128,9 @@ export function backupRowSummary(
       ? `Last backup ${formatBackupTime(status.lastSuccess, now, { inline: true })}`
       : status.capturing === true
         ? 'First backup running'
-        : 'First backup starts shortly';
+        : status.paused || status.attempt?.failure || status.manual
+          ? 'No successful backup yet'
+          : 'First backup starts shortly';
   if (status.alerts.length > 0)
     return { subtitle, status: { intent: 'needsSetup', label: 'Needs attention' } };
   if (status.paused === true) return { subtitle, status: { intent: 'optional', label: 'Paused' } };
@@ -147,17 +149,27 @@ export function backupStatusRows(
           value: formatBackupTime(status.lastSuccess, now),
           intent: status.alerts.includes('stale-backup') ? 'needsSetup' : 'ready',
         }
-      : status.capturing === true
-        ? { value: 'Running', intent: 'transient' }
-        : { value: 'Not yet', intent: 'unknown' };
+      : status.manual
+        ? { value: 'Never', intent: 'unknown' }
+        : status.capturing === true
+          ? { value: 'Running', intent: 'transient' }
+          : { value: 'Not yet', intent: 'unknown' };
   const next =
     status.paused === true
       ? 'Paused'
       : status.capturing === true
-        ? 'Running now'
-        : status.lastSuccess == null || status.lastSuccess + interval <= now
-          ? 'Shortly'
-          : `About ${formatBackupTime(status.lastSuccess + interval, now, { inline: true })}`;
+        ? status.manual
+          ? 'After this run'
+          : 'Running now'
+        : status.manual
+          ? status.manual.nextAttemptAt == null
+            ? 'Unknown'
+            : status.manual.nextAttemptAt <= now
+              ? 'Due now'
+              : formatBackupTime(status.manual.nextAttemptAt, now)
+          : status.lastSuccess == null || status.lastSuccess + interval <= now
+            ? 'Shortly'
+            : `About ${formatBackupTime(status.lastSuccess + interval, now, { inline: true })}`;
   const test: { value: string; intent: StatusIntent } = probeRunning(status.probe)
     ? { value: 'Running', intent: 'transient' }
     : status.lastProbe != null

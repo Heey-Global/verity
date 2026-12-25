@@ -1,3 +1,4 @@
+import { BackupDestination } from './destination.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -152,4 +153,55 @@ it('gives up when the caller aborts the wait', async () => {
   controller.abort(new Error('upgrade cancelled'));
   await expect(waiting).rejects.toThrow('interrupted');
   expect(captureInstallation).toHaveBeenCalledOnce();
+});
+
+it('acknowledges a paused manual run before completion and refuses overlapping work', async () => {
+  const backup = await configuredService();
+  await backup.setPaused(true);
+  const finish = Promise.withResolvers<never>();
+  captureInstallation.mockImplementationOnce(async (input) => {
+    await input.onEstimate?.(12345n);
+    return finish.promise;
+  });
+  const first = backup.startManual();
+  expect(await backup.startManual()).toBe('busy');
+  const startedAt = await first;
+  try {
+    expect(typeof startedAt).toBe('number');
+    await vi.waitFor(async () =>
+      expect((await backup.status()).manual).toMatchObject({
+        startedAt,
+        nextAttemptAt: null,
+        sameDisk: true,
+        estimate: { bytes: '12345' },
+      }),
+    );
+    expect(await backup.startManual()).toBe('busy');
+  } finally {
+    finish.resolve(undefined as never);
+  }
+  await vi.waitFor(async () =>
+    expect(await backup.status()).toMatchObject({
+      paused: true,
+      capturing: false,
+      attempt: { startedAt, failure: null },
+      lastSuccess: expect.any(Number),
+    }),
+  );
+  expect(captureInstallation).toHaveBeenCalledOnce();
+});
+it('blocks only known reserve shortfalls before reservation', async () => {
+  const backup = await configuredService();
+  vi.spyOn(BackupDestination.prototype, 'capacity').mockResolvedValue({
+    availableBytes: 1n,
+    nearlyFull: true,
+  });
+  expect((await backup.status()).manual).toMatchObject({
+    availableBytes: '1',
+    blocked: true,
+    insufficient: true,
+  });
+  expect(await backup.startManual()).toBe('space');
+  expect((await backup.status()).attempt).toBeUndefined();
+  expect(captureInstallation).not.toHaveBeenCalled();
 });

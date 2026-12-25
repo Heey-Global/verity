@@ -1,0 +1,163 @@
+import { VerityApiError, type BackupStatus, type VerityClient } from '@verity/mobile';
+import { useRef, useState } from 'react';
+import { ActivityIndicator } from 'react-native';
+import { useUnistyles } from 'react-native-unistyles';
+
+import { formatBytes } from '../../../lib/auditLabels';
+import { Button, Card, CardHead, HintBox, StatusTag, Text } from '../../ui';
+import { formatBackupTime } from './backupText';
+import { diagnosticText } from './diagnosticText';
+
+type Available = Extract<BackupStatus, { available: true }>;
+type Manual = NonNullable<Available['manual']>;
+
+function inline(at: number) {
+  return formatBackupTime(at, Date.now(), { inline: true });
+}
+
+function size(bytes: string) {
+  return Number(bytes) < 1000 ? bytes + ' B' : formatBytes(Number(bytes));
+}
+
+function startError(error: unknown) {
+  if (error instanceof VerityApiError) {
+    switch (error.status) {
+      case 409:
+        return 'Another backup operation is in progress. Wait for it to finish.';
+      case 507:
+        return 'Free space at the backup destination before trying again.';
+      case 403:
+        return 'Only administrators can manage backups.';
+      case 400:
+        return 'Check the backup setup before trying again.';
+    }
+  }
+  return 'Could not confirm the start. Check the latest attempt before trying again.';
+}
+
+export function ManualBackupCard({
+  status,
+  manual,
+  client,
+  reload,
+}: {
+  status: Available;
+  manual: Manual;
+  client: VerityClient;
+  reload: () => Promise<void>;
+}) {
+  const { theme } = useUnistyles();
+  const sending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [accepted, setAccepted] = useState<{ startedAt: number; previous: Available }>();
+  const [error, setError] = useState<{ message: string; previous: number | undefined }>();
+  const attempt = status.attempt;
+  // A transient read failure after a successful POST must not re-enable the button.
+  // The next fresh status wins even if the optional attempt record was lost.
+  const started =
+    manual.startedAt ?? (accepted?.previous === status ? accepted.startedAt : undefined);
+  const start = async () => {
+    if (sending.current || manual.blocked) return;
+    sending.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      setAccepted({ startedAt: (await client.startBackupNow()).startedAt, previous: status });
+    } catch (reason) {
+      setError({ message: startError(reason), previous: attempt?.startedAt });
+    } finally {
+      await reload();
+      sending.current = false;
+      setBusy(false);
+    }
+  };
+
+  if (status.capturing || started != null)
+    return (
+      <Card stacked>
+        <CardHead
+          title="Backing up…"
+          trailing={<ActivityIndicator color={theme.colors.textMuted} />}
+        />
+        <Text variant="bodySmall" tone="muted">
+          {started != null ? 'Started ' + inline(started) + '. ' : ''}You can leave this page.
+        </Text>
+      </Card>
+    );
+
+  const failure = attempt?.failure ? diagnosticText(attempt.failure) : undefined;
+  const done = attempt?.failure === null && status.lastSuccess != null;
+  const low = manual.blocked || manual.insufficient;
+  const heading = failure
+    ? status.alerts.includes('consecutive-failures')
+      ? 'Backups keep failing'
+      : 'Backup failed'
+    : low
+      ? manual.blocked
+        ? 'Not enough space'
+        : 'Backup may not fit'
+      : done
+        ? 'Backup complete'
+        : status.paused
+          ? 'Schedule paused'
+          : 'Back up now';
+  return (
+    <Card stacked attention={!!failure || low}>
+      <CardHead
+        title={heading}
+        trailing={done && !low ? <StatusTag intent="ready" label="Saved" /> : undefined}
+      />
+      {failure && attempt ? (
+        <>
+          <Text variant="bodySmall" tone="muted">
+            Last attempt started {inline(attempt.startedAt)}.
+          </Text>
+          <HintBox title={failure.title} message={failure.message} />
+        </>
+      ) : done && status.lastSuccess != null ? (
+        <Text variant="bodySmall" tone="muted">
+          Finished {inline(status.lastSuccess)}.
+          {!status.lastProbe ? ' Check your recovery key with a restore test.' : ''}
+        </Text>
+      ) : null}
+      {status.paused ? (
+        <Text variant="bodySmall" tone="muted">
+          A one-time backup keeps the schedule paused.
+        </Text>
+      ) : null}
+      {low ? (
+        <Text variant="bodySmall" tone="muted">
+          {manual.blocked
+            ? 'Free space at the backup destination before trying again.'
+            : 'Free space at the destination to leave room for the backup.'}
+        </Text>
+      ) : null}
+      <Text variant="bodySmall" tone="muted">
+        {manual.estimate
+          ? 'Estimated ' + inline(manual.estimate.at) + ' · ' + size(manual.estimate.bytes)
+          : 'No size estimate yet'}
+        {'\n'}
+        {manual.availableBytes != null
+          ? size(manual.availableBytes) + ' free at the destination'
+          : 'Free space unknown'}
+      </Text>
+      {manual.sameDisk !== false ? (
+        <Text variant="bodySmall" tone="muted">
+          {manual.sameDisk
+            ? 'This backup shares the server disk. If it fails, you’ll lose both copies.'
+            : 'If the backup shares the server disk, keep a copy on a separate disk in case it fails.'}
+        </Text>
+      ) : null}
+      {error && error.previous === attempt?.startedAt ? (
+        <HintBox title="Backup request" message={error.message} />
+      ) : null}
+      <Button
+        fullWidth
+        label={failure ? 'Try again' : 'Back up now'}
+        disabled={manual.blocked}
+        loading={busy}
+        onPress={() => void start()}
+      />
+    </Card>
+  );
+}

@@ -103,7 +103,7 @@ export function diagnose(error: unknown, stage: CaptureStage, signal?: AbortSign
   return { stage, reason: classify() };
 }
 export function recordFailure(
-  kind: 'scheduled' | 'pre-update',
+  kind: 'scheduled' | 'manual' | 'pre-update',
   startedAt: number,
   error: unknown,
   stage: CaptureStage,

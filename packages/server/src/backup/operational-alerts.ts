@@ -52,6 +52,11 @@ export class BackupOperationalAlerts {
     deliveries: [],
     maintenanceFailed: false,
   };
+  // Keep the timestamp outside the strict v1 alerts record for older servers.
+  private measuredAt: number | null = null;
+  estimateTime(): number | null {
+    return this.measuredAt;
+  }
   private tail: Promise<unknown> = Promise.resolve();
   private notify: BackupAlertNotifier | undefined;
   private constructor(private readonly path: string) {}
@@ -61,6 +66,14 @@ export class BackupOperationalAlerts {
       alerts.state = schema.parse(JSON.parse((await readBounded(alerts.path, 1048576)).toString()));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    try {
+      const saved = z
+        .object({ bytes: schema.shape.requiredBytes, at: z.number().int().nonnegative() })
+        .parse(JSON.parse((await readBounded(alerts.path + '-estimate', 256)).toString()));
+      if (saved.bytes === alerts.state.requiredBytes) alerts.measuredAt = saved.at;
+    } catch {
+      /* Missing or stale display metadata must never prevent startup. */
     }
     return alerts;
   }
@@ -81,7 +94,13 @@ export class BackupOperationalAlerts {
   async estimate(bytes: bigint): Promise<void> {
     await this.serialized(async () => {
       this.state.requiredBytes = schema.shape.requiredBytes.parse(String(bytes));
+      this.measuredAt = Date.now();
       await this.save();
+      await writeDurable(
+        this.path + '-estimate',
+        Buffer.from(JSON.stringify({ bytes: this.state.requiredBytes, at: this.measuredAt })),
+        false,
+      ).catch(() => undefined);
     });
   }
   async maintenanceFailed(failed: boolean): Promise<void> {

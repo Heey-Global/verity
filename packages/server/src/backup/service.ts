@@ -11,7 +11,8 @@ import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { captureInstallation } from './capture.js';
 import type { BackupKind } from './format.js';
-import { BackupDestination, BackupSpaceError } from './destination.js';
+import { manualCapacity } from './manual-capacity.js';
+import { BACKUP_RESERVE, BackupDestination, BackupSpaceError } from './destination.js';
 import { readCaptureInventory, UNASSIGNED_BACKUP_SCOPE } from './inventory.js';
 import { backupHelperSupportsHybrid, requestBackupIdentity } from './identity-request.js';
 import { backupLifecycle } from './lifecycle.js';
@@ -27,6 +28,7 @@ import {
   BackupScheduler,
   DEFAULT_BACKUP_INTERVAL_MS,
   backupScheduleAlerts,
+  nextAttemptAt,
   validateScheduleState,
 } from './scheduler.js';
 import { BackupSetup } from './setup.js';
@@ -103,7 +105,7 @@ export class BackupService {
   private timer: ReturnType<typeof setInterval> | undefined;
   private closed = false;
   private lastEscrowRetry = 0;
-  private preUpdateCapturing = false;
+  private preUpdateStarted: number | null = null;
   private healthActive: Promise<void> | undefined;
   private readonly unsubscribeRevocations: () => void;
   private revocationActive: Promise<void> | undefined;
@@ -122,6 +124,7 @@ export class BackupService {
     this.replacementSetup = new BackupSetup(configured, Date.now, true, supportsHybrid);
     this.replacement = new BackupKeyReplacement(state);
     this.scheduler = new BackupScheduler({
+      shutdown: this.shutdown.signal,
       load: async () => (await this.configured()).schedule,
       update: async (change) => {
         let attempt: Attempt | undefined;
@@ -533,7 +536,7 @@ export class BackupService {
     // Reported as capturing from the request on, also while it waits for a scheduled run.
     const startedAt = Date.now();
     let stage: CaptureStage = 'waiting';
-    this.preUpdateCapturing = true;
+    this.preUpdateStarted = startedAt;
     try {
       // No await between the last check of `active` and `run`, which claims it.
       for (let busy = this.active; busy !== undefined; busy = this.active) {
@@ -559,7 +562,7 @@ export class BackupService {
             .catch(this.options.onError);
           throw new PreUpdateFailure(failure, error);
         } finally {
-          this.preUpdateCapturing = false;
+          this.preUpdateStarted = null;
         }
         // A committed snapshot is a committed snapshot: it settles staleness and failure
         // alerts exactly as a scheduled one does. Bookkeeping that fails afterwards is
@@ -589,7 +592,7 @@ export class BackupService {
         error,
       );
     } finally {
-      this.preUpdateCapturing = false;
+      this.preUpdateStarted = null;
     }
   }
   async startProbe(recoveryKey: string): Promise<ProbeJob> {
@@ -603,16 +606,37 @@ export class BackupService {
     if (this.closed || !this.probes) throw new Error('Restore probe unavailable');
     return this.probes.cancel(id);
   }
+  /** Keep the operation lock through completion, but acknowledge the durable reservation. */
+  async startManual(): Promise<number | 'busy' | 'unconfigured' | 'space'> {
+    if (this.active || this.preUpdateStarted !== null) return 'busy';
+    const accepted = Promise.withResolvers<number | 'unconfigured' | 'space'>();
+    const work = this.run(async () => {
+      if (!(await this.state.load())) return accepted.resolve('unconfigured');
+      const capacity = await this.destination.capacity().catch(() => null);
+      if (capacity && capacity.availableBytes < BACKUP_RESERVE) return accepted.resolve('space');
+      this.shutdown.signal.throwIfAborted();
+      await this.runScheduled(accepted.resolve);
+    });
+    void work.then(
+      () => accepted.reject(new Error('Backup was not reserved')),
+      (error: unknown) => {
+        accepted.reject(error);
+        this.options.onError(error);
+      },
+    );
+    return accepted.promise;
+  }
+  private async runScheduled(manual?: (startedAt: number) => void): Promise<void> {
+    try {
+      await this.resumeReplacement();
+      await this.scheduler.tick(manual);
+    } finally {
+      await this.health();
+    }
+  }
   async tick(): Promise<void> {
     if (!(await this.state.load())) return;
-    return this.run(async () => {
-      try {
-        await this.resumeReplacement();
-        await this.scheduler.tick();
-      } finally {
-        await this.health();
-      }
-    });
+    return this.run(() => this.runScheduled());
   }
   start(): void {
     if (this.closed) throw new Error('Backup service is closed');
@@ -632,12 +656,17 @@ export class BackupService {
     lastSuccess?: number | null;
     attempt?: Attempt | undefined;
     capturing?: boolean;
+    manual?: Awaited<ReturnType<typeof manualCapacity>> & {
+      startedAt: number | null;
+      nextAttemptAt: number | null;
+    };
     keyGeneration?: number;
     lastProbe?: BackupState['lastProbe'];
     probe?: ProbeJob | null;
     secretsKey?: SafeKeyEscrowStatus;
     alerts: string[];
   }> {
+    const capacity = await manualCapacity(this.destination, this.options.root, this.alerts);
     const busy = this.scheduler.capturing;
     const current = await this.state.load();
     const attempt = current && !busy ? await this.state.loadAttempt(current) : undefined;
@@ -663,11 +692,16 @@ export class BackupService {
       ? {
           ...(secretsKey === undefined ? {} : { secretsKey }),
           configured: true,
+          manual: {
+            ...capacity,
+            startedAt: this.scheduler.startedAt ?? this.preUpdateStarted,
+            nextAttemptAt: nextAttemptAt(current.schedule),
+          },
           paused: current.schedule.paused,
           intervalMs: current.schedule.intervalMs,
           lastSuccess: current.schedule.lastSuccess,
           attempt: this.scheduler.capturing ? undefined : attempt,
-          capturing: this.scheduler.capturing || this.preUpdateCapturing,
+          capturing: this.scheduler.capturing || this.preUpdateStarted !== null,
           keyGeneration: current.keyGeneration,
           lastProbe: current.lastProbe,
           probe: this.probes?.status() ?? null,

@@ -18,6 +18,21 @@ export const backupProbeJobSchema = z.object({
 });
 export type BackupProbeJob = z.infer<typeof backupProbeJobSchema>;
 
+const timestamp = z.number().int().nonnegative().max(8_640_000_000_000_000);
+const byteCount = z.string().max(32).regex(/^\d+$/);
+export const backupStartSchema = z.object({ startedAt: timestamp });
+
+/** The presence of a valid manual block advertises support for one-time backups. */
+const manualBackupSchema = z.object({
+  startedAt: timestamp.nullable(),
+  nextAttemptAt: timestamp.nullable(),
+  availableBytes: byteCount.nullable(),
+  estimate: z.object({ bytes: byteCount, at: timestamp }).nullable(),
+  insufficient: z.boolean(),
+  blocked: z.boolean(),
+  sameDisk: z.boolean().nullable(),
+});
+
 /** `GET /api/backups/status` (docs/BACKUP_API.md). `reason` stays a plain string:
  *  older servers report reasons this app does not know. */
 export const backupStatusSchema = z.discriminatedUnion('available', [
@@ -35,6 +50,7 @@ export const backupStatusSchema = z.discriminatedUnion('available', [
       })
       .optional()
       .catch(undefined),
+    manual: manualBackupSchema.optional().catch(undefined),
     capturing: z.boolean().optional(),
     keyGeneration: z.number().optional(),
     lastProbe: z.object({ finishedAt: z.number(), sequence: z.number() }).nullable().optional(),

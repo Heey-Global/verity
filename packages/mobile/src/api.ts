@@ -89,6 +89,7 @@ import { uploadBodyWithMimeType } from './upload-body.js';
 import { withConditionalReads } from './conditionalReads.js';
 export * from './backup-api.js';
 import {
+  backupStartSchema,
   backupProbeJobSchema,
   backupStatusSchema,
   backupKeyOfferSchema,
@@ -3967,6 +3968,9 @@ export class VerityClient {
     const res = await this.request('/api/backups/status', { method: 'GET' });
     return backupStatusSchema.parse(await res.json());
   }
+  async startBackupNow(): Promise<{ startedAt: number }> {
+    return backupStartSchema.parse(await this.backupPost('/api/backups/start'));
+  }
   async beginBackupSetup(): Promise<BackupKeyOffer> {
     return backupKeyOfferSchema.parse(await this.backupPost('/api/backups/setup'));
   }
@@ -4019,19 +4023,15 @@ export class VerityClient {
     );
   }
   /** Confirm and cancel ignore the reply, so an empty success body is fine. */
-  private async backupCommand(path: string, body: object = {}): Promise<void> {
-    await this.request(path, {
+  private backupCommand(path: string, body: object = {}): Promise<Response> {
+    return this.request(path, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
   }
   private async backupPost(path: string, body: object = {}): Promise<unknown> {
-    const res = await this.request(path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    const res = await this.backupCommand(path, body);
     return res.json();
   }
 

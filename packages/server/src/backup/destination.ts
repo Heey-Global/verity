@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, rm, statfs, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 
+export const BACKUP_RESERVE = 64n * 1024n * 1024n;
 export class BackupDestinationError extends Error {}
 export class BackupSpaceError extends Error {}
 
@@ -66,13 +67,16 @@ export class BackupDestination {
     estimateBytes = 0n,
   ): Promise<{ availableBytes: bigint; nearlyFull: boolean }> {
     if (estimateBytes < 0n) throw new Error('Invalid backup space estimate');
+    const capacity = await this.capacity();
+    if (capacity.availableBytes < estimateBytes + BACKUP_RESERVE)
+      throw new BackupSpaceError('Insufficient backup destination space');
+    return capacity;
+  }
+
+  async capacity(): Promise<{ availableBytes: bigint; nearlyFull: boolean }> {
     await this.assertPresent();
     const filesystem = await statfs(`/proc/self/fd/${this.directory.fd}/.`, { bigint: true });
     const availableBytes = filesystem.bavail * filesystem.bsize;
-    // Preserve room for filesystem metadata and publication even if the inventory estimate is zero.
-    const reserve = 64n * 1024n * 1024n;
-    if (availableBytes < estimateBytes + reserve)
-      throw new BackupSpaceError('Insufficient backup destination space');
     return {
       availableBytes,
       nearlyFull: availableBytes < (filesystem.blocks * filesystem.bsize) / 10n,

@@ -98,3 +98,41 @@ it('accepts unavailable reasons from older servers and the configured status', (
     }),
   ).toMatchObject({ available: true, capturing: true });
 });
+
+it('starts exactly one authenticated backup and propagates a busy response', async () => {
+  const { fetch, client: api } = client({ startedAt: 123 });
+  fetch.mockResolvedValueOnce(new Response(JSON.stringify({ startedAt: 123 }), { status: 202 }));
+  expect(await api.startBackupNow()).toEqual({ startedAt: 123 });
+  expect(fetch).toHaveBeenCalledWith(
+    'https://core.example/api/backups/start',
+    expect.objectContaining({
+      method: 'POST',
+      body: '{}',
+      headers: expect.objectContaining({ authorization: 'Bearer paired-token' }),
+    }),
+  );
+  fetch.mockResolvedValueOnce(new Response('{}', { status: 409 }));
+  await expect(api.startBackupNow()).rejects.toMatchObject({ status: 409 });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it('only advertises manual backup with valid status data', async () => {
+  const status = { available: true, configured: true, alerts: [] };
+  const manual = {
+    startedAt: null,
+    nextAttemptAt: 123,
+    availableBytes: '9007199254740993',
+    estimate: { bytes: '100', at: 10 },
+    insufficient: false,
+    blocked: false,
+    sameDisk: null,
+  };
+  expect(await client({ ...status, manual }).client.getBackupStatus()).toEqual({
+    ...status,
+    manual,
+  });
+  expect(backupStatusSchema.parse(status)).toEqual(status);
+  expect(
+    backupStatusSchema.parse({ ...status, manual: { ...manual, availableBytes: 'unknown' } }),
+  ).toEqual(status);
+});
