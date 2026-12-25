@@ -774,6 +774,8 @@ describe('DELETE /sessions/:id', () => {
 
   it.each([
     ['clean', false, 'termination_unconfirmed'],
+    ['fenced', false, undefined],
+    ['fenced', true, 'worktree_owned'],
     ['not-applicable', false, 'termination_unconfirmed'],
     ['absent', true, 'worktree_owned'],
     ['absent', false, undefined],
@@ -794,6 +796,7 @@ describe('DELETE /sessions/:id', () => {
       await vi.waitFor(async () => {
         const row = await ctx.store.getSessionDeletion('old');
         if (reason) {
+          if (result === 'fenced') expect(JSON.parse(row!.payload).terminationConfirmed).toBe(true);
           expect(JSON.parse(row!.payload).reason).toBe(reason);
           if (reason === 'termination_unconfirmed')
             expect(JSON.parse(row!.payload).terminationBlocker).toBe(
@@ -1446,4 +1449,34 @@ describe('POST /sessions project provisioning', () => {
       await sealed.close();
     }
   });
+});
+
+it('finishes a Control deletion after restart only when both scratch locations are absent', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scratch-control-'));
+  const session = {
+    sessionId: 'retained-control',
+    projectId: 'verity-control',
+    worktree: join(tmpdir(), 'verity-sessions', 'agent-verity-control-123abcde'),
+    model: 'm',
+  };
+  await ctx.store.queueSessionDeletion(
+    session.sessionId,
+    JSON.stringify({ session, previewIds: [] }),
+  );
+  const server = buildServer({
+    eventStore: ctx.store,
+    bus,
+    conductor,
+    spawnWorktreeRoot: root,
+    cleanupDeletedSessionRuntime: async () => 'fenced',
+  });
+  try {
+    await server.ready();
+    await vi.waitFor(async () =>
+      expect((await ctx.store.getSessionDeletion(session.sessionId))?.cleanupPending).toBe(false),
+    );
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

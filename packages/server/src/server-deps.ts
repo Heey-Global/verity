@@ -103,6 +103,7 @@ export interface ServerDeps {
    */
   dataRoot?: string | undefined;
   /** Persist artifact ownership before the session's foreign-key cascade. Failures abort deletion. */
+  capturedCleanupRunners?: (id: string) => Promise<string[]>;
   queueSessionArtifacts?: ((sessionId: string) => Promise<void>) | undefined;
   /** Wake the durable cleanup worker after the session row has been removed. */
   scheduleSessionCleanup?: (() => void) | undefined;
@@ -120,7 +121,7 @@ export interface ServerDeps {
             | 'home_retry'
             | 'artifact_retry',
         ) => void,
-      ) => Promise<'clean' | 'absent' | 'deferred' | 'not-applicable'>)
+      ) => Promise<'clean' | 'fenced' | 'absent' | 'deferred' | 'not-applicable'>)
     | undefined;
   /**
    * Delete backend transcript files. Legacy integrations run before the cascade

@@ -484,3 +484,30 @@ it('counts overdue waits independently of unknown ages and redacts unsupported t
   });
   expect(JSON.stringify(result)).not.toContain('private');
 });
+
+it('serves all 143 pending rows with two slots even with a repeatedly blocked oldest row', async () => {
+  vi.useFakeTimers();
+  try {
+    const { options, records, manager } = setup();
+    options.store.getSession.mockResolvedValue(undefined);
+    const served = new Set<string>();
+    for (let i = 0; i < 143; i++) {
+      const id = String(i);
+      records.set(id, JSON.stringify({ session: { ...session, sessionId: id }, previewIds: [] }));
+    }
+    options.cleanup.mockImplementation(async ({ session }) => {
+      served.add(session.sessionId);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      return session.sessionId !== '0';
+    });
+    for (let i = 0; i < 72; i++) {
+      await manager.resume();
+      await vi.advanceTimersByTimeAsync(30000);
+    }
+    expect(served.size).toBe(143);
+    expect([...records.keys()]).toEqual(['0']);
+    manager.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});

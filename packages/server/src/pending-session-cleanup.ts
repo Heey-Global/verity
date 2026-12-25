@@ -184,6 +184,7 @@ export function createSessionCleanupProcessor(options: {
     sessionId: string,
     captured?: PendingSessionCleanup,
     waiting?: RuntimeWait,
+    onFence?: (id: string) => void,
   ) => Promise<void>;
 } {
   const tails = new Map<string, Promise<void>>();
@@ -192,6 +193,7 @@ export function createSessionCleanupProcessor(options: {
     record: PendingSessionCleanup,
     readyProjectId?: string,
     waiting?: RuntimeWait,
+    onFence?: (id: string) => void,
   ): Promise<void> => {
     if (options.stopped?.() || (await options.sessionExists(record.sessionId))) return;
     // The session's absence proves the cascade-time snapshot committed. Read it
@@ -245,6 +247,7 @@ export function createSessionCleanupProcessor(options: {
       if (!step.homeDeleted && (admission || state === 'ready')) {
         try {
           await options.deleteHome(projectId, record);
+          onFence?.(projectId);
           step.homeDeleted = true;
         } catch (cause) {
           retry = true;
@@ -312,6 +315,7 @@ export function createSessionCleanupProcessor(options: {
     sessionId?: string,
     captured?: PendingSessionCleanup,
     waiting?: RuntimeWait,
+    onFence?: (id: string) => void,
   ): Promise<void> => {
     const records = await pendingSessionCleanups(options.root, sessionId);
     if (captured && !records.some((record) => record.sessionId === captured.sessionId))
@@ -340,6 +344,7 @@ export function createSessionCleanupProcessor(options: {
               ).values(),
             ];
             const added = bindings.length > current.bindings.length;
+            const priorRunnerCount = current.runnerProjectIds.length;
             current.bindings = bindings;
             current.runnerProjectIds = [
               ...new Set([...current.runnerProjectIds, ...captured.runnerProjectIds]),
@@ -350,9 +355,10 @@ export function createSessionCleanupProcessor(options: {
                 step.retryAt = 0;
               }
             // Recreate an earlier job that already finished before final capture.
-            if (!saved || added) await queueSessionCleanup(options.root, current);
+            if (!saved || added || priorRunnerCount !== current.runnerProjectIds.length)
+              await queueSessionCleanup(options.root, current);
           }
-          await processRecord(current, readyProjectId, waiting);
+          await processRecord(current, readyProjectId, waiting, onFence);
         });
       tails.set(pending.sessionId, operation);
       try {
@@ -364,7 +370,7 @@ export function createSessionCleanupProcessor(options: {
   };
   return {
     run: (projectId) => scan(projectId),
-    runSession: (id, captured, waiting) => scan(undefined, id, captured, waiting),
+    runSession: (id, captured, waiting, onFence) => scan(undefined, id, captured, waiting, onFence),
   };
 }
 

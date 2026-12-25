@@ -124,14 +124,18 @@ export function createEmbeddedSessionCleanup(ctx: {
 export function createEmbeddedSessionCleanupBindings(ctx: {
   dataVolumeRoot: string | undefined;
   config: Pick<EmbeddedServerConfig, 'runnerSupervisor' | 'controlPlaneRunner'>;
-  eventStore: Pick<EventStore, 'getSessionDeletion' | 'getProject' | 'getSessionBackendStates'>;
+  eventStore: Partial<Pick<EventStore, 'projectSandboxes' | 'updateSessionDeletionPayload'>> &
+    Pick<EventStore, 'getSessionDeletion' | 'getProject' | 'getSessionBackendStates'>;
   purgeRunnerArtifacts: ReturnType<typeof createRunnerArtifactPurge> | undefined;
   sessionSandboxCwd: (worktree: string) => string;
   cleanupProcessor: ReturnType<typeof createEmbeddedSessionCleanup>['cleanupProcessor'];
   sessionCleanupWorker: ReturnType<typeof createEmbeddedSessionCleanup>['sessionCleanupWorker'];
 }): Pick<
   ServerDeps,
-  'scheduleSessionCleanup' | 'cleanupDeletedSessionRuntime' | 'queueSessionArtifacts'
+  | 'capturedCleanupRunners'
+  | 'scheduleSessionCleanup'
+  | 'cleanupDeletedSessionRuntime'
+  | 'queueSessionArtifacts'
 > {
   const {
     dataVolumeRoot,
@@ -145,6 +149,9 @@ export function createEmbeddedSessionCleanupBindings(ctx: {
   return purgeRunnerArtifacts === undefined
     ? {}
     : {
+        capturedCleanupRunners: async (id) =>
+          (await pendingSessionCleanups(join(dataVolumeRoot!, 'pending-session-cleanup'), id))[0]
+            ?.runnerProjectIds ?? [],
         scheduleSessionCleanup: () => sessionCleanupWorker?.run(),
         cleanupDeletedSessionRuntime: async (
           sessionId: string,
@@ -163,29 +170,60 @@ export function createEmbeddedSessionCleanupBindings(ctx: {
           const deletion = await eventStore.getSessionDeletion(sessionId);
           const retained = deletion
             ? (JSON.parse(deletion.payload) as {
-                session?: { worktree?: string };
+                session?: { worktree?: string; sessionId?: string; projectId?: string | null };
+                cleanupRunners?: string[];
                 artifactBindings?: { backend: string; backendSessionId: string }[];
               })
             : undefined;
+          // Queue files may have been drained by the background worker before
+          // this retry. Recover the pre-cascade set and include personal runners
+          // on legacy rows that were saved without that snapshot.
+          const project = projectId === null ? undefined : await eventStore.getProject(projectId);
+          const runners = new Set([
+            ...candidateRunnerProjectIds({
+              projectId,
+              isControlPlaneProject: project?.kind === 'control_plane',
+              controlPlaneRunner: config.controlPlaneRunner === true,
+            }),
+            ...(before?.runnerProjectIds ?? []),
+            ...(retained?.cleanupRunners ?? []),
+          ]);
+          if (projectId !== null && project && eventStore.projectSandboxes) {
+            for (const sandbox of await eventStore.projectSandboxes.list(projectId))
+              if (!sandbox.projectDefault)
+                runners.add(sandboxPersonTag(sandbox.userId) + '/' + projectId);
+          }
+          const expected = projectId ?? CONTROL_PLANE_RUNNER_PROJECT_ID;
+          for (const id of runners) {
+            if (
+              !/^(?:u[0-9a-f]{16}\/)?[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(id) ||
+              id.split('/').at(-1) !== expected
+            )
+              throw new Error('Invalid cleanup runner scope');
+          }
+          if (deletion?.cleanupPending && before && !retained?.cleanupRunners) {
+            await eventStore.updateSessionDeletionPayload?.(
+              sessionId,
+              JSON.stringify({ cleanupRunners: [...runners] }),
+            );
+          }
           const captured =
             retained?.session?.worktree === undefined
               ? undefined
               : {
                   sessionId,
                   sandboxCwd: sessionSandboxCwd(retained.session.worktree),
-                  runnerProjectIds:
-                    before?.runnerProjectIds ??
-                    candidateRunnerProjectIds({
-                      projectId,
-                      isControlPlaneProject:
-                        projectId !== null &&
-                        (await eventStore.getProject(projectId))?.kind === 'control_plane',
-                      controlPlaneRunner: config.controlPlaneRunner === true,
-                    }),
+                  runnerProjectIds: [...runners],
                   bindings: retained.artifactBindings ?? [],
                 };
+          const fenced = new Set<string>();
           const waiting = new Set<string>();
-          await cleanupProcessor?.runSession(sessionId, captured, (state) => waiting.add(state));
+          await cleanupProcessor?.runSession(
+            sessionId,
+            captured,
+            (state) => waiting.add(state),
+            (id) => fenced.add(id),
+          );
           const pending = await pendingSessionCleanups(cleanupRoot, sessionId);
           if (pending[0]) {
             const steps = Object.values(pending[0].progress ?? {}).filter(
@@ -210,11 +248,22 @@ export function createEmbeddedSessionCleanupBindings(ctx: {
           if (
             projectId !== null &&
             (await eventStore.getProject(projectId)) === undefined &&
-            !(before?.runnerProjectIds ?? [projectId]).some((id) =>
-              runnerDirectoryExists(dataVolumeRoot!, id),
-            )
+            ![...runners].some((id) => runnerDirectoryExists(dataVolumeRoot!, id))
           )
             return 'absent' as const;
+          // Only fresh broker replies prove termination. An empty queue,
+          // an absent directory or a legacy homeDeleted flag cannot do so.
+          if (
+            captured &&
+            deletion?.cleanupPending &&
+            retained?.session?.sessionId === sessionId &&
+            retained.session.projectId === projectId &&
+            runners.size > 0 &&
+            eventStore.projectSandboxes &&
+            (projectId === null || project) &&
+            [...runners].every((id) => fenced.has(id))
+          )
+            return 'fenced' as const;
           return 'clean' as const;
         },
         queueSessionArtifacts: async (sessionId: string): Promise<void> => {

@@ -69,3 +69,43 @@ it('reports sleeping after a previous home retry deadline expires', async () => 
     await rm(dataVolumeRoot, { recursive: true, force: true });
   }
 });
+
+it('requires fresh broker fences from both shared and personal runtimes after restart', async () => {
+  const dataVolumeRoot = await mkdtemp(join(tmpdir(), 'fence-'));
+  try {
+    const projectId = 'project';
+    const ids = ['project', 'u0123456789abcdef/project'];
+    const payload = JSON.stringify({
+      session: { sessionId: 'old', projectId, worktree: '/work/old' },
+      cleanupRunners: ids,
+    });
+    const replies = new Set(['project']);
+    const { cleanupDeletedSessionRuntime } = createEmbeddedSessionCleanupBindings({
+      dataVolumeRoot,
+      config: { runnerSupervisor: true, controlPlaneRunner: false },
+      eventStore: {
+        getSessionDeletion: async () => ({ payload, cleanupPending: true }),
+        getProject: vi.fn().mockResolvedValue({ id: projectId }),
+        projectSandboxes: {
+          list: async () => [],
+        } as unknown as import('@verity/store').EventStore['projectSandboxes'],
+        getSessionBackendStates: async () => [],
+      },
+      purgeRunnerArtifacts: async () => {},
+      sessionSandboxCwd: (path) => path,
+      sessionCleanupWorker: undefined,
+      cleanupProcessor: {
+        run: async () => {},
+        runSession: async (_id, record, _wait, fence) => {
+          expect(record?.runnerProjectIds).toEqual(ids);
+          for (const id of replies) fence?.(id);
+        },
+      },
+    });
+    expect(await cleanupDeletedSessionRuntime!('old', projectId)).toBe('clean');
+    replies.add(ids[1]!);
+    expect(await cleanupDeletedSessionRuntime!('old', projectId)).toBe('fenced');
+  } finally {
+    await rm(dataVolumeRoot, { recursive: true, force: true });
+  }
+});
