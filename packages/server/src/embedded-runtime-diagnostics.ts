@@ -127,7 +127,7 @@ export function installEmbeddedDockerExecDiagnostics(app: FastifyInstance): void
 
 /** `verity_docker` reads through the same GET-only transport as the diagnostics snapshot.
  *  Without a deadline that transport still bounds every single read at five seconds. */
-export function createEmbeddedDockerTool(
+function createEmbeddedDockerTool(
   config: Pick<
     EmbeddedServerConfig,
     'dockerBaseUrl' | 'hostCloneRoot' | 'diagnosticServerContainerId'
