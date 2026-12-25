@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   open,
+  opendir,
   rm,
   statfs,
   symlink,
@@ -114,6 +115,10 @@ async function inspect(source: Source) {
         case 'directory':
         case 'link':
         case 'deleted': {
+          // The queue stores paths in both the table and indexes, including
+          // deletion tombstones that do not materialize a file.
+          if (item.type !== 'file')
+            bytes += 512n + BigInt(Buffer.byteLength(JSON.stringify(item)) * 5);
           if (item.type === 'deleted') break;
           const parts = item.path.split('/');
           let shared = 0;
@@ -121,7 +126,7 @@ async function inspect(source: Source) {
           const count = BigInt(parts.length - shared);
           previous = parts;
           inodes += count;
-          bytes += count * space.bsize + BigInt(Buffer.byteLength(JSON.stringify(item)) * 3);
+          bytes += count * space.bsize;
           if (item.type === 'file' || item.type === 'blob') bytes += BigInt(item.size);
         }
       }
@@ -294,6 +299,24 @@ async function extract(
     }
 }
 
+// All paths remain private until the caller moves them out. Restore owner
+// access top down for cleanup, never following restored links.
+async function unlockDirectories(path: string): Promise<void> {
+  await chmod(path, 0o700);
+  for await (const entry of await opendir(path)) {
+    if (entry.isDirectory()) await unlockDirectories(join(path, entry.name));
+  }
+}
+async function disposeTree(scratch: string) {
+  try {
+    await rm(scratch, { recursive: true, force: true });
+  } catch (error) {
+    if (!['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+    await unlockDirectories(scratch);
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
 // Explicit V2 staging only. The caller still owns database, identity and release
 // validation before promotion. Probes always discard their private tree.
 export async function stageCompact(source: Source, liveRoot?: string) {
@@ -313,10 +336,10 @@ export async function stageCompact(source: Source, liveRoot?: string) {
       root,
       header: plan.header,
       manifest: plan.manifest,
-      dispose: () => rm(scratch, { recursive: true, force: true }),
+      dispose: () => disposeTree(scratch),
     };
   } catch (error) {
-    await rm(scratch, { recursive: true, force: true });
+    await disposeTree(scratch);
     throw error;
   }
 }

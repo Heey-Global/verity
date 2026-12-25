@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { it, expect, afterEach } from 'vitest';
+import { vi, it, expect, afterEach } from 'vitest';
 import { generateBackupKeys } from './crypto.js';
 import { CompactStore } from './compact-store.js';
 import { digest, type CompactRecord } from './compact-format.js';
@@ -109,7 +109,7 @@ async function fixture(fault = '') {
         mode: 0o644,
       };
     }
-    yield { type: 'directory', path: prefix, mode: 0o750 };
+    yield { type: 'directory', path: prefix, mode: fault === 'readonly' ? 0o500 : 0o750 };
     yield* raw(prefix + '/.env', Buffer.from('ignored'));
     yield { type: 'link', path: prefix + '/link', target: 'run' };
     yield { type: 'deleted', path: prefix + '/removed' };
@@ -135,6 +135,8 @@ async function fixture(fault = '') {
       };
     }
     yield* raw(prefix + '/unsaved', Buffer.from('dirty'));
+    if (fault === 'deleted')
+      for (let i = 0; i < 2000; i++) yield { type: 'deleted', path: prefix + '/old/' + i };
     if (fault === 'incomplete') yield { type: 'incomplete', id: 'p', reason: 'unstable' };
   }
   await store.write(
@@ -205,4 +207,34 @@ it('relocates linked worktrees and submodule pointers before restoring configura
       join(root, 'sessions/linked/.git') + '\n',
     );
   });
+});
+const limited = vi.hoisted(() => ({ space: false }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const original = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...original,
+    statfs: async (path: string, options: { bigint: true }) => {
+      const actual = await original.statfs(path, options);
+      return limited.space ? { ...actual, bavail: 16640n, bsize: 4096n } : actual;
+    },
+  };
+});
+it('accounts for the deletion queue before extracting files', async () => {
+  const source = await fixture('deleted');
+  limited.space = true;
+  try {
+    await expect(stageCompact(source)).rejects.toThrow('Insufficient compact restore space');
+  } finally {
+    limited.space = false;
+  }
+});
+it('disposes of a failed probe even when restored directories are read only', async () => {
+  const source = await fixture('readonly');
+  await expect(
+    probeCompact(source, async ({ root }) => {
+      expect((await stat(join(root, source.prefix))).mode & 0o777).toBe(0o500);
+      throw new Error('probe failed');
+    }),
+  ).rejects.toThrow('probe failed');
+  expect((await readdir(source.base)).filter((p) => p.startsWith('.compact-'))).toEqual([]);
 });
