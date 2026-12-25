@@ -295,6 +295,37 @@ it('protects a retained move source and an unfinished destination without exposi
   expect(JSON.stringify(report)).not.toContain('private-id');
 });
 
+it('keeps a converted session the only owner of its code checkout, live and pending deletion', async () => {
+  const { root, clone, add, data } = fixture();
+  const session = { sessionId: 'converted', projectId: 'secret-project' };
+  const worktree = add('code-converted');
+  data.moves.push({
+    session_id: session.sessionId,
+    source_project_id: session.projectId,
+    target_project_id: session.projectId,
+    source_worktree: join(clone, '.verity-document-sessions', 'view'),
+    target_worktree: worktree,
+    prepared: false,
+  });
+  data.sessions.push({
+    session_id: session.sessionId,
+    project_id: session.projectId,
+    worktree,
+  });
+  const live = await buildCheckoutReport(root, data);
+  expect(live.entries).toMatchObject([{ owner: 'existing', conflict: false }]);
+  // The move record outlives the session, so it must not contest the cleanup.
+  data.sessions = [];
+  data.pending.push({
+    session_id: session.sessionId,
+    worktree,
+    payload: JSON.stringify({ session: { ...session, worktree } }),
+  });
+  const deleted = await buildCheckoutReport(root, data);
+  expect(deleted.entries).toMatchObject([{ owner: 'pending', conflict: false }]);
+  expect(deleted.projects[0]?.unmatchedPending).toBe(0);
+});
+
 it('retains interrupted allocations and transfers only to their intended owner', async () => {
   const ctx = await createIsolatedTestDb();
   try {

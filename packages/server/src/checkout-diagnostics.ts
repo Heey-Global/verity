@@ -207,7 +207,8 @@ export async function buildCheckoutReport(
     } as const;
     record(worktree, claim);
     const sibling = legacySessionCodePath(worktree, move.session_id);
-    if (sibling) record(sibling, claim);
+    // A converted session moved into its own sibling, which it claims itself.
+    if (sibling && resolve(sibling) !== resolve(move.target_worktree)) record(sibling, claim);
   }
   for (const claim of data.reservations)
     record(claim.worktree, { project: claim.project_id, owner: 'retained' });
