@@ -1,3 +1,4 @@
+import { readAlerts } from './checkout-alerts.js';
 import { createCheckoutReview } from './checkout-diagnostics.js';
 import { projectForgeProvider } from './project-forge-provider.js';
 import { checkoutDiagnostics } from './checkout-diagnostics.js';
@@ -89,6 +90,7 @@ export function createEmbeddedRuntimeDiagnostics(ctx: {
         lastGc: lastDockerGcReport ? dockerGcDiagnostics(lastDockerGcReport) : null,
         maintenance: maintenanceView(),
         sessionDeletions: await deletionDiagnostics(pendingDeletionRows(db)).catch(() => null),
+        cleanupAlerts: await readAlerts(db).catch(() => null),
         checkoutOwnership: await ownership(report, dataVolume?.complete),
         dataVolume,
         worktrees: report ? sessionStorageDiagnostics(report) : null,
