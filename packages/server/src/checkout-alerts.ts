@@ -2,7 +2,7 @@ import { sql, type Kysely } from 'kysely';
 import type { Database } from '@verity/store';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { checkoutDiagnostics } from './checkout-diagnostics.js';
+import { checkoutDiagnostics, type checkoutDiagnosticsSchema } from './checkout-diagnostics.js';
 import { deletionDiagnostics, pendingDeletionRows } from './deletion-diagnostics.js';
 
 const count = z.number().int().nonnegative();
@@ -31,7 +31,7 @@ export async function reconcileAlerts(
   db: Kysely<Database>,
   observedAt: number,
   counts: Record<Alert['kind'], number | null>,
-  unknownAge = false,
+  partial: Partial<Record<Alert['kind'], boolean>> = {},
 ) {
   return db.transaction().execute(async (tx) => {
     await sql`select pg_advisory_xact_lock(hashtext('checkout-alerts'))`.execute(tx);
@@ -43,7 +43,7 @@ export async function reconcileAlerts(
       const state: Alert = {
         kind,
         observedAt,
-        incomplete: value === null || (kind === 'overdue' && unknownAge),
+        incomplete: value === null || !!partial[kind],
         count: value ?? last?.count ?? null,
         since: value === 0 ? null : (last?.since ?? (value === null ? null : observedAt)),
         lastConfirmed: value === null ? (last?.lastConfirmed ?? null) : observedAt,
@@ -53,6 +53,22 @@ export async function reconcileAlerts(
       );
     }
   });
+}
+
+/**
+ * Unclaimed checkouts the report can vouch for. A pending deletion without a
+ * checkout costs no coverage, and a contested checkout only makes the count a
+ * lower bound: either would otherwise silence the alert exactly while cleanup
+ * is stuck.
+ */
+export function countUnowned(
+  report: Pick<z.infer<typeof checkoutDiagnosticsSchema>, 'incomplete' | 'entries' | 'projects'>,
+): { count: number | null; partial: boolean } {
+  if (report.incomplete || report.projects.some((p) => p.incomplete))
+    return { count: null, partial: true };
+  const partial = report.entries.some((e) => e.conflict);
+  const count = report.entries.filter((e) => e.owner === 'unknown' && !e.conflict).length;
+  return { count: partial && count === 0 ? null : count, partial };
 }
 
 export function installCleanupAlerts(
@@ -68,21 +84,16 @@ export function installCleanupAlerts(
     const deletions = await deletionDiagnostics(pendingDeletionRows(db), observedAt).catch(
       () => null,
     );
-    const incomplete =
-      !root ||
-      !report ||
-      report.incomplete ||
-      report.entries.some((e) => e.conflict) ||
-      report.projects.some((p) => p.incomplete || p.unmatchedPending > 0);
+    const unowned = root && report ? countUnowned(report) : { count: null, partial: true };
     await reconcileAlerts(
       db,
       observedAt,
       {
-        unowned: incomplete ? null : report.entries.filter((e) => e.owner === 'unknown').length,
+        unowned: unowned.count,
         overdue:
           deletions && (!deletions.unknownAge || deletions.overdue > 0) ? deletions.overdue : null,
       },
-      !!deletions?.unknownAge,
+      { unowned: unowned.partial, overdue: !!deletions?.unknownAge },
     );
   };
   const tick = () => {
