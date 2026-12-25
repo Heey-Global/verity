@@ -1,3 +1,4 @@
+import { retireVerified, verifiedFiles } from './checkout-retirement.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { lstat, realpath, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
@@ -146,6 +147,9 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
       (await realpath(path)) !== path
     )
       throw new Error('Changed checkout');
+    const tree = confirmed ? await git('ls-tree', '-rz', 'HEAD') : '';
+    if (confirmed) await verifiedFiles(path, tree, admin, signal);
+    const identity = [stats.dev, stats.ino, stats.ctimeNs].join('/');
     const fingerprint = createHash('sha256')
       .update(
         JSON.stringify([
@@ -160,6 +164,7 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
       .update(index)
       .digest('hex');
     return {
+      retire: () => retireVerified(c, tree, identity, signal),
       fingerprint,
       status,
       outside,

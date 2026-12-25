@@ -89,6 +89,8 @@ it('rechecks ownership and local changes after review before any Git removal', a
     execFileSync('git', ['init', '-q', root]);
     const git = (...args: string[]) =>
       execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
+    writeFileSync(join(root, '.gitignore'), 'ignored\n');
+    git('add', '.gitignore');
     git(
       '-c',
       'user.name=Test',
@@ -121,11 +123,26 @@ it('rechecks ownership and local changes after review before any Git removal', a
     );
     expect(readFileSync(join(path, 'local'), 'utf8')).toBe('keep');
     rmSync(join(path, 'local'));
+    const late = await request();
+    let checks = 0;
+    const changed = await review.remove(late, () => {
+      if (++checks === 2) writeFileSync(join(path, 'ignored'), 'late');
+      return Promise.resolve();
+    });
+    expect(changed.results[0]?.outcome).toBe('skipped_or_unconfirmed');
+    expect(readFileSync(join(path, 'ignored'), 'utf8')).toBe('late');
+    rmSync(join(path, 'ignored'));
     const second = await request();
     await ctx.store.reserveCheckout(path, 'new-session', 'p');
     expect((await review.remove(second, authorize)).results[0]?.outcome).toBe(
       'skipped_or_unconfirmed',
     );
+    expect((await review('p', 0)).total).toBe(0);
+    const clean = join(root, '.verity-sessions', 'agent-87654321');
+    git('worktree', 'add', '-q', '-b', 'clean', clean);
+    const approved = await request();
+    expect((await review.remove(approved, authorize)).results[0]?.outcome).toBe('removed');
+    expect(git('rev-parse', 'clean')).toBe(sha);
     expect((await review('p', 0)).total).toBe(0);
   } finally {
     await ctx.close();

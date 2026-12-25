@@ -290,6 +290,12 @@ it('retains interrupted allocations and transfers only to their intended owner',
   const ctx = await createIsolatedTestDb();
   try {
     const { root, add, data } = fixture();
+    const cancel = await ctx.store.reserveCheckout(join(root, 'failed'), 'failed', null);
+    await cancel(() => false);
+    await expect(ctx.store.reserveCheckout(join(root, 'failed'), 'other', null)).rejects.toThrow(
+      'reserved',
+    );
+    await cancel(() => true);
     const worktree = add('reserved');
     const sessionId = 'intended';
     await ctx.store.reserveCheckout(worktree, sessionId, null);

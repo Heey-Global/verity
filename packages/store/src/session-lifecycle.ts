@@ -242,6 +242,16 @@ export class SessionLifecycleStore {
       if (claim.session_id !== sessionId || claim.project_id !== projectId)
         throw new Error('Checkout reserved');
     });
+    return async (absent: () => boolean) =>
+      this.db.transaction().execute(async (tx) => {
+        await this.sessionWorktreeLock(tx, worktree);
+        if (absent())
+          await tx
+            .deleteFrom('checkout_reservations')
+            .where('worktree', '=', worktree)
+            .where('session_id', '=', sessionId)
+            .execute();
+      });
   }
 
   async isWorktreeBeingDeleted(path: string): Promise<boolean> {

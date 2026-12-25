@@ -91,6 +91,7 @@ export class SessionMoveStore {
     },
     readBackendStates: (sessionId: string) => Promise<readonly { backendSessionId: string }[]>,
   ): Promise<void> {
+    const states = await readBackendStates(input.sessionId);
     await this.db.transaction().execute(async (tx) => {
       await lockDestination(tx, input.targetWorktree);
       await tx
@@ -106,9 +107,7 @@ export class SessionMoveStore {
           on_commits: input.onCommits,
           backend_ids_json: JSON.stringify([
             input.sessionId,
-            ...(await readBackendStates(input.sessionId)).map(
-              (binding) => binding.backendSessionId,
-            ),
+            ...states.map((binding) => binding.backendSessionId),
           ]),
           notice: '',
           result_json: null,

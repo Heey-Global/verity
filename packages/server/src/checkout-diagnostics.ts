@@ -1,6 +1,11 @@
 import { reviewReceipts, type Selection } from './checkout-approval.js';
-import { createGitWorktreeProvisioner } from './worktree.js';
-import { reviewItem, type Candidate, type RemoteHead } from './checkout-review.js';
+
+import {
+  inspectCandidate,
+  reviewItem,
+  type Candidate,
+  type RemoteHead,
+} from './checkout-review.js';
 import { lstat } from 'node:fs/promises';
 import { sampleUsage } from './session-storage-usage.js';
 import { CONTROL_PLANE_PROJECT_ID } from './control-plane-project.js';
@@ -584,11 +589,15 @@ export function createCheckoutReview(
             return false;
           await authorize();
           if (signal.aborted || Date.now() >= selection.expires) return false;
-          await createGitWorktreeProvisioner({
-            repoDir: c.root,
-            worktreeRoot: dirname(c.path),
-            strictRemoval: true,
-          }).remove(c.path);
+          const final = await inspectCandidate(c, remote, signal);
+          if (
+            final.group !== 'pushed' ||
+            final.fingerprint !== item.fingerprint ||
+            signal.aborted ||
+            Date.now() >= selection.expires
+          )
+            return false;
+          await final.retire();
           return true;
         })
         .catch(() => false);

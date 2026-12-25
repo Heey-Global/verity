@@ -37,7 +37,10 @@ const execFileAsync = promisify(execFile);
  */
 export interface WorktreeProvisioner {
   /** Create a worktree on a NEW branch off the base; resolves its absolute path. */
-  add(branch: string, reserve?: (path: string) => Promise<void>): Promise<string>;
+  add(
+    branch: string,
+    reserve?: (path: string) => Promise<(absent: () => boolean) => Promise<void>>,
+  ): Promise<string>;
   /** Remove a worktree (best-effort cleanup of a failed/finished start). */
   remove(worktreePath: string): Promise<void>;
 }
@@ -1249,8 +1252,13 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
           opts.fetchConnection,
         );
       }
-      await reserve?.(worktreePath);
-      await git(['-C', opts.repoDir, 'worktree', 'add', worktreePath, '-b', branch, base]);
+      const cancel = await reserve?.(worktreePath);
+      try {
+        await git(['-C', opts.repoDir, 'worktree', 'add', worktreePath, '-b', branch, base]);
+      } catch (error) {
+        await cancel?.(() => !lstatSync(worktreePath, { throwIfNoEntry: false }));
+        throw error;
+      }
       manageNewWorktree(opts.repoDir, worktreePath, worktreeName);
       // When we branched off a freshly-fetched tip (`base === 'FETCH_HEAD'`), FF
       // the LOCAL base ref up to it too, so a later `main...HEAD` review scope /
@@ -1381,8 +1389,13 @@ export function createScratchProvisioner(opts: { worktreeRoot: string }): Worktr
   return {
     add: async (branch, reserve) => {
       const worktreePath = join(opts.worktreeRoot, dirNameFor(branch));
-      await reserve?.(worktreePath);
-      mkdirSync(worktreePath, { recursive: true });
+      const cancel = await reserve?.(worktreePath);
+      try {
+        mkdirSync(worktreePath, { recursive: true });
+      } catch (error) {
+        await cancel?.(() => !lstatSync(worktreePath, { throwIfNoEntry: false }));
+        throw error;
+      }
       return worktreePath;
     },
     remove: (worktreePath) => {

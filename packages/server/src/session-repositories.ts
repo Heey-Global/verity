@@ -1,3 +1,4 @@
+import { lstatSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { realpath, rm, stat } from 'node:fs/promises';
 import { join, sep } from 'node:path';
@@ -309,7 +310,7 @@ export function createSessionRepositories(deps: {
       const branch = `verity/${createHash('sha256').update(sessionId).digest('hex').slice(0, 12)}-${slot}`;
       const path = containerPathFor(worktree, root);
       // Every git command executes in the sandbox; credentials stay in the broker.
-      await deps.store.reserveCheckout(worktree, sessionId, project.id);
+      const cancel = await deps.store.reserveCheckout(worktree, sessionId, project.id);
       // A clone left by an interrupted request is reused rather than overwritten.
       try {
         const discovered = (await git(['-C', worktree, 'rev-parse', '--show-toplevel'])).trim();
@@ -324,7 +325,8 @@ export function createSessionRepositories(deps: {
           '--',
           url,
           path,
-        ]).catch((error: unknown) => {
+        ]).catch(async (error: unknown) => {
+          await cancel?.(() => !lstatSync(worktree, { throwIfNoEntry: false }));
           throw gitStepFailed('clone failed', error);
         });
       }
