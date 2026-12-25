@@ -46,11 +46,12 @@ async function removeEntry(parent: FileHandle, name: string): Promise<void> {
   await rmdir(path);
 }
 
-async function purge(recovery: string): Promise<void> {
+/** @returns whether nothing is left to delete. */
+async function purge(recovery: string): Promise<boolean> {
   const list = join(recovery, PURGE_LIST);
   // The registration moves last. Before that, startup may still put this back.
   for (const path of [list, join(recovery, 'admin')])
-    if (!(await lstat(path).catch(() => undefined))) return;
+    if (!(await lstat(path).catch(() => undefined))) return true;
   const file = await openBackupPath(recovery, PURGE_LIST, false);
   let paths: string[];
   try {
@@ -59,33 +60,52 @@ async function purge(recovery: string): Promise<void> {
   } finally {
     await file.close();
   }
-  for (const listed of paths) {
-    // The list lies where a sandbox can edit it, so it grants nothing by itself.
-    if (!regenerableOutput(listed)) throw new Error('Unexpected purge entry');
-    const path = 'checkout/' + listed.replace(/\/$/, '');
-    validateBackupPath(path);
-    const parent = await openBackupPath(recovery, dirname(path), true).catch((error: unknown) => {
-      if (missing(error)) return undefined;
-      throw error;
+  let done = true;
+  for (const listed of paths)
+    await purgeListed(recovery, listed).catch((error: unknown) => {
+      // Gone already, by an earlier interrupted run. Anything else is retried,
+      // without holding up the entries after it.
+      if (!missing(error)) done = false;
     });
-    if (!parent) continue;
-    try {
-      await removeEntry(parent, basename(path));
-    } finally {
-      await parent.close();
-    }
-  }
-  await unlink(list);
+  if (done) await unlink(list);
+  return done;
 }
 
-/** Finish every outstanding purge below the project clones; safe to repeat. */
-export async function purgeRetired(cloneRoot: string): Promise<void> {
+async function purgeListed(recovery: string, listed: string): Promise<void> {
+  // The list lies where a sandbox can edit it, so it grants nothing by itself.
+  if (!regenerableOutput(listed)) throw new Error('Unexpected purge entry');
+  const path = 'checkout/' + listed.replace(/\/$/, '');
+  validateBackupPath(path);
+  const parent = await openBackupPath(recovery, dirname(path), true);
+  try {
+    await removeEntry(parent, basename(path));
+  } finally {
+    await parent.close();
+  }
+}
+
+/**
+ * Finish every outstanding purge below the project clones; safe to repeat.
+ *
+ * @returns how many copies still hold something they should not.
+ */
+export async function purgeRetired(cloneRoot: string): Promise<number> {
+  let unfinished = 0;
   for (const clone of await readdir(cloneRoot).catch(() => [])) {
-    const sessions = join(cloneRoot, clone, '.verity-sessions');
-    for (const name of await readdir(sessions).catch(() => [])) {
+    const sessions = `${clone}/.verity-sessions`;
+    for (const name of await readdir(join(cloneRoot, sessions)).catch(() => [])) {
       if (!RETIRED_NAME.test(name)) continue;
-      // One copy that resists stays listed for the next run and blocks no other.
-      await purge(join(sessions, name)).catch(() => undefined);
+      try {
+        const recovery = await openBackupPath(cloneRoot, `${sessions}/${name}`, true);
+        try {
+          if (!(await purge(`/proc/self/fd/${recovery.fd}/.`))) unfinished++;
+        } finally {
+          await recovery.close();
+        }
+      } catch {
+        unfinished++;
+      }
     }
   }
+  return unfinished;
 }

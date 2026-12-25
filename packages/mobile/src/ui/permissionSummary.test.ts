@@ -193,6 +193,7 @@ it('identifies the exact checkout selection and keeps unknown fields visible', (
     false,
   );
   expect(permissionSummary('verity_remove_checkouts', { ...input, items: [] }).covered).toBe(false);
-  const { deleteRegenerable: _, ...silent } = input;
+  const silent: Partial<typeof input> = { ...input };
+  delete silent.deleteRegenerable;
   expect(permissionSummary('verity_remove_checkouts', silent).covered).toBe(false);
 });

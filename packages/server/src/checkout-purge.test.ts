@@ -67,7 +67,7 @@ it('deletes exactly the ignored regenerable files and keeps everything tracked',
   const inspected = await f.inspect();
   expect(inspected).toMatchObject({ group: 'pushed', regenerable: 2 });
   await inspected.retire();
-  await purgeRetired(f.clones);
+  expect(await purgeRetired(f.clones)).toBe(0);
   const copy = join(f.recovery(), 'checkout');
   expect(readdirSync(join(copy, 'app'))).toEqual([]);
   expect(readdirSync(join(copy, 'dist'))).toEqual(['kept']);
@@ -112,8 +112,12 @@ it.each([
   mkdirSync(join(victim, 'node_modules'), { recursive: true });
   mkdirSync(join(copy, 'node_modules'));
   symlinkSync(victim, join(copy, 'link'));
-  writeFileSync(join(f.recovery(), PURGE_LIST), JSON.stringify([entry]));
-  await purgeRetired(f.clones);
+  writeFileSync(join(f.recovery(), PURGE_LIST), JSON.stringify([entry, 'dist/late.js']));
+  writeFileSync(join(copy, 'dist', 'late.js'), 'built');
+  // An entry that cannot be handled neither hides nor blocks the others.
+  expect(await purgeRetired(f.clones)).toBe(1);
+  expect(existsSync(join(copy, 'dist', 'late.js'))).toBe(false);
+  expect(existsSync(join(f.recovery(), PURGE_LIST))).toBe(true);
   expect(existsSync(join(victim, 'node_modules'))).toBe(true);
   expect(readFileSync(join(copy, 'dist', 'kept'), 'utf8')).toBe('tracked');
   expect(existsSync(join(copy, '.gitignore'))).toBe(true);
@@ -128,4 +132,17 @@ it('names every deleted folder on the approval card', () => {
   const sentence = /Permanently deletes [^']+/.exec(card)?.[0] ?? '';
   for (const name of [...REGENERABLE_DIRECTORIES, '*.tsbuildinfo'])
     expect(sentence).toMatch(new RegExp(`(^| )${name.replace(/[.*]/g, '\\$&')}[ ,]`));
+});
+
+it('does not follow a session folder that was replaced by a link', async () => {
+  const f = fixture();
+  await (await f.inspect()).retire();
+  const other = join(f.clones, 'attacker');
+  mkdirSync(other);
+  const moved = join(f.clones, 'moved');
+  renameSync(join(f.root, '.verity-sessions'), moved);
+  symlinkSync(moved, join(other, '.verity-sessions'));
+  expect(await purgeRetired(f.clones)).toBe(1);
+  const [name] = readdirSync(moved);
+  expect(existsSync(join(moved, name!, 'checkout', 'dist', 'output.js'))).toBe(true);
 });

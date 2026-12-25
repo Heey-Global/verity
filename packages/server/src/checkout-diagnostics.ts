@@ -493,9 +493,14 @@ export function createCheckoutReview(
 ) {
   let running = false;
   // Large folders outlast a request. Whatever a restart interrupts is resumed here.
+  // `null` until the first pass is through.
+  let unfinishedPurges: number | null = null;
   let purging = Promise.resolve();
   const purge = () => {
-    if (root) purging = purging.then(() => purgeRetired(root)).catch(() => undefined);
+    if (root)
+      purging = purging.then(async () => {
+        unfinishedPurges = await purgeRetired(root).catch(() => null);
+      });
   };
   purge();
   const receipts = reviewReceipts();
@@ -590,6 +595,8 @@ export function createCheckoutReview(
         nextOffset: offset + items.length < unknown.length ? offset + items.length : null,
         items,
         pageGroups: groups,
+        // Recovery copies whose regenerable folders could not be deleted yet.
+        unfinishedPurges,
         approval: receipts.issue(project, items),
       };
     } finally {
