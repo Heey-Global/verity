@@ -1,5 +1,5 @@
 import { VerityApiError, type BackupStatus, type VerityClient } from '@verity/mobile';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
@@ -23,7 +23,7 @@ function startError(error: unknown) {
   if (error instanceof VerityApiError) {
     switch (error.status) {
       case 409:
-        return 'Another backup operation is in progress. Wait for it to finish.';
+        return 'Another backup operation was in progress. Try again once it finishes.';
       case 507:
         return 'Free space at the backup destination before trying again.';
       case 403:
@@ -58,9 +58,18 @@ export function ManualBackupCard({
   const [error, setError] = useState<{
     message: string;
     previous: number | undefined;
+    contention: boolean;
     space: boolean;
     priorStatus: Available;
   }>();
+  useEffect(() => {
+    if (!error?.contention) return;
+    const timer = setTimeout(
+      () => setError((current) => (current === error ? undefined : current)),
+      15000,
+    );
+    return () => clearTimeout(timer);
+  }, [error]);
   const attempt = status.attempt;
   // A transient read failure after a successful POST must not re-enable the button.
   // The next fresh status wins even if the optional attempt record was lost.
@@ -85,6 +94,7 @@ export function ManualBackupCard({
       setError({
         message: startError(reason),
         previous: attempt?.startedAt,
+        contention: reason instanceof VerityApiError && reason.status === 409,
         space: reason instanceof VerityApiError && reason.status === 507,
         priorStatus: latest.current,
       });

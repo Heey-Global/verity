@@ -657,6 +657,10 @@ describe('one-time backup', () => {
     await fireEvent.press(action());
     expect(screen.getByText(/Another backup operation/)).toBeOnTheScreen();
     expect(screen.queryByText(/private detail/)).toBeNull();
+    await act(async () => {
+      jest.advanceTimersByTime(15000);
+    });
+    expect(screen.queryByText(/Another backup operation/)).toBeNull();
     client.getBackupStatus.mockResolvedValue(
       configured({ capturing: true, manual: { ...data, startedAt: Date.now() } }),
     );
