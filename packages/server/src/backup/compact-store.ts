@@ -1,0 +1,287 @@
+import { createHmac } from 'node:crypto';
+import { mkdir, opendir, lstat, unlink } from 'node:fs/promises';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { openBackupDirectory } from './directory.js';
+import { readBounded, writeDurable } from './repository.js';
+import { withRepositoryLock } from './repository-lock.js';
+import { validateRepositoryName } from './format.js';
+import { decodeRecoveryKey, openMetadata, sealMetadata, type BackupHostKeys } from './crypto.js';
+import {
+  blockSize,
+  digest,
+  pack,
+  pageBytes,
+  readRoot,
+  RecordCheck,
+  signRoot,
+  type CompactRecord,
+  type CompactRoot,
+} from './compact-format.js';
+import { GC_GRACE_MS } from './retention.js';
+
+const maxEnvelope = pageBytes + 65600;
+const objectName = /^[a-f0-9]{64}$/;
+
+// Parent must be a trusted directory or a pinned capability. Never follow
+// destination-controlled components. New directories must survive a crash.
+async function directory<T>(
+  parent: string,
+  name: string,
+  create: boolean,
+  operation: (path: string) => Promise<T>,
+) {
+  const path = join(parent, name);
+  if (create) {
+    try {
+      await mkdir(path, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+    const handle = await openBackupDirectory(parent + '/.');
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  }
+  const handle = await openBackupDirectory(path);
+  try {
+    return await operation('/proc/' + process.pid + '/fd/' + handle.fd);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function object(root: string, id: string, bytes?: Buffer) {
+  if (!objectName.test(id)) throw new Error('Invalid V2 object ID');
+  return directory(root, id.slice(0, 2), !!bytes, async (shard) => {
+    const path = join(shard, id);
+    if (bytes) {
+      try {
+        await writeDurable(path, bytes, true);
+        return bytes;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+    }
+    const value = await readBounded(path, maxEnvelope);
+    if (digest(value) !== id) throw new Error('V2 object mismatch');
+    return value;
+  });
+}
+
+// Reference blocks contain only hashes of encrypted pages. Authentication
+// flows from the signed root through each ordered block to every page.
+async function* references(root: CompactRoot, load: (id: string) => Promise<Buffer>) {
+  let remaining = root.pages;
+  for (const id of root.blocks) {
+    const block = await load(id);
+    if (digest(block) !== id || block.length !== Math.min(blockSize, remaining) * 32)
+      throw new Error('Invalid V2 references');
+    for (let i = 0; i < block.length; i += 32) {
+      yield block.toString('hex', i, i + 32);
+      remaining--;
+    }
+  }
+  if (remaining !== 0) throw new Error('Missing V2 references');
+}
+
+function location<T>(
+  base: string,
+  name: string,
+  create: boolean,
+  fn: (root: string) => Promise<T>,
+) {
+  validateRepositoryName(name);
+  return directory(base, 'compact-v2', create, (parent) => directory(parent, name, create, fn));
+}
+
+export async function readCompact(
+  base: string,
+  name: string,
+  sequence: number,
+  key: string,
+  consume: (item: CompactRecord, complete: boolean) => Promise<void>,
+  signal?: AbortSignal,
+) {
+  if (!Number.isSafeInteger(sequence) || sequence < 1) throw new Error('Invalid V2 sequence');
+  return location(base, name, false, async (root) => {
+    const manifest = readRoot(
+      decodeRecoveryKey(key).verificationKey,
+      await readBounded(join(root, 'snapshot-' + sequence), pageBytes),
+      name,
+      sequence,
+    );
+    const check = new RecordCheck();
+    for await (const id of references(manifest, (id) => object(root, id))) {
+      signal?.throwIfAborted();
+      const page = await openMetadata(key, await object(root, id), signal);
+      if (!page.length || page.length > pageBytes || page.at(-1) !== 10)
+        throw new Error('Invalid V2 page');
+      let start = 0,
+        count = 0;
+      while (start < page.length) {
+        signal?.throwIfAborted();
+        const end = page.indexOf(10, start);
+        if (++count > 2048) throw new Error('Oversized V2 page');
+        await consume(
+          check.accept(
+            JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(page.subarray(start, end))),
+          ),
+          manifest.complete,
+        );
+        start = end + 1;
+      }
+    }
+    check.finish(manifest.complete);
+    return manifest;
+  });
+}
+
+// Cache lives only on trusted local storage. Neither restore nor reachability
+// depends on it. Authenticate the mapping as well as checking ciphertext.
+export class CompactStore {
+  constructor(
+    private base: string,
+    private state: string,
+    private name: string,
+    private host: BackupHostKeys,
+  ) {
+    validateRepositoryName(name);
+  }
+  private async locked<T>(fn: (root: string, db: DatabaseSync) => Promise<T>) {
+    const local = join(this.state, 'compact-v2', this.name);
+    await mkdir(local, { recursive: true, mode: 0o700 });
+    return location(this.base, this.name, true, (root) =>
+      withRepositoryLock(root + '/.', async () => {
+        const db = new DatabaseSync(join(local, 'index.sqlite'));
+        try {
+          db.exec(
+            'PRAGMA cache_size=-4096; CREATE TABLE IF NOT EXISTS pages (key TEXT PRIMARY KEY,id TEXT,mac TEXT) WITHOUT ROWID',
+          );
+          return await fn(root, db);
+        } finally {
+          db.close();
+        }
+      }),
+    );
+  }
+  async write(
+    info: Pick<CompactRoot, 'sequence' | 'capturedAt' | 'kind' | 'complete'>,
+    records: AsyncIterable<CompactRecord>,
+    signal?: AbortSignal,
+  ) {
+    return this.locked(async (root, db) => {
+      const mac = (bytes: Uint8Array | string) =>
+        createHmac('sha256', Buffer.from(this.host.fingerprintKey, 'base64url'))
+          .update(
+            'compact-v2:' +
+              this.name +
+              ':' +
+              this.host.recipient +
+              ':' +
+              this.host.verificationKey +
+              ':',
+          )
+          .update(bytes)
+          .digest('hex');
+      const lookup = db.prepare('SELECT id,mac FROM pages WHERE key=?');
+      const save = db.prepare('INSERT OR REPLACE INTO pages VALUES(?,?,?)');
+      const blocks: string[] = [];
+      let ids: Buffer[] = [];
+      let pages = 0;
+      async function flush() {
+        const block = Buffer.concat(ids);
+        const id = digest(block);
+        await object(root, id, block);
+        blocks.push(id);
+        ids = [];
+      }
+      for await (const page of pack(records, info.complete)) {
+        signal?.throwIfAborted();
+        if (++pages > blockSize * 16384) throw new Error('V2 page limit');
+        const key = mac(page);
+        const cached = lookup.get(key);
+        let id: string | undefined;
+        if (cached && typeof cached.id === 'string' && cached.mac === mac(key + ':' + cached.id)) {
+          try {
+            await object(root, cached.id);
+            id = cached.id;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          }
+        }
+        if (!id) {
+          const bytes = await sealMetadata(this.host, page);
+          id = digest(bytes);
+          await object(root, id, bytes);
+          save.run(key, id, mac(key + ':' + id));
+        }
+        ids.push(Buffer.from(id, 'hex'));
+        if (ids.length === blockSize) await flush();
+      }
+      if (ids.length) await flush();
+      const manifest: CompactRoot = { ...info, format: 2, repository: this.name, blocks, pages };
+      const envelope = signRoot(this.host, manifest);
+      signal?.throwIfAborted();
+      await writeDurable(join(root, 'snapshot-' + info.sequence), envelope, true);
+      return manifest;
+    });
+  }
+
+  // Only collect unreferenced objects. Retention of published roots is separate.
+  async collect(signal?: AbortSignal) {
+    return this.locked(async (root, db) => {
+      db.exec(
+        'PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-4096; CREATE TEMP TABLE live(id TEXT PRIMARY KEY) WITHOUT ROWID; BEGIN',
+      );
+      const mark = db.prepare('INSERT OR IGNORE INTO live VALUES(?)');
+      const has = db.prepare('SELECT 1 FROM live WHERE id=?');
+      const shards: string[] = [];
+      for await (const entry of await opendir(root + '/.')) {
+        signal?.throwIfAborted();
+        if (/^[a-f0-9]{2}$/.test(entry.name)) {
+          shards.push(entry.name);
+          continue;
+        }
+        if (/^\.pending-[0-9a-f]{32}$/.test(entry.name)) continue;
+        if (!/^snapshot-[1-9][0-9]{0,15}$/.test(entry.name)) throw new Error('Unknown V2 entry');
+        const manifest = readRoot(
+          this.host.verificationKey,
+          await readBounded(join(root, entry.name), pageBytes),
+          this.name,
+          Number(entry.name.slice(9)),
+        );
+        for (const id of manifest.blocks) mark.run(id);
+        for await (const id of references(manifest, (id) => object(root, id))) {
+          signal?.throwIfAborted();
+          if (mark.run(id).changes) await object(root, id);
+        }
+      }
+      db.exec('COMMIT');
+      let removed = 0;
+      const cutoff = Date.now() - GC_GRACE_MS;
+      for (const shard of shards)
+        await directory(root, shard, false, async (path) => {
+          for await (const entry of await opendir(path + '/.')) {
+            signal?.throwIfAborted();
+            if (
+              !objectName.test(entry.name) ||
+              !entry.name.startsWith(shard) ||
+              has.get(entry.name)
+            )
+              continue;
+            const file = join(path, entry.name);
+            const stat = await lstat(file);
+            if (stat.isFile() && stat.mtimeMs < cutoff) {
+              await unlink(file);
+              removed++;
+            }
+          }
+        });
+      db.exec('DELETE FROM pages WHERE id NOT IN (SELECT id FROM live); DROP TABLE temp.live');
+      return removed;
+    });
+  }
+}
