@@ -54,6 +54,7 @@ export function ManualBackupCard({
     latest.current = status;
   }, [status]);
   const [busy, setBusy] = useState(false);
+  const [previousAttempt, setPreviousAttempt] = useState<number>();
   const [accepted, setAccepted] = useState<{ startedAt: number; previous: Available }>();
   const [error, setError] = useState<{
     message: string;
@@ -84,6 +85,7 @@ export function ManualBackupCard({
     if (sending.current || blocked) return;
     sending.current = true;
     setBusy(true);
+    setPreviousAttempt(attempt?.startedAt);
     setError(undefined);
     try {
       setAccepted({
@@ -123,7 +125,12 @@ export function ManualBackupCard({
     error && (!error.space || awaitingSpace) && error.previous === attempt?.startedAt
       ? error.message
       : undefined;
-  const done = !busy && !requestError && attempt?.failure === null && status.lastSuccess != null;
+  const done =
+    attempt?.startedAt !== previousAttempt &&
+    !busy &&
+    !requestError &&
+    attempt?.failure === null &&
+    status.lastSuccess != null;
   const low = manual.blocked || manual.insufficient;
   const heading = failure
     ? status.alerts.includes('consecutive-failures')
