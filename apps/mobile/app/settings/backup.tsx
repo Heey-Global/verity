@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
+import { formatBytes } from '../../lib/auditLabels';
 import { ManualBackupCard } from '../../components/settings/backup/ManualBackupCard';
 import { diagnosticText } from '../../components/settings/backup/diagnosticText';
 import { Confetti } from '../../components/premium/Confetti';
@@ -330,6 +331,71 @@ function SetupSuccess({ status }: { status: BackupStatus | undefined }) {
   );
 }
 
+function CompactDetails({
+  data,
+  running,
+}: {
+  data: NonNullable<Available['compact']>;
+  running: boolean;
+}) {
+  const size = (value: string) =>
+    Number(value) < 1000 ? value + ' B' : formatBytes(Number(value));
+  const reasons = {
+    'invalid-git': 'Invalid Git data',
+    unstable: 'Changed during backup',
+    unreadable: 'Access denied',
+  };
+  return (
+    <SettingsGroup title={running ? 'Backup progress' : 'Latest compact attempt'}>
+      <Group>
+        <Row
+          title="Backup contents"
+          subtitle="Database, server identity, Git, workspaces, sessions, knowledge and retained archives"
+        />
+        <Row
+          title="Saved directly"
+          subtitle={String(data.direct) + ' files · ' + size(data.directBytes)}
+        />
+        <Row
+          title="Rebuilt from Git on restore"
+          subtitle={String(data.rebuilt) + ' files · ' + size(data.rebuiltBytes)}
+        />
+        <Row
+          title="Excluded entries"
+          subtitle={String(data.excluded) + ' · Reinstall dependencies after restore.'}
+        />
+        {data.large > 0 ? (
+          <Row
+            title="Large workspace and session files"
+            subtitle={
+              String(data.large) + ' saved directly (100 MiB or more). Includes ignored files.'
+            }
+          />
+        ) : null}
+        {data.estimate !== null ? (
+          <Row
+            title="Estimated destination space"
+            subtitle={size(data.estimate) + ' before reserve'}
+          />
+        ) : null}
+        {data.addedBytes !== null ? (
+          <Row title="Added to repository" subtitle={size(data.addedBytes) + ' before cleanup'} />
+        ) : null}
+        {data.affected > 0 ? (
+          <Row
+            title={'Incomplete projects · ' + String(data.affected)}
+            subtitle={[
+              data.reasons.map((reason) => reasons[reason]).join(', '),
+              ...data.projectRefs,
+              ...(data.affected > data.projectRefs.length ? ['…'] : []),
+            ].join(' · ')}
+          />
+        ) : null}
+      </Group>
+    </SettingsGroup>
+  );
+}
+
 function BackupStatusView({ status }: { status: Available }) {
   const rows = backupStatusRows(status);
   const replaced = secretsKeyReplacedNotice(status);
@@ -372,6 +438,9 @@ function BackupStatusView({ status }: { status: Available }) {
         </Card>
       ) : null}
       {replaced ? <HintBox title={replaced.title} message={replaced.message} /> : null}
+      {status.compact ? (
+        <CompactDetails data={status.compact} running={!!status.capturing} />
+      ) : null}
       <SettingsGroup title="Status">
         <Group>
           {status.attempt && !status.manual ? (
@@ -390,9 +459,11 @@ function BackupStatusView({ status }: { status: Available }) {
             <Row
               key={row.title}
               title={
-                row.title === 'Last backup' && (status.attempt || status.manual)
-                  ? 'Last successful backup'
-                  : row.title
+                row.title === 'Last backup' && status.compact
+                  ? 'Last full backup'
+                  : row.title === 'Last backup' && (status.attempt || status.manual)
+                    ? 'Last successful backup'
+                    : row.title
               }
               trailing={
                 row.title === 'Next backup' || (status.manual && row.title === 'Last backup') ? (

@@ -737,3 +737,32 @@ describe('one-time backup', () => {
     expect(screen.queryByText('Backup complete')).toBeNull();
   });
 });
+
+it('separates incomplete compact data from the last full backup', async () => {
+  backupClient({
+    getBackupStatus: jest.fn().mockResolvedValue(
+      configured({
+        alerts: ['incomplete-backup'],
+        compact: {
+          direct: 5,
+          rebuilt: 2,
+          excluded: 1,
+          large: 1,
+          projects: 3,
+          affected: 1,
+          directBytes: '150000000',
+          rebuiltBytes: '20',
+          estimate: '200000000',
+          addedBytes: '9000',
+          projectRefs: ['#2'],
+          reasons: ['invalid-git'],
+        },
+      }),
+    ),
+  });
+  await render(<BackupScreen />);
+  expect(await screen.findByText('Last full backup')).toBeOnTheScreen();
+  expect(screen.getByText('Invalid Git data · #2')).toBeOnTheScreen();
+  expect(screen.getByText('2 files · 20 B')).toBeOnTheScreen();
+  expect(screen.getByText(/Includes ignored files/)).toBeOnTheScreen();
+});

@@ -20,6 +20,13 @@ const messages = new Map<string, [string, string]>([
       'Ask your administrator to check the backup mount and its identity marker.',
     ],
   ],
+  [
+    'incomplete',
+    [
+      'Some projects are incomplete',
+      'Check project access and Git data, wait for writes to finish and try again.',
+    ],
+  ],
   ['space', ['Not enough space', 'Check available space on the backup destination and server.']],
   [
     'staging-space',

@@ -662,12 +662,12 @@ ships, which covers worktree-aware connectivity checks and `-c safe.directory`.
 
 The destination is a host directory managed by the installer. The default is
 `/var/lib/verity/backups`; `verity-install --backup-dir <path>` sets another one
-at install time and changes it later. The installer bind-mounts it read-write
+at initial installation. Later path changes are rejected. The installer bind-mounts it read-write
 into the server container. The sealed deployment spec fixes the Server's mounts
 today (`packages/server/src/self-update/deployment-spec.ts`), so admitting this
 mount, and the writable request directory of the identity host helper below,
 are deployment-spec changes in step 1a. The path is set on the host, not
-from the phone; the app shows it read-only.
+from the phone; the app omits sensitive paths.
 
 A directory that is a mount point of an external disk or a network share is
 allowed; Verity treats it as a host path and does not manage the mount. At setup
@@ -1303,3 +1303,51 @@ example for a second administrator, needs the setup and replacement flows to
 manage a set. Per-project exclusions need size estimates, explicit omission
 warnings in the manifest and at restore, and must never let a partial backup
 look complete.
+
+## Compact storage and rollback
+
+Production capture still uses V1. Compact capture is isolated until installer
+and restore tests validate the full recovery path. It checks free bytes and
+available inodes for the destination, temporary staging and cache, combining
+demand on shared filesystems. A second copy on the source disk cannot protect
+against disk loss.
+
+A verified frozen Git blob can supply matching file bytes during reconstruction.
+Direct storage covers other retained files, including large ignored files outside
+regenerable exclusions. After recovery, reinstall omitted dependencies from the
+restored manifests and lockfiles using the project's managed dependency workflow.
+Verify the checkout and application before resuming work.
+
+A partial publication leaves the last full success unchanged and blocks
+pre-update success. Keep up to three partial snapshots separately. Only an
+explicit sequence can be used for verified record salvage. Never select one for
+normal recovery or a restore test. Resolve access, Git or concurrent write
+problems and retry until a full capture succeeds.
+
+### Move the repository to another volume
+
+1. Verify a complete restore point and recovery key. Stop all repository users,
+   including scheduled writers, retention and maintenance. Keep the installation
+   state and identity intact.
+2. Copy the entire destination offline to a dedicated empty volume, preserving
+   ownership, permissions, hidden entries, the original `.verity-backup-target`,
+   all repositories, revocation data and any `compact-v2` tree.
+3. Compare relative inventories, metadata and file checksums with the quiescent
+   source. Mount the verified copy at the same configured absolute path before
+   recreating bind mounts. The installer rejects changes to a recorded path.
+   Never substitute a symlink or generate a new marker.
+4. Verify the mount, marker identity and available space. Test recovery from
+   the copy for each format in use with compatible tooling before allowing
+   writes. Retain the protected original. If verification fails before writes,
+   remount the original with all users stopped. After writes diverge, reconcile
+   new snapshots and revocations under maintenance before any switch back.
+
+### Return to V1
+
+Before enabling V2, retain and test a full V1 snapshot with its matching key
+and recovery release. Stop compact writes before switching capture back to a
+compatible V1 writer. Check space for a full capture, create a fresh V1 backup
+and test it independently. Keep V2 data and matching tools available. A V1
+reader cannot recover V2 snapshots. If a compatible writer is unavailable,
+recover the verified V1 baseline on an isolated fresh installation and account
+for later changes before cutover. Never downgrade a migrated database in place.

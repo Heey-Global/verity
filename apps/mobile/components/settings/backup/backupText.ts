@@ -51,6 +51,12 @@ export const KEY_OUTCOME_UNKNOWN =
 /** A short title and one sentence per server alert code (docs/BACKUP_API.md). */
 export function backupAlertText(code: string): { title: string; message: string } {
   switch (code) {
+    case 'incomplete-backup':
+      return {
+        title: 'Incomplete backup',
+        message:
+          'Some project data could not be saved. Only full backups are eligible for restore tests.',
+      };
     case 'stale-backup':
       return {
         title: 'No recent backup',

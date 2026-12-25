@@ -35,7 +35,7 @@ this ADR wins and the concept is corrected.
 
 The first release has one destination: a host directory, managed by the
 installer (default `/var/lib/verity/backups`, set with `--backup-dir` at install
-time and later), bind-mounted into the server. The path is set on the host, not
+time), bind-mounted into the server. The path is set on the host, not
 from the phone. A marker file with a random target id is checked before every
 write, so an unmounted disk under the same path fails the run instead of filling
 the host disk, and every run checks free space first.
@@ -458,3 +458,16 @@ hybrid X25519 and ML-KEM-768 recipient for new key generations. Installations
 with older host helpers continue to generate X25519 keys. Both identity
 types use the same recovery key wrapper and existing snapshots keep their
 original recipient and recovery key.
+
+## Compact capture and recovery
+
+V1 remains the active writer. The separate `compact-v2` namespace keeps existing
+snapshots readable. A compact snapshot can reference verified bytes in its own
+frozen Git data. Changed or ignored files outside regenerable exclusions still
+need direct storage. Reinstall dependencies after recovery. Keep incomplete
+snapshots separate from full recovery points, even when publication succeeded.
+
+Activation requires installer and probe acceptance on an isolated fresh host,
+including database, identity, release and large installation checks. Preserve
+a tested V1 baseline. Follow the [storage and rollback procedure](../BACKUP_RECOVERY_CONCEPT.md#compact-storage-and-rollback)
+for a verified move or return to V1.

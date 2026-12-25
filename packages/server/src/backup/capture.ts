@@ -1,3 +1,4 @@
+import { CompactProgress } from './compact-progress.js';
 import { CompactEstimate } from './compact-space.js';
 import { CheckoutIssues } from './compact-issues.js';
 import { publishCompact, type CompactOutput } from './compact-capture.js';
@@ -34,6 +35,7 @@ export interface CaptureInventory {
   activeTurns: string[];
 }
 export interface CompleteCaptureOptions {
+  onCompact?: (progress: CompactProgress) => void;
   onStage?: (stage: import('./diagnostics.js').CaptureStage) => void;
   root: string;
   identityRoot: string;
@@ -96,9 +98,25 @@ export async function captureInstallation(
 // Deliberately separate from scheduled and pre-update capture until activation.
 export function captureCompactInstallation(options: CompleteCaptureOptions, output: CompactOutput) {
   delete output.metrics;
+  delete output.progress;
   options.signal.throwIfAborted();
   return withBackupWork(() =>
-    withCaptureStaging(options.root, (run) => captureInRun(options, run, output)),
+    withCaptureStaging(options.root, (run) => {
+      const progress = new CompactProgress();
+      output.progress = progress;
+      options.onCompact?.(progress);
+      return captureInRun(
+        {
+          ...options,
+          onEstimate: async (bytes) => {
+            progress.estimate = bytes;
+            await options.onEstimate?.(bytes);
+          },
+        },
+        run,
+        output,
+      );
+    }),
   );
 }
 function captureInRun(options: CompleteCaptureOptions, run: string): Promise<BackupManifest>;
