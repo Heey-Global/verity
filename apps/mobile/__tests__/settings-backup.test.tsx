@@ -572,6 +572,16 @@ describe('one-time backup', () => {
     await fireEvent.press(action());
     expect(await screen.findByText('Outcome unknown')).toBeOnTheScreen();
     client.getBackupStatus.mockResolvedValue(
+      configured({
+        manual: manual(),
+        lastSuccess: startedAt + 50,
+        attempt: { startedAt: startedAt + 20, failure: null },
+      }),
+    );
+    await act(async () => refocus());
+    expect(screen.queryByText('Backup complete')).toBeNull();
+    expect(screen.getByText('Outcome unknown')).toBeOnTheScreen();
+    client.getBackupStatus.mockResolvedValue(
       configured({ manual: manual(), lastSuccess: startedAt + 100 }),
     );
     await act(async () => refocus());

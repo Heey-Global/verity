@@ -141,11 +141,14 @@ export function ManualBackupCard({
     !requestError &&
     status.lastSuccess != null &&
     (attempt
-      ? attempt.startedAt !== previousAttempt && attempt.failure === null
+      ? (!accepted || attempt.startedAt === accepted.startedAt) &&
+        attempt.startedAt !== previousAttempt &&
+        attempt.failure === null
       : accepted != null &&
         status.lastSuccess >= accepted.startedAt &&
         status.lastSuccess !== accepted.priorSuccess);
-  const unknown = !busy && accepted != null && !done && !attempt;
+  const unknown =
+    !busy && accepted != null && !done && (!attempt || attempt.startedAt !== accepted.startedAt);
   const low = manual.blocked || manual.insufficient;
   const heading = failure
     ? status.alerts.includes('consecutive-failures')
@@ -169,7 +172,7 @@ export function ManualBackupCard({
       {unknown ? (
         <HintBox
           title="Outcome unknown"
-          message="The server accepted the backup but didn’t report a result. Check the last successful backup before trying again."
+          message="The server accepted your request, but the latest status doesn’t confirm its result. Check the last successful backup before trying again."
         />
       ) : null}
       {failure && attempt ? (

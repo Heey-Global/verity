@@ -2,45 +2,42 @@ import { stat } from 'node:fs/promises';
 import { BACKUP_RESERVE, type BackupDestination } from './destination.js';
 import type { BackupOperationalAlerts } from './operational-alerts.js';
 
-// Keep at most one read per metric pending on a stalled mount. Share the
-// timeout too, so subsequent polls do not accumulate listeners on a hung read.
-function boundedRead<T>(read: (destination: BackupDestination, root: string) => Promise<T>) {
-  const pending = new WeakMap<BackupDestination, Promise<T | null>>();
-  return (destination: BackupDestination, root: string) => {
-    const active = pending.get(destination);
-    if (active) return active;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const result = read(destination, root)
-      .catch(() => null)
-      .finally(() => {
-        clearTimeout(timer);
-        pending.delete(destination);
-      });
-    const work = Promise.race([
-      result,
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), 1000);
-      }),
-    ]);
-    pending.set(destination, work);
-    return work;
-  };
-}
-const capacityOf = boundedRead((destination) => destination.capacity());
-const sharesDisk = boundedRead(async (destination, root) => {
-  const [source, target] = await Promise.all([stat(root), stat(destination.pinnedPath() + '/.')]);
-  // Different filesystems can still share a physical disk.
+// A different filesystem may still share the same physical disk.
+export async function sharesServerDisk(destination: BackupDestination, root: string) {
+  const source = await stat(root);
+  const target = await stat(destination.pinnedPath() + '/.');
   return source.dev === target.dev ? true : null;
-});
+}
+
+type Capacity = Awaited<ReturnType<BackupDestination['capacity']>>;
+// Share both the read and its timeout until the underlying operation settles.
+const pending = new WeakMap<BackupDestination, Promise<Capacity | null>>();
+function capacityOf(destination: BackupDestination) {
+  const active = pending.get(destination);
+  if (active) return active;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const result = destination
+    .capacity()
+    .catch(() => null)
+    .finally(() => {
+      clearTimeout(timer);
+      pending.delete(destination);
+    });
+  const work = Promise.race([
+    result,
+    new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 1000);
+    }),
+  ]);
+  pending.set(destination, work);
+  return work;
+}
 export async function manualCapacity(
   destination: BackupDestination,
-  root: string,
+  shared: boolean | null,
   alerts: BackupOperationalAlerts,
 ) {
-  const [capacity, shared] = await Promise.all([
-    capacityOf(destination, root),
-    sharesDisk(destination, root),
-  ]);
+  const capacity = await capacityOf(destination);
   const sameDisk = capacity ? shared : null;
   const bytes = alerts.requiredBytes();
   const at = alerts.estimateTime();
