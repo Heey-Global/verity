@@ -44,20 +44,6 @@ async function absent(path: string) {
     (e: NodeJS.ErrnoException) => e.code === 'ENOENT',
   );
 }
-export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal: AbortSignal) {
-  return inspect(c, remote, signal);
-}
-
-export async function retireControl(root: string, path: string) {
-  const result = await inspect(
-    { root, path, id: 'control', project: 'verity-control' },
-    undefined,
-    AbortSignal.timeout(8000),
-  );
-  if (result.group === 'local') throw new Error('Local changes');
-  await result.retire();
-}
-
 async function assertIdle(admin: string) {
   for (const marker of [
     'MERGE_HEAD',
@@ -77,7 +63,7 @@ async function assertIdle(admin: string) {
   }
 }
 
-async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: AbortSignal) {
+export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal: AbortSignal) {
   const { root, path } = c;
   const stats = await lstat(path, { bigint: true });
   if (
@@ -204,14 +190,13 @@ async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: Abo
     signal.throwIfAborted();
     const confirmed =
       !dirty &&
-      (remote === undefined ||
-        (await new Promise<string | undefined>((resolve) => {
-          const abort = () => resolve(undefined);
-          signal.addEventListener('abort', abort, { once: true });
-          void remote(c.project, branch)
-            .then(resolve, abort)
-            .finally(() => signal.removeEventListener('abort', abort));
-        })) === sha);
+      (await new Promise<string | undefined>((resolve) => {
+        const abort = () => resolve(undefined);
+        signal.addEventListener('abort', abort, { once: true });
+        void remote(c.project, branch)
+          .then(resolve, abort)
+          .finally(() => signal.removeEventListener('abort', abort));
+      })) === sha;
     signal.throwIfAborted();
     const after = await lstat(path, { bigint: true });
     if (

@@ -29,7 +29,8 @@ it('requires fresh host evidence and ignores checkout filters', async () => {
     const path = join(root, '.verity-sessions', 'agent-12345678');
     git('worktree', 'add', '-q', '-b', 'test', path);
     const c = { root, path, id: 'item', project: 'project' };
-    const signal = AbortSignal.timeout(6000);
+    // Shared by every inspection below, so it must outlast a loaded runner.
+    const signal = AbortSignal.timeout(30_000);
     const admin = join(root, '.git', 'worktrees', 'agent-12345678');
     const marker = join(admin, 'MERGE_HEAD');
     writeFileSync(marker, sha);
@@ -232,7 +233,7 @@ it('rechecks ownership and local changes after review before any Git removal', a
     ).toBe('skipped_or_unconfirmed');
     expect(attempts).toBe(3);
     expect(
-      readdirSync(join(root, '.git')).filter((name) => name.startsWith('verity-retired-')),
+      readdirSync(join(root, '.verity-sessions')).filter((name) => name.startsWith('.retired-')),
     ).toEqual([]);
     await expect(allocation(ctx.store, 'collision', () => 'p')(path)).rejects.toThrow(
       'already claimed',

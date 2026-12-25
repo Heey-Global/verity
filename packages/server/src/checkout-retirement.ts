@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdtemp, opendir, readlink, realpath, rename, rmdir } from 'node:fs/promises';
-import { basename, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { openBackupPath } from './backup/git.js';
+import { RETIRED_PREFIX } from './checkout-inventory.js';
 import { checkRemovalLock, assertRegistrationAbsent } from './worktree-removal.js';
 import type { Candidate } from './checkout-review.js';
 
@@ -114,9 +115,10 @@ export async function retireVerified(
   const current = await lstat(c.path, { bigint: true });
   if ([current.dev, current.ino, current.ctimeNs].join('/') !== identity)
     throw new Error('Checkout changed');
-  // Keep the registration and reflog for recovery outside Git's active
-  // registrations. A crash leaves the exact original path in admin/gitdir.
-  const recovery = await mkdtemp(join(c.root, '.git', 'verity-retired-'));
+  // Keep the registration and reflog for recovery, but outside `.git`: a backup
+  // accepts neither tracked links nor stale worktree pointers in there, and one
+  // such copy would make every later backup unrestorable.
+  const recovery = await mkdtemp(join(dirname(c.path), RETIRED_PREFIX));
   const path = join(recovery, 'checkout');
   try {
     signal.throwIfAborted();
@@ -128,6 +130,9 @@ export async function retireVerified(
     throw error;
   }
 
+  const pointer = join(path, '.git');
+  const parked = join(recovery, 'git-pointer');
+  let detached = false;
   try {
     const moved = await lstat(path, { bigint: true });
     if (moved.dev !== current.dev || moved.ino !== current.ino)
@@ -135,8 +140,13 @@ export async function retireVerified(
     await verifiedFiles(path, tree, admin, signal, sidecar, c.path);
     await verifyMetadata();
     checkRemovalLock(c.root, name);
+    // Restore follows every `.git` file it finds, so this one must stop being
+    // one before the registration it names moves away.
+    await rename(pointer, parked);
+    detached = true;
     await rename(admin, join(recovery, 'admin'));
   } catch (error) {
+    if (detached) await rename(parked, pointer);
     if (
       await lstat(c.path).then(
         () => false,
