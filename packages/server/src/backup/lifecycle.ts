@@ -72,6 +72,16 @@ export class BackupLifecycleCoordinator {
     }
   }
 
+  /** Like {@link mutate}, for callers with a deadline: a capture can hold a project for hours. */
+  async tryMutate<T>(
+    projectIds: string[],
+    action: () => Promise<T>,
+  ): Promise<{ value: T } | undefined> {
+    return this.exclusive(async () =>
+      projectIds.some((id) => this.readers.has(id)) ? undefined : { value: await action() },
+    );
+  }
+
   /** A Git re-freeze uses existing project leases and briefly re-enters the lifecycle barrier. */
   async refreeze<T>(action: () => Promise<T>): Promise<T> {
     return this.exclusive(action);

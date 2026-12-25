@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
+import { backupLifecycle } from './backup/lifecycle.js';
 import { PURGE_LIST, purgeRetired } from './checkout-purge.js';
 import { inspectCandidate } from './checkout-review.js';
 import { REGENERABLE_DIRECTORIES } from './session-storage-usage.js';
@@ -54,7 +55,8 @@ function fixture() {
       sessions,
       readdirSync(sessions).find((name) => name.startsWith('.retired-'))!,
     );
-  return { clones, root, path, dependency, inspect, recovery };
+  const purge = () => purgeRetired(clones, new Map([['project', ['p']]]));
+  return { purge, clones, root, path, dependency, inspect, recovery };
 }
 
 it('deletes exactly the ignored regenerable files and keeps everything tracked', async () => {
@@ -67,7 +69,7 @@ it('deletes exactly the ignored regenerable files and keeps everything tracked',
   const inspected = await f.inspect();
   expect(inspected).toMatchObject({ group: 'pushed', regenerable: 2 });
   await inspected.retire();
-  expect(await purgeRetired(f.clones)).toBe(0);
+  expect(await f.purge()).toBe(0);
   const copy = join(f.recovery(), 'checkout');
   expect(readdirSync(join(copy, 'app'))).toEqual([]);
   expect(readdirSync(join(copy, 'dist'))).toEqual(['kept']);
@@ -94,7 +96,7 @@ it('never deletes from a copy whose retirement did not finish', async () => {
   await (await f.inspect()).retire();
   // Startup may still put this checkout back into service.
   renameSync(join(f.recovery(), 'admin'), join(f.clones, 'admin'));
-  await purgeRetired(f.clones);
+  await f.purge();
   expect(existsSync(join(f.recovery(), 'checkout', 'dist', 'output.js'))).toBe(true);
 });
 
@@ -115,7 +117,7 @@ it.each([
   writeFileSync(join(f.recovery(), PURGE_LIST), JSON.stringify([entry, 'dist/late.js']));
   writeFileSync(join(copy, 'dist', 'late.js'), 'built');
   // An entry that cannot be handled neither hides nor blocks the others.
-  expect(await purgeRetired(f.clones)).toBe(1);
+  expect(await f.purge()).toBe(1);
   expect(existsSync(join(copy, 'dist', 'late.js'))).toBe(false);
   expect(existsSync(join(f.recovery(), PURGE_LIST))).toBe(true);
   expect(existsSync(join(victim, 'node_modules'))).toBe(true);
@@ -137,12 +139,38 @@ it('names every deleted folder on the approval card', () => {
 it('does not follow a session folder that was replaced by a link', async () => {
   const f = fixture();
   await (await f.inspect()).retire();
-  const other = join(f.clones, 'attacker');
-  mkdirSync(other);
   const moved = join(f.clones, 'moved');
   renameSync(join(f.root, '.verity-sessions'), moved);
-  symlinkSync(moved, join(other, '.verity-sessions'));
-  expect(await purgeRetired(f.clones)).toBe(1);
+  symlinkSync(moved, join(f.root, '.verity-sessions'));
+  expect(await f.purge()).toBe(1);
   const [name] = readdirSync(moved);
   expect(existsSync(join(moved, name!, 'checkout', 'dist', 'output.js'))).toBe(true);
+});
+
+it('waits for a running backup of the project before deleting', async () => {
+  const f = fixture();
+  await (await f.inspect()).retire();
+  const output = join(f.recovery(), 'checkout', 'dist', 'output.js');
+  const capture = await backupLifecycle.beginCapture(() =>
+    Promise.resolve({ projectIds: ['p'], value: undefined }),
+  );
+  const purging = f.purge();
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(existsSync(output)).toBe(true);
+  } finally {
+    capture.release();
+  }
+  expect(await purging).toBe(0);
+  expect(existsSync(output)).toBe(false);
+});
+
+it('gives up on a folder chain that would exhaust file descriptors', async () => {
+  const f = fixture();
+  await (await f.inspect()).retire();
+  const deep = join(f.recovery(), 'checkout', 'dist', ...Array<string>(300).fill('d'));
+  mkdirSync(deep, { recursive: true });
+  writeFileSync(join(f.recovery(), PURGE_LIST), JSON.stringify(['dist/d/']));
+  expect(await f.purge()).toBe(1);
+  expect(existsSync(deep)).toBe(true);
 });

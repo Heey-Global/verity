@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
 import { validateBackupPath } from './backup/format.js';
 import { openBackupPath } from './backup/git.js';
+import { backupLifecycle } from './backup/lifecycle.js';
 import { RETIRED_NAME } from './checkout-inventory.js';
 import { regenerableOutput } from './session-storage-usage.js';
 
@@ -23,7 +24,9 @@ const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'E
 
 // Sandboxes can write below the clone, so a directory may turn into a link at
 // any moment. Every step goes through a descriptor instead of a path.
-async function removeEntry(parent: FileHandle, name: string): Promise<void> {
+async function removeEntry(parent: FileHandle, name: string, depth = 0): Promise<void> {
+  // One descriptor per level; the same bound the backup walk uses.
+  if (depth > 256) throw new Error('Directory depth exceeds limit');
   const path = `/proc/self/fd/${parent.fd}/${name}`;
   const stat = await lstat(path).catch((error: unknown) => {
     if (missing(error)) return undefined;
@@ -39,7 +42,7 @@ async function removeEntry(parent: FileHandle, name: string): Promise<void> {
     // Installed packages may be read-only directories.
     if ((stat.mode & 0o700) !== 0o700) await directory.chmod(stat.mode | 0o700);
     for (const child of await readdir(`/proc/self/fd/${directory.fd}`))
-      await removeEntry(directory, child);
+      await removeEntry(directory, child, depth + 1);
   } finally {
     await directory.close();
   }
@@ -47,7 +50,7 @@ async function removeEntry(parent: FileHandle, name: string): Promise<void> {
 }
 
 /** @returns whether nothing is left to delete. */
-async function purge(recovery: string): Promise<boolean> {
+async function purge(recovery: string, projectIds: string[]): Promise<boolean> {
   const list = join(recovery, PURGE_LIST);
   // The registration moves last. Before that, startup may still put this back.
   for (const path of [list, join(recovery, 'admin')])
@@ -62,11 +65,15 @@ async function purge(recovery: string): Promise<boolean> {
   }
   let done = true;
   for (const listed of paths)
-    await purgeListed(recovery, listed).catch((error: unknown) => {
-      // Gone already, by an earlier interrupted run. Anything else is retried,
-      // without holding up the entries after it.
-      if (!missing(error)) done = false;
-    });
+    // A capture walks these folders too. Enter per entry, so that a long purge
+    // does not keep a backup from starting.
+    await backupLifecycle
+      .mutate(projectIds, () => purgeListed(recovery, listed))
+      .catch((error: unknown) => {
+        // Gone already, by an earlier interrupted run. Anything else is retried,
+        // without holding up the entries after it.
+        if (!missing(error)) done = false;
+      });
   if (done) await unlink(list);
   return done;
 }
@@ -87,18 +94,22 @@ async function purgeListed(recovery: string, listed: string): Promise<void> {
 /**
  * Finish every outstanding purge below the project clones; safe to repeat.
  *
+ * @param clones - clone directory names with the projects that use them.
  * @returns how many copies still hold something they should not.
  */
-export async function purgeRetired(cloneRoot: string): Promise<number> {
+export async function purgeRetired(
+  cloneRoot: string,
+  clones: ReadonlyMap<string, string[]>,
+): Promise<number> {
   let unfinished = 0;
-  for (const clone of await readdir(cloneRoot).catch(() => [])) {
+  for (const [clone, projectIds] of clones) {
     const sessions = `${clone}/.verity-sessions`;
     for (const name of await readdir(join(cloneRoot, sessions)).catch(() => [])) {
       if (!RETIRED_NAME.test(name)) continue;
       try {
         const recovery = await openBackupPath(cloneRoot, `${sessions}/${name}`, true);
         try {
-          if (!(await purge(`/proc/self/fd/${recovery.fd}/.`))) unfinished++;
+          if (!(await purge(`/proc/self/fd/${recovery.fd}/.`, projectIds))) unfinished++;
         } finally {
           await recovery.close();
         }

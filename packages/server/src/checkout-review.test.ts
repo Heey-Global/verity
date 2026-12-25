@@ -1,3 +1,4 @@
+import { backupLifecycle } from './backup/lifecycle.js';
 import { allocation } from './checkout-allocation.js';
 import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -250,6 +251,14 @@ it('rechecks ownership and local changes after review before any Git removal', a
     git('worktree', 'add', '-q', '-b', 'clean', clean);
     mkdirSync(join(clean, 'node_modules', 'dep'), { recursive: true });
     writeFileSync(join(clean, 'node_modules', 'dep', 'index.js'), 'installed');
+    const during = await request();
+    const capture = await backupLifecycle.beginCapture(() =>
+      Promise.resolve({ projectIds: ['p'], value: undefined }),
+    );
+    expect((await review.remove(during, authorize)).results[0]?.outcome).toBe(
+      'skipped_backup_running',
+    );
+    capture.release();
     const approved = await request();
     expect((await review.remove(approved, authorize)).results[0]?.outcome).toBe(
       'retired_with_recovery',
