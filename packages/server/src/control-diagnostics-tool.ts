@@ -21,6 +21,7 @@ export const diagnosticsRequestSchema = z
   .object({
     sessionId: z.string().min(1).max(128).optional(),
     projectId: z.string().min(1).max(128).optional(),
+    checkoutReviewOffset: z.number().int().min(0).max(1023).optional(),
     runtime: runtimeWindowSchema.optional(),
     matrixEvent: z
       .object({
@@ -38,7 +39,7 @@ export const diagnosticsRequestSchema = z
   );
 
 export const DIAGNOSTICS_TOOL_DESCRIPTION =
-  'Read a bounded Control-only diagnostic snapshot of server version, runtime readiness and Uplink state, plus managed builder migration status, local resources, scoped container lifecycle, memory/health, recent Docker events, classified infrastructure errors and exported historical host kernel/runtime evidence, and the in-memory server monitoring report (requests, latency, response bytes per route, client and session, live connections and process resources since measurement started). Optional runtime {since,until} uses ISO timestamps with offsets, defaults to the last hour and accepts at most 24 hours. Source availability, coverage, stale timestamps and truncation are explicit; never infer OOM from exit code 137 or current RAM alone. Select projectId for safe Matrix import failure codes, event IDs and retry state, with optional matrixEvent {accountId,sourceId,eventId} for a content-free persisted event receipt; optionally select one project session by sessionId for structured technical failures. Process failures may include a bounded credential-redacted stderr tail. Returns no secrets, environment values or chat message contents. Unknown data is explicit; status codes alone do not prove a cause. Use on demand, never poll. Changes belong in a project-session handoff; verify the affected state after remediation.';
+  'With projectId and checkoutReviewOffset (start at zero), read one page of unclaimed checkout evidence. Follow nextOffset and treat pageGroups as page totals only. Read a bounded Control-only diagnostic snapshot of server version, runtime readiness and Uplink state, plus managed builder migration status, local resources, scoped container lifecycle, memory/health, recent Docker events, classified infrastructure errors and exported historical host kernel/runtime evidence, and the in-memory server monitoring report (requests, latency, response bytes per route, client and session, live connections and process resources since measurement started). Optional runtime {since,until} uses ISO timestamps with offsets, defaults to the last hour and accepts at most 24 hours. Source availability, coverage, stale timestamps and truncation are explicit; never infer OOM from exit code 137 or current RAM alone. Select projectId for safe Matrix import failure codes, event IDs and retry state, with optional matrixEvent {accountId,sourceId,eventId} for a content-free persisted event receipt; optionally select one project session by sessionId for structured technical failures. Process failures may include a bounded credential-redacted stderr tail. Returns no secrets, environment values or chat message contents. Unknown data is explicit; status codes alone do not prove a cause. Use on demand, never poll. Changes belong in a project-session handoff; verify the affected state after remediation.';
 
 export const controlDiagnosticRecordSchema = z.object({
   seq: z.number().int(),
@@ -151,6 +152,7 @@ function diagnosticSources(deps: {
 export function createControlDiagnosticsTool(deps: {
   authorizeCaller: (input: ControlPlaneSessionCall) => Promise<void>;
   readProgress: (input: ControlPlaneSessionCall) => Promise<Record<string, unknown>>;
+  checkoutReview?: ServerDeps['checkoutReview'];
   readMatrixDiagnostics?:
     | ((
         projectId: string,
@@ -173,6 +175,18 @@ export function createControlDiagnosticsTool(deps: {
     await deps.authorizeCaller(input);
     const request = diagnosticsRequestSchema.parse(input.request);
     resolveRuntimeWindow(request.runtime);
+    if (request.checkoutReviewOffset !== undefined) {
+      if (!request.projectId || !deps.authorizeDiagnosticProject || !deps.checkoutReview)
+        throw new Error('Checkout review unavailable');
+      await deps.authorizeDiagnosticProject(request.projectId);
+      const checkoutReview = await deps.checkoutReview(
+        request.projectId,
+        request.checkoutReviewOffset,
+      );
+      await deps.authorizeDiagnosticProject(request.projectId);
+      await deps.authorizeCaller(input);
+      return { schemaVersion: 1, checkoutReview };
+    }
     let runtime: 'ready' | 'not_ready' | 'unknown' = 'unknown';
     if (deps.runtimeReadiness !== undefined) {
       try {
@@ -313,6 +327,7 @@ export function createServerControlDiagnosticsTool(
   deps: Pick<
     ServerDeps,
     | 'eventStore'
+    | 'checkoutReview'
     | 'runtimeDiagnostics'
     | 'pushEnabled'
     | 'previewShareManager'
@@ -326,6 +341,7 @@ export function createServerControlDiagnosticsTool(
 ) {
   const runtimeDiagnostics = deps.runtimeDiagnostics;
   return createControlDiagnosticsTool({
+    checkoutReview: deps.checkoutReview,
     authorizeCaller: (input) => sessionTools.authorizeCaller(input),
     readProgress: (input) => sessionTools.progress(input),
     readMatrixDiagnostics: (projectId, selectedEvent) =>

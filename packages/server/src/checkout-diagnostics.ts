@@ -1,3 +1,4 @@
+import { reviewItem, type Candidate, type RemoteHead } from './checkout-review.js';
 import { lstat } from 'node:fs/promises';
 import { sampleUsage } from './session-storage-usage.js';
 import { CONTROL_PLANE_PROJECT_ID } from './control-plane-project.js';
@@ -5,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { DataVolumeBreakdown } from './data-volume-usage.js';
 import type { Database } from '@verity/store';
-import type { Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import { z } from 'zod';
 import { reason } from './deletion-diagnostics.js';
 import { inspectClone } from './checkout-inventory.js';
@@ -62,55 +63,55 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 const hash = (...keys: string[]) => digest(JSON.stringify(keys));
 const limit = 5000;
 async function snapshot(db: Kysely<Database>) {
-  return db
-    .transaction()
-    .setIsolationLevel('repeatable read')
-    .execute(async (tx) => ({
-      projects: await tx
-        .selectFrom('projects')
-        .select(['id', 'owner', 'repo', 'clone_dir'])
-        .orderBy('id')
-        .limit(129)
-        .execute(),
-      sessions: await tx
-        .selectFrom('sessions')
-        .select(['session_id', 'worktree', 'project_id'])
-        .limit(limit + 1)
-        .execute(),
-      reservations: await tx
-        .selectFrom('checkout_reservations')
-        .select(['worktree', 'session_id', 'project_id'])
-        .limit(limit + 1)
-        .execute(),
-      moves: await tx
-        .selectFrom('session_moves')
-        .select([
-          'session_id',
-          'source_project_id',
-          'source_worktree',
-          'target_project_id',
-          'target_worktree',
-        ])
-        .select((eb) => eb('result_json', 'is', null).as('prepared'))
-        .limit(limit + 1)
-        .execute(),
-      repositories: await tx
-        .selectFrom('project_repositories')
-        .select(['id', 'project_id'])
-        .limit(limit + 1)
-        .execute(),
-      extras: await tx
-        .selectFrom('session_repository_workspaces as w')
-        .select(['w.project_id', 'w.session_id', 'w.worktree', 'w.repository_id'])
-        .limit(limit + 1)
-        .execute(),
-      pending: await tx
-        .selectFrom('session_deletions')
-        .where('cleanup_pending', '=', true)
-        .select(['session_id', 'worktree', 'payload'])
-        .limit(limit + 1)
-        .execute(),
-    }));
+  return db.transaction().setIsolationLevel('repeatable read').execute(readClaims);
+}
+async function readClaims(tx: Kysely<Database>) {
+  return {
+    projects: await tx
+      .selectFrom('projects')
+      .select(['id', 'owner', 'repo', 'clone_dir'])
+      .orderBy('id')
+      .limit(129)
+      .execute(),
+    sessions: await tx
+      .selectFrom('sessions')
+      .select(['session_id', 'worktree', 'project_id'])
+      .limit(limit + 1)
+      .execute(),
+    reservations: await tx
+      .selectFrom('checkout_reservations')
+      .select(['worktree', 'session_id', 'project_id'])
+      .limit(limit + 1)
+      .execute(),
+    moves: await tx
+      .selectFrom('session_moves')
+      .select([
+        'session_id',
+        'source_project_id',
+        'source_worktree',
+        'target_project_id',
+        'target_worktree',
+      ])
+      .select((eb) => eb('result_json', 'is', null).as('prepared'))
+      .limit(limit + 1)
+      .execute(),
+    repositories: await tx
+      .selectFrom('project_repositories')
+      .select(['id', 'project_id'])
+      .limit(limit + 1)
+      .execute(),
+    extras: await tx
+      .selectFrom('session_repository_workspaces as w')
+      .select(['w.project_id', 'w.session_id', 'w.worktree', 'w.repository_id'])
+      .limit(limit + 1)
+      .execute(),
+    pending: await tx
+      .selectFrom('session_deletions')
+      .where('cleanup_pending', '=', true)
+      .select(['session_id', 'worktree', 'payload'])
+      .limit(limit + 1)
+      .execute(),
+  };
 }
 type Snapshot = Awaited<ReturnType<typeof snapshot>>;
 type Claim = {
@@ -142,6 +143,7 @@ export async function buildCheckoutReport(
   inventory?: Pick<SessionStorageReport, 'samples' | 'observedAt'>,
   now = Date.now(),
   volume?: Pick<DataVolumeBreakdown, 'startedAt' | 'observedAt' | 'attribution'> | null,
+  candidates?: Candidate[],
 ): Promise<Report> {
   const rankedStart = Date.parse(volume?.startedAt ?? '');
   const rankedAt = Date.parse(volume?.observedAt ?? '');
@@ -383,6 +385,8 @@ export async function buildCheckoutReport(
           rankedBytes.linked = (rankedBytes.linked ?? 0) + object.linkedBytes;
         }
       }
+      if (owner === 'unknown' && !conflict)
+        candidates?.push({ root: path, path: checkout, project: key, id: hash(...segments) });
       report.entries.push({
         rankedBytes,
         project: projectId,
@@ -432,5 +436,106 @@ export function checkoutDiagnostics(db: Kysely<Database>, root: string | undefin
       cached = Promise.race([work, deadline]);
     }
     return cached;
+  };
+}
+
+export function createCheckoutReview(
+  db: Kysely<Database>,
+  root: string | undefined,
+  remote: RemoteHead,
+) {
+  let running = false;
+  return async (project: string, offset: number) => {
+    if (running) throw new Error('Review busy');
+    running = true;
+    try {
+      const candidates: Candidate[] = [];
+      const report = await buildCheckoutReport(
+        root,
+        await snapshot(db),
+        undefined,
+        Date.now(),
+        null,
+        candidates,
+      );
+      const unknown = report.entries
+        .filter((e) => e.project === digest(project) && e.owner === 'unknown')
+        .sort((a, b) => a.checkout.localeCompare(b.checkout));
+      const selected = unknown.slice(offset, offset + 5);
+      const signal = AbortSignal.timeout(8000);
+      const items: Array<
+        Awaited<ReturnType<typeof reviewItem>> & { modifiedAt: number | null; ageMs: number | null }
+      > = [];
+      for (const entry of selected) {
+        const c = candidates.find((v) => v.project === project && v.id === entry.checkout);
+        const fallback = {
+          id: entry.checkout,
+          bytes: null,
+          group: 'uncheckable' as const,
+          reason: 'ownership_incomplete' as const,
+          status: null,
+          outsideKnownRemotes: null,
+          fingerprint: null,
+        };
+        const item =
+          !c || entry.conflict || report.incomplete || signal.aborted
+            ? fallback
+            : await db
+                .transaction()
+                .execute(async (tx) => {
+                  const result = await sql<{
+                    locked: boolean;
+                  }>`select pg_try_advisory_xact_lock(hashtext(${'session-worktree:' + c.path})) as locked`.execute(
+                    tx,
+                  );
+                  if (!result.rows[0]?.locked) return fallback;
+                  const current: Candidate[] = [];
+                  const fresh = await buildCheckoutReport(
+                    root,
+                    await readClaims(tx),
+                    undefined,
+                    Date.now(),
+                    null,
+                    current,
+                  );
+                  if (
+                    fresh.incomplete ||
+                    signal.aborted ||
+                    !current.some(
+                      (v) => v.id === c.id && v.path === c.path && v.project === project,
+                    )
+                  )
+                    return fallback;
+                  return reviewItem(c, remote, signal);
+                })
+                .catch(() => fallback);
+        items.push({
+          ...item,
+          modifiedAt: entry.modifiedAt,
+          ageMs:
+            entry.modifiedAt === null ? null : Math.max(0, report.observedAt - entry.modifiedAt),
+        });
+      }
+      const groups = ['pushed', 'local', 'uncheckable'].map((group) => {
+        const members = items.filter((i) => i.group === group);
+        const measured = members.flatMap((i) => (i.bytes === null ? [] : [i.bytes]));
+        return {
+          group,
+          count: members.length,
+          measured: measured.length,
+          exclusiveBytes: measured.length ? measured.reduce((a, b) => a + b, 0) : null,
+        };
+      });
+      return {
+        observedAt: report.observedAt,
+        incomplete: report.incomplete,
+        total: unknown.length,
+        nextOffset: offset + items.length < unknown.length ? offset + items.length : null,
+        items,
+        pageGroups: groups,
+      };
+    } finally {
+      running = false;
+    }
   };
 }

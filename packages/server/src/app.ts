@@ -172,6 +172,7 @@ export interface ControlPlaneDeps {
   remoteControlDescriptor?: ServerDeps['remoteControlDescriptor'];
   uplinkDiagnostics?: ServerDeps['uplinkDiagnostics'];
   recheckUplink?: ServerDeps['recheckUplink'];
+  checkoutReview?: ServerDeps['checkoutReview'];
   runtimeDiagnostics?: ServerDeps['runtimeDiagnostics'];
   dockerTool?: ServerDeps['dockerTool'];
   /** Reconnect the Uplink after its encrypted credential changes. */
@@ -545,6 +546,7 @@ export function buildControlPlane(deps: ControlPlaneDeps): FastifyInstance {
     ...(deps.remoteControlDescriptor !== undefined
       ? { remoteControlDescriptor: deps.remoteControlDescriptor }
       : {}),
+    checkoutReview: deps.checkoutReview,
     ...(deps.runtimeDiagnostics !== undefined
       ? { runtimeDiagnostics: deps.runtimeDiagnostics }
       : {}),

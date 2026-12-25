@@ -1,0 +1,187 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { lstat, realpath, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, basename, dirname, relative } from 'node:path';
+import { createHash } from 'node:crypto';
+import { openBackupPath } from './backup/git.js';
+import { sampleUsage } from './session-storage-usage.js';
+import type { SessionStorageReport } from './session-storage.js';
+
+export type Candidate = { root: string; path: string; project: string; id: string };
+export type RemoteHead = (project: string, branch: string) => Promise<string | undefined>;
+export function changes(status: string) {
+  const counts = { staged: 0, unstaged: 0, untracked: 0, ignored: 0 };
+  for (const item of status.split('\0')) {
+    if (!item) continue;
+    if (item.startsWith('?? ')) counts.untracked++;
+    else if (item.startsWith('!! ')) counts.ignored++;
+    else {
+      if (!/^[ MADTUC][ MADTUC] /.test(item)) throw new Error('Unsupported status');
+      if (item[0] !== ' ') counts.staged++;
+      if (item[1] !== ' ') counts.unstaged++;
+    }
+  }
+  return counts;
+}
+async function bounded(root: string, path: string, limit = 4096) {
+  const f = await openBackupPath(root, relative(root, path), false);
+  try {
+    const size = (await f.stat()).size;
+    if (size > limit) throw new Error('Metadata limit');
+    const buf = Buffer.alloc(size + 1);
+    if ((await f.read(buf)).bytesRead !== size) throw new Error('Metadata changed');
+    return buf.subarray(0, size);
+  } finally {
+    await f.close();
+  }
+}
+async function absent(path: string) {
+  return lstat(path).then(
+    () => false,
+    (e: NodeJS.ErrnoException) => e.code === 'ENOENT',
+  );
+}
+export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal: AbortSignal) {
+  const { root, path } = c;
+  const stats = await lstat(path, { bigint: true });
+  if (
+    !stats.isDirectory() ||
+    dirname(path) !== join(root, '.verity-sessions') ||
+    (await realpath(path)) !== path
+  )
+    throw new Error('Invalid candidate');
+  const admin = join(root, '.git', 'worktrees', basename(path));
+  const common = join(root, '.git');
+  const read = async (p: string) => (await bounded(root, p)).toString().trim();
+  if (
+    (await read(join(path, '.git'))) !== 'gitdir: ' + admin ||
+    (await read(join(admin, 'gitdir'))) !== join(path, '.git') ||
+    (await read(join(admin, 'commondir'))) !== '../..'
+  )
+    throw new Error('Registration mismatch');
+  const head = await read(join(admin, 'HEAD'));
+  if (!/^ref: refs\/heads\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(head) || head.includes('..'))
+    throw new Error('Unsupported branch');
+  const branch = head.slice('ref: refs/heads/'.length);
+  const objects = join(common, 'objects');
+  if (
+    (await realpath(objects)) !== objects ||
+    (await realpath(join(common, 'refs'))) !== join(common, 'refs') ||
+    !(await absent(join(objects, 'info', 'alternates'))) ||
+    !(await absent(join(common, 'shallow')))
+  )
+    throw new Error('Incomplete object store');
+  const scratch = await mkdtemp(join(tmpdir(), 'checkout-review-'));
+  try {
+    // Never load repository configuration, filters, hooks or the original index for writing.
+    const index = await bounded(root, join(admin, 'index'), 8 * 1024 * 1024);
+    await writeFile(join(scratch, 'index'), index);
+    await writeFile(join(scratch, 'HEAD'), head + '\n');
+    await symlink(objects, join(scratch, 'objects'));
+    await symlink(join(common, 'refs'), join(scratch, 'refs'));
+    if (!(await absent(join(common, 'packed-refs'))))
+      await writeFile(
+        join(scratch, 'packed-refs'),
+        await bounded(root, join(common, 'packed-refs'), 1024 * 1024),
+      );
+    const git = async (...args: string[]) => {
+      signal.throwIfAborted();
+      return (
+        await promisify(execFile)(
+          '/usr/bin/git',
+          [
+            '--no-optional-locks',
+            '--no-replace-objects',
+            '-c',
+            'core.hooksPath=/dev/null',
+            '-c',
+            'core.fsmonitor=false',
+            '-c',
+            'protocol.allow=never',
+            ...args,
+          ],
+          {
+            cwd: path,
+            env: {
+              GIT_DIR: scratch,
+              GIT_WORK_TREE: path,
+              GIT_CONFIG_NOSYSTEM: '1',
+              GIT_CONFIG_GLOBAL: '/dev/null',
+              GIT_NO_LAZY_FETCH: '1',
+              GIT_TERMINAL_PROMPT: '0',
+              LC_ALL: 'C',
+            },
+            signal,
+            timeout: 1500,
+            maxBuffer: 512 * 1024,
+          },
+        )
+      ).stdout;
+    };
+    const sha = (await git('rev-parse', '--verify', 'HEAD^{commit}')).trim();
+    const flags = await git('ls-files', '-v', '--stage', '-z');
+    if (flags.split('\0').some((s) => s && !/^H (?:100644|100755|120000) [a-f0-9]+ 0\t/.test(s)))
+      throw new Error('Unsupported index');
+    const status = changes(
+      await git(
+        'status',
+        '--porcelain=v1',
+        '--no-renames',
+        '--untracked-files=all',
+        '--ignored',
+        '-z',
+      ),
+    );
+    const outside = Number((await git('rev-list', '--count', 'HEAD', '--not', '--remotes')).trim());
+    if (!Number.isSafeInteger(outside) || outside < 0) throw new Error('Invalid history');
+    const dirty = Object.values(status).some((n) => n > 0);
+    const confirmed = !dirty && (await remote(c.project, branch).catch(() => undefined)) === sha;
+    signal.throwIfAborted();
+    const after = await lstat(path, { bigint: true });
+    if (
+      stats.ino !== after.ino ||
+      stats.dev !== after.dev ||
+      stats.ctimeNs !== after.ctimeNs ||
+      (await realpath(path)) !== path
+    )
+      throw new Error('Changed checkout');
+    const fingerprint = createHash('sha256')
+      .update(
+        JSON.stringify([
+          c.id,
+          String(stats.dev),
+          String(stats.ino),
+          String(stats.ctimeNs),
+          head,
+          sha,
+        ]),
+      )
+      .update(index)
+      .digest('hex');
+    return {
+      fingerprint,
+      status,
+      outside,
+      group: dirty ? 'local' : confirmed ? 'pushed' : 'uncheckable',
+      reason: dirty ? 'changes' : confirmed ? 'verified' : 'remote_unconfirmed',
+    } as const;
+  } finally {
+    await rm(scratch, { force: true, recursive: true });
+  }
+}
+export async function reviewItem(c: Candidate, remote: RemoteHead, signal: AbortSignal) {
+  const usage = { blockers: [] } as unknown as SessionStorageReport;
+  await sampleUsage([c.path], usage, 10000, signal);
+  const sample = usage.samples?.get(c.path);
+  const result = await inspectCandidate(c, remote, signal).catch(() => undefined);
+  return {
+    id: c.id,
+    bytes: sample?.complete ? sample.bytes : null,
+    group: result?.group ?? 'uncheckable',
+    reason: result?.reason ?? ('inspection_failed' as string),
+    status: result?.status ?? null,
+    outsideKnownRemotes: result?.outside ?? null,
+    fingerprint: result?.fingerprint ?? null,
+  };
+}

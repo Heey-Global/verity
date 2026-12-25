@@ -182,6 +182,8 @@ export interface ServerDeps {
   returnPathConnectorCount?: () => number;
   coordinatedRecording?: import('./coordinated-recording.js').CoordinatedRecordingManager;
   remoteControlDescriptor?: (() => RemoteControlDescriptor) | undefined;
+  checkoutReview?:
+    ReturnType<typeof import('./checkout-diagnostics.js').createCheckoutReview> | undefined;
   runtimeDiagnostics?: ReturnType<typeof createRuntimeDiagnostics> | undefined;
   /** `verity_docker`'s executor (ADR 0006 Amendment 2); absent without a Docker daemon. */
   dockerTool?: ReturnType<typeof import('./docker-tool.js').createDockerTool> | undefined;
