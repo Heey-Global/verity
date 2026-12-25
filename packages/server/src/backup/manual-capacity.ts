@@ -2,44 +2,46 @@ import { stat } from 'node:fs/promises';
 import { BACKUP_RESERVE, type BackupDestination } from './destination.js';
 import type { BackupOperationalAlerts } from './operational-alerts.js';
 
-async function inspect(destination: BackupDestination, root: string) {
-  const capacity = await destination.capacity().catch(() => null);
-  // Different filesystems can still share a physical disk.
-  const sameDisk = capacity
-    ? await Promise.all([stat(root), stat(destination.pinnedPath() + '/.')])
-        .then(([source, target]) => (source.dev === target.dev ? true : null))
-        .catch(() => null)
-    : null;
-  return { capacity, sameDisk };
+// Keep at most one read per metric pending on a stalled mount. Share the
+// timeout too, so subsequent polls do not accumulate listeners on a hung read.
+function boundedRead<T>(read: (destination: BackupDestination, root: string) => Promise<T>) {
+  const pending = new WeakMap<BackupDestination, Promise<T | null>>();
+  return (destination: BackupDestination, root: string) => {
+    const active = pending.get(destination);
+    if (active) return active;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const result = read(destination, root)
+      .catch(() => null)
+      .finally(() => {
+        clearTimeout(timer);
+        pending.delete(destination);
+      });
+    const work = Promise.race([
+      result,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), 1000);
+      }),
+    ]);
+    pending.set(destination, work);
+    return work;
+  };
 }
-
-// A disconnected mount can leave statfs pending. Share that one read across
-// polls rather than filling the filesystem worker pool with abandoned requests.
-const pending = new WeakMap<BackupDestination, ReturnType<typeof inspect>>();
-
+const capacityOf = boundedRead((destination) => destination.capacity());
+const sharesDisk = boundedRead(async (destination, root) => {
+  const [source, target] = await Promise.all([stat(root), stat(destination.pinnedPath() + '/.')]);
+  // Different filesystems can still share a physical disk.
+  return source.dev === target.dev ? true : null;
+});
 export async function manualCapacity(
   destination: BackupDestination,
   root: string,
   alerts: BackupOperationalAlerts,
 ) {
-  let work = pending.get(destination);
-  if (!work) {
-    // Cache the bounded result until the filesystem actually responds. Later
-    // polls share the timeout too, without attaching listeners to a hung read.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = inspect(destination, root).finally(() => {
-      clearTimeout(timer);
-      pending.delete(destination);
-    });
-    work = Promise.race([
-      read,
-      new Promise<Awaited<ReturnType<typeof inspect>>>((resolve) => {
-        timer = setTimeout(() => resolve({ capacity: null, sameDisk: null }), 1000);
-      }),
-    ]);
-    pending.set(destination, work);
-  }
-  const { capacity, sameDisk } = await work;
+  const [capacity, shared] = await Promise.all([
+    capacityOf(destination, root),
+    sharesDisk(destination, root),
+  ]);
+  const sameDisk = capacity ? shared : null;
   const bytes = alerts.requiredBytes();
   const at = alerts.estimateTime();
   return {

@@ -558,6 +558,23 @@ describe('one-time backup', () => {
     expect(client.startBackupNow).toHaveBeenCalledTimes(1);
   });
 
+  it('shows a new success even if optional diagnostics are missing', async () => {
+    const startedAt = Date.now();
+    const client = backupClient({
+      getBackupStatus: jest
+        .fn()
+        .mockResolvedValue(configured({ manual: manual(), lastSuccess: null })),
+      startBackupNow: jest.fn().mockResolvedValue({ startedAt }),
+    });
+    await render(<BackupScreen />);
+    await screen.findByText('Options');
+    client.getBackupStatus.mockResolvedValue(
+      configured({ manual: manual(), lastSuccess: startedAt + 100 }),
+    );
+    await fireEvent.press(action());
+    expect(await screen.findByText('Backup complete')).toBeOnTheScreen();
+  });
+
   it('keeps a paused schedule paused and follows the capture through failure', async () => {
     jest.useFakeTimers();
     const startedAt = Date.now();
