@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { beginDatabaseExport } from './database.js';
 import { captureTree } from './filesystem.js';
-import { freezeGitDirectory, type FrozenGit } from './git.js';
+import { GitSourceError, freezeGitDirectory, type FrozenGit } from './git.js';
 import { BackupLifecycleCoordinator } from './lifecycle.js';
 import { type BackupRepository, type CaptureEntry } from './repository.js';
 import { type BackupKind, type BackupManifest } from './format.js';
@@ -236,8 +236,8 @@ async function captureInRun(
             !!output,
           );
         } catch (error) {
-          if (!output) throw error;
-          issues.source(gitPath, error);
+          if (!output || !(error instanceof GitSourceError)) throw error;
+          issues.source(gitPath, error.original);
           continue;
         }
         for await (const entry of captureTree(copy.directory, {
@@ -275,8 +275,8 @@ async function captureInRun(
             ),
           );
         } catch (error) {
-          if (!output) throw error;
-          issues.source(git.path, error);
+          if (!output || !(error instanceof GitSourceError)) throw error;
+          issues.source(git.path, error.original);
           break;
         }
         await rm(old.directory, { recursive: true, force: true });

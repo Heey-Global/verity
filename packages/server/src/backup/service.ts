@@ -708,6 +708,7 @@ export class BackupService {
               { ...current.schedule, attempt },
               Date.now(),
               current.confirmedAt,
+              this.alerts.status().includes('incomplete-backup'),
             ),
             ...probeVerificationAlerts(current.confirmedAt, current.lastProbe, Date.now()),
             ...this.alerts
@@ -747,7 +748,12 @@ export class BackupService {
     const current = await this.configured();
     const attempt = await this.state.loadAttempt(current);
     const codes = [
-      ...backupScheduleAlerts({ ...current.schedule, attempt }, Date.now(), current.confirmedAt),
+      ...backupScheduleAlerts(
+        { ...current.schedule, attempt },
+        Date.now(),
+        current.confirmedAt,
+        this.alerts.status().includes('incomplete-backup'),
+      ),
       ...probeVerificationAlerts(current.confirmedAt, current.lastProbe, Date.now()),
     ];
     let present = true;

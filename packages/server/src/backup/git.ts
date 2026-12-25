@@ -221,6 +221,21 @@ const userContent = (path: string): boolean =>
 const pointer = (path: string): boolean => /(^|\/)(gitdir|commondir)$/.test(path);
 const maximumControlFile = 1024 * 1024;
 
+// Tag failures only while reading the source, never while writing staging.
+export class GitSourceError extends Error {
+  constructor(readonly original: unknown) {
+    super('Cannot read Git source');
+  }
+}
+async function* gitSource<T>(source: AsyncIterable<T>, compact: boolean) {
+  try {
+    yield* source;
+  } catch (error) {
+    if (!compact) throw error;
+    throw new GitSourceError(error);
+  }
+}
+
 /** Call while holding the lifecycle barrier. Staging is outside every sandbox mount. */
 export async function freezeGitDirectory(
   projectRoot: string,
@@ -245,18 +260,26 @@ export async function freezeGitDirectory(
     await chmod(directory, 0o700);
     await mkdir(result.userFiles, { mode: 0o700 });
     await mkdir(result.git, { mode: 0o700 });
-    source = await openBackupPath(projectRoot, gitPath, true);
-    for await (const entry of captureTree(`/proc/self/fd/${source.fd}/.`, {
-      prefix: 'git',
-      compactRestore: compact,
-      signal,
-      excludeRegenerable: false,
-      requireStableIdentity: true,
-      onExcluded: () => {
-        result.findings.push('control-socket');
-        result.status = 'not-validated';
-      },
-    })) {
+    try {
+      source = await openBackupPath(projectRoot, gitPath, true);
+    } catch (error) {
+      if (!compact) throw error;
+      throw new GitSourceError(error);
+    }
+    for await (const entry of gitSource(
+      captureTree(`/proc/self/fd/${source.fd}/.`, {
+        prefix: 'git',
+        compactRestore: compact,
+        signal,
+        excludeRegenerable: false,
+        requireStableIdentity: true,
+        onExcluded: () => {
+          result.findings.push('control-socket');
+          result.status = 'not-validated';
+        },
+      }),
+      compact,
+    )) {
       const path = entry.path.slice(4);
       if (entry.kind === 'symlink') {
         result.findings.push(`symlink:${path}`);
@@ -273,9 +296,10 @@ export async function freezeGitDirectory(
       await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
       const file = await open(destination, 'wx', 0o600);
       try {
-        for await (const chunk of typeof entry.source === 'function'
-          ? entry.source(2)
-          : entry.source) {
+        for await (const chunk of gitSource(
+          typeof entry.source === 'function' ? entry.source(2) : entry.source,
+          compact,
+        )) {
           const work = backupWork();
           if (work) await work.call('file', chunk, { fd: file.fd });
           else await file.writeFile(chunk);
@@ -307,6 +331,7 @@ export async function freezeGitDirectory(
         }
       }
       if (pointer(path)) {
+        let writing = false;
         const control = await open(destination, constants.O_RDONLY | constants.O_NOFOLLOW);
         try {
           if ((await control.stat()).size > 4096) throw new Error('Oversized Git pointer');
@@ -329,6 +354,7 @@ export async function freezeGitDirectory(
             throw new Error('Git pointer outside project paths');
           const pinned = await openBackupPath(projectRoot, local, path.endsWith('commondir'));
           await pinned.close();
+          writing = true;
           const withinGit = relative(resolve(projectRoot, gitPath), absolute);
           if (
             path.endsWith('commondir') &&
@@ -347,7 +373,8 @@ export async function freezeGitDirectory(
             await writeFile(join(placeholder, '.git'), `gitdir: ${dirname(destination)}\n`);
             await writeFile(destination, join(placeholder, '.git') + '\n');
           } else throw new Error('Git common directory outside frozen repository');
-        } catch {
+        } catch (error) {
+          if (compact && writing) throw error;
           result.status = 'not-validated';
           result.findings.push(`unsafe-pointer:${path}`);
         } finally {
@@ -368,9 +395,11 @@ export async function freezeGitDirectory(
     }
     return result;
   } catch (error) {
+    const original = error instanceof GitSourceError ? error.original : error;
     if (
-      error instanceof BackupFileChangedError ||
-      (error as NodeJS.ErrnoException).code === 'ENOENT'
+      (!compact || error instanceof GitSourceError) &&
+      (original instanceof BackupFileChangedError ||
+        (original as NodeJS.ErrnoException)?.code === 'ENOENT')
     ) {
       result.status = 'unstable';
       result.findings.push('changed-during-freeze');

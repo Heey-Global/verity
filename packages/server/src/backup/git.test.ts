@@ -1,10 +1,26 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { cp, mkdtemp, mkdir, writeFile, readFile, rm, symlink, access } from 'node:fs/promises';
+import {
+  chmod,
+  cp,
+  mkdtemp,
+  mkdir,
+  writeFile,
+  readFile,
+  rm,
+  symlink,
+  access,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
-import { captureFrozenGit, freezeGitDirectory, runBackupGit, sanitizedGitConfig } from './git.js';
+import {
+  GitSourceError,
+  captureFrozenGit,
+  freezeGitDirectory,
+  runBackupGit,
+  sanitizedGitConfig,
+} from './git.js';
 const exec = promisify(execFile);
 const roots: string[] = [];
 afterEach(async () => {
@@ -115,4 +131,24 @@ describe('private Git backup freeze', () => {
       project,
     );
   });
+});
+it('tags only Git source permission errors, leaving staging failures fatal', async () => {
+  const { project, staging } = await fixture();
+  const index = join(project, '.git/index');
+  await chmod(index, 0);
+  try {
+    await expect(
+      freezeGitDirectory(project, '.git', staging, undefined, undefined, true),
+    ).rejects.toBeInstanceOf(GitSourceError);
+  } finally {
+    await chmod(index, 0o600);
+  }
+  await chmod(staging, 0o500);
+  try {
+    await expect(
+      freezeGitDirectory(project, '.git', staging, undefined, undefined, true),
+    ).rejects.toMatchObject({ code: 'EACCES' });
+  } finally {
+    await chmod(staging, 0o700);
+  }
 });

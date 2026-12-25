@@ -317,3 +317,18 @@ it('keeps the previous success, alerts immediately and retries incomplete backup
   await new BackupScheduler(f.dependencies).tick();
   expect(f.state()).toMatchObject({ lastSuccess, failures: 2 });
 });
+it('preserves the incomplete alert during a retry reservation and clears it on success', () => {
+  const f = fixture();
+  f.change({
+    failures: 2,
+    attempt: {
+      startedAt: f.dependencies.now(),
+      failure: { stage: 'preparation', reason: 'interrupted' },
+    },
+  });
+  expect(backupScheduleAlerts(f.state(), f.dependencies.now(), 0, true)).toContain(
+    'incomplete-backup',
+  );
+  f.change({ failures: 0, attempt: undefined, lastSuccess: f.dependencies.now() });
+  expect(backupScheduleAlerts(f.state(), f.dependencies.now(), 0, true)).toEqual([]);
+});
