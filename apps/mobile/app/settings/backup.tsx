@@ -13,6 +13,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
+import { ManualBackupCard } from '../../components/settings/backup/ManualBackupCard';
+import { diagnosticText } from '../../components/settings/backup/diagnosticText';
 import { Confetti } from '../../components/premium/Confetti';
 import { RecoveryKeyStep, removeKeyFile } from '../../components/settings/backup/RecoveryKeyStep';
 import {
@@ -66,7 +68,10 @@ function BackupView({ client }: { client: VerityClient }) {
   const [step, setStep] = useState<Step>({ kind: 'status' });
   const [watching, setWatching] = useState(false);
   // The success step watches the first capture start and finish.
-  const { state, reload } = useBackupStatus(client, { poll: watching });
+  const { state, reload } = useBackupStatus(client, {
+    poll: watching,
+    watchManual: step.kind === 'status',
+  });
   const firstDone =
     state.kind === 'ready' && state.status.available && state.status.lastSuccess != null;
   useEffect(() => {
@@ -219,6 +224,15 @@ function BackupView({ client }: { client: VerityClient }) {
 
   return (
     <SettingsScaffold title="Backup" detail state={banner} onRetry={retry}>
+      {state.kind === 'ready' && state.stale && status.manual ? (
+        <HintBox
+          title="Status unavailable"
+          message="Showing the last known status. The current backup result is unknown. We’ll keep checking."
+        />
+      ) : null}
+      {status.manual ? (
+        <ManualBackupCard status={status} manual={status.manual} client={client} reload={reload} />
+      ) : null}
       <BackupStatusView status={status} />
     </SettingsScaffold>
   );
@@ -319,18 +333,69 @@ function SetupSuccess({ status }: { status: BackupStatus | undefined }) {
 function BackupStatusView({ status }: { status: Available }) {
   const rows = backupStatusRows(status);
   const replaced = secretsKeyReplacedNotice(status);
+  // The manual action card already shows the attempt and any space warning.
+  const alerts =
+    status.manual && !status.capturing
+      ? status.alerts.filter((code) => {
+          if (
+            code === 'insufficient-space' &&
+            (status.manual?.blocked || status.manual?.insufficient)
+          )
+            return false;
+          return (
+            !status.attempt?.failure ||
+            !(
+              code === 'consecutive-failures' ||
+              (code === 'stale-backup' && status.lastSuccess == null)
+            )
+          );
+        })
+      : status.alerts;
   return (
     <>
-      {status.alerts.length > 0 ? <ProblemCard status={status} /> : null}
+      {alerts.length > 0 || (!status.manual && status.attempt?.failure) ? (
+        <ProblemCard status={status.manual ? { ...status, alerts, attempt: undefined } : status} />
+      ) : !status.manual &&
+        status.attempt &&
+        status.lastSuccess != null &&
+        !status.lastProbe &&
+        !status.capturing ? (
+        <Card stacked>
+          <CardHead
+            title="Backup complete"
+            subtitle="Your backup is ready."
+            trailing={<StatusTag intent="ready" label="Saved" />}
+          />
+          <Text variant="bodySmall" tone="muted">
+            Run a restore test to check that your backup and recovery key work together.
+          </Text>
+        </Card>
+      ) : null}
       {replaced ? <HintBox title={replaced.title} message={replaced.message} /> : null}
       <SettingsGroup title="Status">
         <Group>
+          {status.attempt && !status.manual ? (
+            <Row
+              title="Last attempt started"
+              subtitle={formatBackupTime(status.attempt.startedAt)}
+              trailing={
+                <StatusDot
+                  intent={status.attempt.failure ? 'needsSetup' : 'ready'}
+                  label={status.attempt.failure ? 'Failed' : 'Succeeded'}
+                />
+              }
+            />
+          ) : null}
           {rows.map((row) => (
             <Row
               key={row.title}
-              title={row.title}
+              title={
+                row.title === 'Last backup' && (status.attempt || status.manual)
+                  ? 'Last successful backup'
+                  : row.title
+              }
               trailing={
-                row.title === 'Next backup' ? (
+                row.title === 'Next backup' || (status.manual && row.title === 'Last backup') ? (
                   <Text variant="body" tone="muted">
                     {row.value}
                   </Text>
@@ -344,17 +409,15 @@ function BackupStatusView({ status }: { status: Available }) {
       </SettingsGroup>
       <SettingsGroup title="Actions">
         <Group>
-          <Row
-            leading={{ icon: 'check-square' }}
-            title="Test restore"
-            subtitle="Checks that your backup and key work"
-            navigates
-            onPress={() => router.push('/settings/backup-test' as Href)}
-          />
-        </Group>
-      </SettingsGroup>
-      <SettingsGroup title="More">
-        <Group>
+          {status.lastSuccess != null ? (
+            <Row
+              leading={{ icon: 'check-square' }}
+              title="Test restore"
+              subtitle="Checks that your backup and key work"
+              navigates
+              onPress={() => router.push('/settings/backup-test' as Href)}
+            />
+          ) : null}
           <Row
             leading={{ icon: 'sliders' }}
             title="Options"
@@ -369,18 +432,28 @@ function BackupStatusView({ status }: { status: Available }) {
 }
 
 function ProblemCard({ status }: { status: Available }) {
+  const failure = status.attempt?.failure;
+  const repeated = status.alerts.includes('consecutive-failures');
+  const details = failure ? diagnosticText(failure) : undefined;
   return (
     <Card stacked attention>
       <CardHead
-        title="Backup"
+        title={failure ? (repeated ? 'Backups keep failing' : 'Last backup failed') : 'Backup'}
         subtitle={
           status.lastSuccess != null
             ? `Last backup ${formatBackupTime(status.lastSuccess, Date.now(), { inline: true })}`
-            : 'No backup yet'
+            : 'No successful backup yet'
         }
-        trailing={<StatusTag intent="needsSetup" label="Needs attention" />}
+        trailing={<StatusTag intent="needsSetup" label={failure ? 'Failed' : 'Needs attention'} />}
       />
+      {details ? <HintBox title={details.title} message={details.message} /> : null}
       {status.alerts.map((code) => {
+        if (
+          details &&
+          (code === 'consecutive-failures' ||
+            (code === 'stale-backup' && status.lastSuccess == null))
+        )
+          return null;
         const text = backupAlertText(code);
         return <HintBox key={code} title={text.title} message={text.message} />;
       })}

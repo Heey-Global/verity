@@ -6,6 +6,23 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.139.0](https://github.com/Heey-Global/verity/compare/v4.138.2...v4.139.0) (2026-12-25)
+
+
+### Features
+
+* **server:** correlate checkout ownership and pending deletions in storage diagnostics ([#3713](https://github.com/Heey-Global/verity/issues/3713)) ([338692a](https://github.com/Heey-Global/verity/commit/338692a917d3fbc1a6a05fe97590db92ff2bcc67))
+
+
+### Bug Fixes
+
+* **backup:** report why scheduled and pre-update captures fail ([#3712](https://github.com/Heey-Global/verity/issues/3712)) ([054b2f5](https://github.com/Heey-Global/verity/commit/054b2f5aa7df7f39d862262538b4a7131e7e4866))
+* **deps:** update dependency @agentclientprotocol/claude-agent-acp to v0.119.0 ([#3719](https://github.com/Heey-Global/verity/issues/3719)) ([ba5daec](https://github.com/Heey-Global/verity/commit/ba5daecf95fe315e5bbe12b42c4cb8876eb2c91a))
+* **deps:** update dependency @fastify/rate-limit to v11.3.1 ([#3716](https://github.com/Heey-Global/verity/issues/3716)) ([78a5fe5](https://github.com/Heey-Global/verity/commit/78a5fe5b49cbd6ae00bd41b5bb9d0a337be32974))
+* **deps:** update dependency expo-server-sdk to v8.1.0 ([#3720](https://github.com/Heey-Global/verity/issues/3720)) ([26762d5](https://github.com/Heey-Global/verity/commit/26762d5a963a88430b97a23d9ec6e2f879a6585e))
+* **deps:** update dependency minimatch to v11.0.21 ([#3717](https://github.com/Heey-Global/verity/issues/3717)) ([b93a287](https://github.com/Heey-Global/verity/commit/b93a287c9023d3dc034d67ea82d352051d041daf))
+* **server:** retry missed deletion slots without failure backoff and distinguish cleanup blockers ([#3710](https://github.com/Heey-Global/verity/issues/3710)) ([0ea8863](https://github.com/Heey-Global/verity/commit/0ea8863bced65a1ebc1faeca3bf06374c5944b36))
+
 ## [4.138.2](https://github.com/Heey-Global/verity/compare/v4.138.1...v4.138.2) (2026-12-24)
 
 

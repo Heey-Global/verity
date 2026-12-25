@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.103.5](https://github.com/Heey-Global/verity/compare/mobile-v1.103.4...mobile-v1.103.5) (2026-12-25)
+
+
+### Bug Fixes
+
+* **backup:** report why scheduled and pre-update captures fail ([#3712](https://github.com/Heey-Global/verity/issues/3712)) ([054b2f5](https://github.com/Heey-Global/verity/commit/054b2f5aa7df7f39d862262538b4a7131e7e4866))
+* **deps:** update dependency @agentclientprotocol/claude-agent-acp to v0.119.0 ([#3719](https://github.com/Heey-Global/verity/issues/3719)) ([ba5daec](https://github.com/Heey-Global/verity/commit/ba5daecf95fe315e5bbe12b42c4cb8876eb2c91a))
+* **deps:** update dependency @fastify/rate-limit to v11.3.1 ([#3716](https://github.com/Heey-Global/verity/issues/3716)) ([78a5fe5](https://github.com/Heey-Global/verity/commit/78a5fe5b49cbd6ae00bd41b5bb9d0a337be32974))
+* **deps:** update dependency expo-server-sdk to v8.1.0 ([#3720](https://github.com/Heey-Global/verity/issues/3720)) ([26762d5](https://github.com/Heey-Global/verity/commit/26762d5a963a88430b97a23d9ec6e2f879a6585e))
+* **deps:** update dependency minimatch to v11.0.21 ([#3717](https://github.com/Heey-Global/verity/issues/3717)) ([b93a287](https://github.com/Heey-Global/verity/commit/b93a287c9023d3dc034d67ea82d352051d041daf))
+
 ## [1.103.4](https://github.com/Heey-Global/verity/compare/mobile-v1.103.3...mobile-v1.103.4) (2026-12-24)
 
 

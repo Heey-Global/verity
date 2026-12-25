@@ -1,0 +1,51 @@
+import { stat } from 'node:fs/promises';
+import { BACKUP_RESERVE, type BackupDestination } from './destination.js';
+import type { BackupOperationalAlerts } from './operational-alerts.js';
+
+// A different filesystem may still share the same physical disk.
+export async function sharesServerDisk(destination: BackupDestination, root: string) {
+  const source = await stat(root);
+  const target = await stat(destination.pinnedPath() + '/.');
+  return source.dev === target.dev ? true : null;
+}
+
+type Capacity = Awaited<ReturnType<BackupDestination['capacity']>>;
+// Share both the read and its timeout until the underlying operation settles.
+const pending = new WeakMap<BackupDestination, Promise<Capacity | null>>();
+function capacityOf(destination: BackupDestination) {
+  const active = pending.get(destination);
+  if (active) return active;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const result = destination
+    .capacity()
+    .catch(() => null)
+    .finally(() => {
+      clearTimeout(timer);
+      pending.delete(destination);
+    });
+  const work = Promise.race([
+    result,
+    new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 1000);
+    }),
+  ]);
+  pending.set(destination, work);
+  return work;
+}
+export async function manualCapacity(
+  destination: BackupDestination,
+  shared: boolean | null,
+  alerts: BackupOperationalAlerts,
+) {
+  const capacity = await capacityOf(destination);
+  const sameDisk = capacity ? shared : null;
+  const bytes = alerts.requiredBytes();
+  const at = alerts.estimateTime();
+  return {
+    availableBytes: capacity?.availableBytes.toString() ?? null,
+    estimate: at === null ? null : { bytes: bytes.toString(), at },
+    insufficient: !!capacity && capacity.availableBytes < bytes + BACKUP_RESERVE,
+    blocked: !!capacity && capacity.availableBytes < BACKUP_RESERVE,
+    sameDisk,
+  };
+}

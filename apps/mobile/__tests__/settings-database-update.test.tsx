@@ -382,9 +382,15 @@ describe('the backup before an upgrade', () => {
     const { requestPostgresUpgrade, key } = await startWithBackup(getServerDatabase);
     getServerDatabase.mockResolvedValue({
       ...on18,
-      preparation: preparation({ idempotencyKey: key, state: 'failed', failure: 'backup-failed' }),
+      preparation: preparation({
+        idempotencyKey: key,
+        state: 'failed',
+        failure: 'backup-failed',
+        diagnostic: { stage: 'identity', reason: 'identity-timeout' },
+      }),
     });
     expect(await screen.findByText('Backup failed', {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByText('Identity check timed out')).toBeTruthy();
     expect(screen.getByText(/Verity is still running on PostgreSQL 18/)).toBeTruthy();
     requestPostgresUpgrade.mockResolvedValue(accepted(operation('requested', 'preparing')));
     await fireEvent.press(screen.getByText('Upgrade without backup'));

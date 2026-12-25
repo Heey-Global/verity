@@ -1,3 +1,4 @@
+import { recordFailure, type Attempt, type CaptureStage } from './diagnostics.js';
 export const DEFAULT_BACKUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const BACKUP_RUN_TIMEOUT_MS = 6 * 60 * 60 * 1000;
 const FIRST_RETRY_MS = 15 * 60 * 1000;
@@ -6,6 +7,7 @@ export interface BackupScheduleState {
   intervalMs: number;
   paused: boolean;
   lastSuccess: number | null;
+  attempt?: Attempt | undefined;
   lastAttempt: number | null;
   failures: number;
 }
@@ -14,10 +16,15 @@ export interface BackupScheduleDependencies {
   update: (
     change: (state: BackupScheduleState) => BackupScheduleState,
   ) => Promise<BackupScheduleState>;
-  capture: (signal: AbortSignal) => Promise<void>;
+  capture: (
+    signal: AbortSignal,
+    stage: (value: CaptureStage) => void,
+    kind: 'manual' | 'scheduled',
+  ) => Promise<void>;
   maintain: () => Promise<void>;
   syncRevocations: () => Promise<void>;
   now?: () => number;
+  shutdown?: AbortSignal;
 }
 export function validateScheduleState(state: BackupScheduleState): void {
   if (
@@ -48,21 +55,60 @@ export function backupScheduleAlerts(
   return alerts;
 }
 
+/** Resolves when `work` settles either way; rejects once `signal` aborts first. */
+export function settledUnlessAborted(work: Promise<unknown>, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = (): void => {
+      try {
+        signal.throwIfAborted();
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    };
+    if (signal.aborted) return abort();
+    signal.addEventListener('abort', abort, { once: true });
+    // The listener goes with the wait, so repeated waits do not pile up on the signal.
+    void work
+      .catch(() => undefined)
+      .then(() => {
+        signal.removeEventListener('abort', abort);
+        resolve();
+      });
+  });
+}
+
+export function nextAttemptAt(state: BackupScheduleState): number | null {
+  if (state.paused) return null;
+  const backoff = Math.min(
+    FIRST_RETRY_MS * 2 ** Math.min(state.failures - 1, 10),
+    state.intervalMs,
+  );
+  const next =
+    state.failures > 0 && state.lastAttempt !== null
+      ? state.lastAttempt + backoff
+      : (state.lastSuccess ?? -state.intervalMs) + state.intervalMs;
+  return next;
+}
+
 /** Tick from the Server timer. Persisted attempts survive restart; one overdue run catches up. */
 export class BackupScheduler {
   private active: Promise<void> | undefined;
-  private capturingNow = false;
+  private started: number | null = null;
+  get startedAt(): number | null {
+    return this.started;
+  }
   private readonly now: () => number;
   constructor(private readonly dependencies: BackupScheduleDependencies) {
     this.now = dependencies.now ?? Date.now;
   }
-  /** True only while a capture runs, not during revocation sync or maintenance. */
+  /** True only while an attempt is reserved or running. */
   get capturing(): boolean {
-    return this.capturingNow;
+    return this.started !== null;
   }
-  tick(): Promise<void> {
-    if (this.active) return this.active;
-    const active = this.runTick();
+  tick(manual?: (startedAt: number) => void): Promise<void> {
+    if (this.active)
+      return manual ? Promise.reject(new Error('Backup already running')) : this.active;
+    const active = this.runTick(manual);
     this.active = active;
     void active
       .finally(() => {
@@ -71,53 +117,81 @@ export class BackupScheduler {
       .catch(() => undefined);
     return active;
   }
-  private async runTick(): Promise<void> {
+  private async runTick(manual?: (startedAt: number) => void): Promise<void> {
     // Pausing capture must never pause revocation durability.
-    await this.dependencies.syncRevocations();
+    if (!manual) await this.dependencies.syncRevocations();
     const state = await this.dependencies.load();
     validateScheduleState(state);
-    if (state.paused) return;
+
     const now = this.now();
     const due = (state: BackupScheduleState): boolean => {
-      const backoff = Math.min(
-        FIRST_RETRY_MS * 2 ** Math.min(state.failures - 1, 10),
-        state.intervalMs,
-      );
-      const next =
-        state.failures > 0 && state.lastAttempt !== null
-          ? state.lastAttempt + backoff
-          : (state.lastSuccess ?? -state.intervalMs) + state.intervalMs;
-      return !state.paused && now >= next;
+      const next = nextAttemptAt(state);
+      return !!manual || (next !== null && now >= next);
     };
     if (!due(state)) return;
     // Reserve an attempt before starting work. A crash is retried after the first backoff.
     let reserved = false;
-    const started = await this.dependencies.update((current) => {
-      validateScheduleState(current);
-      if (!due(current)) return current;
-      reserved = true;
-      return {
-        ...current,
-        lastAttempt: now,
-        failures: Math.min(current.failures + 1, 1000000),
-      };
-    });
-    if (!reserved || started.paused) return;
-    this.capturingNow = true;
+    let finished: BackupScheduleState;
+    this.started = now;
     try {
-      const signal = AbortSignal.timeout(BACKUP_RUN_TIMEOUT_MS);
-      await this.dependencies.capture(signal);
-      signal.throwIfAborted();
-    } catch {
-      // The attempt was durably recorded already. Never prune after a failed capture.
-      return;
+      await this.dependencies.update((current) => {
+        validateScheduleState(current);
+        if (!due(current)) return current;
+        reserved = true;
+        return {
+          ...current,
+          lastAttempt: now,
+          attempt: { startedAt: now, failure: { stage: 'preparation', reason: 'interrupted' } },
+          failures: Math.min(current.failures + 1, 1000000),
+        };
+      });
+      if (!reserved) return;
+      manual?.(now);
+
+      const timeout = AbortSignal.timeout(BACKUP_RUN_TIMEOUT_MS);
+      const signal = this.dependencies.shutdown
+        ? AbortSignal.any([timeout, this.dependencies.shutdown])
+        : timeout;
+      let stage: CaptureStage = 'preparation';
+      try {
+        // Include manual preparation failures in the acknowledged attempt.
+        if (manual) {
+          // Revocation delivery is shared with the outbox. Bound our wait without
+          // cancelling publication, and propagate any delivery error before capture.
+          const sync = this.dependencies.syncRevocations();
+          await settledUnlessAborted(sync, signal);
+          await sync;
+          signal.throwIfAborted();
+        }
+        await this.dependencies.capture(
+          signal,
+          (value) => {
+            stage = value;
+          },
+          manual ? 'manual' : 'scheduled',
+        );
+        timeout.throwIfAborted();
+      } catch (error) {
+        const failure = recordFailure(manual ? 'manual' : 'scheduled', now, error, stage, signal);
+        await this.dependencies.update((current) => ({
+          ...current,
+          attempt: { startedAt: now, failure },
+        }));
+        // The attempt was durably recorded already. Never prune after a failed capture.
+        return;
+      }
+      finished = await this.dependencies.update((current) => {
+        validateScheduleState(current);
+        return {
+          ...current,
+          attempt: { startedAt: now, failure: null },
+          lastSuccess: this.now(),
+          failures: 0,
+        };
+      });
     } finally {
-      this.capturingNow = false;
+      this.started = null;
     }
-    const finished = await this.dependencies.update((current) => {
-      validateScheduleState(current);
-      return { ...current, lastSuccess: this.now(), failures: 0 };
-    });
     // A pause selected during capture also prevents its subsequent retention and GC.
     if (!finished.paused) await this.dependencies.maintain();
   }

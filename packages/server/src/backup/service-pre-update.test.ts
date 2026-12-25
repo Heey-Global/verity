@@ -1,3 +1,4 @@
+import { BackupDestination } from './destination.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -130,7 +131,7 @@ it('waits for a scheduled capture instead of failing beside it', async () => {
 it('reports a failed capture and takes no snapshot while backups are paused', async () => {
   const backup = await configuredService();
   captureInstallation.mockRejectedValueOnce(new Error('destination is full'));
-  await expect(backup.capturePreUpdate()).rejects.toThrow('destination is full');
+  await expect(backup.capturePreUpdate()).rejects.toThrow('Pre-update backup failed: unknown');
   expect((await backup.status()).lastSuccess).toBeNull();
   await backup.setPaused(true);
   expect(await backup.takesPreUpdateSnapshots()).toBe(false);
@@ -150,6 +151,73 @@ it('gives up when the caller aborts the wait', async () => {
   const controller = new AbortController();
   const waiting = backup.capturePreUpdate(controller.signal);
   controller.abort(new Error('upgrade cancelled'));
-  await expect(waiting).rejects.toThrow('upgrade cancelled');
+  await expect(waiting).rejects.toThrow('interrupted');
   expect(captureInstallation).toHaveBeenCalledOnce();
+});
+
+it('acknowledges a paused manual run before completion and refuses overlapping work', async () => {
+  const backup = await configuredService();
+  await backup.setPaused(true);
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  captureInstallation.mockImplementationOnce(async (input) => {
+    expect(input.kind).toBe('manual');
+    await input.onEstimate?.(12345n);
+    await pending;
+    return undefined as never;
+  });
+  const first = backup.startManual();
+  expect(await backup.startManual()).toBe('busy');
+  const startedAt = await first;
+  try {
+    expect(typeof startedAt).toBe('number');
+    await vi.waitFor(async () =>
+      expect((await backup.status()).manual).toMatchObject({
+        startedAt,
+        nextAttemptAt: null,
+        sameDisk: true,
+        estimate: { bytes: '12345' },
+      }),
+    );
+    expect(await backup.startManual()).toBe('busy');
+  } finally {
+    finish();
+  }
+  await vi.waitFor(async () =>
+    expect(await backup.status()).toMatchObject({
+      paused: true,
+      capturing: false,
+      attempt: { startedAt, failure: null },
+      lastSuccess: expect.any(Number),
+    }),
+  );
+  expect(captureInstallation).toHaveBeenCalledOnce();
+});
+it('blocks only known reserve shortfalls before reservation', async () => {
+  const backup = await configuredService();
+  vi.spyOn(BackupDestination.prototype, 'capacity').mockResolvedValue({
+    availableBytes: 1n,
+    nearlyFull: true,
+  });
+  expect((await backup.status()).manual).toMatchObject({
+    availableBytes: '1',
+    blocked: true,
+    insufficient: true,
+  });
+  expect(await backup.startManual()).toBe('space');
+  expect((await backup.status()).attempt).toBeUndefined();
+  expect(captureInstallation).not.toHaveBeenCalled();
+});
+
+it('keeps status available when destination capacity stalls and coalesces polls', async () => {
+  const backup = await configuredService();
+  const read = vi
+    .spyOn(BackupDestination.prototype, 'capacity')
+    .mockImplementation(() => new Promise(() => {}));
+  const results = await Promise.all([backup.status(), backup.status()]);
+  expect(read).toHaveBeenCalledOnce();
+  for (const status of results)
+    expect(status.manual).toMatchObject({ availableBytes: null, sameDisk: null, blocked: false });
 });

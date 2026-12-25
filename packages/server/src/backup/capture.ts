@@ -29,6 +29,7 @@ export interface CaptureInventory {
   activeTurns: string[];
 }
 export interface CompleteCaptureOptions {
+  onStage?: (stage: import('./diagnostics.js').CaptureStage) => void;
   root: string;
   identityRoot: string;
   caCiphertext: string;
@@ -89,6 +90,7 @@ export async function captureInstallation(
 async function captureInRun(options: CompleteCaptureOptions, run: string): Promise<BackupManifest> {
   const { signal, lifecycle } = options;
   signal.throwIfAborted();
+  options.onStage?.('destination');
   await options.destination.assertWritable();
   const startedAt = new Date().toISOString();
   const barrierStarted = performance.now();
@@ -123,9 +125,11 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
   try {
     const lease = await lifecycle.beginCapture(async () => {
       signal.throwIfAborted();
+      options.onStage?.('database');
       const client = await options.connect();
       database = await beginDatabaseExport(client);
       metadata.databaseAt = database.catalog.capturedAt;
+      options.onStage?.('inventory');
       const inventory = await options.inventory(client);
       metadata.projects = inventory.projects.map((project) => ({
         ...project,
@@ -137,11 +141,13 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
       }));
       metadata.activeTurns = inventory.activeTurns;
       const discoveries: { path: string; kind: 'directory' | 'file' | 'symlink' }[] = [];
+      options.onStage?.('database');
       let estimate = 0n;
       const databaseSize = await client.query<{ bytes: string }>(
         'SELECT pg_database_size(current_database())::text AS bytes',
       );
       estimate += BigInt(databaseSize.rows[0]!.bytes);
+      options.onStage?.('files');
       for (const scope of DATA_SCOPES) {
         for await (const entry of captureTree(join(options.root, scope), {
           prefix: scope,
@@ -154,6 +160,7 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
             estimate += entry.sizeBytes ?? 0n;
         }
       }
+      options.onStage?.('git');
       for (const discovery of discoveries) {
         signal.throwIfAborted();
         if (discovery.kind === 'file') continue; // Restored pointers are checked again before any Git command.
@@ -185,12 +192,14 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
             estimate += entry.sizeBytes ?? 0n;
         frozen.push({ path: discovery.path, projectId: project.id, repoKey, copy });
       }
+      options.onStage?.('destination');
       await options.onEstimate?.(estimate);
       await options.destination.assertWritable(estimate);
       metadata.barrierMs = performance.now() - barrierStarted;
       return { projectIds: metadata.projects.map((project) => project.id), value: undefined };
     });
     release = lease.release;
+    options.onStage?.('git');
     for (const git of frozen) {
       for (let attempt = 1; git.copy.status === 'unstable' && attempt < 3; attempt++) {
         signal.throwIfAborted();
@@ -220,8 +229,10 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
       metadata.exclusions.push({ path, bytes: String(bytes) });
     };
     async function* entries(): AsyncGenerator<CaptureEntry> {
+      options.onStage?.('database');
       yield* database!.files;
       // COPY is fully consumed before opening live file sources; all project leases remain held.
+      options.onStage?.('files');
       for (const scope of DATA_SCOPES)
         yield* captureTree(join(options.root, scope), {
           prefix: scope,
@@ -241,6 +252,7 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
           onExcluded,
         });
       }
+      options.onStage?.('identity');
       const identity = new Map<string, Buffer>();
       for (const name of IDENTITY_FILES)
         identity.set(name, await bytesAt(join(options.identityRoot, name), 1024 * 1024));
@@ -294,6 +306,7 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
         if (project) project.bytes = String(BigInt(project.bytes) + size);
       }
     }
+    options.onStage?.('publication');
     return await options.repository.capture(
       measured(),
       {
@@ -304,6 +317,7 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
       },
       () => {
         signal.throwIfAborted();
+        options.onStage?.('publication');
         metadata.finishedAt = new Date().toISOString();
         for (const project of metadata.projects)
           if (BigInt(project.bytes) > 2n * 1024n ** 3n)

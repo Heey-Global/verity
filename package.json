@@ -66,7 +66,7 @@
     "render:mockups": "node scripts/render-mockups.mjs"
   },
   "devDependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.118.1",
+    "@agentclientprotocol/claude-agent-acp": "0.119.0",
     "@agentclientprotocol/codex-acp": "2.16.1",
     "@devcontainers/cli": "0.93.0",
     "@eslint/js": "10.0.1",
@@ -98,7 +98,7 @@
     "release-please": "17.13.1",
     "semver": "7.8.6",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.76.0",
+    "typescript-eslint": "8.77.0",
     "uuid": "14.0.3",
     "vitest": "5.1.2",
     "ws": "8.23.4",

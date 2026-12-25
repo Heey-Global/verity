@@ -2,6 +2,7 @@ import { isBackupRecipient } from '@verity/vault';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { attemptSchema, type Attempt } from './diagnostics.js';
 import { z } from 'zod';
 import { readBounded, writeDurable } from './repository.js';
 import { withRepositoryLock } from './repository-lock.js';
@@ -91,6 +92,51 @@ export class BackupStateStore {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw new Error('Backup state is invalid; setup and writes are disabled', { cause: error });
+    }
+  }
+  // The format-1 state is strict on older servers. Diagnostics must never
+  // invalidate that file, even if a server rolls back or a write is torn.
+  async saveAttempt(state: BackupState, attempt: Attempt): Promise<void> {
+    await writeDurable(
+      join(this.root, 'last-attempt'),
+      Buffer.from(
+        JSON.stringify({
+          ...this.anchor(state),
+          attempt: attemptSchema.parse(attempt),
+        }),
+      ),
+      false,
+    );
+  }
+  private anchor(state: BackupState) {
+    return {
+      installationId: state.installationId,
+      generation: state.keyGeneration,
+      lastAttempt: state.schedule.lastAttempt,
+      lastSuccess: state.schedule.lastSuccess,
+      failures: state.schedule.failures,
+    };
+  }
+  async loadAttempt(state: BackupState): Promise<Attempt | undefined> {
+    try {
+      const data: unknown = JSON.parse(
+        (await readBounded(join(this.root, 'last-attempt'), 1024)).toString('utf8'),
+      );
+      const anchor = this.anchor(state);
+      return z
+        .object({
+          installationId: z.literal(anchor.installationId),
+          generation: z.literal(anchor.generation),
+          lastAttempt: z.literal(anchor.lastAttempt),
+          lastSuccess: z.literal(anchor.lastSuccess),
+          failures: z.literal(anchor.failures),
+          attempt: attemptSchema,
+        })
+        .strict()
+        .parse(data).attempt;
+    } catch {
+      // Missing, unrelated or damaged diagnostics never hide backup health.
+      return undefined;
     }
   }
   async create(state: BackupState): Promise<void> {

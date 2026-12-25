@@ -11,7 +11,9 @@ import {
   type ServerDatabase,
   type VerityClient,
 } from '@verity/mobile';
-import { useFocusEffect } from 'expo-router';
+import { diagnosticText } from './backup/diagnosticText';
+import { formatBackupTime } from './backup/backupText';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
@@ -209,6 +211,7 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
   const last = database.upgrade;
   const preparation = database.preparation;
   const tag = TAGS[card.tag];
+  const issue = preparation?.diagnostic ? diagnosticText(preparation.diagnostic) : undefined;
   return (
     <SettingsGroup title="Database">
       <Card stacked divided>
@@ -248,8 +251,29 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
           tracking === undefined ? (
             <HintBox
               title={`The upgrade to PostgreSQL ${String(preparation.toMajor)} did not start`}
-              message={PREPARATION_FAILURES[preparation.failure ?? 'updater-unavailable']}
-            />
+              message={
+                issue
+                  ? formatBackupTime(Date.parse(preparation.updatedAt)) +
+                    ' · ' +
+                    issue.title +
+                    '. Nothing changed.'
+                  : PREPARATION_FAILURES[preparation.failure ?? 'updater-unavailable']
+              }
+            >
+              {issue ? (
+                <>
+                  <Text variant="bodySmall" tone="muted">
+                    {issue.message} Confirm a successful backup before you retry.
+                  </Text>
+                  <Button
+                    label="View backup status"
+                    variant="text"
+                    size="compact"
+                    onPress={() => router.push('/settings/backup')}
+                  />
+                </>
+              ) : null}
+            </HintBox>
           ) : null}
           {last?.phase === 'reverted' && running?.major === last.fromMajor ? (
             <HintBox

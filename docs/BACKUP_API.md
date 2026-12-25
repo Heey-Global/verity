@@ -13,6 +13,7 @@ use `Cache-Control: no-store`.
 | Method and path | Request | Successful response |
 | --- | --- | --- |
 | `GET /api/backups/status` | None | Availability and, when available, configuration status |
+| `POST /api/backups/start` | `{}` | `202` with `{ startedAt }` after reservation |
 | `POST /api/backups/setup` | None | `{ id, recoveryKey, expiresAt }` |
 | `POST /api/backups/setup/confirm` | `{ id, recoveryKey }` | `{ ok: true }` |
 | `POST /api/backups/setup/cancel` | None | `{ ok: true }` |
@@ -31,10 +32,26 @@ fields retain their values, including changes made during capture. Status includ
 Retries start after 15 minutes and double up to the configured interval; restart
 performs one overdue capture, never a run for every missed slot.
 
+Configured servers advertise manual starts through the optional `manual` status.
+`startedAt` is the active capture start in Unix milliseconds or null.
+`nextAttemptAt` is the earliest automatic attempt including retry delay, zero
+when immediately due on first setup, or null while paused. A manual start skips
+this delay without changing the pause setting. It uses scheduled retention and
+the six-hour limit. Success resets failures and starts the next interval.
+The server continues after disconnect. Poll status for the outcome.
+
+`availableBytes` and `estimate.bytes` are decimal strings. Free space and
+`estimate` can each be null. `estimate.at` dates the last measurement in Unix
+milliseconds. `insufficient` warns when that estimate plus reserve would exceed
+free space. Only a known reserve shortfall sets `blocked` and rejects a start
+with 507. Capture still checks the current inventory against destination space.
+`sameDisk` is true on a shared filesystem and null when uncertain.
+Incomplete setup returns 400 and competing work returns 409. Neither counts as an attempt.
+
 Operational alerts persist as fixed codes, clear when resolved and notify only
 active installation administrators through the existing push sender. Repeated
 checks of an unchanged delivered alert do not send another notification. Destination
-and identity health checks continue while capture is paused; pausing stops capture,
+and identity health checks continue while capture is paused; pausing stops scheduled capture,
 retention and object collection, but never revocation publication. Disk pressure
 reports an actionable warning and does not authorize additional snapshot deletion.
 Missing generation catalogs or authenticated references stop maintenance rather than
@@ -59,6 +76,19 @@ or null), `capturing` (true only while a capture runs), `keyGeneration` (non-sec
 increases with each confirmed key replacement), `lastProbe` and `probe`. A setup or
 replacement confirmation for an offer that expired or was replaced returns 410 with
 `{ error: "backup key offer expired" }`; only a new offer can succeed.
+
+The optional `attempt` describes the most recent recorded capture. Its
+`startedAt` is Unix milliseconds. A null `failure` means success. On failure,
+`stage` identifies the operation and `reason` is a closed diagnostic code.
+A scheduled reservation left unfinished by a restart reports an interruption.
+Older records may lack diagnostics. Never display unknown codes verbatim.
+The PostgreSQL upgrade preparation stores its own `diagnostic` and `updatedAt`
+so later captures cannot change the cause shown for a stopped upgrade.
+Correlate the time with the server's `backup-capture-failed` event by `kind`
+(`scheduled`, `manual` or `pre-update`). The event contains no exception or file data.
+A pre-update deadline can expire while waiting for another operation, before
+any capture begins. This failure appears in upgrade preparation and the log.
+
 Before the first successful backup, `stale-backup` counts from setup, so a fresh
 setup does not report a missing backup. `lastProbe` is null until a complete probe succeeds, then
 contains the authenticated repository, sequence and completion time. It describes
@@ -104,7 +134,7 @@ return 409 with a generic error. The global authentication gate rejects missing
 or revoked paired-device credentials before these handlers run. Clients must not
 infer successful setup from a failed request; reload status before retrying.
 
-This contract does not expose restore, device review or manual capture yet.
+This contract does not expose restore or device review yet.
 These operations require their complete server and installer adapters.
 
 ## Restore probe jobs
