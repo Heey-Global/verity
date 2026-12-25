@@ -148,7 +148,11 @@ this is acceptance of work, not successful verification.
 
 The job contains `id`, `installationId`, `status`, `phase`, `startedAt`,
 `finishedAt`, `snapshot` and `error`, plus the record format version. Times use
-Unix milliseconds. `snapshot` is null until selection completes. Phases are
+Unix milliseconds. `snapshot` is null until selection completes. For both
+`probe.snapshot` and `lastProbe`, an absent nested `format` denotes V1.
+Compact verification records carry `format: 2` alongside repository and sequence.
+The job's own record version is independent. A result must match all three
+selection fields before it counts as verified. Phases are
 `selecting`, `release`, `staging`, `identity`, `git`, `database`, `revocations` and
 `cleanup`; they are milestones, not percentage estimates. Status is `running`,
 `cancelling`, `succeeded`, `failed`, `cancelled` or `interrupted`. Errors contain

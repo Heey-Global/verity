@@ -334,6 +334,7 @@ describe.skipIf(!adminUrl)('integrated capture components with PostgreSQL', () =
           await probeOptions.checkRelease(snapshot, architecture);
         },
       });
+      expect(compact.format).toBe(2);
       expect(compact.deploymentId).toBe('deployment-fixture');
       expect(compact.files).toBeGreaterThan(0);
       await expect(probeSnapshot({ ...probeOptions, format: 2, kind: 'manual' })).rejects.toThrow(
@@ -349,6 +350,7 @@ describe.skipIf(!adminUrl)('integrated capture components with PostgreSQL', () =
         }),
       ).rejects.toThrow('unsupported image');
       const report = await probeSnapshot(probeOptions);
+      expect(report.format).toBe(1);
       expect(report.deploymentId).toBe('deployment-fixture');
       expect(report.files).toBe(manifest.files.length);
       expect(report.warnings).toEqual([]);

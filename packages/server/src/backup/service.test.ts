@@ -214,6 +214,7 @@ it('commits only after identity confirmation, skips abandoned repositories and s
       entered();
       await blocked;
       return {
+        format: request.format ?? 1,
         repository: request.repository,
         sequence: request.sequence,
         finishedAt: new Date().toISOString(),

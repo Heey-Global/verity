@@ -241,6 +241,7 @@ export class BackupService {
               await state.update((current) => ({
                 ...current,
                 lastProbe: {
+                  ...(result.format === 2 ? { format: result.format } : {}),
                   repository: result.repository,
                   sequence: result.sequence,
                   finishedAt: Date.now(),

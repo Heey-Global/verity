@@ -125,7 +125,9 @@ export function createProbeExecution(
             signal,
           )
         : await newestProbeSnapshot(root, job.installationId, signal);
-      await selected(target.repository, target.sequence);
+      if ('format' in target && target.format === 2)
+        await selected(target.repository, target.sequence, target.format);
+      else await selected(target.repository, target.sequence);
       const stagingParent = staging(job);
       await mkdir(stagingParent, { recursive: true, mode: 0o700 });
       return probeSnapshot({

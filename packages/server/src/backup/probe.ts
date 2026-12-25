@@ -33,6 +33,7 @@ export interface BackupProbeOptions {
   ) => Promise<void>;
 }
 export interface BackupProbeResult {
+  format: 1 | 2;
   repository: string;
   sequence: number;
   finishedAt: string;
@@ -136,6 +137,7 @@ export async function probeSnapshot(options: BackupProbeOptions): Promise<Backup
     );
     options.signal?.throwIfAborted();
     return {
+      format: manifest.format,
       repository: manifest.repository,
       sequence: manifest.sequence,
       finishedAt: new Date().toISOString(),

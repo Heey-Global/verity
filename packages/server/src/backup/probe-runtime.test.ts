@@ -180,8 +180,9 @@ it('only probes the explicitly configured compact generation and never falls bac
       async () => f.root,
       'amd64',
     );
+    const selected = vi.fn();
     const run = () =>
-      compact.execute(f.job, recoveryKey, new AbortController().signal, vi.fn(), vi.fn());
+      compact.execute(f.job, recoveryKey, new AbortController().signal, vi.fn(), selected);
     await expect(run()).rejects.toThrow();
     expect(fake.probe).not.toHaveBeenCalled();
     const store = new CompactStore(f.root, join(f.root, 'private'), f.repository, host);
@@ -192,6 +193,7 @@ it('only probes the explicitly configured compact generation and never falls bac
       })(),
     );
     await run();
+    expect(selected).toHaveBeenCalledWith(f.repository, 7, 2);
     expect(fake.probe).toHaveBeenCalledWith(
       expect.objectContaining({ format: 2, repository: f.repository, sequence: 7, kind: 'manual' }),
     );

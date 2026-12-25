@@ -25,6 +25,7 @@ async function fixture() {
   let work: Promise<unknown> | undefined;
   let busy = false;
   const result: BackupProbeResult = {
+    format: 1,
     repository: installationId + '-r1',
     sequence: 1,
     finishedAt: new Date().toISOString(),
@@ -83,11 +84,11 @@ it('accepts a key-free durable job and commits verification only after execution
     f.execute.mockImplementationOnce(async (job, key, signal, phase, selected) => {
       expect(key).toBe('private-recovery-key');
       expect(JSON.parse(await readFile(join(f.root, 'probe-job'), 'utf8')).id).toBe(job.id);
-      await selected(f.result.repository, 1);
+      await selected(f.result.repository, 1, 2);
       await phase('staging');
       await done.promise;
       signal.throwIfAborted();
-      return f.result;
+      return { ...f.result, format: 2 };
     });
     const job = await f.manager.start('private-recovery-key');
     expect(job.status).toBe('running');
@@ -97,7 +98,7 @@ it('accepts a key-free durable job and commits verification only after execution
     await f.idle();
     expect(f.manager.status(job.id)).toMatchObject({
       status: 'succeeded',
-      snapshot: { repository: f.result.repository, sequence: 1 },
+      snapshot: { repository: f.result.repository, sequence: 1, format: 2 },
     });
     expect(f.cleanup.mock.invocationCallOrder[0]).toBeLessThan(
       f.verified.mock.invocationCallOrder[0]!,
@@ -302,8 +303,9 @@ it('keeps synthetic keys out of all job files and captured logs across success, 
   try {
     for (const outcome of ['success', 'failure', 'cancel'] as const) {
       const started = deferred();
-      f.execute.mockImplementationOnce(async (_job, key, signal) => {
+      f.execute.mockImplementationOnce(async (_job, key, signal, _phase, selected) => {
         expect(key).toBe(secret);
+        if (outcome === 'success') await selected(f.result.repository, 1);
         started.resolve();
         if (outcome === 'cancel')
           await new Promise<void>((resolve) =>
@@ -327,6 +329,26 @@ it('keeps synthetic keys out of all job files and captured logs across success, 
     expect((await readFile('/proc/self/cmdline')).includes(Buffer.from(secret))).toBe(false);
   } finally {
     for (const spy of spies) spy.mockRestore();
+    await f.remove();
+  }
+});
+
+it('refuses a V1 result for the same sequence selected in V2', async () => {
+  const f = await fixture();
+  try {
+    f.execute.mockImplementationOnce(async (_job, _key, _signal, _phase, selected) => {
+      await selected(f.result.repository, 1, 2);
+      return f.result;
+    });
+    await f.manager.start('secret');
+    await f.idle();
+    expect(f.verified).not.toHaveBeenCalled();
+    const reopened = await BackupProbeJobs.open(f.deps);
+    expect(reopened.status()).toMatchObject({
+      status: 'failed',
+      snapshot: { format: 2, sequence: 1 },
+    });
+  } finally {
     await f.remove();
   }
 });

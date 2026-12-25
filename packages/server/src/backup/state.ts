@@ -40,6 +40,7 @@ const schema = z
       .strict(),
     lastProbe: z
       .object({
+        format: z.literal(2).optional(),
         repository: z.string().max(128),
         sequence: z.number().int().positive(),
         finishedAt: z.number().int().nonnegative(),
