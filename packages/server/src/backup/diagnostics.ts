@@ -1,3 +1,4 @@
+import { StagingSpaceError } from './compact-space.js';
 import { z } from 'zod';
 import { IncompleteBackupError, BackupFileChangedError } from './capture-errors.js';
 import { BackupSpaceError, BackupDestinationError } from './destination.js';
@@ -65,6 +66,7 @@ export function diagnose(error: unknown, stage: CaptureStage, signal?: AbortSign
         : 'interrupted';
     if (error instanceof IncompleteBackupError) return 'incomplete';
     if (error instanceof BackupDestinationError) return 'destination-unavailable';
+    if (error instanceof StagingSpaceError) return 'staging-space';
     if (error instanceof BackupSpaceError) return 'space';
     if (error instanceof BackupLockBusyError || message === 'Backup repository lock lost')
       return 'repository-locked';

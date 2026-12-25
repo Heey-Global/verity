@@ -1,3 +1,4 @@
+import { CompactEstimate } from './compact-space.js';
 import { CheckoutIssues } from './compact-issues.js';
 import { publishCompact, type CompactOutput } from './compact-capture.js';
 import type { CompactRoot } from './compact-format.js';
@@ -94,6 +95,7 @@ export async function captureInstallation(
 
 // Deliberately separate from scheduled and pre-update capture until activation.
 export function captureCompactInstallation(options: CompleteCaptureOptions, output: CompactOutput) {
+  delete output.metrics;
   options.signal.throwIfAborted();
   return withBackupWork(() =>
     withCaptureStaging(options.root, (run) => captureInRun(options, run, output)),
@@ -152,6 +154,9 @@ async function captureInRun(
   const deadline =
     options.deadline ?? performance.now() + (options.kind === 'pre-update' ? 1 : 6) * 3600000;
   const issues = new CheckoutIssues(signal);
+  const size = output ? new CompactEstimate() : undefined;
+  const space = output?.store.spaceGuard(options.destination, run);
+
   const discoveries = new Map<string, 'directory' | 'file' | 'symlink'>();
   try {
     const lease = await lifecycle.beginCapture(async () => {
@@ -169,15 +174,20 @@ async function captureInRun(
           excludeRegenerable: work,
           skipExcludedSize: true,
           ...(output && work ? { onSourceFailure: issues.source } : {}),
-          onExcluded: () => undefined,
+          onExcluded: (path) => size?.account(path),
           ...(work ? { onGit: (path, kind) => discoveries.set(path, kind) } : {}),
         })) {
           signal.throwIfAborted();
+          size?.add(entry);
           if (entry.kind !== 'directory' && entry.kind !== 'symlink')
             estimate += entry.sizeBytes ?? 0n;
         }
       }
       signal.throwIfAborted();
+      if (size) {
+        options.onStage?.('git');
+        await size.measureGit(options.root, discoveries, issues, signal);
+      }
       options.onStage?.('database');
       const client = await options.connect();
       database = await beginDatabaseExport(client, { signal, deadline });
@@ -198,7 +208,12 @@ async function captureInRun(
       const databaseSize = await client.query<{ bytes: string }>(
         'SELECT pg_database_size(current_database())::text AS bytes',
       );
-      estimate += BigInt(databaseSize.rows[0]!.bytes);
+      const databaseBytes = BigInt(databaseSize.rows[0]!.bytes);
+      estimate += databaseBytes;
+      if (output && size && space) {
+        options.onStage?.('destination');
+        output.metrics = await space.start(size, databaseBytes, options.onEstimate, options.root);
+      }
       options.onStage?.('git');
       for (const [gitPath, kind] of discoveries) {
         signal.throwIfAborted();
@@ -234,26 +249,31 @@ async function captureInRun(
             project.paths,
             signal,
             !!output,
+            space?.charge,
           );
         } catch (error) {
           if (!output || !(error instanceof GitSourceError)) throw error;
           issues.source(gitPath, error.original);
           continue;
         }
-        for await (const entry of captureTree(copy.directory, {
-          signal,
-          prefix: 'estimate',
-          compactRestore: !!output,
-          excludeRegenerable: false,
-          onExcluded: () => undefined,
-        }))
-          if (entry.kind !== 'directory' && entry.kind !== 'symlink')
-            estimate += entry.sizeBytes ?? 0n;
+        if (!output)
+          for await (const entry of captureTree(copy.directory, {
+            signal,
+            prefix: 'estimate',
+            compactRestore: !!output,
+            excludeRegenerable: false,
+            onExcluded: () => undefined,
+          }))
+            if (entry.kind !== 'directory' && entry.kind !== 'symlink')
+              estimate += entry.sizeBytes ?? 0n;
         frozen.push({ path: gitPath, projectId: project.id, repoKey, copy });
       }
       options.onStage?.('destination');
-      await options.onEstimate?.(estimate);
-      await options.destination.assertWritable(estimate);
+      if (space) await space.check();
+      else {
+        await options.onEstimate?.(estimate);
+        await options.destination.assertWritable(estimate);
+      }
       metadata.barrierMs = performance.now() - barrierStarted;
       return { projectIds: metadata.projects.map((project) => project.id), value: undefined };
     });
@@ -272,6 +292,7 @@ async function captureInRun(
               metadata.projects.find((project) => project.id === git.projectId)!.paths,
               signal,
               !!output,
+              space?.charge,
             ),
           );
         } catch (error) {
@@ -365,6 +386,7 @@ async function captureInRun(
         frozen,
         discoveries,
         issues,
+        space!,
         database!.files,
         identityEntries,
         scopes,

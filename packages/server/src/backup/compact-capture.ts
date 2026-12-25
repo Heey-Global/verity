@@ -1,3 +1,4 @@
+import type { CompactSpace, SpaceReport } from './compact-space.js';
 import { gitFileTarget } from './restore-git.js';
 import { openBackupPath } from './git.js';
 import { compactMetadataSchema } from './capture-metadata.js';
@@ -15,6 +16,7 @@ import type { CheckoutIssues } from './compact-issues.js';
 
 export interface CompactOutput {
   store: CompactStore;
+  metrics?: SpaceReport;
   sequence: number;
 }
 
@@ -26,6 +28,7 @@ export async function publishCompact(
   frozen: Freeze[],
   discoveries: Map<string, string>,
   issues: CheckoutIssues,
+  space: CompactSpace,
   database: AsyncIterable<CaptureEntry>,
   identity: () => AsyncIterable<CaptureEntry>,
   scopes: readonly string[],
@@ -33,7 +36,7 @@ export async function publishCompact(
   const { signal, release, schema, kind } = options;
   const { startedAt, databaseAt, barrierMs, sourceRoot, architecture, image, caKey } = metadata;
   compactMetadataSchema.parse({ ...metadata, activeTurns: [] });
-  const index = new CompactIndex(run);
+  const index = new CompactIndex(run, space.charge);
 
   const owner = new Map(
     metadata.projects.flatMap((project) => project.paths.map((path) => [path, project] as const)),
@@ -59,6 +62,7 @@ export async function publishCompact(
           signal,
           pointer ? undefined : candidate,
           work ? issues.source : undefined,
+          space.charge,
         )) {
           if (pointer && item.type === 'data' && file.sizeBytes && file.sizeBytes <= 4108n) {
             try {
@@ -197,6 +201,12 @@ export async function publishCompact(
       for (const pointer of git.pointers) yield { type: 'pointer', git: git.path, ...pointer };
     }
     for (const id of metadata.activeTurns) yield { type: 'turn', id };
+    if (output.metrics?.sharedFilesystem)
+      yield {
+        type: 'warning',
+        message:
+          'Original data and backup share a filesystem. Disk failure can destroy both copies.',
+      };
     yield { type: 'finished', finishedAt: new Date().toISOString() };
     options.onStage?.('publication');
   }
@@ -205,7 +215,9 @@ export async function publishCompact(
       { sequence: output.sequence, capturedAt: databaseAt, kind },
       records(),
       signal,
+      space,
     );
+    if (output.metrics) output.metrics.addedBytes = space.added;
     if (!snapshot.complete) throw new IncompleteBackupError(snapshot.sequence);
     return snapshot;
   } finally {

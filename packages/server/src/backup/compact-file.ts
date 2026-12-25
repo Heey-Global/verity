@@ -19,6 +19,7 @@ export async function* compactFile(
   signal: AbortSignal,
   candidate?: Candidate,
   onFailure?: (path: string, error: unknown) => void,
+  charge?: (bytes: number) => Promise<void> | undefined,
 ): AsyncGenerator<CompactRecord> {
   const { path, mode, source } = file;
   for (let attempt = 0; ; attempt++) {
@@ -43,6 +44,7 @@ export async function* compactFile(
         for await (const bytes of read()) {
           signal.throwIfAborted();
           if (!bytes.length) continue;
+          if (charge) await charge(bytes.length);
           size += bytes.length;
           if (size > 2 ** 44) throw new Error('V2 restore size exceeded');
           hash.update(bytes);
