@@ -234,12 +234,11 @@ export class CompactStore {
   async collect(signal?: AbortSignal) {
     return this.locked(async (root, db) => {
       db.exec(
-        'DROP TABLE IF EXISTS live; CREATE TABLE live(id TEXT PRIMARY KEY) WITHOUT ROWID; BEGIN',
+        'PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-4096; CREATE TEMP TABLE live(id TEXT PRIMARY KEY) WITHOUT ROWID; BEGIN',
       );
       const mark = db.prepare('INSERT OR IGNORE INTO live VALUES(?)');
       const has = db.prepare('SELECT 1 FROM live WHERE id=?');
       const shards: string[] = [];
-      let snapshots = 0;
       for await (const entry of await opendir(root + '/.')) {
         signal?.throwIfAborted();
         if (/^[a-f0-9]{2}$/.test(entry.name)) {
@@ -254,14 +253,12 @@ export class CompactStore {
           this.name,
           Number(entry.name.slice(9)),
         );
-        snapshots++;
         for (const id of manifest.blocks) mark.run(id);
         for await (const id of references(manifest, (id) => object(root, id))) {
           signal?.throwIfAborted();
           if (mark.run(id).changes) await object(root, id);
         }
       }
-      if (!snapshots) return 0;
       db.exec('COMMIT');
       let removed = 0;
       const cutoff = Date.now() - GC_GRACE_MS;
@@ -283,7 +280,7 @@ export class CompactStore {
             }
           }
         });
-      db.exec('DELETE FROM pages WHERE id NOT IN (SELECT id FROM live); DROP TABLE live');
+      db.exec('DELETE FROM pages WHERE id NOT IN (SELECT id FROM live); DROP TABLE temp.live');
       return removed;
     });
   }

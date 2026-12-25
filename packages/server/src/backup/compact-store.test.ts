@@ -1,5 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile, utimes, symlink } from 'node:fs/promises';
+import {
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+  utimes,
+  symlink,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, it, expect } from 'vitest';
@@ -178,4 +187,41 @@ it('isolates large chunks and detects page replacement even when the new page is
   await expect(readCompact(f.root, f.name, 1, f.recoveryKey, async () => {})).rejects.toThrow(
     'mismatch',
   );
+});
+
+it('collects old orphans before the first publication but leaves fresh data alone', async () => {
+  const f = await fixture();
+  const dir = join(f.repo, 'ab');
+  await mkdir(dir, { recursive: true });
+  const stale = join(dir, 'ab'.repeat(32));
+  const fresh = join(dir, 'ab' + '0'.repeat(62));
+  await writeFile(stale, 'stale');
+  await writeFile(fresh, 'fresh');
+  await utimes(stale, 1, 1);
+  expect(await f.store.collect()).toBe(1);
+  expect(await readFile(fresh, 'utf8')).toBe('fresh');
+  await expect(readFile(stale)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+it('keeps reachability local when two destinations share the host cache', async () => {
+  const f = await fixture();
+  const other = join(f.root, 'other');
+  await mkdir(other);
+  const second = new CompactStore(other, f.state, f.name, f.host);
+  await f.store.write(info, sample());
+  async function* different(): AsyncGenerator<CompactRecord> {
+    yield { type: 'directory', path: 'separate', mode: 0o700 };
+  }
+  await second.write(info, different());
+  // Make every reachable object old enough to be swept if a mark is lost.
+  for (const base of [f.root, other]) {
+    const path = join(base, 'compact-v2', f.name);
+    for (const shard of await readdir(path))
+      if (shard.length === 2)
+        for (const file of await readdir(join(path, shard)))
+          await utimes(join(path, shard, file), 1, 1);
+  }
+  const results = await Promise.all([f.store.collect(), second.collect()]);
+  expect(results).toEqual([0, 0]);
+  for (const base of [f.root, other])
+    await readCompact(base, f.name, 1, f.recoveryKey, async () => {});
 });
