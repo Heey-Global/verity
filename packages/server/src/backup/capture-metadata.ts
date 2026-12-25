@@ -15,6 +15,7 @@ const path = z
 const boundedText = z.string().max(4096);
 const bytes = z.string().regex(/^(0|[1-9][0-9]{0,19})$/);
 const timestamp = z.string().datetime({ offset: true });
+export const MAX_ACTIVE_TURNS = 50_000;
 const schemaFor = (pathLimit: number) =>
   z
     .object({
@@ -32,7 +33,7 @@ const schemaFor = (pathLimit: number) =>
       scope: z
         .array(z.enum(['database', 'workspaces', 'sessions', 'knowledge', 'identity']))
         .length(5),
-      activeTurns: z.array(z.string().min(1).max(256)).max(50000),
+      activeTurns: z.array(z.string().min(1).max(256)).max(MAX_ACTIVE_TURNS),
       projects: z
         .array(
           z

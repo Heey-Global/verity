@@ -46,7 +46,8 @@ vi.mock('./repository.js', () => ({
   },
   writeDurable: f.save,
 }));
-vi.mock('./destination.js', () => ({
+vi.mock('./destination.js', async (original) => ({
+  ...(await original<typeof import('./destination.js')>()),
   BackupDestination: { open: async () => ({ close: async () => {} }) },
 }));
 vi.mock('./restore-backup.js', () => ({ initializeRestoredBackup: f.initialize }));

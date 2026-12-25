@@ -36,7 +36,7 @@ export async function publishCompact(
 ) {
   const { signal, release, schema, kind } = options;
   const { startedAt, databaseAt, barrierMs, sourceRoot, architecture, image, caKey } = metadata;
-  compactMetadataSchema.parse({ ...metadata, activeTurns: [] });
+  compactMetadataSchema.parse(metadata);
   const index = new CompactIndex(run, space.charge);
 
   const owner = new Map(

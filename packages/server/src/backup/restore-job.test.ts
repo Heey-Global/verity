@@ -68,12 +68,12 @@ it('checkpoints every transition and requires explicit calls to advance without 
 it('retains a pending operation after failure and resumes it only on explicit retry', async () => {
   const f = await fixture();
   try {
-    const job = await f.manager.begin(f.input);
+    const job = await f.manager.begin({ ...f.input, format: 2 });
     await f.manager.advance(job.id, 'secret');
     vi.mocked(f.adapters.stage).mockRejectedValueOnce(new Error('disk full'));
     await expect(f.manager.advance(job.id, 'secret')).rejects.toThrow('disk full');
     const restarted = new InstallerRestoreJob(f.root, f.adapters);
-    expect((await restarted.status())!.phase).toBe('staging');
+    expect(await restarted.status()).toMatchObject({ phase: 'staging', selection: { format: 2 } });
     expect(f.adapters.stage).toHaveBeenCalledOnce();
     expect((await restarted.advance(job.id, 'secret')).phase).toBe('staged');
     expect(f.adapters.stage).toHaveBeenCalledTimes(2);

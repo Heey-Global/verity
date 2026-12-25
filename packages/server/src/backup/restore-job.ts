@@ -22,6 +22,7 @@ const selection = z
     repository: z
       .string()
       .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-r[1-9][0-9]{0,8}$/),
+    format: z.union([z.literal(1), z.literal(2)]).optional(),
     sequence: z.number().int().positive().safe(),
     kind: z.enum(['manual', 'scheduled', 'pre-update']),
     newIdentity: z.boolean(),

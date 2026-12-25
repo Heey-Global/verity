@@ -63,6 +63,7 @@ it('refuses unsupported pinned releases before staging and cleans only this job 
   });
   fake.snapshot.mockResolvedValue({
     schema: 'schema',
+    files: [],
     capture: { architecture: process.arch === 'arm64' ? 'arm64' : 'amd64', image: 'pinned-digest' },
   });
   fake.release.mockRejectedValueOnce(new Error('invalid signed release'));

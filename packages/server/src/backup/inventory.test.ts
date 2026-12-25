@@ -73,3 +73,14 @@ it('rejects a schema the pinned release cannot recreate before reading filesyste
   ).rejects.toThrow('cannot be recreated');
   expect(query).toHaveBeenCalledOnce();
 });
+
+it('rejects compact captures beyond the database reset limit before publication', async () => {
+  const query = async (sql: string) => ({
+    rows: sql.includes('FROM running_turns')
+      ? Array.from({ length: 50001 }, () => ({ session_id: 'active' }))
+      : [],
+  });
+  await expect(
+    readCaptureInventory({ query } as unknown as PoolClient, '/unused', undefined, true),
+  ).rejects.toThrow('Backup inventory limit exceeded');
+});

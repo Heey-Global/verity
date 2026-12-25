@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { DockerClient } from '../docker.js';
-import type { BackupManifest } from './format.js';
-import { captureMetadataSchema } from './capture-metadata.js';
+import type { RecoveryManifest } from './recovery-source.js';
+import { captureMetadataSchema, compactMetadataSchema } from './capture-metadata.js';
 
 /** Run only migrations from the authenticated snapshot image, without live mounts or server startup. */
 export async function runPinnedProbeMigration(options: {
@@ -9,7 +9,7 @@ export async function runPinnedProbeMigration(options: {
     DockerClient,
     'createContainer' | 'startContainer' | 'waitContainer' | 'removeContainer'
   >;
-  manifest: BackupManifest;
+  manifest: RecoveryManifest;
   architecture: 'amd64' | 'arm64';
   databaseUrl: string;
   network: string;
@@ -19,7 +19,9 @@ export async function runPinnedProbeMigration(options: {
   timeoutMs?: number;
 }): Promise<void> {
   const { docker, manifest } = options;
-  const capture = captureMetadataSchema.parse(manifest.capture);
+  const capture = (manifest.format === 2 ? compactMetadataSchema : captureMetadataSchema).parse(
+    manifest.capture,
+  );
   if (capture.architecture !== options.architecture || typeof manifest.schema !== 'string')
     throw new Error('Restore probe requires a native image and named schema');
   if (!docker.waitContainer) throw new Error('Docker worker wait capability unavailable');

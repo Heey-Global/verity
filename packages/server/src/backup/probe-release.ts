@@ -4,7 +4,7 @@ import {
   createReleaseChannelVerifier,
   type ReleaseChannelVerifierOptions,
 } from '../self-update/release-channel-verify.js';
-import { captureMetadataSchema } from './capture-metadata.js';
+import { captureMetadataSchema, compactMetadataSchema } from './capture-metadata.js';
 import type { BackupProbeOptions } from './probe.js';
 
 export interface ProbeReleaseOptions {
@@ -25,7 +25,9 @@ export function createProbeReleaseCheck(
     throw new Error('Invalid restore probe release timeout');
   return async (manifest, architecture) => {
     options.signal?.throwIfAborted();
-    const capture = captureMetadataSchema.parse(manifest.capture);
+    const capture = (manifest.format === 2 ? compactMetadataSchema : captureMetadataSchema).parse(
+      manifest.capture,
+    );
     if (capture.architecture !== architecture || typeof manifest.schema !== 'string')
       throw new Error('Restore probe requires a native image and named schema');
     const controller = new AbortController();

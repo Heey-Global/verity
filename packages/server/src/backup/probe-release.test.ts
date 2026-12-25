@@ -106,6 +106,7 @@ function fixture() {
 it('verifies the exact historical payload and binds it to the snapshot', async () => {
   const f = fixture();
   await createProbeReleaseCheck(f.options)(f.manifest, 'amd64');
+  await createProbeReleaseCheck(f.options)({ ...f.manifest, format: 2 }, 'amd64');
   expect(f.options.load).toHaveBeenCalledWith(f.manifest.capture!.image, expect.any(AbortSignal));
   expect(f.verifyBundle).toHaveBeenCalledWith({}, Buffer.from(f.envelope().payload, 'base64'));
 });
@@ -122,6 +123,9 @@ it.each(['digest', 'architecture', 'version', 'schema'] as const)(
     }
     if (field === 'schema')
       f.metadata.compatibility.schema = { min: 'other', current: 'other', max: 'other' };
+    await expect(
+      createProbeReleaseCheck(f.options)({ ...f.manifest, format: 2 }, 'amd64'),
+    ).rejects.toThrow('does not match');
     await expect(createProbeReleaseCheck(f.options)(f.manifest, 'amd64')).rejects.toThrow(
       'does not match',
     );

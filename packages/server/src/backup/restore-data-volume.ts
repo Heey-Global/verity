@@ -7,22 +7,28 @@ import { readBounded } from './repository.js';
 const LOAD = `set -eu
 from=/from
 to=/to
-for scope in workspaces sessions knowledge; do
-  if [ ! -d "$from/$scope" ] || [ -L "$from/$scope" ]; then exit 1; fi
+owner="$1:$2"
+version=$3
+set -- "$from/workspaces" "$from/sessions" "$from/knowledge"
+if [ "$version" = 2 ] && { [ -e "$from/archives" ] || [ -L "$from/archives" ]; }; then
+  set -- "$@" "$from/archives"
+fi
+for scope in "$@"; do
+  if [ ! -d "$scope" ] || [ -L "$scope" ]; then exit 1; fi
 done
-required=$(du -skx "$from/workspaces" "$from/sessions" "$from/knowledge" | awk '{sum += $1} END {printf "%.0f\\n", sum}')
+required=$(du -skx "$@" | awk '{sum += $1} END {printf "%.0f\\n", sum}')
 available=$(df -Pk "$to" | awk 'NR == 2 {print $4}')
 for number in "$required" "$available"; do
   case "$number" in ''|*[!0-9]*) exit 1 ;; esac
 done
 [ "$available" -ge "$((required + 65536))" ]
 find "$to" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-for scope in workspaces sessions knowledge; do
-  if [ ! -d "$from/$scope" ] || [ -L "$from/$scope" ]; then exit 1; fi
-  cp -a "$from/$scope" "$to/"
+for scope in "$@"; do
+  if [ ! -d "$scope" ] || [ -L "$scope" ]; then exit 1; fi
+  cp -a "$scope" "$to/"
 done
 cp "$from/.verity-recovery-pending" "$to/.verity-recovery-pending"
-chown -hR "$1:$2" "$to"
+chown -hR "$owner" "$to"
 sync -f "$to"`;
 
 /** Populate a job-owned data volume. Snapshot DB exports and host identity never enter live data. */
@@ -77,7 +83,13 @@ export function createRestoreDataVolume(options: {
       labels: resources.labels,
       platform: `linux/${job.verified.architecture}`,
       entrypoint: ['sh', '-c'],
-      command: [LOAD, 'verity-restore-load', String(uid), String(gid)],
+      command: [
+        LOAD,
+        'verity-restore-load',
+        String(uid),
+        String(gid),
+        String(job.selection.format ?? 1),
+      ],
       binds: [`${tree}:/from:ro`],
       volumeMounts: [{ volume: volumeName, target: '/to' }],
       user: '0:0',

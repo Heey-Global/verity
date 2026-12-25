@@ -1,3 +1,4 @@
+import { MAX_ACTIVE_TURNS } from './capture-metadata.js';
 import type { PoolClient } from 'pg';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { validateBackupPath } from './format.js';
@@ -43,7 +44,8 @@ export async function sanitizeRestoredDatabase(
   for (const root of [options.sourceRoot, options.liveRoot])
     if (!isAbsolute(root) || resolve(root) !== root || /[\0\r\n]/.test(root))
       throw new Error('Invalid restore database path root');
-  if (options.activeTurns.length > 50000) throw new Error('Restore active turn limit exceeded');
+  if (options.activeTurns.length > MAX_ACTIVE_TURNS)
+    throw new Error('Restore active turn limit exceeded');
   await client.query('BEGIN');
   try {
     const database = await client.query<{ name: string }>('SELECT current_database() AS name');

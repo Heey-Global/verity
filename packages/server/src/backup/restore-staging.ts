@@ -1,11 +1,12 @@
-import { createHash } from 'node:crypto';
-import { mkdir, rename, rm, statfs } from 'node:fs/promises';
+import { discardCompactScratch, disposeRecoveryTree } from './compact-restore.js';
+import { readRecovery, type RecoveryManifest } from './recovery-source.js';
+import { mkdir, rename, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
-import type { BackupManifest } from './format.js';
+
 import { recoverHostKeys } from './crypto.js';
-import { readBounded, readSnapshot, writeDurable } from './repository.js';
-import { stageSnapshot } from './staging.js';
+import { readBounded, writeDurable } from './repository.js';
+
 import { prepareRestoredGit } from './restore-git.js';
 import { verifyRestoredIdentity } from './restore-identity.js';
 import { assertRestorableIdentity } from './restore-identity-history.js';
@@ -22,13 +23,13 @@ export interface RestoreStagingDependencies {
   liveRoot: string;
   identityHistoryRoot?: string;
   /** Uses the authenticated historical release evidence, never a moving channel. */
-  checkRelease(manifest: BackupManifest, architecture: 'amd64' | 'arm64'): Promise<void>;
+  checkRelease(manifest: RecoveryManifest, architecture: 'amd64' | 'arm64'): Promise<void>;
   /** Pull only after release verification, then inspect this exact digest's recovery capability. */
   supportsRecovery(image: string): Promise<boolean>;
   /** Reset this job's isolated DB on every retry; successful imports remain available for trial. */
   withFreshDatabase(
     job: RestoreJob,
-    manifest: BackupManifest,
+    manifest: RecoveryManifest,
     bytes: bigint,
     run: (client: PoolClient) => Promise<void>,
     signal?: AbortSignal,
@@ -45,22 +46,13 @@ export interface RestoreStagingDependencies {
 
 export class InstallerRestoreStaging {
   constructor(private readonly deps: RestoreStagingDependencies) {}
-  private manifest(job: RestoreJob, key: string, signal?: AbortSignal): Promise<BackupManifest> {
-    return readSnapshot(
-      join(job.selection.source, 'repositories'),
-      job.selection.repository,
-      job.selection.sequence,
-      key,
-      job.selection.kind,
-      signal,
-    );
-  }
   async verify(
     job: RestoreJob,
     key: string,
     signal?: AbortSignal,
   ): Promise<NonNullable<RestoreJob['verified']>> {
-    const manifest = await this.manifest(job, key, signal);
+    const snapshot = await readRecovery(job.selection, key, signal);
+    const { manifest } = snapshot;
     if (!manifest.capture || typeof manifest.schema !== 'string')
       throw new Error('Snapshot does not contain a restorable installation');
     const architecture =
@@ -80,21 +72,12 @@ export class InstallerRestoreStaging {
     // Read the authenticated identity in staging; no CA key is published to the destination here.
     const verificationRoot = join(this.deps.root, job.id, 'verification');
     await mkdir(verificationRoot, { recursive: true, mode: 0o700 });
-    const bytes = manifest.files.reduce(
-      (sum, file) =>
-        sum + file.objects.reduce((total, object) => total + BigInt(object.plaintextBytes), 0n),
-      0n,
-    );
+    if (manifest.format === 2) await discardCompactScratch(verificationRoot);
+    const bytes = snapshot.total;
     const free = await statfs(verificationRoot, { bigint: true });
     if (free.bavail * free.bsize < bytes + 64n * 1024n * 1024n)
       throw new Error('Insufficient restore staging space');
-    const tree = await stageSnapshot(
-      verificationRoot,
-      join(job.selection.source, 'repositories'),
-      manifest,
-      key,
-      signal,
-    );
+    const { tree, dispose } = await snapshot.stage(verificationRoot);
     try {
       if (this.deps.identityHistoryRoot)
         await assertRestorableIdentity(
@@ -106,7 +89,7 @@ export class InstallerRestoreStaging {
       try {
         return {
           image: manifest.capture.image,
-          manifestHash: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'),
+          manifestHash: snapshot.hash,
           schema: manifest.schema,
           architecture,
           deploymentId: identity.deploymentId,
@@ -116,16 +99,16 @@ export class InstallerRestoreStaging {
         identity.caPrivateKey.fill(0);
       }
     } finally {
-      await rm(tree, { recursive: true, force: true });
+      await dispose();
     }
   }
   async stage(job: RestoreJob, key: string, signal?: AbortSignal): Promise<void> {
     if (!job.verified) throw new Error('Restore has no verified release');
-    const manifest = await this.manifest(job, key, signal);
+    const snapshot = await readRecovery(job.selection, key, signal);
+    const { manifest } = snapshot;
     if (
       !manifest.capture ||
-      createHash('sha256').update(JSON.stringify(manifest)).digest('hex') !==
-        job.verified.manifestHash ||
+      snapshot.hash !== job.verified.manifestHash ||
       manifest.capture.image !== job.verified.image ||
       manifest.schema !== job.verified.schema
     )
@@ -134,18 +117,16 @@ export class InstallerRestoreStaging {
     const root = join(this.deps.root, job.id);
     await mkdir(root, { mode: 0o700, recursive: true });
     // This subtree is owned by the job; retries never delete live or source data.
-    await rm(join(root, 'tree'), { recursive: true, force: true });
-    const tree = await stageSnapshot(
-      root,
-      join(job.selection.source, 'repositories'),
-      manifest,
-      key,
-      signal,
-    );
+    if (manifest.format === 2) await discardCompactScratch(root);
+    await disposeRecoveryTree(join(root, 'tree'));
+    const { tree, dispose } = await snapshot.stage(root, this.deps.liveRoot);
     try {
       await writeDurable(join(tree, '.verity-recovery-pending'), Buffer.from(job.id), false);
       signal?.throwIfAborted();
-      const warnings = await prepareRestoredGit(tree, manifest.capture, this.deps.liveRoot, signal);
+      const warnings =
+        manifest.format === 2
+          ? []
+          : await prepareRestoredGit(tree, manifest.capture, this.deps.liveRoot, signal);
       if (warnings.length) throw new Error('Restore Git verification failed');
       if (this.deps.identityHistoryRoot)
         await assertRestorableIdentity(
@@ -157,16 +138,20 @@ export class InstallerRestoreStaging {
       try {
         if (identity.deploymentId !== job.verified.deploymentId)
           throw new Error('Restored deployment identity changed');
+        const keys = await recoverHostKeys(
+          key,
+          await readBounded(
+            join(job.selection.source, 'repositories', job.selection.repository, 'keys'),
+            16384,
+          ),
+          signal,
+        );
         const catalog = JSON.parse(
           (await readBounded(join(tree, 'database/catalog.json'), 8 * 1024 * 1024)).toString(),
         ) as BackupDatabaseCatalog;
-        const bytes = manifest.files
-          .filter((file) => file.path.startsWith('database/'))
-          .reduce(
-            (sum, file) =>
-              sum + file.objects.reduce((n, object) => n + BigInt(object.plaintextBytes), 0n),
-            0n,
-          );
+        if (manifest.format === 2 && catalog.capturedAt !== manifest.capturedAt)
+          throw new Error('Compact database snapshot mismatch');
+        const bytes = snapshot.database;
         let imported = false;
         await this.deps.withFreshDatabase(
           job,
@@ -231,14 +216,6 @@ export class InstallerRestoreStaging {
         if (!imported) throw new Error('Restore database import did not complete');
         await this.deps.stageHost(job, tree, identity.caPrivateKey, signal);
         await this.deps.stageData(job, tree, signal);
-        const keys = await recoverHostKeys(
-          key,
-          await readBounded(
-            join(job.selection.source, 'repositories', job.selection.repository, 'keys'),
-            16384,
-          ),
-          signal,
-        );
         signal?.throwIfAborted();
         await writeDurable(join(root, 'host-keys'), Buffer.from(JSON.stringify(keys)), false);
         await rename(tree, join(root, 'tree'));
@@ -246,7 +223,7 @@ export class InstallerRestoreStaging {
         identity.caPrivateKey.fill(0);
       }
     } finally {
-      await rm(tree, { recursive: true, force: true });
+      await dispose();
     }
   }
 }

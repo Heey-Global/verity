@@ -22,6 +22,7 @@ const configuration = z
       .object({
         source: path,
         repository: z.string().regex(/^[a-f0-9-]{36}-r[1-9][0-9]{0,8}$/),
+        format: z.union([z.literal(1), z.literal(2)]).optional(),
         sequence: z.number().int().positive().safe(),
         kind: z.enum(['manual', 'scheduled', 'pre-update']),
         newIdentity: z.boolean(),

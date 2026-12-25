@@ -101,6 +101,46 @@ function location<T>(
   return directory(base, 'compact-v2', create, (parent) => directory(parent, name, create, fn));
 }
 
+// Only authenticated partial roots may be skipped. A damaged newer root
+// must fail selection rather than silently testing an older backup.
+export async function newestCompactSnapshot(
+  base: string,
+  repository: string,
+  key: string,
+  signal: AbortSignal,
+) {
+  const verification = decodeRecoveryKey(key).verificationKey;
+  return location(base, repository, false, async (root) => {
+    const candidates: number[] = [];
+    for await (const entry of await opendir(root + '/.')) {
+      signal.throwIfAborted();
+      if (!entry.name.startsWith('snapshot-')) continue;
+      const number = Number(entry.name.slice('snapshot-'.length));
+      if (
+        !entry.isFile() ||
+        !Number.isSafeInteger(number) ||
+        number < 1 ||
+        entry.name !== 'snapshot-' + String(number) ||
+        candidates.length >= 100000
+      )
+        throw new Error('Invalid compact snapshot candidate');
+      candidates.push(number);
+    }
+    for (const sequence of candidates.sort((a, b) => b - a)) {
+      signal.throwIfAborted();
+      const manifest = readRoot(
+        verification,
+        await readBounded(join(root, 'snapshot-' + String(sequence)), pageBytes),
+        repository,
+        sequence,
+      );
+      if (manifest.complete)
+        return { format: 2 as const, repository, sequence, kind: manifest.kind };
+    }
+    throw new Error('No complete compact snapshot');
+  });
+}
+
 export async function readCompact(
   base: string,
   name: string,

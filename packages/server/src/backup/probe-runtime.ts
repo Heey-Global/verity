@@ -1,4 +1,5 @@
-import { mkdir, opendir, rm } from 'node:fs/promises';
+import { disposeRecoveryTree } from './compact-restore.js';
+import { mkdir, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { DockerError, type DockerClient } from '../docker.js';
@@ -7,12 +8,15 @@ import type { BackupKind } from './format.js';
 import type { ProbeJobDependencies, ProbeJob } from './probe-jobs.js';
 import { createProbeDatabase } from './probe-database.js';
 import { createProbeReleaseCheck } from './probe-release.js';
+import { newestCompactSnapshot } from './compact-store.js';
 import { probeSnapshot } from './probe.js';
 
 export interface ProbeRuntimeOptions {
   docker: DockerClient;
   network: string;
   tufCachePath: string;
+  // Only wired by acceptance tests until activation. Pin the current key generation.
+  compactGeneration?: () => Promise<number>;
 }
 export function probeResourcePrefix(job: Pick<ProbeJob, 'installationId' | 'id'>): string {
   z.string().uuid().parse(job.installationId);
@@ -104,7 +108,7 @@ export function createProbeExecution(
         }
       }
       try {
-        await rm(staging(job), { recursive: true, force: true });
+        await disposeRecoveryTree(staging(job));
       } catch (error) {
         errors.push(error);
       }
@@ -113,7 +117,14 @@ export function createProbeExecution(
     execute: async (job, recoveryKey, signal, phase, selected) => {
       signal.throwIfAborted();
       const root = await backupRoot();
-      const target = await newestProbeSnapshot(root, job.installationId, signal);
+      const target = options.compactGeneration
+        ? await newestCompactSnapshot(
+            root,
+            job.installationId + '-r' + String(await options.compactGeneration()),
+            recoveryKey,
+            signal,
+          )
+        : await newestProbeSnapshot(root, job.installationId, signal);
       await selected(target.repository, target.sequence);
       const stagingParent = staging(job);
       await mkdir(stagingParent, { recursive: true, mode: 0o700 });

@@ -1,3 +1,4 @@
+import { MAX_ACTIVE_TURNS } from './capture-metadata.js';
 import { readdir } from 'node:fs/promises';
 import { posix } from 'node:path';
 import type { PoolClient } from 'pg';
@@ -38,7 +39,11 @@ export async function readCaptureInventory(
     'SELECT session_id FROM running_turns ORDER BY session_id',
   );
   const limit = compact ? 500_000 : 50000;
-  if (projects.rows.length >= 10000 || sessions.rows.length > limit || turns.rows.length > limit)
+  if (
+    projects.rows.length >= 10000 ||
+    sessions.rows.length > limit ||
+    turns.rows.length > MAX_ACTIVE_TURNS
+  )
     throw new Error('Backup inventory limit exceeded');
   const inventory = new Map(
     projects.rows.map((row) => [

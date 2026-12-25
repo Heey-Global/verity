@@ -16,7 +16,7 @@ it('loads only captured data scopes with the actual worker command and refuses u
   const data = join(root, 'data');
   await mkdir(tree);
   await mkdir(data);
-  for (const scope of ['workspaces', 'sessions', 'knowledge', 'database', 'identity']) {
+  for (const scope of ['workspaces', 'sessions', 'knowledge', 'archives', 'database', 'identity']) {
     await mkdir(join(tree, scope));
     await writeFile(join(tree, scope, 'file'), scope);
   }
@@ -82,7 +82,7 @@ it('loads only captured data scopes with the actual worker command and refuses u
     await load(job, tree);
     for (const scope of ['workspaces', 'sessions', 'knowledge'])
       expect(await readFile(join(data, scope, 'file'), 'utf8')).toBe(scope);
-    for (const scope of ['database', 'identity'])
+    for (const scope of ['database', 'identity', 'archives'])
       await expect(stat(join(data, scope))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await readFile(join(data, '.verity-recovery-pending'), 'utf8')).toBe(job.id);
     expect(spec).toMatchObject({
@@ -90,8 +90,11 @@ it('loads only captured data scopes with the actual worker command and refuses u
       binds: [`${tree}:/from:ro`],
       volumeMounts: [{ volume: resources.prefix + '-data', target: '/to' }],
     });
+    await load({ ...job, selection: { ...job.selection, format: 2 } }, tree);
+    expect(await readFile(join(data, 'archives/file'), 'utf8')).toBe('archives');
     labels = {};
     createContainer.mockClear();
+    removeVolume.mockClear();
     await expect(load(job, tree)).rejects.toThrow('ownership mismatch');
     expect(createContainer).not.toHaveBeenCalled();
     expect(removeVolume).not.toHaveBeenCalled();

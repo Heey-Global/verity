@@ -14,7 +14,11 @@ import {
 } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { compactMetadataSchema, type CaptureMetadata } from './capture-metadata.js';
+import {
+  MAX_ACTIVE_TURNS,
+  compactMetadataSchema,
+  type CaptureMetadata,
+} from './capture-metadata.js';
 import type { CompactRecord } from './compact-format.js';
 import { readCompact } from './compact-store.js';
 import { restoreBlobs } from './compact-blobs.js';
@@ -44,9 +48,12 @@ export function checkCompactSpace(
 
 // Keep only project and repository topology in memory. Payload records and
 // exclusions may number in the millions and are never collected in arrays.
-async function inspect(source: Source) {
+export async function inspectCompact(source: Omit<Source, 'destination'>) {
   const { base, name, sequence, key, signal } = source;
-  const space = await statfs(source.destination, { bigint: true });
+  const activeTurns: string[] = [];
+  let files = 0,
+    total = 0n,
+    database = 0n;
   let bytes = 0n,
     inodes = 0n;
   const projects = new Map<string, Record<string, unknown> & { paths: string[] }>();
@@ -68,6 +75,11 @@ async function inspect(source: Source) {
       }
       if (!header) throw new Error('Missing compact capture header');
       switch (item.type) {
+        case 'turn':
+          if (activeTurns.length >= MAX_ACTIVE_TURNS)
+            throw new Error('Restore active turn limit exceeded');
+          activeTurns.push(item.id);
+          break;
         case 'finished':
           header.finishedAt = item.finishedAt;
           break;
@@ -131,7 +143,12 @@ async function inspect(source: Source) {
           const count = BigInt(parts.length - shared);
           previous = parts;
           inodes += count;
-          bytes += count * space.bsize;
+
+          if (item.type === 'file' || item.type === 'blob') {
+            files++;
+            total += BigInt(item.size);
+            if (item.path.startsWith('database/')) database += BigInt(item.size);
+          }
           if (item.type === 'file' || item.type === 'blob') bytes += BigInt(item.size);
         }
       }
@@ -140,7 +157,7 @@ async function inspect(source: Source) {
     signal,
   );
   if (!header) throw new Error('Missing compact header');
-  checkCompactSpace(bytes, inodes, space);
+
   const {
     startedAt,
     finishedAt,
@@ -172,18 +189,18 @@ async function inspect(source: Source) {
     caKey: { installationId, keyGeneration, path: caKeyPath },
     projects: [...projects.values()],
     git: [...repositories.values()],
-    activeTurns: [],
+    activeTurns,
     exclusions: [],
     warnings: [],
   });
-  return { manifest, metadata, header };
+  return { manifest, metadata, header, files, total, database, bytes, inodes };
 }
 
 async function extract(
   source: Source,
   root: string,
   db: DatabaseSync,
-  plan: Awaited<ReturnType<typeof inspect>>,
+  plan: Awaited<ReturnType<typeof inspectCompact>>,
   liveRoot: string,
 ) {
   const { base, name, sequence, key, signal } = source;
@@ -225,6 +242,7 @@ async function extract(
           !/^(git|database|identity|knowledge|workspaces|sessions|archives)(\/|$)/.test(
             item.path,
           ) ||
+          (!item.path.includes('/') && item.type !== 'directory') ||
           (work &&
             (dirname(item.path).split('/').includes('.git') ||
               (item.path.endsWith('/.git') && item.type !== 'file'))) ||
@@ -320,6 +338,15 @@ async function extract(
 
 // All paths remain private until the caller moves them out. Restore owner
 // access top down for cleanup, never following restored links.
+export async function disposeRecoveryTree(path: string): Promise<void> {
+  const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (!entry) return;
+  if (!entry.isDirectory()) return unlink(path);
+  return disposeTree(path);
+}
+
 async function disposeTree(path: string): Promise<void> {
   // Do not race an in-flight recursive rm or queue a million unlinks.
   try {
@@ -336,10 +363,32 @@ async function disposeTree(path: string): Promise<void> {
   await rmdir(path);
 }
 
+// Only use in a private installer job directory under the restore lock.
+export async function discardCompactScratch(parent: string) {
+  const dir = await opendir(parent).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (!dir) return;
+  for await (const entry of dir) {
+    if (/^\.compact-[a-zA-Z0-9]{6}$/.test(entry.name))
+      await disposeRecoveryTree(join(parent, entry.name));
+  }
+}
+
 // Explicit V2 staging only. The caller still owns database, identity and release
 // validation before promotion. Probes always discard their private tree.
 export async function stageCompact(source: Source, liveRoot?: string) {
-  const plan = await inspect(source);
+  const plan = await inspectCompact(source);
+  return stageInspectedCompact(source, plan, liveRoot);
+}
+
+export async function stageInspectedCompact(
+  source: Source,
+  plan: Awaited<ReturnType<typeof inspectCompact>>,
+  liveRoot?: string,
+) {
+  const space = await statfs(source.destination, { bigint: true });
+  checkCompactSpace(plan.bytes + plan.inodes * space.bsize, plan.inodes, space);
   const scratch = await mkdtemp(join(source.destination, '.compact-'));
   const root = join(scratch, 'tree');
   try {

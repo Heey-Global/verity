@@ -4,7 +4,7 @@ import pg from 'pg';
 import type { DockerClient } from '../docker.js';
 import { readBundledPostgresImage } from '../self-update/postgres-image.js';
 import type { BackupProbeOptions } from './probe.js';
-import { captureMetadataSchema } from './capture-metadata.js';
+import { captureMetadataSchema, compactMetadataSchema } from './capture-metadata.js';
 import { runPinnedProbeMigration } from './probe-worker.js';
 import { checkProbeDatabaseSpace } from './probe-space.js';
 
@@ -34,7 +34,9 @@ export function createProbeDatabase(
 ): BackupProbeOptions['withDatabase'] {
   return async (manifest, estimatedBytes, run) => {
     options.signal?.throwIfAborted();
-    const capture = captureMetadataSchema.parse(manifest.capture);
+    const capture = (manifest.format === 2 ? compactMetadataSchema : captureMetadataSchema).parse(
+      manifest.capture,
+    );
     if (capture.architecture !== options.architecture || typeof manifest.schema !== 'string')
       throw new Error('Restore probe requires a native image and named schema');
     if (estimatedBytes < 0n) throw new Error('Invalid restore probe size');
