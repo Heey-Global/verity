@@ -135,6 +135,9 @@ async function fixture(fault = '') {
       };
     }
     yield* raw(prefix + '/unsaved', Buffer.from('dirty'));
+    if (fault === 'readonly')
+      for (let i = 0; i < 64; i++)
+        yield* raw(prefix + '/z' + String(i).padStart(2, '0') + '/private', content);
     if (fault === 'deleted')
       for (let i = 0; i < 2000; i++) yield { type: 'deleted', path: prefix + '/old/' + i };
     if (fault === 'incomplete') yield { type: 'incomplete', id: 'p', reason: 'unstable' };

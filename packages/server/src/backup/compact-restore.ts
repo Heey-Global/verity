@@ -5,6 +5,8 @@ import {
   mkdtemp,
   open,
   opendir,
+  rmdir,
+  unlink,
   rm,
   statfs,
   symlink,
@@ -301,20 +303,20 @@ async function extract(
 
 // All paths remain private until the caller moves them out. Restore owner
 // access top down for cleanup, never following restored links.
-async function unlockDirectories(path: string): Promise<void> {
-  await chmod(path, 0o700);
-  for await (const entry of await opendir(path)) {
-    if (entry.isDirectory()) await unlockDirectories(join(path, entry.name));
-  }
-}
-async function disposeTree(scratch: string) {
+async function disposeTree(path: string): Promise<void> {
+  // Do not race an in-flight recursive rm or queue a million unlinks.
   try {
-    await rm(scratch, { recursive: true, force: true });
+    await chmod(path, 0o700);
   } catch (error) {
-    if (!['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-    await unlockDirectories(scratch);
-    await rm(scratch, { recursive: true, force: true });
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
   }
+  for await (const entry of await opendir(path)) {
+    const child = join(path, entry.name);
+    if (entry.isDirectory()) await disposeTree(child);
+    else await unlink(child);
+  }
+  await rmdir(path);
 }
 
 // Explicit V2 staging only. The caller still owns database, identity and release
