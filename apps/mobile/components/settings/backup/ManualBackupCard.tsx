@@ -140,6 +140,7 @@ export function ManualBackupCard({
       : accepted != null &&
         status.lastSuccess >= accepted.startedAt &&
         status.lastSuccess !== accepted.previous.lastSuccess);
+  const unknown = !busy && accepted != null && !done && !attempt;
   const low = manual.blocked || manual.insufficient;
   const heading = failure
     ? status.alerts.includes('consecutive-failures')
@@ -155,11 +156,17 @@ export function ManualBackupCard({
           ? 'Schedule paused'
           : 'Back up now';
   return (
-    <Card stacked attention={!!failure || low}>
+    <Card stacked attention={!!failure || low || unknown}>
       <CardHead
         title={heading}
         trailing={done && !low ? <StatusTag intent="ready" label="Saved" /> : undefined}
       />
+      {unknown ? (
+        <HintBox
+          title="Outcome unknown"
+          message="The server accepted the backup but didn’t report a result. Check the last successful backup before trying again."
+        />
+      ) : null}
       {failure && attempt ? (
         <>
           <Text variant="bodySmall" tone="muted">

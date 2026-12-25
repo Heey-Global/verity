@@ -568,10 +568,13 @@ describe('one-time backup', () => {
     });
     await render(<BackupScreen />);
     await screen.findByText('Options');
+    client.getBackupStatus.mockResolvedValue(configured({ manual: manual(), lastSuccess: null }));
+    await fireEvent.press(action());
+    expect(await screen.findByText('Outcome unknown')).toBeOnTheScreen();
     client.getBackupStatus.mockResolvedValue(
       configured({ manual: manual(), lastSuccess: startedAt + 100 }),
     );
-    await fireEvent.press(action());
+    await act(async () => refocus());
     expect(await screen.findByText('Backup complete')).toBeOnTheScreen();
   });
 
