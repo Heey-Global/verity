@@ -11,6 +11,7 @@ function relative(handle: FileHandle, name: string): string {
 }
 export interface CaptureTreeOptions {
   prefix: string;
+  compactRestore?: boolean;
   signal?: AbortSignal | undefined;
   /** Estimation ignores excluded bytes. Capture records a lower bound if the accounting budget runs out. */
   skipExcludedSize?: boolean;
@@ -93,7 +94,8 @@ export async function* captureTree(
     const entries = await opendir(`/proc/self/fd/${parent.fd}`);
     for await (const entry of entries) {
       options.signal?.throwIfAborted();
-      if (++count > 50000) throw new Error('Backup path count exceeds limit');
+      if (++count > (options.compactRestore ? 100_000_000 : 50000))
+        throw new Error('Backup path count exceeds limit');
       const path = posix.join(prefix, entry.name);
       validateBackupPath(path);
       const fdPath = relative(parent, entry.name);
