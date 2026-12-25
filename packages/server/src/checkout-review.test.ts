@@ -46,3 +46,89 @@ it('requires fresh host evidence and ignores checkout filters', async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('rejects local work, substituted items, replay and expired selections', async () => {
+  const { reviewReceipts } = await import('./checkout-approval.js');
+  const store = reviewReceipts();
+  const evidence = { id: 'a', group: 'pushed', bytes: 12, fingerprint: 'original' };
+  const receipt = store.issue('project', [evidence, { ...evidence, id: 'b', group: 'local' }])!;
+  const request = {
+    action: 'remove_verified_checkouts' as const,
+    projectId: 'project',
+    review: receipt.review,
+    items: ['a'],
+  };
+  expect(receipt.eligible).toEqual(['a']);
+  expect(() => store.take({ ...request, items: ['b'] })).toThrow();
+  expect(() => store.take({ ...request, projectId: 'other' })).toThrow();
+  expect(store.take(request).entries).toEqual([evidence]);
+  expect(() => store.take(request)).toThrow();
+  const expired = store.issue('project', [evidence])!;
+  const now = vi.spyOn(Date, 'now').mockReturnValue(expired.expires);
+  try {
+    expect(() => store.take({ ...request, review: expired.review })).toThrow();
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it('rechecks ownership and local changes after review before any Git removal', async () => {
+  const { createIsolatedTestDb } = await import('@verity/store/testing');
+  const { createCheckoutReview } = await import('./checkout-diagnostics.js');
+  const ctx = await createIsolatedTestDb();
+  const dir = mkdtempSync(join(tmpdir(), 'review-db-'));
+  try {
+    await ctx.store.upsertProject({
+      id: 'p',
+      owner: 'local',
+      repo: 'review',
+      containerName: 'review',
+      state: 'active',
+    });
+    const root = join(dir, 'local-review');
+    execFileSync('git', ['init', '-q', root]);
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
+    git(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      'commit',
+      '--allow-empty',
+      '-qm',
+      'initial',
+    );
+    const sha = git('rev-parse', 'HEAD');
+    const path = join(root, '.verity-sessions', 'agent-12345678');
+    git('worktree', 'add', '-q', '-b', 'test', path);
+    const review = createCheckoutReview(ctx.db, dir, vi.fn().mockResolvedValue(sha));
+    const request = async () => {
+      const report = await review('p', 0);
+      expect(report.items[0]?.group).toBe('pushed');
+      return {
+        projectId: 'p',
+        review: report.approval!.review,
+        items: report.approval!.eligible,
+        action: 'remove_verified_checkouts' as const,
+      };
+    };
+    const first = await request();
+    writeFileSync(join(path, 'local'), 'keep');
+    const authorize = vi.fn().mockResolvedValue(undefined);
+    expect((await review.remove(first, authorize)).results[0]?.outcome).toBe(
+      'skipped_or_unconfirmed',
+    );
+    expect(readFileSync(join(path, 'local'), 'utf8')).toBe('keep');
+    rmSync(join(path, 'local'));
+    const second = await request();
+    await ctx.store.reserveCheckout(path, 'new-session', 'p');
+    expect((await review.remove(second, authorize)).results[0]?.outcome).toBe(
+      'skipped_or_unconfirmed',
+    );
+    expect((await review('p', 0)).total).toBe(0);
+  } finally {
+    await ctx.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

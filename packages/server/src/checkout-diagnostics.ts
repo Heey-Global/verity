@@ -1,3 +1,5 @@
+import { reviewReceipts, type Selection } from './checkout-approval.js';
+import { createGitWorktreeProvisioner } from './worktree.js';
 import { reviewItem, type Candidate, type RemoteHead } from './checkout-review.js';
 import { lstat } from 'node:fs/promises';
 import { sampleUsage } from './session-storage-usage.js';
@@ -445,7 +447,8 @@ export function createCheckoutReview(
   remote: RemoteHead,
 ) {
   let running = false;
-  return async (project: string, offset: number) => {
+  const receipts = reviewReceipts();
+  const review = async (project: string, offset: number) => {
     if (running) throw new Error('Review busy');
     running = true;
     try {
@@ -533,9 +536,65 @@ export function createCheckoutReview(
         nextOffset: offset + items.length < unknown.length ? offset + items.length : null,
         items,
         pageGroups: groups,
+        approval: receipts.issue(project, items),
       };
     } finally {
       running = false;
     }
   };
+
+  async function remove(request: Selection, authorize: () => Promise<void>) {
+    await authorize();
+    const selection = receipts.take(request);
+    const results = [];
+    for (const item of selection.entries) {
+      const signal = AbortSignal.timeout(8000);
+      const removed = await db
+        .transaction()
+        .execute(async (tx) => {
+          const lookup = async () => {
+            const paths: Candidate[] = [];
+            const report = await buildCheckoutReport(
+              root,
+              await readClaims(tx),
+              undefined,
+              Date.now(),
+              null,
+              paths,
+            );
+            const matches = paths.filter(
+              (c) => c.id === item.id && c.project === request.projectId,
+            );
+            return !report.incomplete && matches.length === 1 ? matches[0] : undefined;
+          };
+          const c = await lookup();
+          if (!c || signal.aborted) return false;
+          const locked = await sql<{
+            locked: boolean;
+          }>`select pg_try_advisory_xact_lock(hashtext(${'session-worktree:' + c.path})) as locked`.execute(
+            tx,
+          );
+          if (!locked.rows[0]?.locked || (await lookup())?.path !== c.path) return false;
+          const fresh = await reviewItem(c, remote, signal);
+          if (
+            fresh.group !== 'pushed' ||
+            fresh.fingerprint !== item.fingerprint ||
+            fresh.bytes !== item.bytes
+          )
+            return false;
+          await authorize();
+          if (signal.aborted || Date.now() >= selection.expires) return false;
+          await createGitWorktreeProvisioner({
+            repoDir: c.root,
+            worktreeRoot: dirname(c.path),
+            strictRemoval: true,
+          }).remove(c.path);
+          return true;
+        })
+        .catch(() => false);
+      results.push({ id: item.id, outcome: removed ? 'removed' : 'skipped_or_unconfirmed' });
+    }
+    return { results };
+  }
+  return Object.assign(review, { remove });
 }

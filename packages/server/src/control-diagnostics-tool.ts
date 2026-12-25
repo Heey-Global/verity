@@ -1,3 +1,4 @@
+import { removalRequest } from './checkout-approval.js';
 import type { DiagnosticReport } from './metrics/diagnostic-report.js';
 import type { ServerMonitor } from './metrics/server-monitor.js';
 import { z } from 'zod';
@@ -338,9 +339,11 @@ export function createServerControlDiagnosticsTool(
   >,
   sessionTools: ControlPlaneSessionTools,
   version: string,
+  initiator: (session: string, turn: string) => Promise<{ userId: string } | undefined>,
+  planning: (id: string) => boolean,
 ) {
   const runtimeDiagnostics = deps.runtimeDiagnostics;
-  return createControlDiagnosticsTool({
+  const read = createControlDiagnosticsTool({
     checkoutReview: deps.checkoutReview,
     authorizeCaller: (input) => sessionTools.authorizeCaller(input),
     readProgress: (input) => sessionTools.progress(input),
@@ -366,4 +369,45 @@ export function createServerControlDiagnosticsTool(
     publicPreviewsEnabled: () => deps.previewShareManager?.isAvailable() === true,
     ...diagnosticSources(deps),
   });
+
+  return async (
+    input: ControlPlaneSessionCall & { toolName: string; approvedByCard?: boolean | undefined },
+  ) => {
+    const remove = input.toolName === 'verity_remove_checkouts';
+    const request = remove ? removalRequest.parse(input.request) : undefined;
+    const query = request ? undefined : diagnosticsRequestSchema.parse(input.request);
+    if (!request && query?.checkoutReviewOffset === undefined) return read(input);
+    const target = request?.projectId ?? query?.projectId;
+    const authorize = async () => {
+      await sessionTools.authorizeCaller(input);
+      const user = await initiator(input.sessionId, input.turnId);
+      if (
+        !target ||
+        !user ||
+        !(await deps.eventStore.isActiveAdministrator(user.userId)) ||
+        (remove && (!input.approvedByCard || planning(input.sessionId)))
+      )
+        throw new Error('Checkout operation unavailable');
+      await sessionTools.authorizeDiagnosticProject(target);
+    };
+    await authorize();
+    if (request) {
+      if (!deps.checkoutReview) throw new Error('Checkout review unavailable');
+      return deps.checkoutReview.remove(request, authorize);
+    }
+    const result = await read(input);
+    await authorize();
+    return result;
+  };
+}
+export function isControlTool(name: string) {
+  return [
+    'verity_diagnostics',
+    'verity_remove_checkouts',
+    'verity_docker',
+    'verity_list_sessions',
+    'verity_session_handoff',
+    'verity_session_progress',
+    'verity_recent_session_messages',
+  ].includes(name);
 }

@@ -108,6 +108,7 @@ export const gatewayToolNameSchema = z.enum([
   'verity_secret_run',
   'verity_secret_output',
   'verity_diagnostics',
+  'verity_remove_checkouts',
   'verity_list_sessions',
   'verity_session_handoff',
   'verity_send_session_message',
