@@ -206,8 +206,12 @@ export async function runBackupGit(
   });
 }
 
-async function checkFrozenGit(git: string, privateRoot: string): Promise<boolean> {
-  return runBackupGit(git, privateRoot, 'fsck');
+async function checkFrozenGit(
+  git: string,
+  privateRoot: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return runBackupGit(git, privateRoot, 'fsck', undefined, [], signal);
 }
 
 const userContent = (path: string): boolean =>
@@ -223,6 +227,7 @@ export async function freezeGitDirectory(
   gitPath: string,
   stagingParent: string,
   allowedPaths?: readonly string[],
+  signal?: AbortSignal,
 ): Promise<FrozenGit> {
   const directory = await mkdtemp(join(stagingParent, 'git-'));
   let source: FileHandle | undefined;
@@ -242,6 +247,7 @@ export async function freezeGitDirectory(
     source = await openBackupPath(projectRoot, gitPath, true);
     for await (const entry of captureTree(`/proc/self/fd/${source.fd}/.`, {
       prefix: 'git',
+      signal,
       excludeRegenerable: false,
       requireStableIdentity: true,
       onExcluded: () => {
@@ -353,7 +359,7 @@ export async function freezeGitDirectory(
     }
     if (
       (result.status === 'validated' || result.status === 'alternates-dropped') &&
-      !(await checkFrozenGit(result.git, directory))
+      !(await checkFrozenGit(result.git, directory, signal))
     ) {
       result.status = result.status === 'alternates-dropped' ? 'not-validated' : 'unstable';
       result.findings.push('connectivity');

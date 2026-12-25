@@ -43,7 +43,10 @@ async function tableCatalog(client: PoolClient): Promise<BackupDatabaseTable[]> 
 }
 
 /** Call under the lifecycle barrier; consumes a dedicated pool client until close. */
-export async function beginDatabaseExport(client: PoolClient): Promise<{
+export async function beginDatabaseExport(
+  client: PoolClient,
+  options?: { signal: AbortSignal; deadline: number },
+): Promise<{
   catalog: BackupDatabaseCatalog;
   files: AsyncGenerator<CaptureFile>;
   close: () => Promise<void>;
@@ -64,6 +67,7 @@ export async function beginDatabaseExport(client: PoolClient): Promise<{
   const close = (): Promise<void> => {
     if (!closed) {
       closed = true;
+      options?.signal.removeEventListener('abort', abort);
       activeStream?.destroy();
       // COPY TO cannot be safely interrupted by queueing ROLLBACK behind its own backpressure.
       // Discard the dedicated connection; PostgreSQL rolls its read-only transaction back.
@@ -71,8 +75,23 @@ export async function beginDatabaseExport(client: PoolClient): Promise<{
     }
     return Promise.resolve();
   };
+  const abort = () => {
+    void close();
+  };
   try {
+    options?.signal.addEventListener('abort', abort, { once: true });
+    options?.signal.throwIfAborted();
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    if (options) {
+      // Git freezes and repository writes between COPY streams can take longer
+      // than the server idle limit. This setting dies with this transaction.
+      const remaining = Math.ceil(options.deadline - performance.now());
+      if (!Number.isFinite(remaining) || remaining <= 0)
+        throw new DOMException('Backup time limit reached', 'TimeoutError');
+      await client.query("SELECT set_config('idle_in_transaction_session_timeout', $1, true)", [
+        String(Math.min(remaining, 6 * 3600000)) + 'ms',
+      ]);
+    }
     await client.query(SETTINGS);
     const snapshot = await client.query<{ snapshot: string; captured_at: Date }>(
       'SELECT pg_export_snapshot() AS snapshot, transaction_timestamp() AS captured_at',

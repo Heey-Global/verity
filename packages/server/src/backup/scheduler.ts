@@ -20,6 +20,7 @@ export interface BackupScheduleDependencies {
     signal: AbortSignal,
     stage: (value: CaptureStage) => void,
     kind: 'manual' | 'scheduled',
+    deadline: number,
   ) => Promise<void>;
   maintain: () => Promise<void>;
   syncRevocations: () => Promise<void>;
@@ -148,6 +149,7 @@ export class BackupScheduler {
       if (!reserved) return;
       manual?.(now);
 
+      const deadline = performance.now() + BACKUP_RUN_TIMEOUT_MS;
       const timeout = AbortSignal.timeout(BACKUP_RUN_TIMEOUT_MS);
       const signal = this.dependencies.shutdown
         ? AbortSignal.any([timeout, this.dependencies.shutdown])
@@ -169,6 +171,7 @@ export class BackupScheduler {
             stage = value;
           },
           manual ? 'manual' : 'scheduled',
+          deadline,
         );
         timeout.throwIfAborted();
       } catch (error) {

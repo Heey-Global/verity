@@ -163,3 +163,45 @@ describe('backup repository', () => {
     await withRepositoryLock(path, async () => undefined);
   });
 });
+it('packs COPY within restore limits and can reuse the complete published index', async () => {
+  const f = await fixture();
+  const data = randomBytes(4 * 1024 * 1024);
+  async function* tables(): AsyncGenerator<CaptureFile> {
+    for await (const file of files(data)) yield { ...file, path: 'database/tables/000000.copy' };
+  }
+  const first = await f.repository.capture(tables(), info);
+  const objects = first.files[0]!.objects;
+  expect(objects.length).toBeLessThanOrEqual(6);
+  for (const object of objects.slice(0, -1)) {
+    expect(object.plaintextBytes).toBeGreaterThanOrEqual(768 * 1024);
+    expect(object.plaintextBytes).toBeLessThanOrEqual(1024 * 1024);
+  }
+  const second = await f.repository.capture(tables(), info);
+  expect(second.files[0]!.objects).toEqual(objects);
+  const chunks: Buffer[] = [];
+  for await (const chunk of restoreFile(
+    join(f.root, 'backup'),
+    second,
+    second.files[0]!,
+    f.recoveryKey,
+  ))
+    chunks.push(chunk);
+  expect(Buffer.concat(chunks).equals(data)).toBe(true);
+});
+it('enforces combined manifest path and byte limits before restore', () => {
+  const name = randomUUID() + '-r1';
+  const manifest = {
+    ...info,
+    repository: name,
+    format: 1,
+    sequence: 1,
+    files: [{ path: 'keep', mode: 420, objects: [] }],
+    directories: Array.from({ length: 50000 }, (_, i) => ({ path: 'd' + String(i), mode: 493 })),
+  };
+  expect(() => parseManifest(Buffer.from(JSON.stringify(manifest)), name, 1)).toThrow(
+    'path count exceeds limit',
+  );
+  expect(() => parseManifest(Buffer.alloc(8 * 1024 * 1024 + 1), name, 1)).toThrow(
+    'manifest exceeds limit',
+  );
+});

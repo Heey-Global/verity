@@ -1,3 +1,4 @@
+import { BackupFileChangedError } from './capture-errors.js';
 import { withBackupWork } from './priority.js';
 import { constants } from 'node:fs';
 import { Readable } from 'node:stream';
@@ -49,6 +50,7 @@ export interface CompleteCaptureOptions {
   /** Persisted project bookkeeping; never trust a sandbox marker or inode as identity. */
   repoKey: (projectId: string, path: string) => Promise<string>;
   signal: AbortSignal;
+  deadline?: number;
   onEstimate?: (bytes: bigint) => Promise<void>;
 }
 
@@ -118,16 +120,34 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
     },
     git: [],
   };
-  const abort = (): void => {
-    void database?.close();
-  };
-  signal.addEventListener('abort', abort, { once: true });
+  const deadline =
+    options.deadline ?? performance.now() + (options.kind === 'pre-update' ? 1 : 6) * 3600000;
+  const discoveries = new Map<string, 'directory' | 'file' | 'symlink'>();
   try {
     const lease = await lifecycle.beginCapture(async () => {
       signal.throwIfAborted();
+      // Keep discovery inside the lifecycle barrier, but delay the MVCC
+      // snapshot until the advisory filesystem walk is complete.
+      let estimate = 0n;
+      options.onStage?.('files');
+      for (const scope of DATA_SCOPES) {
+        for await (const entry of captureTree(join(options.root, scope), {
+          signal,
+          prefix: scope,
+          excludeRegenerable: true,
+          skipExcludedSize: true,
+          onExcluded: () => undefined,
+          onGit: (path, kind) => discoveries.set(path, kind),
+        })) {
+          signal.throwIfAborted();
+          if (entry.kind !== 'directory' && entry.kind !== 'symlink')
+            estimate += entry.sizeBytes ?? 0n;
+        }
+      }
+      signal.throwIfAborted();
       options.onStage?.('database');
       const client = await options.connect();
-      database = await beginDatabaseExport(client);
+      database = await beginDatabaseExport(client, { signal, deadline });
       metadata.databaseAt = database.catalog.capturedAt;
       options.onStage?.('inventory');
       const inventory = await options.inventory(client);
@@ -140,57 +160,44 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
         ],
       }));
       metadata.activeTurns = inventory.activeTurns;
-      const discoveries: { path: string; kind: 'directory' | 'file' | 'symlink' }[] = [];
       options.onStage?.('database');
-      let estimate = 0n;
+
       const databaseSize = await client.query<{ bytes: string }>(
         'SELECT pg_database_size(current_database())::text AS bytes',
       );
       estimate += BigInt(databaseSize.rows[0]!.bytes);
-      options.onStage?.('files');
-      for (const scope of DATA_SCOPES) {
-        for await (const entry of captureTree(join(options.root, scope), {
-          prefix: scope,
-          excludeRegenerable: true,
-          onExcluded: () => undefined,
-          onGit: (path, kind) => discoveries.push({ path, kind }),
-        })) {
-          signal.throwIfAborted();
-          if (entry.kind !== 'directory' && entry.kind !== 'symlink')
-            estimate += entry.sizeBytes ?? 0n;
-        }
-      }
       options.onStage?.('git');
-      for (const discovery of discoveries) {
+      for (const [gitPath, kind] of discoveries) {
         signal.throwIfAborted();
-        if (discovery.kind === 'file') continue; // Restored pointers are checked again before any Git command.
+        if (kind === 'file') continue; // Restored pointers are checked again before any Git command.
         const project = metadata.projects.find((candidate) =>
-          candidate.paths.some((path) => discovery.path.startsWith(path + '/')),
+          candidate.paths.some((path) => gitPath.startsWith(path + '/')),
         );
         if (!project) {
           throw new Error('Git directory has no captured project ownership');
         }
-        const repoKey = await options.repoKey(project.id, discovery.path);
-        if (discovery.kind === 'symlink') {
+        const repoKey = await options.repoKey(project.id, gitPath);
+        if (kind === 'symlink') {
           metadata.git.push({
             repoKey,
             projectId: project.id,
-            path: discovery.path,
+            path: gitPath,
             status: 'not-validated',
             findings: ['symlink:.git omitted'],
             pointers: [],
           });
           continue;
         }
-        const copy = await freezeGitDirectory(options.root, discovery.path, run, project.paths);
+        const copy = await freezeGitDirectory(options.root, gitPath, run, project.paths, signal);
         for await (const entry of captureTree(copy.directory, {
+          signal,
           prefix: 'estimate',
           excludeRegenerable: false,
           onExcluded: () => undefined,
         }))
           if (entry.kind !== 'directory' && entry.kind !== 'symlink')
             estimate += entry.sizeBytes ?? 0n;
-        frozen.push({ path: discovery.path, projectId: project.id, repoKey, copy });
+        frozen.push({ path: gitPath, projectId: project.id, repoKey, copy });
       }
       options.onStage?.('destination');
       await options.onEstimate?.(estimate);
@@ -210,6 +217,7 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
             git.path,
             run,
             metadata.projects.find((project) => project.id === git.projectId)!.paths,
+            signal,
           ),
         );
         await rm(old.directory, { recursive: true, force: true });
@@ -235,18 +243,31 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
       options.onStage?.('files');
       for (const scope of DATA_SCOPES)
         yield* captureTree(join(options.root, scope), {
+          signal,
           prefix: scope,
           excludeRegenerable: true,
           onExcluded,
-          onGit: () => undefined,
+          onExcludedSizeLimit: () =>
+            metadata.warnings.push(
+              'Excluded sizes for ' +
+                scope +
+                ' are lower bounds because the counting limit was reached.',
+            ),
+          onGit: (path, kind) => {
+            if (discoveries.get(path) !== kind) throw new BackupFileChangedError();
+            discoveries.delete(path);
+          },
         });
+      if (discoveries.size) throw new BackupFileChangedError();
       for (const git of frozen) {
         yield* captureTree(git.copy.git, {
+          signal,
           prefix: `git/${git.repoKey}/git`,
           excludeRegenerable: false,
           onExcluded,
         });
         yield* captureTree(git.copy.userFiles, {
+          signal,
           prefix: `git/${git.repoKey}/user-files`,
           excludeRegenerable: false,
           onExcluded,
@@ -324,10 +345,13 @@ async function captureInRun(options: CompleteCaptureOptions, run: string): Promi
             project.warnings.push('Captured project data exceeds 2 GB.');
         return captureMetadataSchema.parse(metadata);
       },
+      signal,
     );
   } finally {
-    signal.removeEventListener('abort', abort);
-    await database?.close();
-    release?.();
+    try {
+      await database?.close();
+    } finally {
+      release?.();
+    }
   }
 }

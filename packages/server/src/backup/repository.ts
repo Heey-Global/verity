@@ -255,6 +255,7 @@ export class BackupRepository {
     files: AsyncIterable<CaptureEntry>,
     info: { release: string; schema: string | number; capturedAt: string; kind?: BackupKind },
     finalizeMetadata?: () => CaptureMetadata,
+    signal?: AbortSignal,
   ): Promise<BackupManifest> {
     return this.withLock(async () => {
       const state = await this.readState();
@@ -271,6 +272,7 @@ export class BackupRepository {
       // Reserve monotonically even when this run fails or a snapshot is later deleted.
       await this.write(join(this.root, 'sequence'), Buffer.from(String(state.next)), false);
       let metadataBytes = 1024;
+      let newObjects = 0;
       for await (const file of files) {
         metadataBytes += Buffer.byteLength(file.path) + 128;
         if (metadataBytes > 7 * 1024 * 1024) throw new Error('Backup metadata exceeds limit');
@@ -285,11 +287,14 @@ export class BackupRepository {
           continue;
         }
         const entry: BackupFile = { path: file.path, mode: file.mode, objects: [] };
+        const beforeFile = metadataBytes;
         for (let attempt = 0; attempt < 3; attempt++) {
+          metadataBytes = beforeFile;
           entry.objects = [];
           try {
             for await (const chunk of chunkContent(
               typeof file.source === 'function' ? file.source(attempt) : file.source,
+              file.path.startsWith('database/tables/') ? 'copy' : 'file',
             )) {
               const work = backupWork();
               const fingerprint = work
@@ -324,12 +329,15 @@ export class BackupRepository {
                 };
                 await this.write(join(this.root, 'objects', object.id), ciphertext, true);
                 state.index[fingerprint] = object;
-                // Preserve completed work when capture is interrupted before a manifest exists.
-                await this.write(
-                  join(this.stateRoot, 'index'),
-                  encodeBoundedLocalIndex(state.index, this.host.fingerprintKey),
-                  false,
-                );
+                // Checkpoint the first object and then each batch. The complete
+                // index is still synced before publication. A crash can cost
+                // reuse of at most 63 new objects, never a published reference.
+                if (++newObjects === 1 || newObjects % 64 === 0)
+                  await this.write(
+                    join(this.stateRoot, 'index'),
+                    encodeBoundedLocalIndex(state.index, this.host.fingerprintKey),
+                    false,
+                  );
               }
               metadataBytes += 256;
               if (metadataBytes > 7 * 1024 * 1024) throw new Error('Backup metadata exceeds limit');
@@ -356,6 +364,7 @@ export class BackupRepository {
       const plaintext = Buffer.from(JSON.stringify(manifest));
       parseManifest(plaintext, this.name, manifest.sequence);
       for (const object of manifest.files.flatMap((file) => file.objects)) {
+        signal?.throwIfAborted();
         if (!(await this.objectValid(object)))
           throw new Error('Backup object unavailable before publication');
       }
@@ -383,6 +392,7 @@ export class BackupRepository {
         ),
         true,
       );
+      signal?.throwIfAborted();
       await this.write(
         join(this.root, 'snapshots', `${manifest.sequence}-${manifest.kind}`),
         sealed,
