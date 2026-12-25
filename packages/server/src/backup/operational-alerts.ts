@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { readBounded, writeDurable } from './repository.js';
 
 export const backupAlertMessages = {
+  'incomplete-backup':
+    'Backup incomplete. Some project data could not be captured. A complete backup is still required.',
   'stale-backup': 'No recent backup. Open Backup in Settings to check the last attempt.',
   'consecutive-failures':
     'Backups failed repeatedly. Open Backup in Settings to check the last attempt.',
@@ -75,6 +77,23 @@ export class BackupOperationalAlerts {
     } catch {
       /* Missing or stale display metadata must never prevent startup. */
     }
+    // Older servers validate every code in the original file. Keep the new
+    // notification episode separate so rollback can still open that file.
+    try {
+      const partial = schema.parse(
+        JSON.parse((await readBounded(alerts.path + '-partial', 1048576)).toString()),
+      );
+      if (partial.active.includes('incomplete-backup')) {
+        alerts.state.active.push('incomplete-backup');
+        if (partial.notified.includes('incomplete-backup'))
+          alerts.state.notified.push('incomplete-backup');
+        alerts.state.deliveries.push(
+          ...partial.deliveries.filter((d) => d.code === 'incomplete-backup'),
+        );
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
     return alerts;
   }
   setNotifier(notify: BackupAlertNotifier): void {
@@ -146,6 +165,18 @@ export class BackupOperationalAlerts {
     });
   }
   private async save(): Promise<void> {
-    await writeDurable(this.path, Buffer.from(JSON.stringify(this.state)), false);
+    const episode = (partial: boolean) => {
+      const include = (value: BackupAlert) => (value === 'incomplete-backup') === partial;
+      return Buffer.from(
+        JSON.stringify({
+          ...this.state,
+          active: this.state.active.filter(include),
+          notified: this.state.notified.filter(include),
+          deliveries: this.state.deliveries.filter((d) => include(d.code)),
+        }),
+      );
+    };
+    await writeDurable(this.path, episode(false), false);
+    await writeDurable(this.path + '-partial', episode(true), false);
   }
 }

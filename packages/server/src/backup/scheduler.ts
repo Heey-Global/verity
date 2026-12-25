@@ -46,10 +46,15 @@ export function backupScheduleAlerts(
   state: BackupScheduleState,
   now: number,
   configuredAt: number,
+  incompleteActive = false,
 ): string[] {
   validateScheduleState(state);
   if (state.paused) return [];
   const alerts: string[] = [];
+  // The reservation replaces the diagnostic while retrying. Keep the
+  // notification episode until a full success clears the failure count.
+  if (state.attempt?.failure?.reason === 'incomplete' || (incompleteActive && state.failures > 0))
+    alerts.push('incomplete-backup');
   if (state.failures >= 2) alerts.push('consecutive-failures');
   if (now - (state.lastSuccess ?? configuredAt) >= Math.min(2 * state.intervalMs, 2 * DAY))
     alerts.push('stale-backup');

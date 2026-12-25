@@ -1,3 +1,4 @@
+import { CheckoutIssues } from './compact-issues.js';
 import { publishCompact, type CompactOutput } from './compact-capture.js';
 import type { CompactRoot } from './compact-format.js';
 import { BackupFileChangedError } from './capture-errors.js';
@@ -9,7 +10,7 @@ import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { beginDatabaseExport } from './database.js';
 import { captureTree } from './filesystem.js';
-import { freezeGitDirectory, type FrozenGit } from './git.js';
+import { GitSourceError, freezeGitDirectory, type FrozenGit } from './git.js';
 import { BackupLifecycleCoordinator } from './lifecycle.js';
 import { type BackupRepository, type CaptureEntry } from './repository.js';
 import { type BackupKind, type BackupManifest } from './format.js';
@@ -150,6 +151,7 @@ async function captureInRun(
   };
   const deadline =
     options.deadline ?? performance.now() + (options.kind === 'pre-update' ? 1 : 6) * 3600000;
+  const issues = new CheckoutIssues(signal);
   const discoveries = new Map<string, 'directory' | 'file' | 'symlink'>();
   try {
     const lease = await lifecycle.beginCapture(async () => {
@@ -166,6 +168,7 @@ async function captureInRun(
           compactRestore: !!output,
           excludeRegenerable: work,
           skipExcludedSize: true,
+          ...(output && work ? { onSourceFailure: issues.source } : {}),
           onExcluded: () => undefined,
           ...(work ? { onGit: (path, kind) => discoveries.set(path, kind) } : {}),
         })) {
@@ -208,7 +211,10 @@ async function captureInRun(
         }
         const repoKey = await options.repoKey(project.id, gitPath);
         if (kind === 'symlink') {
-          if (output) throw new Error('Unsupported compact Git symlink');
+          if (output) {
+            issues.add(gitPath, 'invalid-git');
+            continue;
+          }
           metadata.git.push({
             repoKey,
             projectId: project.id,
@@ -219,14 +225,21 @@ async function captureInRun(
           });
           continue;
         }
-        const copy = await freezeGitDirectory(
-          options.root,
-          gitPath,
-          run,
-          project.paths,
-          signal,
-          !!output,
-        );
+        let copy: FrozenGit;
+        try {
+          copy = await freezeGitDirectory(
+            options.root,
+            gitPath,
+            run,
+            project.paths,
+            signal,
+            !!output,
+          );
+        } catch (error) {
+          if (!output || !(error instanceof GitSourceError)) throw error;
+          issues.source(gitPath, error.original);
+          continue;
+        }
         for await (const entry of captureTree(copy.directory, {
           signal,
           prefix: 'estimate',
@@ -250,18 +263,26 @@ async function captureInRun(
       for (let attempt = 1; git.copy.status === 'unstable' && attempt < 3; attempt++) {
         signal.throwIfAborted();
         const old = git.copy;
-        git.copy = await lifecycle.refreeze(() =>
-          freezeGitDirectory(
-            options.root,
-            git.path,
-            run,
-            metadata.projects.find((project) => project.id === git.projectId)!.paths,
-            signal,
-            !!output,
-          ),
-        );
+        try {
+          git.copy = await lifecycle.refreeze(() =>
+            freezeGitDirectory(
+              options.root,
+              git.path,
+              run,
+              metadata.projects.find((project) => project.id === git.projectId)!.paths,
+              signal,
+              !!output,
+            ),
+          );
+        } catch (error) {
+          if (!output || !(error instanceof GitSourceError)) throw error;
+          issues.source(git.path, error.original);
+          break;
+        }
         await rm(old.directory, { recursive: true, force: true });
       }
+      if (output && git.copy.status !== 'validated')
+        issues.add(git.path, git.copy.status === 'unstable' ? 'unstable' : 'invalid-git');
       metadata.git.push({
         repoKey: git.repoKey,
         projectId: git.projectId,
@@ -343,6 +364,7 @@ async function captureInRun(
         metadata,
         frozen,
         discoveries,
+        issues,
         database!.files,
         identityEntries,
         scopes,

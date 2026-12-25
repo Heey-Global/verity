@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BackupFileChangedError } from './capture-errors.js';
+import { IncompleteBackupError, BackupFileChangedError } from './capture-errors.js';
 import { BackupSpaceError, BackupDestinationError } from './destination.js';
 import { BackupLockBusyError } from './repository-lock.js';
 
@@ -28,6 +28,7 @@ export const diagnosticSchema = z
       'git-ownership',
       'unreadable',
       'file-changed',
+      'incomplete',
       'size-limit',
       'deadline',
       'interrupted',
@@ -62,6 +63,7 @@ export function diagnose(error: unknown, stage: CaptureStage, signal?: AbortSign
       return signal.reason instanceof Error && signal.reason.name === 'TimeoutError'
         ? 'deadline'
         : 'interrupted';
+    if (error instanceof IncompleteBackupError) return 'incomplete';
     if (error instanceof BackupDestinationError) return 'destination-unavailable';
     if (error instanceof BackupSpaceError) return 'space';
     if (error instanceof BackupLockBusyError || message === 'Backup repository lock lost')

@@ -1,3 +1,4 @@
+import { IncompleteBackupError } from './capture-errors.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   BackupScheduler,
@@ -296,4 +297,38 @@ it('records a committed snapshot even when the deadline fires during cleanup', a
   } finally {
     timeout.mockRestore();
   }
+});
+it('keeps the previous success, alerts immediately and retries incomplete backups', async () => {
+  const f = fixture();
+  const lastSuccess = f.dependencies.now() - DEFAULT_BACKUP_INTERVAL_MS;
+  f.change({ lastSuccess });
+  f.setCapture(async () => {
+    throw new IncompleteBackupError(9);
+  });
+  await new BackupScheduler(f.dependencies).tick();
+  expect(f.state()).toMatchObject({
+    lastSuccess,
+    failures: 1,
+    attempt: { failure: { reason: 'incomplete' } },
+  });
+  expect(backupScheduleAlerts(f.state(), f.dependencies.now(), 0)).toContain('incomplete-backup');
+  expect(f.events).not.toContain('maintain');
+  f.advance(15 * 60 * 1000);
+  await new BackupScheduler(f.dependencies).tick();
+  expect(f.state()).toMatchObject({ lastSuccess, failures: 2 });
+});
+it('preserves the incomplete alert during a retry reservation and clears it on success', () => {
+  const f = fixture();
+  f.change({
+    failures: 2,
+    attempt: {
+      startedAt: f.dependencies.now(),
+      failure: { stage: 'preparation', reason: 'interrupted' },
+    },
+  });
+  expect(backupScheduleAlerts(f.state(), f.dependencies.now(), 0, true)).toContain(
+    'incomplete-backup',
+  );
+  f.change({ failures: 0, attempt: undefined, lastSuccess: f.dependencies.now() });
+  expect(backupScheduleAlerts(f.state(), f.dependencies.now(), 0, true)).toEqual([]);
 });
