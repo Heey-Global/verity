@@ -643,6 +643,11 @@ describe('one-time backup', () => {
     await act(async () => refocus());
     expect(screen.queryByText('Backup request')).toBeNull();
     expect(action()).toBeEnabled();
+    client.getBackupStatus.mockResolvedValue(
+      configured({ manual: { ...manual(), availableBytes: null } }),
+    );
+    await act(async () => refocus());
+    expect(action()).toBeEnabled();
   });
 
   it('reports contention safely and picks up a remote start while idle', async () => {

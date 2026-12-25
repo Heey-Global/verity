@@ -80,6 +80,11 @@ export function ManualBackupCard({
     error?.space &&
     error.previous === attempt?.startedAt &&
     (error.priorStatus === status || manual.availableBytes == null);
+  // Once a fresh measurement replaces the rejection, a later unavailable
+  // measurement must not revive it.
+  useEffect(() => {
+    if (error?.space && !awaitingSpace) setError(undefined);
+  }, [error, awaitingSpace]);
   const blocked = manual.blocked || !!awaitingSpace;
   const start = async () => {
     if (sending.current || blocked) return;
