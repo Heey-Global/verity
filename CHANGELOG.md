@@ -6,6 +6,22 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.140.0](https://github.com/Heey-Global/verity/compare/v4.139.0...v4.140.0) (2026-12-25)
+
+
+### Features
+
+* **backup:** start a one-time backup and show retry and storage status ([#3727](https://github.com/Heey-Global/verity/issues/3727)) ([16eeca9](https://github.com/Heey-Global/verity/commit/16eeca9b19b4db5d119fb29fad56cffb51fe1c9c))
+* **server:** report overdue deletions and termination blockers in Control ([#3726](https://github.com/Heey-Global/verity/issues/3726)) ([d40a5ea](https://github.com/Heey-Global/verity/commit/d40a5ea333735f2a5cc637377552b2ed1ef4b169))
+
+
+### Bug Fixes
+
+* **backup:** prevent timeouts and reduce first capture work on large installations ([#3729](https://github.com/Heey-Global/verity/issues/3729)) ([dcd84de](https://github.com/Heey-Global/verity/commit/dcd84debeaa3a91cc6e0dcf3308a6e684fb132a5))
+* **deps:** update gvisor runtime to v20261222 ([#3721](https://github.com/Heey-Global/verity/issues/3721)) ([8317ca6](https://github.com/Heey-Global/verity/commit/8317ca64183624a7ee1ea8a92d095eeda8c5e6f9))
+* **projects:** allow connecting repositories whose name starts with a dot ([#3723](https://github.com/Heey-Global/verity/issues/3723)) ([cedffe5](https://github.com/Heey-Global/verity/commit/cedffe50503a09a183837a0dabf26ae716788ce8))
+* **server:** finish pending deletions after confirmed runner fencing ([#3730](https://github.com/Heey-Global/verity/issues/3730)) ([b8a946a](https://github.com/Heey-Global/verity/commit/b8a946a72a98401eb673edf25d7bc9269a4f3923))
+
 ## [4.139.0](https://github.com/Heey-Global/verity/compare/v4.138.2...v4.139.0) (2026-12-25)
 
 
