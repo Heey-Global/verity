@@ -1,3 +1,4 @@
+import { installCleanupAlerts } from './checkout-alerts.js';
 import { trackStorage } from './storage-history.js';
 import { createEmbeddedConductor } from './embedded-conductor.js';
 import { createEmbeddedAudit, createEmbeddedAuditBindings } from './embedded-audit.js';
@@ -1402,6 +1403,7 @@ export async function buildEmbeddedServer(
   installEmbeddedPersonalSandboxSleep(app, eventStore, managedDevServerManager, provisioner);
   installEmbeddedBuildStorage(app, { config, buildStorage, provisioner, dependencyCapacity });
   installEmbeddedDockerExecDiagnostics(app);
+  installCleanupAlerts(app, db, config.hostCloneRoot);
   app.addHook('onClose', () => listenerDiscovery?.close());
   app.addHook('onClose', () => projectEgress?.close());
   app.addHook('onClose', stopSystemInventory);

@@ -1043,3 +1043,12 @@ migrations['0284_checkout_reservations'] = {
     await sql`drop table checkout_reservations`.execute(db);
   },
 };
+
+migrations['0285_checkout_alerts'] = {
+  async up(db: Kysely<unknown>) {
+    await sql`create table checkout_alerts(kind text primary key,state jsonb not null)`.execute(db);
+  },
+  async down(db: Kysely<unknown>) {
+    await sql`drop table checkout_alerts`.execute(db);
+  },
+};
