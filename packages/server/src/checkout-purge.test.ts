@@ -132,8 +132,9 @@ it('names every deleted folder on the approval card', () => {
     'utf8',
   );
   const sentence = /Permanently deletes [^']+/.exec(card)?.[0] ?? '';
-  for (const name of [...REGENERABLE_DIRECTORIES, '*.tsbuildinfo'])
-    expect(sentence).toMatch(new RegExp(`(^| )${name.replace(/[.*]/g, '\\$&')}[ ,]`));
+  expect(sentence.split(/[ ,]+/)).toEqual(
+    expect.arrayContaining([...REGENERABLE_DIRECTORIES, '*.tsbuildinfo']),
+  );
 });
 
 it('does not follow a session folder that was replaced by a link', async () => {
