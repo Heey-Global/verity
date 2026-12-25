@@ -1,8 +1,9 @@
+import { BackupDestination } from './destination.js';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { generateBackupKeys, recoverHostKeys, sealMetadata } from './crypto.js';
 import { parseManifest } from './format.js';
 import { BackupRepository, readSnapshot, restoreFile, type CaptureFile } from './repository.js';
@@ -225,4 +226,34 @@ it('reuses an unfinished batch on retry without publishing the failed run', asyn
   expect(await readdir(join(f.repository.root, 'snapshots'))).toEqual([]);
   await f.repository.capture(batch(), info);
   expect((await readdir(objects)).sort()).toEqual(before);
+});
+
+it('removes the unpublished reference on cancellation during the final space check', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'verity-cancel-'));
+  roots.push(root);
+  const path = join(root, 'mounted');
+  await mkdir(path);
+  const id = randomUUID();
+  await writeFile(join(path, '.verity-backup-target'), id);
+  const destination = await BackupDestination.open(path, id);
+  try {
+    const { host } = await generateBackupKeys();
+    const repo = new BackupRepository(path, join(root, 'state'), id + '-r1', host, destination);
+    await repo.initialize();
+    const references = join(repo.stateRoot, 'references');
+    const stop = new AbortController();
+    const check = destination.assertWritable.bind(destination);
+    vi.spyOn(destination, 'assertWritable').mockImplementation(async (...args) => {
+      const result = await check(...args);
+      if ((await readdir(references)).length) stop.abort(new Error('final check'));
+      return result;
+    });
+    await expect(
+      repo.capture(files(Buffer.from('data')), info, undefined, stop.signal),
+    ).rejects.toThrow('final check');
+    expect(await readdir(references)).toEqual([]);
+    expect(await readdir(join(repo.root, 'snapshots'))).toEqual([]);
+  } finally {
+    await destination.close();
+  }
 });

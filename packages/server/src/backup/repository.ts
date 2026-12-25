@@ -158,14 +158,8 @@ export class BackupRepository {
       await parent?.close();
     }
   }
-  private async write(
-    path: string,
-    bytes: Uint8Array,
-    immutable: boolean,
-    signal?: AbortSignal,
-  ): Promise<void> {
+  private async write(path: string, bytes: Uint8Array, immutable: boolean): Promise<void> {
     await this.destination?.assertWritable(BigInt(bytes.length));
-    signal?.throwIfAborted();
     await writeDurable(path, bytes, immutable);
   }
 
@@ -388,8 +382,9 @@ export class BackupRepository {
         throw error;
       }
       const sealed = await sealMetadata(this.host, plaintext);
+      const reference = join(this.stateRoot, 'references', String(manifest.sequence));
       await this.write(
-        join(this.stateRoot, 'references', String(manifest.sequence)),
+        reference,
         encodeLocalIndex(
           {
             repository: this.name,
@@ -406,12 +401,19 @@ export class BackupRepository {
         ),
         true,
       );
-      signal?.throwIfAborted();
-      await this.write(
+      try {
+        signal?.throwIfAborted();
+        await this.destination?.assertWritable(BigInt(sealed.length));
+        signal?.throwIfAborted();
+      } catch (error) {
+        await rm(reference, { force: true });
+        throw error;
+      }
+      // A failed directory sync can still leave a published snapshot needing its reference.
+      await writeDurable(
         join(this.root, 'snapshots', `${manifest.sequence}-${manifest.kind}`),
         sealed,
         true,
-        signal,
       );
       return manifest;
     });
