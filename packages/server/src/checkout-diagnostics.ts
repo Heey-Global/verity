@@ -296,8 +296,8 @@ export async function buildCheckoutReport(
       state.session.sessionId === row.session_id &&
       row.worktree === state.session.worktree &&
       !live.has(row.session_id);
-    if (!valid || !item.project)
-      item.incomplete = report.incomplete = report.claimsIncomplete = true;
+    if (!valid || !item.project) item.incomplete = report.incomplete = true;
+    if (!valid) report.claimsIncomplete = true;
     const claim: Claim = {
       project: valid ? key : null,
       owner: 'pending',
@@ -457,8 +457,10 @@ export function checkoutDiagnostics(db: Kysely<Database>, root: string | undefin
         timer = setTimeout(() => resolve(null), 2000);
         timer.unref();
       });
+      // Taken before the claims: anything newer may have an owner they miss.
+      const observedAt = Date.now();
       const work = snapshot(db)
-        .then((data) => buildCheckoutReport(root, data, inventory, Date.now(), volume))
+        .then((data) => buildCheckoutReport(root, data, inventory, observedAt, volume))
         .catch(() => null)
         .finally(() => {
           clearTimeout(timer);

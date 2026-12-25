@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createIsolatedTestDb } from '@verity/store/testing';
 import { it, expect } from 'vitest';
 import { countUnowned, readAlerts, reconcileAlerts } from './checkout-alerts.js';
-import { buildCheckoutReport } from './checkout-diagnostics.js';
+import { buildCheckoutReport, checkoutDiagnostics } from './checkout-diagnostics.js';
 
 it('keeps one incident through restart and incomplete coverage, ignoring late observations', async () => {
   const ctx = await createIsolatedTestDb();
@@ -43,7 +43,8 @@ it('counts what it can vouch for when part of the installation is unreadable', a
       extras: [],
       pending: [],
     };
-    const count = async () => countUnowned(await buildCheckoutReport(root, data));
+    const count = async (at = Date.now() + 1000) =>
+      countUnowned(await buildCheckoutReport(root, data, undefined, at));
     const sessions = join(root, 'team-healthy', '.verity-sessions');
     mkdirSync(sessions, { recursive: true });
     // Zero next to an unreadable clone must not resolve an open incident.
@@ -52,11 +53,17 @@ it('counts what it can vouch for when part of the installation is unreadable', a
     expect(await count()).toEqual({ count: 1, partial: true });
     mkdirSync(join(root, 'team-missing'));
     expect(await count()).toEqual({ count: 1, partial: false });
+    // Created after the claims were read: its session may exist by now.
+    expect(await count(Date.now() - 60_000)).toEqual({ count: null, partial: true });
     // A deletion whose checkout is already gone costs no coverage.
     const worktree = join(sessions, 'gone');
     const session = { sessionId: 'gone', projectId: 'healthy', worktree };
     data.pending = [{ session_id: 'gone', worktree, payload: JSON.stringify({ session }) }];
     expect(await count()).toEqual({ count: 1, partial: false });
+    // Its project may be gone as well. The claim itself is still known.
+    const orphan = { ...session, projectId: 'removed' };
+    data.pending = [{ session_id: 'gone', worktree, payload: JSON.stringify({ session: orphan }) }];
+    expect(await count()).toEqual({ count: 1, partial: true });
     // Without its claim, a checkout only looks unowned.
     data.pending = [{ session_id: 'gone', worktree, payload: 'broken' }];
     expect(await count()).toEqual({ count: null, partial: true });
@@ -68,9 +75,50 @@ it('counts what it can vouch for when part of the installation is unreadable', a
 it('reports a lower bound next to a contested checkout', () => {
   type Report = Parameters<typeof countUnowned>[0];
   const entry = (conflict: boolean) =>
-    ({ owner: 'unknown', conflict }) as Report['entries'][number];
+    ({ owner: 'unknown', conflict, modifiedAt: 1 }) as Report['entries'][number];
   const count = (entries: Report['entries']) =>
-    countUnowned({ incomplete: false, claimsIncomplete: false, entries });
+    countUnowned({ observedAt: 2, incomplete: false, claimsIncomplete: false, entries });
   expect(count([entry(false), entry(true)])).toEqual({ count: 1, partial: true });
   expect(count([entry(true)])).toEqual({ count: null, partial: true });
+});
+
+it('does not count a checkout created after its claims were read', async () => {
+  const ctx = await createIsolatedTestDb();
+  const root = mkdtempSync(join(tmpdir(), 'alerts-'));
+  try {
+    await ctx.store.createProject({
+      id: 'p',
+      owner: 'team',
+      repo: 'site',
+      containerName: 'site',
+      state: 'active',
+    });
+    const checkout = join(root, 'team-site', '.verity-sessions', 'new');
+    // The transaction resolves once the claims are read, right before the walk.
+    const db = new Proxy(ctx.db, {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key, target);
+        if (key !== 'transaction')
+          return typeof value === 'function' ? (value.bind(target) as unknown) : value;
+        return () => ({
+          setIsolationLevel: () => ({
+            execute: async (
+              read: Parameters<ReturnType<typeof ctx.db.transaction>['execute']>[0],
+            ) => {
+              const claims = await ctx.db.transaction().execute(read);
+              mkdirSync(checkout, { recursive: true });
+              await new Promise((resolve) => setTimeout(resolve, 20));
+              return claims;
+            },
+          }),
+        });
+      },
+    });
+    const report = await checkoutDiagnostics(db, root)();
+    expect(report?.entries).toMatchObject([{ owner: 'unknown' }]);
+    expect(countUnowned(report!)).toEqual({ count: null, partial: true });
+  } finally {
+    await ctx.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

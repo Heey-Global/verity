@@ -63,12 +63,17 @@ export async function reconcileAlerts(
 export function countUnowned(
   report: Pick<
     z.infer<typeof checkoutDiagnosticsSchema>,
-    'incomplete' | 'claimsIncomplete' | 'entries'
+    'incomplete' | 'claimsIncomplete' | 'entries' | 'observedAt'
   >,
 ): { count: number | null; partial: boolean } {
   if (report.claimsIncomplete !== false) return { count: null, partial: true };
-  const partial = report.incomplete || report.entries.some((e) => e.conflict);
-  const count = report.entries.filter((e) => e.owner === 'unknown' && !e.conflict).length;
+  // Claims are read before the directories, so a checkout created in between
+  // has an owner this report does not know yet. The next pass settles it.
+  const settled = report.entries.filter(
+    (e) => !e.conflict && e.modifiedAt !== null && e.modifiedAt < report.observedAt,
+  );
+  const partial = report.incomplete || settled.length < report.entries.length;
+  const count = settled.filter((e) => e.owner === 'unknown').length;
   return { count: partial && count === 0 ? null : count, partial };
 }
 
