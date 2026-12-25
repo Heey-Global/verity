@@ -326,7 +326,10 @@ export function createSessionRepositories(deps: {
           url,
           path,
         ]).catch(async (error: unknown) => {
-          await cancel?.(() => !lstatSync(worktree, { throwIfNoEntry: false }));
+          // A failed release keeps the claim; it must not hide why the clone failed.
+          await cancel?.(() => !lstatSync(worktree, { throwIfNoEntry: false })).catch(
+            () => undefined,
+          );
           throw gitStepFailed('clone failed', error);
         });
       }

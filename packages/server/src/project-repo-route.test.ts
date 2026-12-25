@@ -577,6 +577,10 @@ it('reports why a module checkout failed: a bounded category to the sandbox, red
       removedAt: null,
     })),
     listSessionRepositoryWorkspaces: vi.fn(async () => []),
+    // Releasing the claim fails too, which must not replace the clone's reason.
+    reserveCheckout: vi.fn(async () => async () => {
+      throw new Error('release failed');
+    }),
   } as unknown as EventStore;
   const service = createSessionRepositories({
     store,

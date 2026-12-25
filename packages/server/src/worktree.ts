@@ -1256,7 +1256,9 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
       try {
         await git(['-C', opts.repoDir, 'worktree', 'add', worktreePath, '-b', branch, base]);
       } catch (error) {
-        await cancel?.(() => !lstatSync(worktreePath, { throwIfNoEntry: false }));
+        await cancel?.(() => !lstatSync(worktreePath, { throwIfNoEntry: false })).catch(
+          () => undefined,
+        );
         throw error;
       }
       manageNewWorktree(opts.repoDir, worktreePath, worktreeName);
@@ -1369,7 +1371,9 @@ export function createScratchProvisioner(opts: { worktreeRoot: string }): Worktr
       try {
         mkdirSync(worktreePath, { recursive: true });
       } catch (error) {
-        await cancel?.(() => !lstatSync(worktreePath, { throwIfNoEntry: false }));
+        await cancel?.(() => !lstatSync(worktreePath, { throwIfNoEntry: false })).catch(
+          () => undefined,
+        );
         throw error;
       }
       return worktreePath;
