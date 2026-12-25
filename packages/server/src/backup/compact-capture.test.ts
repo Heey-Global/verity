@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import pg from 'pg';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, stat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it } from 'vitest';
@@ -182,7 +182,9 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     expect(kinds.get('workspaces/project/session/file')).toBe('file');
     expect(kinds.get('workspaces/project/index-only')).toBe('deleted');
     expect(kinds.get('workspaces/project/node_modules')).toBe('excluded');
+    await chmod(join(project, 'session/.git'), 0o444);
     await captureCompactInstallation(options, { store, sequence: 2 });
+    await chmod(join(project, 'session/.git'), 0o600);
     await writeFile(join(project, 'session/.git'), 'gitdir: /outside\n');
     await expect(captureCompactInstallation(options, { store, sequence: 3 })).rejects.toThrow(
       /path|pointer/i,
@@ -193,6 +195,10 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
       { base, name: repositoryName, key: recoveryKey, sequence: 2, destination: root },
       async ({ root: restored }) => {
         const work = join(restored, 'workspaces/project');
+        expect((await stat(join(work, 'session/.git'))).mode & 0o777).toBe(0o444);
+        expect(await readFile(join(work, 'session/.git'), 'utf8')).toContain(
+          join(work, '.git/worktrees/session'),
+        );
         expect(await readFile(join(work, 'replaced'), 'utf8')).toBe('replacement');
         expect(await readFile(join(work, '.git/index'))).toEqual(index);
         expect(await readFile(join(work, '.env'), 'utf8')).toBe('uncommitted private value');
