@@ -51,6 +51,28 @@ export function backupScheduleAlerts(
   return alerts;
 }
 
+/** Resolves when `work` settles either way; rejects once `signal` aborts first. */
+export function settledUnlessAborted(work: Promise<unknown>, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = (): void => {
+      try {
+        signal.throwIfAborted();
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    };
+    if (signal.aborted) return abort();
+    signal.addEventListener('abort', abort, { once: true });
+    // The listener goes with the wait, so repeated waits do not pile up on the signal.
+    void work
+      .catch(() => undefined)
+      .then(() => {
+        signal.removeEventListener('abort', abort);
+        resolve();
+      });
+  });
+}
+
 export function nextAttemptAt(state: BackupScheduleState): number | null {
   if (state.paused) return null;
   const backoff = Math.min(
@@ -129,7 +151,14 @@ export class BackupScheduler {
       let stage: CaptureStage = 'preparation';
       try {
         // Include manual preparation failures in the acknowledged attempt.
-        if (manual) await this.dependencies.syncRevocations();
+        if (manual) {
+          // Revocation delivery is shared with the outbox. Bound our wait without
+          // cancelling publication, and propagate any delivery error before capture.
+          const sync = this.dependencies.syncRevocations();
+          await settledUnlessAborted(sync, signal);
+          await sync;
+          signal.throwIfAborted();
+        }
         await this.dependencies.capture(signal, (value) => {
           stage = value;
         });

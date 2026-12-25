@@ -26,6 +26,7 @@ import {
 } from './revocations.js';
 import {
   BackupScheduler,
+  settledUnlessAborted,
   DEFAULT_BACKUP_INTERVAL_MS,
   backupScheduleAlerts,
   nextAttemptAt,
@@ -41,28 +42,6 @@ import { createProbeExecution, type ProbeRuntimeOptions } from './probe-runtime.
 
 /** ADR 0025: the pre-update snapshot gets one hour, against six for a scheduled run. */
 const PRE_UPDATE_TIMEOUT_MS = 60 * 60 * 1000;
-
-/** Resolves when `work` settles either way; rejects once `signal` aborts first. */
-function settledUnlessAborted(work: Promise<unknown>, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const abort = (): void => {
-      try {
-        signal.throwIfAborted();
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    };
-    if (signal.aborted) return abort();
-    signal.addEventListener('abort', abort, { once: true });
-    // The listener goes with the wait, so repeated waits do not pile up on the signal.
-    void work
-      .catch(() => undefined)
-      .then(() => {
-        signal.removeEventListener('abort', abort);
-        resolve();
-      });
-  });
-}
 
 /** Least time between escrow retries that the status starts. */
 const ESCROW_RETRY_MS = 60_000;
@@ -618,7 +597,7 @@ export class BackupService {
         await this.runScheduled(resolve);
       });
       void work.catch((error: unknown) => {
-        reject(error);
+        reject(error instanceof Error ? error : new Error('Backup start failed'));
         this.options.onError(error);
       });
     });

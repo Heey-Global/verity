@@ -261,3 +261,21 @@ it('marks a manual attempt interrupted on shutdown and releases the active slot'
   expect(f.state().attempt?.failure?.reason).toBe('interrupted');
   expect(scheduler.startedAt).toBeNull();
 });
+
+it('releases the manual slot on abort even while shared revocations are pending', async () => {
+  const f = fixture();
+  const controller = new AbortController();
+  const syncRevocations = vi.fn(async () => new Promise<void>(() => {}));
+  const scheduler = new BackupScheduler({
+    ...f.dependencies,
+    shutdown: controller.signal,
+    syncRevocations,
+  });
+  const run = scheduler.tick(vi.fn());
+  await vi.waitFor(() => expect(syncRevocations).toHaveBeenCalledOnce());
+  controller.abort();
+  await run;
+  expect(f.state().attempt?.failure?.reason).toBe('interrupted');
+  expect(scheduler.capturing).toBe(false);
+  expect(f.events).toEqual([]);
+});
