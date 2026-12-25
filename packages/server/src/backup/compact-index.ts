@@ -37,7 +37,10 @@ function command(git: string, args: string[], signal: AbortSignal) {
     },
     stdio: ['pipe', 'pipe', 'ignore'],
   });
-  const closed = once(child, 'close').catch(() => [1]);
+  const closed = once(child, 'close').then(
+    ([code]) => code as number | null,
+    () => null,
+  );
   const stop = () => child.kill('SIGKILL');
   child.stdin.on('error', stop);
   signal.addEventListener('abort', stop, { once: true });
@@ -49,7 +52,10 @@ function command(git: string, args: string[], signal: AbortSignal) {
       await closed;
     },
     async check() {
-      if ((await closed)[0] !== 0) throw new InvalidCheckout('Frozen Git index read failed');
+      const code = await closed;
+      if (code === null || code === 126 || code === 127)
+        throw new Error('Git comparison process failed');
+      if (code !== 0) throw new InvalidCheckout('Frozen Git index read failed');
     },
   };
 }
@@ -75,8 +81,8 @@ async function* entries(git: string, signal: AbortSignal) {
       tail = Buffer.from(block.subarray(start));
       if (tail.length > 4300) throw new InvalidCheckout('Oversized frozen Git path');
     }
-    if (tail.length) throw new InvalidCheckout('Truncated frozen index');
     await proc.check();
+    if (tail.length) throw new InvalidCheckout('Truncated frozen index');
   } finally {
     await proc.finish();
     signal.throwIfAborted();
@@ -96,7 +102,10 @@ async function indexCheckout(
   async function take(n: number) {
     if (!pending.length) {
       const next = await stream.next();
-      if (next.done) throw new InvalidCheckout('Truncated frozen object');
+      if (next.done) {
+        await proc.check();
+        throw new InvalidCheckout('Truncated frozen object');
+      }
       pending = next.value as Buffer;
     }
     const result = pending.subarray(0, n);

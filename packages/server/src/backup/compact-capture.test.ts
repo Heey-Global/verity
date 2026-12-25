@@ -219,6 +219,7 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
         'workspaces/paused/keep',
       ]),
     );
+    await writeFile(join(project, '.git/worktrees/session/gitdir'), '\n');
     await chmod(join(project, '.env'), 0);
     try {
       await expect(
@@ -228,7 +229,7 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
       await readCompact(base, repositoryName, 4, recoveryKey, async (item) => {
         if (item.type === 'incomplete') reasons.push(item.reason);
       });
-      expect(reasons).toContain('unreadable');
+      expect(reasons).toEqual(expect.arrayContaining(['unreadable', 'invalid-git']));
     } finally {
       await chmod(join(project, '.env'), 0o600);
     }
