@@ -72,14 +72,36 @@ export class BackupLifecycleCoordinator {
     }
   }
 
-  /** Like {@link mutate}, for callers with a deadline: a capture can hold a project for hours. */
+  /**
+   * Like {@link mutate}, but gives up with `undefined`: at once when a capture
+   * holds a project, and after `waitMs` when one is still starting. Both can
+   * take far longer than a caller with a deadline has.
+   */
   async tryMutate<T>(
     projectIds: string[],
     action: () => Promise<T>,
+    waitMs = 5000,
   ): Promise<{ value: T } | undefined> {
-    return this.exclusive(async () =>
-      projectIds.some((id) => this.readers.has(id)) ? undefined : { value: await action() },
-    );
+    let state: 'waiting' | 'entered' | 'expired' = 'waiting';
+    let timer!: ReturnType<typeof setTimeout>;
+    const expired = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => {
+        // Once entered, the caller has to learn how the action ended.
+        if (state !== 'waiting') return;
+        state = 'expired';
+        resolve(undefined);
+      }, waitMs);
+    });
+    const entered = this.exclusive(async () => {
+      if (state === 'expired' || projectIds.some((id) => this.readers.has(id))) return undefined;
+      state = 'entered';
+      return { value: await action() };
+    });
+    try {
+      return await Promise.race([entered, expired]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** A Git re-freeze uses existing project leases and briefly re-enters the lifecycle barrier. */

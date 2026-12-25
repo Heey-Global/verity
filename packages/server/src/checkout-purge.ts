@@ -91,7 +91,8 @@ async function purge(recovery: string, projectIds: string[]): Promise<boolean> {
       done = false;
     }
   }
-  if (done) await unlink(list);
+  // Inside the barrier as well: a capture may already have seen the file.
+  if (done) await backupLifecycle.mutate(projectIds, () => unlink(list));
   return done;
 }
 

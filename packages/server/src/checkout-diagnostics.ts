@@ -497,12 +497,13 @@ export function createCheckoutReview(
 ) {
   let running = false;
   // Large folders outlast a request. Whatever a restart interrupts is resumed here.
-  // `null` until the first pass is through.
+  // `null` while a pass is outstanding.
   let unfinishedPurges: number | null = null;
   let purging = Promise.resolve();
   const purge = () => {
     if (root)
       purging = purging.then(async () => {
+        unfinishedPurges = null;
         unfinishedPurges = await db
           .selectFrom('projects')
           .select(['id', 'owner', 'repo', 'clone_dir'])
