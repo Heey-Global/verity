@@ -627,6 +627,22 @@ describe('one-time backup', () => {
     expect(action()).toBeEnabled();
   });
 
+  it('clears a reserve rejection when a poll confirms free space', async () => {
+    const data = manual();
+    const client = backupClient({
+      getBackupStatus: jest.fn().mockResolvedValue(configured({ manual: data })),
+      startBackupNow: jest.fn().mockRejectedValue(new VerityApiError(507, 'private')),
+    });
+    await render(<BackupScreen />);
+    await screen.findByText('Options');
+    client.getBackupStatus.mockRejectedValueOnce(new Error('temporary'));
+    await fireEvent.press(action());
+    expect(await screen.findByText('Backup request')).toBeOnTheScreen();
+    client.getBackupStatus.mockResolvedValue(configured({ manual: manual() }));
+    await act(async () => refocus());
+    expect(screen.queryByText('Backup request')).toBeNull();
+  });
+
   it('reports contention safely and picks up a remote start while idle', async () => {
     jest.useFakeTimers();
     const data = manual();

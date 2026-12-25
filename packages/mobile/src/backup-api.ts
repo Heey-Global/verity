@@ -92,9 +92,7 @@ async function boundedRequest(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      send(path, { ...init, signal: controller.signal }).then(
-        (response) => response.json() as Promise<unknown>,
-      ),
+      send(path, { ...init, signal: controller.signal }).then((response) => response.json()),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           reject(new Error('Backup request timed out'));

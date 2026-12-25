@@ -55,7 +55,12 @@ export function ManualBackupCard({
   }, [status]);
   const [busy, setBusy] = useState(false);
   const [accepted, setAccepted] = useState<{ startedAt: number; previous: Available }>();
-  const [error, setError] = useState<{ message: string; previous: number | undefined }>();
+  const [error, setError] = useState<{
+    message: string;
+    previous: number | undefined;
+    space: boolean;
+    priorStatus: Available;
+  }>();
   const attempt = status.attempt;
   // A transient read failure after a successful POST must not re-enable the button.
   // The next fresh status wins even if the optional attempt record was lost.
@@ -72,7 +77,12 @@ export function ManualBackupCard({
         previous: latest.current,
       });
     } catch (reason) {
-      setError({ message: startError(reason), previous: attempt?.startedAt });
+      setError({
+        message: startError(reason),
+        previous: attempt?.startedAt,
+        space: reason instanceof VerityApiError && reason.status === 507,
+        priorStatus: latest.current,
+      });
     } finally {
       await reload();
       sending.current = false;
@@ -96,6 +106,11 @@ export function ManualBackupCard({
   const failure = attempt?.failure ? diagnosticText(attempt.failure) : undefined;
   const done = attempt?.failure === null && status.lastSuccess != null;
   const low = manual.blocked || manual.insufficient;
+  const spaceRecovered =
+    error?.space &&
+    error.priorStatus !== status &&
+    manual.availableBytes != null &&
+    !manual.blocked;
   const heading = failure
     ? status.alerts.includes('consecutive-failures')
       ? 'Backups keep failing'
@@ -156,7 +171,7 @@ export function ManualBackupCard({
             : 'If the backup shares the server disk, keep a copy on a separate disk in case it fails.'}
         </Text>
       ) : null}
-      {error && error.previous === attempt?.startedAt ? (
+      {error && !spaceRecovered && error.previous === attempt?.startedAt ? (
         <HintBox title="Backup request" message={error.message} />
       ) : null}
       <Button
