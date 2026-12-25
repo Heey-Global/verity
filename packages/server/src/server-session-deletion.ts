@@ -1,3 +1,5 @@
+import { formerControlScratchAbsent } from './control-scratch.js';
+import { CONTROL_PLANE_PROJECT_ID } from './control-plane-project.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { FastifyInstance } from 'fastify';
 import { join } from 'node:path';
@@ -214,8 +216,10 @@ export function installSessionDeletion(
         })()),
       };
     },
-    prepare: async (id) => {
+    prepare: async (id, payload) => {
       await deps.queueSessionArtifacts?.(id);
+      if (deps.capturedCleanupRunners)
+        payload.cleanupRunners = await deps.capturedCleanupRunners(id);
     },
     ...(!deps.queueSessionArtifacts && deps.purgeSessionArtifacts
       ? {
@@ -243,8 +247,16 @@ export function installSessionDeletion(
       )
         return false;
       const outcome = await deps.cleanupDeletedSessionRuntime(session.sessionId, session.projectId);
-      if (conductor.isDeletionWorktreeBusy?.(session.sessionId)) return false;
-      return outcome === 'absent' || (outcome === 'clean' && payload.runnerIdentity !== undefined);
+      if (
+        conductor.isDeletionWorktreeBusy?.(session.sessionId) ||
+        (outcome === 'fenced' && conductor.isBusy(session.sessionId))
+      )
+        return false;
+      return (
+        outcome === 'fenced' ||
+        outcome === 'absent' ||
+        (outcome === 'clean' && payload.runnerIdentity !== undefined)
+      );
     },
     cleanup: async (payload, terminationConfirmed) => {
       const { session } = payload;
@@ -264,6 +276,20 @@ export function installSessionDeletion(
           },
         );
         if (result === 'deferred') return false;
+        if (result === 'fenced' && !terminationConfirmed) {
+          if (
+            conductor.isBusy(session.sessionId) ||
+            conductor.isDeletionWorktreeBusy?.(session.sessionId)
+          ) {
+            payload.reason = 'worktree_busy';
+            return false;
+          }
+          await deps.eventStore.updateSessionDeletionPayload(
+            session.sessionId,
+            JSON.stringify({ terminationConfirmed: true }),
+          );
+          payload.terminationConfirmed = true;
+        }
         payload.reason = 'termination_unconfirmed';
         if (result === 'not-applicable' && !terminationConfirmed) {
           payload.terminationBlocker = 'runtime_not_applicable';
@@ -308,6 +334,14 @@ export function installSessionDeletion(
       payload.reason = 'worktree_remove';
       if (session.worktree !== deps.workspaceDir) {
         try {
+          if (
+            session.projectId === CONTROL_PLANE_PROJECT_ID &&
+            !deps.worktrees &&
+            !deps.workspaceDir &&
+            deps.spawnWorktreeRoot &&
+            formerControlScratchAbsent(session.worktree, deps.spawnWorktreeRoot)
+          )
+            return true;
           await cleanupWorktrees.remove(session.worktree);
         } catch (error) {
           payload.reason = worktreeRemovalReason(error);

@@ -4,6 +4,7 @@ import type { EventStore, SessionRecord } from '@verity/store';
 export interface SessionDeletionPayload {
   session: Pick<SessionRecord, 'sessionId' | 'worktree' | 'projectId' | 'model'>;
   previewIds: string[];
+  cleanupRunners?: string[];
   runnerIdentity?: { turnId: string; startCommandId: string };
   terminationConfirmed?: boolean;
   terminationBlocker?: TerminationBlocker;
@@ -68,7 +69,7 @@ export function createSessionDeletionManager(options: {
   terminationConfirmed?: (id: string) => boolean;
   confirmTermination?: (payload: SessionDeletionPayload) => Promise<boolean>;
   capture: (session: SessionRecord) => Promise<SessionDeletionPayload>;
-  prepare: (id: string) => Promise<void>;
+  prepare: (id: string, payload: SessionDeletionPayload) => Promise<void>;
   beforeDelete?: (id: string, payload: SessionDeletionPayload) => Promise<void>;
   cleanup: (payload: SessionDeletionPayload, terminationConfirmed: boolean) => Promise<boolean>;
   releasePublications?: (payload: SessionDeletionPayload) => Promise<boolean>;
@@ -406,7 +407,7 @@ export function createSessionDeletionManager(options: {
             : await phase(session.sessionId, 'capture', () => options.capture(session));
           if (!saved)
             await phase(session.sessionId, 'cleanup-schedule', () =>
-              options.prepare(session.sessionId),
+              options.prepare(session.sessionId, payload),
             );
           if (!saved) payload.queuedAt = Date.now();
           await phase(session.sessionId, 'admission', () =>

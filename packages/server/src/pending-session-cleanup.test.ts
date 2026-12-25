@@ -585,3 +585,37 @@ it('retains malformed bindings without blocking home fencing or later sessions',
     await f.close();
   }
 });
+
+it('never certifies a sleeping, absent, failed or previously completed home as a fresh fence', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'fences-'));
+  try {
+    const fenced = vi.fn();
+    const processor = createSessionCleanupProcessor({
+      root,
+      sessionExists: async () => false,
+      runtimeState: async (id) =>
+        id === 'asleep' ? 'sleeping' : id === 'gone' ? 'absent' : 'ready',
+      deleteHome: async (id) => {
+        if (id === 'alive') throw new Error('in use');
+      },
+      purgeArtifacts: async () => 'clean',
+      report: vi.fn(),
+    });
+    await processor.runSession(
+      'old',
+      {
+        sessionId: 'old',
+        sandboxCwd: '/work',
+        bindings: [],
+        runnerProjectIds: ['asleep', 'gone', 'alive', 'prior', 'ok'],
+        progress: { prior: { homeDeleted: true, artifactsDeleted: true } },
+      },
+      undefined,
+      fenced,
+    );
+    expect(fenced.mock.calls).toEqual([['ok']]);
+    expect(await pendingSessionCleanups(root)).toHaveLength(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

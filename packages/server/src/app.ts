@@ -80,6 +80,7 @@ export interface ControlPlaneDeps {
   /** Installer-issued authority that gates first initialization. */
   devicePairing?: ServerDeps['devicePairing'];
   /** Persist cleanup ownership before session deletion, then wake the retry worker. */
+  capturedCleanupRunners?: ServerDeps['capturedCleanupRunners'];
   queueSessionArtifacts?: ServerDeps['queueSessionArtifacts'];
   scheduleSessionCleanup?: ServerDeps['scheduleSessionCleanup'];
   cleanupDeletedSessionRuntime?: ServerDeps['cleanupDeletedSessionRuntime'];
@@ -449,6 +450,7 @@ export function buildControlPlane(deps: ControlPlaneDeps): FastifyInstance {
     ...(deps.cleanupDeletedSessionRuntime
       ? { cleanupDeletedSessionRuntime: deps.cleanupDeletedSessionRuntime }
       : {}),
+    ...(deps.capturedCleanupRunners ? { capturedCleanupRunners: deps.capturedCleanupRunners } : {}),
     ...(deps.queueSessionArtifacts !== undefined
       ? { queueSessionArtifacts: deps.queueSessionArtifacts }
       : {}),

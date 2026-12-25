@@ -1,3 +1,4 @@
+import { CONTROL_PLANE_PROJECT_ID } from './control-plane-project.js';
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { DataVolumeBreakdown } from './data-volume-usage.js';
@@ -14,6 +15,7 @@ const id = z.string().regex(/^[a-f0-9]{16}$/);
 const ownership = z.enum(['existing', 'pending', 'extra', 'unknown']);
 const project = z.object({
   project: id.nullable(),
+  outsideCloneInventory: z.boolean().optional(),
   pending: count,
   unmatchedPending: count,
   reasons: z.array(z.object({ reason, count })).max(reason.options.length),
@@ -176,6 +178,10 @@ export async function buildCheckoutReport(
   }
   for (const p of data.projects.slice(0, 128)) {
     const item = group(p.id);
+    if (p.id === CONTROL_PLANE_PROJECT_ID) {
+      item.outsideCloneInventory = true;
+      continue;
+    }
     const name = p.clone_dir ?? p.owner + '-' + p.repo;
     if (
       !root ||

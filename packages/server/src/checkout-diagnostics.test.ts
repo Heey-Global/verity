@@ -237,3 +237,17 @@ it('reports missing clones as incomplete and matches retained document session s
   expect(report.entries.map((e) => e.owner)).toEqual(['pending', 'pending']);
   expect(report.projects[0]?.unmatchedPending).toBe(0);
 });
+
+it('keeps Control deletion counts outside the clone inventory without inventing a missing clone', async () => {
+  const { root, add, data, pending } = fixture();
+  add('active');
+  data.projects.push({ id: 'verity-control', owner: 'verity', repo: 'control', clone_dir: null });
+  pending('scratch', 'verity-control');
+  const result = await buildCheckoutReport(root, data);
+  expect(result.incomplete).toBe(false);
+  expect(result.projects.find((item) => item.outsideCloneInventory)).toMatchObject({
+    pending: 1,
+    unmatchedPending: 1,
+    groups: [],
+  });
+});
