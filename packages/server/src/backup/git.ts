@@ -251,6 +251,7 @@ export async function freezeGitDirectory(
   compact = false,
   charge?: (bytes: number) => Promise<void> | undefined,
 ): Promise<FrozenGit> {
+  if (charge) await charge(5 * 4096);
   const directory = await mkdtemp(join(stagingParent, 'git-'));
   let source: FileHandle | undefined;
   const result: FrozenGit = {

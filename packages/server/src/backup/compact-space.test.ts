@@ -53,13 +53,25 @@ it('budgets a large Git pack and COPY without assuming compression or deduplicat
   expect(target.bytes).toBeGreaterThan(25n * gib);
   expect(stage.bytes).toBeGreaterThan(25n * gib);
 });
-const limited = vi.hoisted(() => ({ space: false }));
+it('allows separate data and metadata pages for each 50 KiB file', () => {
+  const size = new CompactEstimate();
+  for (let i = 0; i < 4096; i++)
+    size.add({
+      path: 'knowledge/' + i,
+      mode: 0o600,
+      sizeBytes: 50n * 1024n,
+      source: async function* () {},
+    });
+  expect(size.demand(0n).target.nodes).toBeGreaterThan(2n * 4096n);
+});
+const limited = vi.hoisted(() => ({ space: false, nodes: -1n }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...original,
     statfs: async (path: string, options: { bigint: true }) => {
       const actual = await original.statfs(path, options);
+      if (limited.nodes >= 0n) return { ...actual, files: 10000n, ffree: limited.nodes };
       return limited.space ? { ...actual, bavail: 0n } : actual;
     },
   };
@@ -89,6 +101,16 @@ it('rechecks mid-stream and before signing off, and measures only new repository
       limited.space = drop;
     }
     await guard.start(new CompactEstimate(), 0n);
+    limited.nodes = 192n;
+    await guard.check();
+    limited.nodes = 63n;
+    await expect(
+      (async () => {
+        for (let i = 0; i < 16; i++) await guard.charge(4096);
+      })(),
+    ).rejects.toThrow('inodes');
+    limited.nodes = -1n;
+    await guard.check();
     limited.space = true;
     await expect(guard.charge(8 * 1024 * 1024)).rejects.toThrow(BackupSpaceError);
     limited.space = false;
@@ -117,6 +139,7 @@ it('rechecks mid-stream and before signing off, and measures only new repository
     }
   } finally {
     limited.space = false;
+    limited.nodes = -1n;
     await dest.close();
     await rm(root, { recursive: true, force: true });
   }

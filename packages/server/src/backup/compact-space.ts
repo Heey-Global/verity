@@ -89,10 +89,13 @@ export class CompactEstimate {
     const copy = (database * 3n) / 2n;
     const spool = copy > this.largest ? copy : this.largest;
     const payload = this.raw + copy;
-    const pages = payload / (64n * 1024n) + this.metadata / MiB + 512n;
+    // pack isolates base64 data records above 64 KiB, flushing any
+    // preceding metadata page. Allow both pages per 47 KiB of input
+    // (including JSON framing), plus small records and reference blocks.
+    const pages = 2n * (payload / (47n * 1024n)) + this.metadata / (MiB / 4n) + 512n;
     const target = {
       bytes: (payload * 3n) / 2n + this.metadata + pages * 4096n + 16n * MiB,
-      nodes: pages + 256n,
+      nodes: pages + pages / 4096n + 260n,
     };
     // A retry can hold the old and new freeze together, but it precedes COPY.
     const temporary = spool + this.metadata * 2n;
@@ -211,13 +214,18 @@ export class CompactSpace {
       (await stat(repository, { bigint: true })).dev !== this.initial.target.dev
     )
       throw new BackupDestinationError('Unexpected compact repository filesystem');
-    const empty = { bytes: 0n, nodes: 0n };
-    checkVolumes(
-      await this.volumes(),
-      { target: empty, stage: empty, cache: empty },
-      BACKUP_RESERVE + headroom,
-    );
+    const volumes = await this.volumes();
+    const empty = { bytes: 0n, nodes: 32n };
+    checkVolumes(volumes, { target: empty, stage: empty, cache: empty }, BACKUP_RESERVE + headroom);
     this.untilCheck = interval;
+    // Every persistent file or directory charges at least one 4 KiB
+    // unit. Leave headroom for shard directories, Git controls, SQLite
+    // journals and temporary files even on inode-constrained volumes.
+    for (const { freeNodes } of Object.values(volumes)) {
+      if (freeNodes === null) continue;
+      const inodeInterval = ((freeNodes - 64n) / 8n) * 4096n;
+      if (inodeInterval < this.untilCheck) this.untilCheck = inodeInterval;
+    }
   }
   charge = (bytes: number) => {
     this.untilCheck -= BigInt(bytes);
