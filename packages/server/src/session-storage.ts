@@ -942,8 +942,12 @@ export class SessionStorage {
                 paths: (await this.registrations(root, git)).keys(),
                 visited: this.visited,
                 signal,
-                reclaim: (path) =>
-                  this.reclaim(project, path, null, git, report, signal, true, true, true),
+                // Grace establishes age, never authority. A moved session may
+                // deliberately retain its previous checkout and local commits.
+                reclaim: (path) => {
+                  report.blockers.push({ path, reason: 'Checkout requires explicit review' });
+                  return Promise.resolve();
+                },
                 blockers: report.blockers,
               });
               if (!current) return;

@@ -32,6 +32,7 @@ function fixture() {
   const data: Parameters<typeof buildCheckoutReport>[1] = {
     projects: [{ id: 'secret-project', owner: 'private', repo: 'clone', clone_dir: null }],
     sessions: [],
+    moves: [],
     repositories: [],
     extras: [],
     pending: [],
@@ -267,4 +268,19 @@ it('counts and measures the mounted Control clone using server paths', async () 
     groups: [{ owner: 'pending', count: 1, measured: 1 }],
   });
   expect(report.entries[0]?.exclusiveBytes).toBeGreaterThan(0);
+});
+
+it('protects a retained move source and an unfinished destination without exposing move records', async () => {
+  const { root, add, data } = fixture();
+  const move = {
+    session_id: 'private-id',
+    source_project_id: 'secret-project',
+    target_project_id: 'secret-project',
+    source_worktree: add('source'),
+    target_worktree: add('target'),
+  };
+  data.moves.push({ ...move, prepared: false }, { ...move, prepared: true });
+  const report = await buildCheckoutReport(root, data);
+  expect(report.entries.map((e) => e.owner)).toEqual(['retained', 'retained']);
+  expect(JSON.stringify(report)).not.toContain('private-id');
 });

@@ -14,7 +14,7 @@ import type { SessionStorageReport } from './session-storage.js';
 
 const count = z.number().int().nonnegative();
 const id = z.string().regex(/^[a-f0-9]{16}$/);
-const ownership = z.enum(['existing', 'pending', 'extra', 'unknown']);
+const ownership = z.enum(['existing', 'pending', 'extra', 'retained', 'unknown']);
 const project = z.object({
   project: id.nullable(),
   outsideCloneInventory: z.boolean().optional(),
@@ -23,7 +23,7 @@ const project = z.object({
   reasons: z.array(z.object({ reason, count })).max(reason.options.length),
   groups: z
     .array(z.object({ owner: ownership, count, measured: count, exclusiveBytes: count.nullable() }))
-    .max(4),
+    .max(5),
   incomplete: z.boolean(),
 });
 const ranked = z.object({
@@ -77,6 +77,18 @@ async function snapshot(db: Kysely<Database>) {
         .select(['session_id', 'worktree', 'project_id'])
         .limit(limit + 1)
         .execute(),
+      moves: await tx
+        .selectFrom('session_moves')
+        .select([
+          'session_id',
+          'source_project_id',
+          'source_worktree',
+          'target_project_id',
+          'target_worktree',
+        ])
+        .select((eb) => eb('result_json', 'is', null).as('prepared'))
+        .limit(limit + 1)
+        .execute(),
       repositories: await tx
         .selectFrom('project_repositories')
         .select(['id', 'project_id'])
@@ -100,7 +112,7 @@ async function snapshot(db: Kysely<Database>) {
 type Snapshot = Awaited<ReturnType<typeof snapshot>>;
 type Claim = {
   project: string | null;
-  owner: 'existing' | 'extra' | 'pending';
+  owner: 'existing' | 'extra' | 'pending' | 'retained';
   reason?: z.infer<typeof reason>;
   retryAt?: number | null;
   pendingId?: string;
@@ -134,6 +146,7 @@ export async function buildCheckoutReport(
   const sampledAt = Date.parse(inventory?.observedAt ?? '');
   const truncated =
     data.sessions.length > limit ||
+    data.moves.length > limit ||
     data.extras.length > limit ||
     data.repositories.length > limit ||
     data.pending.length > limit ||
@@ -159,6 +172,14 @@ export async function buildCheckoutReport(
     record(s.worktree, { project: s.project_id, owner: 'existing' });
     const sibling = legacySessionCodePath(s.worktree, s.session_id);
     if (sibling) record(sibling, { project: s.project_id, owner: 'extra' });
+  }
+  // The destination is reserved while a move is prepared. Once committed,
+  // the source is deliberately retained for work that was not transferred.
+  for (const move of data.moves) {
+    record(move.prepared ? move.target_worktree : move.source_worktree, {
+      project: move.prepared ? move.target_project_id : move.source_project_id,
+      owner: 'retained',
+    });
   }
   const projects = new Map<string | null, z.infer<typeof project>>();
   const roots = new Map<string, string[]>();

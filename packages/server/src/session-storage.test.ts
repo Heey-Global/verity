@@ -1,3 +1,4 @@
+import { legacyRetirement } from './session-storage-journal.test-helper.js';
 import { compareDependencyTrees } from './preserved-dependencies.js';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
@@ -33,7 +34,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
-function fixture() {
+function fixture(worktreeName = 'session') {
   const dir = mkdtempSync(join(tmpdir(), 'verity-storage-'));
   dirs.push(dir);
   const root = join(dir, 'repo'),
@@ -82,7 +83,7 @@ function fixture() {
   run(['init', '-q', '--bare', remote]);
   run(['-C', root, 'remote', 'add', 'origin', remote]);
   run(['-C', root, 'push', '-q', 'origin', 'main']);
-  const path = join(root, '.verity-sessions', 'session');
+  const path = join(root, '.verity-sessions', worktreeName);
   run(['-C', root, 'worktree', 'add', '-qb', 'session', path, 'main']);
   run(['-C', root, 'worktree', 'lock', '--reason', 'Verity session: managed by server', path]);
   mkdirSync(join(root, 'node_modules', 'dep'), { recursive: true });
@@ -142,14 +143,6 @@ function fixture() {
   };
 }
 /** Relayout the fixture as a legacy Documents session whose code is the `code-s` sibling. */
-function legacyCodeSibling(f: ReturnType<typeof fixture>): string {
-  const code = join(f.root, '.verity-sessions', 'code-s');
-  f.run(['-C', f.root, 'worktree', 'unlock', f.path]);
-  f.run(['-C', f.root, 'worktree', 'move', f.path, code]);
-  f.run(['-C', f.root, 'worktree', 'lock', '--reason', 'Verity session: managed by server', code]);
-  f.session.worktree = join(f.root, '.verity-document-sessions', 'view');
-  return code;
-}
 describe('safe session storage reclamation', () => {
   it.each([false, true])(
     'leaves ordinary sessions outside recovery checks (.git file=%s)',
@@ -1117,18 +1110,24 @@ describe('safe session storage reclamation', () => {
       'Unknown ignored files remain',
     );
   });
-  it('requires a persistent orphan grace period', async () => {
+  it('preserves unowned checkouts even after the registration grace period', async () => {
     const f = fixture();
     f.orphan();
     await f.service.runOnce();
     expect(existsSync(f.path)).toBe(true);
     f.advance();
     await f.service.runOnce();
-    expect(existsSync(f.path)).toBe(false);
+    expect(existsSync(f.path)).toBe(true);
+    expect(existsSync(join(f.path, 'node_modules', 'dep', 'index.js'))).toBe(true);
+    expect(f.service.lastReport?.blockers).toContainEqual({
+      path: f.path,
+      reason: 'Checkout requires explicit review',
+    });
   });
   it("keeps an unconverted legacy session's code sibling out of the orphan pass", async () => {
-    const f = fixture();
-    const code = legacyCodeSibling(f);
+    const f = fixture('code-s');
+    const code = f.path;
+    f.session.worktree = join(f.root, '.verity-document-sessions', 'view');
     f.advance();
     await f.service.runOnce();
     f.advance();
@@ -1138,11 +1137,7 @@ describe('safe session storage reclamation', () => {
   });
   it('restores an orphan-retired code sibling for the legacy session that owns it', async () => {
     const f = fixture();
-    const code = legacyCodeSibling(f);
-    f.orphan();
-    await f.service.runOnce();
-    f.advance();
-    await f.service.runOnce();
+    const code = legacyRetirement(f);
     expect(existsSync(code)).toBe(false);
     await f.service.ensureWorkspace({ ...f.session, worktree: code });
     expect(existsSync(join(code, '.git'))).toBe(true);
@@ -1428,7 +1423,7 @@ describe('retired dependency inventories', () => {
     expect(service.lastReport?.dependenciesRemoved).toContain(tree);
     expect(existsSync(shared)).toBe(true);
   });
-  it('uses checked proofs for registered orphans only after the grace period', async () => {
+  it('requires approval even for an orphan with proven regenerable dependencies', async () => {
     const { make, tree, f } = await activated();
     f.orphan();
     const service = make();
@@ -1436,7 +1431,8 @@ describe('retired dependency inventories', () => {
     expect(existsSync(tree)).toBe(true);
     f.advance();
     await service.runOnce();
-    expect(service.lastReport?.dependenciesRemoved).toContain(tree);
+    expect(service.lastReport?.dependenciesRemoved).not.toContain(tree);
+    expect(existsSync(tree)).toBe(true);
   });
   it('protects a late nested edit during the final activity check', async () => {
     const { make, tree, f } = await activated();
