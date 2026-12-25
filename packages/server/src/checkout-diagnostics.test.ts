@@ -280,9 +280,18 @@ it('protects a retained move source and an unfinished destination without exposi
     source_worktree: add('source'),
     target_worktree: add('target'),
   };
-  data.moves.push({ ...move, prepared: false }, { ...move, prepared: true });
+  add('code-private-id');
+  data.moves.push(
+    { ...move, prepared: false },
+    { ...move, prepared: true },
+    {
+      ...move,
+      prepared: false,
+      source_worktree: join(root, 'private-clone', '.verity-document-sessions', 'old'),
+    },
+  );
   const report = await buildCheckoutReport(root, data);
-  expect(report.entries.map((e) => e.owner)).toEqual(['retained', 'retained']);
+  expect(report.entries.map((e) => e.owner)).toEqual(['retained', 'retained', 'retained']);
   expect(JSON.stringify(report)).not.toContain('private-id');
 });
 

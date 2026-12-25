@@ -89,12 +89,16 @@ async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: Abo
   const admin = checkRemovalLock(root, basename(path));
   const common = join(root, '.git');
   const read = async (p: string) => (await bounded(root, p)).toString().trim();
-  if (
-    !matchesPointer(await read(join(path, '.git')), path, admin) ||
-    (await read(join(admin, 'gitdir'))) !== join(path, '.git') ||
-    (await read(join(admin, 'commondir'))) !== '../..'
-  )
+  const verifyRegistration = async () => {
+    if (
+      (await read(join(admin, 'gitdir'))) !== join(path, '.git') ||
+      (await read(join(admin, 'commondir'))) !== '../..'
+    )
+      throw new Error('Registration mismatch');
+  };
+  if (!matchesPointer(await read(join(path, '.git')), path, admin))
     throw new Error('Registration mismatch');
+  await verifyRegistration();
   await assertIdle(admin);
   const head = await read(join(admin, 'HEAD'));
   if (!/^ref: refs\/heads\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(head) || head.includes('..'))
@@ -273,6 +277,7 @@ async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: Abo
             await verifyMetadata();
             await assertIdle(admin);
             await authorize?.();
+            await verifyRegistration();
             signal.throwIfAborted();
           },
           sidecar,

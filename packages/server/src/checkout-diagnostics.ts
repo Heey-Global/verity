@@ -200,10 +200,14 @@ export async function buildCheckoutReport(
   // The destination is reserved while a move is prepared. Once committed,
   // the source is deliberately retained for work that was not transferred.
   for (const move of data.moves) {
-    record(move.prepared ? move.target_worktree : move.source_worktree, {
+    const worktree = move.prepared ? move.target_worktree : move.source_worktree;
+    const claim = {
       project: move.prepared ? move.target_project_id : move.source_project_id,
       owner: 'retained',
-    });
+    } as const;
+    record(worktree, claim);
+    const sibling = legacySessionCodePath(worktree, move.session_id);
+    if (sibling) record(sibling, claim);
   }
   for (const claim of data.reservations)
     record(claim.worktree, { project: claim.project_id, owner: 'retained' });

@@ -35,6 +35,13 @@ it('requires fresh host evidence and ignores checkout filters', async () => {
     writeFileSync(marker, sha);
     await expect(inspectCandidate(c, async () => sha, signal)).rejects.toThrow('Git operation');
     rmSync(marker);
+    const candidate = await inspectCandidate(c, () => Promise.resolve(sha), signal);
+    await expect(
+      candidate.retire(async () => {
+        writeFileSync(join(admin, 'commondir'), 'elsewhere');
+      }),
+    ).rejects.toThrow('Registration mismatch');
+    writeFileSync(join(admin, 'commondir'), '../..\n');
     const index = readFileSync(join(admin, 'index'));
     await expect(
       inspectCandidate(
