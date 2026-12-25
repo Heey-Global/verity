@@ -152,7 +152,17 @@ async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: Abo
     if (raw.includes('?? ' + metadata + '\0') || raw.includes('!! ' + metadata + '\0')) {
       const text = (await bounded(root, join(path, metadata))).toString();
       const facts = { adminName: basename(admin), headRef: head.slice(5) };
-      if ([facts, { ...facts, headSha: sha }].some((v) => JSON.stringify(v) + '\n' === text))
+      const recorded = /"headSha":"([a-f0-9]{40})"/u.exec(text)?.[1];
+      if (
+        text === JSON.stringify(facts) + '\n' ||
+        (recorded &&
+          text === JSON.stringify({ ...facts, headSha: recorded }) + '\n' &&
+          (recorded === sha ||
+            (await git('merge-base', '--is-ancestor', recorded, sha).then(
+              () => true,
+              () => false,
+            ))))
+      )
         sidecar = text;
     }
     const status = changes(

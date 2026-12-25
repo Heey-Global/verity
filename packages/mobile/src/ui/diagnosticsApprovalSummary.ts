@@ -26,7 +26,13 @@ export const DIAGNOSTICS_APPROVAL_TITLE = 'Let the agent check the server status
 export const DIAGNOSTICS_APPROVAL_EXPLANATION =
   'Reads the server version, whether everything is running, memory and disk use, and recent errors. Nothing is changed. Passwords, secrets and chat contents are not included.';
 
-const FIELDS: ReadonlySet<string> = new Set(['sessionId', 'projectId', 'runtime', 'matrixEvent']);
+const FIELDS: ReadonlySet<string> = new Set([
+  'sessionId',
+  'projectId',
+  'runtime',
+  'matrixEvent',
+  'checkoutReviewOffset',
+]);
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -75,6 +81,26 @@ export function diagnosticsApprovalSummary(
   const sessionId = optionalText(fields.sessionId);
   const projectId = optionalText(fields.projectId);
   if (sessionId === null || projectId === null) return null;
+
+  const offset = fields.checkoutReviewOffset;
+  if (offset !== undefined) {
+    if (
+      !projectId ||
+      typeof offset !== 'number' ||
+      !Number.isInteger(offset) ||
+      offset < 0 ||
+      offset > 1023 ||
+      Object.keys(fields).some((key) => key !== 'projectId' && key !== 'checkoutReviewOffset')
+    )
+      return null;
+    return {
+      title: 'Review unclaimed checkouts?',
+      period: 'Current checkout status',
+      scope: [`Project: ${projectId}`, `Starting offset: ${offset}`],
+      explanation:
+        'Checks up to five checkouts for local work, remote commits and disk usage. Nothing is changed. Retirement requires separate approval.',
+    };
+  }
 
   let since: Date | undefined;
   let until: Date | undefined;

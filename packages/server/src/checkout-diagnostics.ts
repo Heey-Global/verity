@@ -161,6 +161,7 @@ export async function buildCheckoutReport(
   now = Date.now(),
   volume?: Pick<DataVolumeBreakdown, 'startedAt' | 'observedAt' | 'attribution'> | null,
   candidates?: Candidate[],
+  targetProject?: string,
 ): Promise<Report> {
   const rankedStart = Date.parse(volume?.startedAt ?? '');
   const rankedAt = Date.parse(volume?.observedAt ?? '');
@@ -314,7 +315,10 @@ export async function buildCheckoutReport(
     }
   }
   const budget = { remaining: 1024, deadline: Date.now() + 1500, incomplete: false };
+  // Always build global claims and detect shared roots. Only enumerate
+  // unrelated filesystems for the installation-wide inventory.
   for (const [path, owners] of roots) {
+    if (targetProject !== undefined && !owners.includes(targetProject)) continue;
     const key = owners[0]!;
     const item = group(key);
     if (owners.length !== 1 || budget.remaining <= 0 || Date.now() >= budget.deadline) {
@@ -475,6 +479,7 @@ export function createCheckoutReview(
         Date.now(),
         null,
         candidates,
+        project,
       );
       const unknown = report.entries
         .filter((e) => e.project === digest(project) && e.owner === 'unknown')
@@ -515,6 +520,7 @@ export function createCheckoutReview(
                     Date.now(),
                     null,
                     current,
+                    project,
                   );
                   if (
                     fresh.incomplete ||
@@ -576,6 +582,7 @@ export function createCheckoutReview(
               Date.now(),
               null,
               paths,
+              request.projectId,
             );
             const matches = paths.filter(
               (c) => c.id === item.id && c.project === request.projectId,

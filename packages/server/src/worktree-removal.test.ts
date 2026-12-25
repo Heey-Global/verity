@@ -132,3 +132,13 @@ it('ignores unrelated regular files but retains ambiguous registration metadata'
     'worktree_metadata_invalid',
   );
 });
+
+it('rejects oversized backlinks even when the checkout is absent', async () => {
+  const { repoDir, worktreeRoot, provisioner } = fixture();
+  const admin = join(repoDir, '.git', 'worktrees', 'stale');
+  mkdirSync(admin, { recursive: true });
+  writeFileSync(join(admin, 'gitdir'), 'a'.repeat(4097));
+  await expect(
+    provisioner.remove(join(worktreeRoot, 'missing')).catch(worktreeRemovalReason),
+  ).resolves.toBe('worktree_metadata_invalid');
+});

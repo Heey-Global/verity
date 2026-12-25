@@ -73,6 +73,17 @@ it('requires fresh host evidence and ignores checkout filters', async () => {
       return Promise.resolve(sha);
     };
     await expect(inspectCandidate(c, moved, signal)).rejects.toThrow('Branch changed');
+    const sidecar = join(path, '.verity-worktree.json');
+    writeFileSync(
+      sidecar,
+      JSON.stringify({ adminName: 'agent-12345678', headRef: 'refs/heads/test', headSha: sha }) +
+        '\n',
+    );
+    const advanced = git('rev-parse', 'HEAD');
+    expect((await inspectCandidate(c, () => Promise.resolve(advanced), signal)).group).toBe(
+      'pushed',
+    );
+    rmSync(sidecar);
     git('update-ref', 'refs/heads/test', sha);
     writeFileSync(join(path, 'file'), 'modified');
     writeFileSync(join(path, 'private'), 'data');
@@ -125,6 +136,14 @@ it('rechecks ownership and local changes after review before any Git removal', a
       owner: 'local',
       repo: 'review',
       containerName: 'review',
+      state: 'active',
+    });
+    // A separate active project can temporarily lack its clone during recovery.
+    await ctx.store.upsertProject({
+      id: 'other',
+      owner: 'local',
+      repo: 'missing',
+      containerName: 'missing',
       state: 'active',
     });
     const root = join(dir, 'local-review');

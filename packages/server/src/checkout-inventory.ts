@@ -31,7 +31,7 @@ async function* entries(path: string, budget: InventoryBudget) {
   }
 }
 
-async function backlink(admin: string) {
+export async function backlink(admin: string) {
   const file = await open(
     join(admin, 'gitdir'),
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,

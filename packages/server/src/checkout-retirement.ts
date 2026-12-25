@@ -142,7 +142,7 @@ export async function retireVerified(
   }
   // Rename preserves even late writes through descriptors opened before
   // retirement. No automatic purge and no claim of reclaimed bytes.
-  assertRegistrationAbsent(c.root, c.path);
+  await assertRegistrationAbsent(c.root, c.path, signal);
   if (
     await lstat(c.path).then(
       () => true,

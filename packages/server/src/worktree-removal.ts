@@ -1,4 +1,6 @@
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { backlink } from './checkout-inventory.js';
+import { opendir } from 'node:fs/promises';
+import { lstatSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 
 type RemovalReason =
@@ -81,7 +83,11 @@ export function checkRemovalLock(repo: string, adminName: string | undefined): s
 
 // A missing checkout can still reserve its branch in Git. Never prune the
 // clone or unlock a registration whose checkout cannot prove ownership.
-export function assertRegistrationAbsent(repo: string, checkout: string): void {
+export async function assertRegistrationAbsent(
+  repo: string,
+  checkout: string,
+  signal?: AbortSignal,
+): Promise<void> {
   const git = join(repo, '.git');
   const registrations = join(git, 'worktrees');
   for (const dir of [git, registrations]) {
@@ -89,16 +95,17 @@ export function assertRegistrationAbsent(repo: string, checkout: string): void {
     if (!entry) return;
     if (!entry.isDirectory()) throw new WorktreeRemovalError('worktree_invalid');
   }
-  for (const entry of readdirSync(registrations, { withFileTypes: true })) {
+  let remaining = 1024;
+  for await (const entry of await opendir(registrations)) {
+    signal?.throwIfAborted();
+    if (--remaining < 0) throw new WorktreeRemovalError('worktree_metadata_invalid');
     // A regular file cannot hold Git metadata. Directories with unreadable
     // backlinks and symlinks remain ambiguous even under a different name.
     if (entry.isFile() && entry.name !== basename(checkout)) continue;
     if (!entry.isDirectory()) throw new WorktreeRemovalError('worktree_metadata_invalid');
     const admin = join(registrations, entry.name);
-    const link = join(admin, 'gitdir');
-    if (!lstatSync(link, { throwIfNoEntry: false })?.isFile())
-      throw new WorktreeRemovalError('worktree_metadata_invalid');
-    const target = resolve(admin, readFileSync(link, 'utf8').trim());
+    const target = await backlink(admin).catch(() => undefined);
+    if (!target) throw new WorktreeRemovalError('worktree_metadata_invalid');
     // Also recognize the other mount namespace by the session-root suffix.
     if (
       target === join(checkout, '.git') ||

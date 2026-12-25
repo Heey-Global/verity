@@ -31,10 +31,25 @@ describe('diagnosticsApprovalSummary', () => {
   it('words every field the server accepts', () => {
     const fields = serverFields();
     expect(fields.length).toBeGreaterThan(0);
-    expect(Object.keys(sample).sort()).toEqual([...fields].sort());
+    const review = { projectId: 'p-1', checkoutReviewOffset: 0 };
+    expect(Object.keys({ ...sample, ...review }).sort()).toEqual([...fields].sort());
+    expect(diagnosticsApprovalSummary(review)?.scope).toEqual([
+      'Project: p-1',
+      'Starting offset: 0',
+    ]);
     expect(diagnosticsApprovalSummary(sample, { timeZone: 'Europe/Berlin' })).not.toBeNull();
   });
 
+  it('keeps mixed or invalid review requests visible and distinguishes review from retirement', () => {
+    const input = { projectId: 'p-1', checkoutReviewOffset: 5 };
+    expect(permissionSummary('verity_diagnostics', input).lines.at(-1)?.text).toContain(
+      'separate approval',
+    );
+    expect(diagnosticsApprovalSummary({ ...input, sessionId: 's' })).toBeNull();
+    expect(diagnosticsApprovalSummary({ checkoutReviewOffset: 0 })).toBeNull();
+    for (const offset of [-1, 0.5, 1024, '1'])
+      expect(diagnosticsApprovalSummary({ ...input, checkoutReviewOffset: offset })).toBeNull();
+  });
   it('shows the window in local time instead of UTC JSON', () => {
     const summary = diagnosticsApprovalSummary(
       { runtime: { since: '2026-12-14T21:25:00Z', until: '2026-12-14T21:33:00Z' } },
