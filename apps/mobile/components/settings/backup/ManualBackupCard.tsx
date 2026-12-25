@@ -119,7 +119,11 @@ export function ManualBackupCard({
     );
 
   const failure = attempt?.failure ? diagnosticText(attempt.failure) : undefined;
-  const done = attempt?.failure === null && status.lastSuccess != null;
+  const requestError =
+    error && (!error.space || awaitingSpace) && error.previous === attempt?.startedAt
+      ? error.message
+      : undefined;
+  const done = !busy && !requestError && attempt?.failure === null && status.lastSuccess != null;
   const low = manual.blocked || manual.insufficient;
   const heading = failure
     ? status.alerts.includes('consecutive-failures')
@@ -181,9 +185,7 @@ export function ManualBackupCard({
             : 'If the backup shares the server disk, keep a copy on a separate disk in case it fails.'}
         </Text>
       ) : null}
-      {error && (!error.space || awaitingSpace) && error.previous === attempt?.startedAt ? (
-        <HintBox title="Backup request" message={error.message} />
-      ) : null}
+      {requestError ? <HintBox title="Backup request" message={requestError} /> : null}
       <Button
         fullWidth
         label={failure ? 'Try again' : 'Back up now'}

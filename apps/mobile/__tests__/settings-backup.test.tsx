@@ -649,7 +649,15 @@ describe('one-time backup', () => {
     jest.useFakeTimers();
     const data = manual();
     const client = backupClient({
-      getBackupStatus: jest.fn().mockResolvedValue(configured({ manual: data })),
+      getBackupStatus: jest
+        .fn()
+        .mockResolvedValue(
+          configured({
+            manual: data,
+            lastSuccess: Date.now() - HOUR,
+            attempt: { startedAt: Date.now() - 2 * HOUR, failure: null },
+          }),
+        ),
       startBackupNow: jest.fn().mockRejectedValue(new VerityApiError(409, 'private detail')),
     });
     await render(<BackupScreen />);
@@ -657,6 +665,7 @@ describe('one-time backup', () => {
     await fireEvent.press(action());
     expect(screen.getByText(/Another backup operation/)).toBeOnTheScreen();
     expect(screen.queryByText(/private detail/)).toBeNull();
+    expect(screen.queryByText('Backup complete')).toBeNull();
     await act(async () => {
       jest.advanceTimersByTime(15000);
     });

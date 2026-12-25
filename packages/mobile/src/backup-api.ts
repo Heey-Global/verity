@@ -20,7 +20,7 @@ export type BackupProbeJob = z.infer<typeof backupProbeJobSchema>;
 
 const timestamp = z.number().int().nonnegative().max(8_640_000_000_000_000);
 const byteCount = z.string().max(32).regex(/^\d+$/);
-export const backupStartSchema = z.object({ startedAt: timestamp });
+const backupStartSchema = z.object({ startedAt: timestamp });
 
 /** The presence of a valid manual block advertises support for one-time backups. */
 const manualBackupSchema = z.object({
