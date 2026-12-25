@@ -205,3 +205,24 @@ it('enforces combined manifest path and byte limits before restore', () => {
     'manifest exceeds limit',
   );
 });
+
+it('reuses an unfinished batch on retry without publishing the failed run', async () => {
+  const f = await fixture();
+  async function* batch() {
+    for (const name of ['first', 'second']) {
+      for await (const file of files(Buffer.from(name)))
+        yield { ...file, path: 'workspace/' + name };
+    }
+  }
+  async function* failed() {
+    yield* batch();
+    throw new Error('recoverable failure');
+  }
+  await expect(f.repository.capture(failed(), info)).rejects.toThrow('recoverable failure');
+  const objects = join(f.repository.root, 'objects');
+  const before = (await readdir(objects)).sort();
+  expect(before).toHaveLength(2);
+  expect(await readdir(join(f.repository.root, 'snapshots'))).toEqual([]);
+  await f.repository.capture(batch(), info);
+  expect((await readdir(objects)).sort()).toEqual(before);
+});

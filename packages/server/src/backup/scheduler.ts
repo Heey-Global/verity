@@ -133,7 +133,7 @@ export class BackupScheduler {
     // Reserve an attempt before starting work. A crash is retried after the first backoff.
     let reserved = false;
     let finished: BackupScheduleState;
-    let skipMaintenance = false;
+    let skipMaintenance: boolean;
     this.started = now;
     try {
       await this.dependencies.update((current) => {
