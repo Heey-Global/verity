@@ -99,8 +99,21 @@ async function readClaims(tx: Kysely<Database>) {
       .limit(limit + 1)
       .execute(),
     reservations: await tx
-      .selectFrom('checkout_reservations')
-      .select(['worktree', 'session_id', 'project_id'])
+      .selectFrom('checkout_reservations as r')
+      .select(['r.worktree', 'r.session_id', 'r.project_id'])
+      // Allocation takes minutes. A crash leaves its reservation behind for
+      // good, and honoring that forever would keep the checkout from review.
+      .where((eb) =>
+        eb.or([
+          eb('r.created_at', '>', sql<Date>`now() - interval '1 day'`),
+          eb.exists(
+            eb
+              .selectFrom('sessions as s')
+              .select('s.session_id')
+              .whereRef('s.session_id', '=', 'r.session_id'),
+          ),
+        ]),
+      )
       .limit(limit + 1)
       .execute(),
     moves: await tx

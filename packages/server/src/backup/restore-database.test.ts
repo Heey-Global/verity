@@ -44,6 +44,7 @@ describe.skipIf(!adminUrl)('restored database startup safety', () => {
         INSERT INTO session_links(session_a,session_b) VALUES('s','s2');
         INSERT INTO session_link_pending_messages(id,invocation_id,session_a,session_b,source_session_id,target_session_id,source_project_id,request_mac,mac_key_id,message) VALUES('pending','invocation','s','s2','s','s2','p','mac','key','must not deliver');
         INSERT INTO session_moves(session_id,operation_id,source_project_id,source_worktree,target_project_id,target_worktree,branch,on_commits,notice,backend_ids_json) VALUES('s','move','p','/old/sessions/p/s','p','/old/sessions/p/new','branch','[]','must not resume','[]');
+        INSERT INTO checkout_reservations(worktree,session_id,project_id,created_at) VALUES('/old/workspaces/repo/.verity-sessions/x','lost','p','2026-10-28T00:00:00Z'),('/outside/x','lost','p',now());
         INSERT INTO matrix_outbound(invocation_id,session_id,project_id,account_id,source_id,binding_version,payload_secret,transaction_id,state) VALUES('send','s','p','account','source',1,'cipher','txn','queued');
         INSERT INTO live_meetings(id,session_id,engine,started_at,state,transcript,owner_token_hash,recorder_last_seen_at,revision,updated_seq) VALUES('meeting','s','test',1,'active','','old-owner',1,1,1);
         INSERT INTO live_meeting_commands(id,meeting_id,action,state,requested_at) VALUES('command','meeting','resume','pending',1);
@@ -172,6 +173,21 @@ describe.skipIf(!adminUrl)('restored database startup safety', () => {
         expect((await client.query('SELECT worktree FROM sessions')).rows[0].worktree).toBe(
           '/new/sessions/p/s',
         );
+        // The age decides when an abandoned checkout may be reviewed, so it stays.
+        expect(
+          (
+            await client.query(
+              'SELECT worktree,session_id,project_id,created_at FROM checkout_reservations',
+            )
+          ).rows,
+        ).toEqual([
+          {
+            worktree: '/new/workspaces/repo/.verity-sessions/x',
+            session_id: 'lost',
+            project_id: 'p',
+            created_at: new Date('2026-10-28T00:00:00Z'),
+          },
+        ]);
         expect((await client.query('SELECT state FROM projects')).rows[0].state).toBe('absent');
         expect(
           (await client.query('SELECT status,next_run_at FROM session_automations')).rows[0],
