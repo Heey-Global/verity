@@ -638,9 +638,11 @@ describe('one-time backup', () => {
     client.getBackupStatus.mockRejectedValueOnce(new Error('temporary'));
     await fireEvent.press(action());
     expect(await screen.findByText('Backup request')).toBeOnTheScreen();
+    expect(action()).toBeDisabled();
     client.getBackupStatus.mockResolvedValue(configured({ manual: manual() }));
     await act(async () => refocus());
     expect(screen.queryByText('Backup request')).toBeNull();
+    expect(action()).toBeEnabled();
   });
 
   it('reports contention safely and picks up a remote start while idle', async () => {

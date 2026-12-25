@@ -66,8 +66,13 @@ export function ManualBackupCard({
   // The next fresh status wins even if the optional attempt record was lost.
   const started =
     manual.startedAt ?? (accepted?.previous === status ? accepted.startedAt : undefined);
+  const awaitingSpace =
+    error?.space &&
+    error.previous === attempt?.startedAt &&
+    (error.priorStatus === status || manual.availableBytes == null);
+  const blocked = manual.blocked || !!awaitingSpace;
   const start = async () => {
-    if (sending.current || manual.blocked) return;
+    if (sending.current || blocked) return;
     sending.current = true;
     setBusy(true);
     setError(undefined);
@@ -106,11 +111,6 @@ export function ManualBackupCard({
   const failure = attempt?.failure ? diagnosticText(attempt.failure) : undefined;
   const done = attempt?.failure === null && status.lastSuccess != null;
   const low = manual.blocked || manual.insufficient;
-  const spaceRecovered =
-    error?.space &&
-    error.priorStatus !== status &&
-    manual.availableBytes != null &&
-    !manual.blocked;
   const heading = failure
     ? status.alerts.includes('consecutive-failures')
       ? 'Backups keep failing'
@@ -160,7 +160,7 @@ export function ManualBackupCard({
           ? 'Estimated ' + inline(manual.estimate.at) + ' · ' + size(manual.estimate.bytes)
           : 'No size estimate yet'}
         {'\n'}
-        {manual.availableBytes != null
+        {!awaitingSpace && manual.availableBytes != null
           ? size(manual.availableBytes) + ' free at the destination'
           : 'Free space unknown'}
       </Text>
@@ -171,13 +171,13 @@ export function ManualBackupCard({
             : 'If the backup shares the server disk, keep a copy on a separate disk in case it fails.'}
         </Text>
       ) : null}
-      {error && !spaceRecovered && error.previous === attempt?.startedAt ? (
+      {error && (!error.space || awaitingSpace) && error.previous === attempt?.startedAt ? (
         <HintBox title="Backup request" message={error.message} />
       ) : null}
       <Button
         fullWidth
         label={failure ? 'Try again' : 'Back up now'}
-        disabled={manual.blocked}
+        disabled={blocked}
         loading={busy}
         onPress={() => void start()}
       />
