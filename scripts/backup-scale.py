@@ -6,6 +6,7 @@ from pathlib import Path
 import resource
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -113,6 +114,8 @@ def benchmark(tree):
 
 
 if __name__ == "__main__":
+    if sys.version_info < (3, 9):
+        raise SystemExit("Python 3.9 or later is required")
     Path(".cache").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=".cache") as directory:
         root = Path(directory).resolve()

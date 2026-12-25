@@ -1,6 +1,6 @@
 # Backup scale baseline
 
-From the repository root on Linux with Git, Python 3, GNU du and the workspace
+From the repository root on Linux with Git, Python 3.9+, GNU du and the workspace
 dependencies available, run `python3 scripts/backup-scale.py`. Use a disposable
 workspace with at least 8 GiB and 1.1 million inodes free. This opt-in benchmark
 creates a temporary directory under .cache and removes it on normal exit.
