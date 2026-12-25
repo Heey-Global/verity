@@ -50,6 +50,7 @@ export function backupScheduleAlerts(
   validateScheduleState(state);
   if (state.paused) return [];
   const alerts: string[] = [];
+  if (state.attempt?.failure?.reason === 'incomplete') alerts.push('incomplete-backup');
   if (state.failures >= 2) alerts.push('consecutive-failures');
   if (now - (state.lastSuccess ?? configuredAt) >= Math.min(2 * state.intervalMs, 2 * DAY))
     alerts.push('stale-backup');

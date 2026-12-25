@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { open, type FileHandle, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CaptureFile } from './repository.js';
+import { sourceReason } from './compact-issues.js';
 import { BackupFileChangedError } from './capture-errors.js';
 import { MAX_CHUNK, chunkContent } from './chunking.js';
 import type { CompactRecord } from './compact-format.js';
@@ -17,6 +18,7 @@ export async function* compactFile(
   run: string,
   signal: AbortSignal,
   candidate?: Candidate,
+  onFailure?: (path: string, error: unknown) => void,
 ): AsyncGenerator<CompactRecord> {
   const { path, mode, source } = file;
   for (let attempt = 0; ; attempt++) {
@@ -27,7 +29,18 @@ export async function* compactFile(
     const blocks: Buffer[] = [];
     try {
       try {
-        for await (const bytes of typeof source === 'function' ? source(attempt) : source) {
+        let failed = false;
+        async function* read() {
+          try {
+            yield* typeof source === 'function' ? source(attempt) : source;
+          } catch (error) {
+            if (!onFailure || !sourceReason(error) || error instanceof BackupFileChangedError)
+              throw error;
+            onFailure(path, error);
+            failed = true;
+          }
+        }
+        for await (const bytes of read()) {
           signal.throwIfAborted();
           if (!bytes.length) continue;
           size += bytes.length;
@@ -44,11 +57,16 @@ export async function* compactFile(
           else blocks.push(Buffer.from(bytes));
         }
         signal.throwIfAborted();
+        if (failed) return;
         if (file.unstable?.() || (file.sizeBytes !== undefined && BigInt(size) !== file.sizeBytes))
           throw new BackupFileChangedError();
       } catch (error) {
         if (error instanceof BackupFileChangedError && typeof source === 'function' && attempt < 2)
           continue;
+        if (error instanceof BackupFileChangedError && onFailure) {
+          onFailure(path, error);
+          return;
+        }
         throw error;
       }
       const digest = hash.digest('hex');

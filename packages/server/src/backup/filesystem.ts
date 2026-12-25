@@ -11,6 +11,7 @@ function relative(handle: FileHandle, name: string): string {
 }
 export interface CaptureTreeOptions {
   prefix: string;
+  onSourceFailure?: (path: string, error: unknown) => void;
   compactRestore?: boolean;
   ordered?: Pick<import('./compact-index.js').CompactIndex, 'names'>;
   signal?: AbortSignal | undefined;
@@ -102,111 +103,116 @@ export async function* captureTree(
         throw new Error('Backup path count exceeds limit');
       const path = posix.join(prefix, entry.name);
       validateBackupPath(path);
-      const fdPath = relative(parent, entry.name);
-      const info = await lstat(fdPath, { bigint: true });
-      if (entry.name === '.git' && options.onGit) {
-        if (info.isDirectory()) {
-          options.onGit(path, 'directory');
+      try {
+        const fdPath = relative(parent, entry.name);
+        const info = await lstat(fdPath, { bigint: true });
+        if (entry.name === '.git' && options.onGit) {
+          if (info.isDirectory()) {
+            options.onGit(path, 'directory');
+            continue;
+          }
+          if (info.isSymbolicLink()) {
+            options.onGit(path, 'symlink');
+            continue;
+          }
+          if (info.isFile()) options.onGit(path, 'file');
+        }
+        if (
+          options.excludeRegenerable &&
+          info.isDirectory() &&
+          (REGENERABLE.has(entry.name) ||
+            (entry.name === 'cache' && posix.basename(prefix) === '.next'))
+        ) {
+          options.onExcluded(
+            path,
+            options.skipExcludedSize
+              ? 0n
+              : await excludedSize(parent, entry.name, depth, excludedBudget, options.signal),
+          );
           continue;
         }
         if (info.isSymbolicLink()) {
-          options.onGit(path, 'symlink');
-          continue;
-        }
-        if (info.isFile()) options.onGit(path, 'file');
-      }
-      if (
-        options.excludeRegenerable &&
-        info.isDirectory() &&
-        (REGENERABLE.has(entry.name) ||
-          (entry.name === 'cache' && posix.basename(prefix) === '.next'))
-      ) {
-        options.onExcluded(
-          path,
-          options.skipExcludedSize
-            ? 0n
-            : await excludedSize(parent, entry.name, depth, excludedBudget, options.signal),
-        );
-        continue;
-      }
-      if (info.isSymbolicLink()) {
-        yield { kind: 'symlink', path, target: await readlink(fdPath) };
-      } else if (info.isDirectory()) {
-        const child = await open(
-          fdPath,
-          constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-        );
-        try {
-          const actual = await child.stat({ bigint: true });
-          if (actual.ino !== info.ino || actual.dev !== info.dev)
-            throw new Error('Backup directory changed while opening');
-          yield { kind: 'directory', path, mode: Number(actual.mode & 0o777n) };
-          yield* walk(child, path, depth + 1);
-        } finally {
-          await child.close();
-        }
-      } else if (info.isFile()) {
-        let unstable = false;
-        async function* source(attempt: number): AsyncGenerator<Buffer> {
-          const file = await open(
+          yield { kind: 'symlink', path, target: await readlink(fdPath) };
+        } else if (info.isDirectory()) {
+          const child = await open(
             fdPath,
-            constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+            constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
           );
           try {
-            const actual = await file.stat({ bigint: true });
-            if (!actual.isFile()) throw new Error('Backup source is no longer a regular file');
-            if (
-              options.requireStableIdentity &&
-              (actual.ino !== info.ino || actual.dev !== info.dev)
-            )
+            const actual = await child.stat({ bigint: true });
+            if (actual.ino !== info.ino || actual.dev !== info.dev)
               throw new BackupFileChangedError();
-            if (actual.size > BigInt(Number.MAX_SAFE_INTEGER))
-              throw new Error('Backup file size exceeds limit');
-            const buffer = Buffer.allocUnsafe(256 * 1024);
-            let position = 0;
-            while (position < Number(actual.size)) {
-              options.signal?.throwIfAborted();
-              const { bytesRead } = await file.read(
-                buffer,
-                0,
-                Math.min(buffer.length, Number(actual.size) - position),
-                position,
-              );
-              if (!bytesRead) break;
-              position += bytesRead;
-              yield Buffer.from(buffer.subarray(0, bytesRead));
-            }
-            const after = await file.stat({ bigint: true });
-            if (options.ordered) {
-              const current = await lstat(fdPath, { bigint: true });
+            yield { kind: 'directory', path, mode: Number(actual.mode & 0o777n) };
+            yield* walk(child, path, depth + 1);
+          } finally {
+            await child.close();
+          }
+        } else if (info.isFile()) {
+          let unstable = false;
+          async function* source(attempt: number): AsyncGenerator<Buffer> {
+            const file = await open(
+              fdPath,
+              constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+            );
+            try {
+              const actual = await file.stat({ bigint: true });
+              if (!actual.isFile()) throw new BackupFileChangedError();
               if (
-                current.ino !== actual.ino ||
-                current.dev !== actual.dev ||
-                current.ctimeNs !== actual.ctimeNs ||
-                current.mode !== info.mode
+                options.requireStableIdentity &&
+                (actual.ino !== info.ino || actual.dev !== info.dev)
               )
                 throw new BackupFileChangedError();
+              if (actual.size > BigInt(Number.MAX_SAFE_INTEGER))
+                throw new Error('Backup file size exceeds limit');
+              const buffer = Buffer.allocUnsafe(256 * 1024);
+              let position = 0;
+              while (position < Number(actual.size)) {
+                options.signal?.throwIfAborted();
+                const { bytesRead } = await file.read(
+                  buffer,
+                  0,
+                  Math.min(buffer.length, Number(actual.size) - position),
+                  position,
+                );
+                if (!bytesRead) break;
+                position += bytesRead;
+                yield Buffer.from(buffer.subarray(0, bytesRead));
+              }
+              const after = await file.stat({ bigint: true });
+              if (options.ordered) {
+                const current = await lstat(fdPath, { bigint: true });
+                if (
+                  current.ino !== actual.ino ||
+                  current.dev !== actual.dev ||
+                  current.ctimeNs !== actual.ctimeNs ||
+                  current.mode !== info.mode
+                )
+                  throw new BackupFileChangedError();
+              }
+              unstable =
+                after.size !== actual.size ||
+                after.mtimeNs !== actual.mtimeNs ||
+                after.ctimeNs !== actual.ctimeNs;
+              if (unstable && attempt < 2) throw new BackupFileChangedError();
+            } finally {
+              await file.close();
             }
-            unstable =
-              after.size !== actual.size ||
-              after.mtimeNs !== actual.mtimeNs ||
-              after.ctimeNs !== actual.ctimeNs;
-            if (unstable && attempt < 2) throw new BackupFileChangedError();
-          } finally {
-            await file.close();
           }
-        }
-        yield {
-          path,
-          mode: Number(info.mode & 0o777n),
-          source,
-          sizeBytes: info.size,
-          unstable: () => unstable,
-        };
-      } else if (!info.isSocket()) {
-        // Sockets are regenerable control state; device nodes/FIFOs must never block the Server.
-        throw new Error('Unsupported special file in backup scope');
-      } else options.onExcluded(path, 0n);
+          yield {
+            path,
+            mode: Number(info.mode & 0o777n),
+            source,
+            sizeBytes: info.size,
+            unstable: () => unstable,
+          };
+        } else if (!info.isSocket()) {
+          // Sockets are regenerable control state; device nodes/FIFOs must never block the Server.
+          throw new Error('Unsupported special file in backup scope');
+        } else options.onExcluded(path, 0n);
+      } catch (error) {
+        if (!options.onSourceFailure) throw error;
+        options.onSourceFailure(path, error);
+      }
     }
   }
   try {

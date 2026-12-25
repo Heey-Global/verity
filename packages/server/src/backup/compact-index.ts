@@ -1,3 +1,4 @@
+import { InvalidCheckout } from './compact-issues.js';
 import { opendir } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -48,7 +49,7 @@ function command(git: string, args: string[], signal: AbortSignal) {
       await closed;
     },
     async check() {
-      if ((await closed)[0] !== 0) throw new Error('Frozen Git index read failed');
+      if ((await closed)[0] !== 0) throw new InvalidCheckout('Frozen Git index read failed');
     },
   };
 }
@@ -66,15 +67,15 @@ async function* entries(git: string, signal: AbortSignal) {
         const raw = block.subarray(start, end);
         const line = raw.toString();
         if (!raw.equals(Buffer.from(line)) || raw.length > 4300)
-          throw new Error('Invalid frozen Git path');
+          throw new InvalidCheckout('Invalid frozen Git path');
         const match = /^100(?:644|755) ([0-9a-f]{40}|[0-9a-f]{64}) 0\t([\s\S]+)$/.exec(line);
         if (match) yield { oid: match[1]!, path: match[2]! };
         start = end + 1;
       }
       tail = Buffer.from(block.subarray(start));
-      if (tail.length > 4300) throw new Error('Oversized frozen Git path');
+      if (tail.length > 4300) throw new InvalidCheckout('Oversized frozen Git path');
     }
-    if (tail.length) throw new Error('Truncated frozen index');
+    if (tail.length) throw new InvalidCheckout('Truncated frozen index');
     await proc.check();
   } finally {
     await proc.finish();
@@ -95,7 +96,7 @@ async function indexCheckout(
   async function take(n: number) {
     if (!pending.length) {
       const next = await stream.next();
-      if (next.done) throw new Error('Truncated frozen object');
+      if (next.done) throw new InvalidCheckout('Truncated frozen object');
       pending = next.value as Buffer;
     }
     const result = pending.subarray(0, n);
@@ -115,7 +116,7 @@ async function indexCheckout(
         while (!header.endsWith('\n') && header.length < 100)
           header += (await take(1)).toString('latin1');
         const match = /^([a-f0-9]+) blob (\d+)\n$/.exec(header);
-        if (!match || match[1] !== oid) throw new Error('Invalid frozen Git object');
+        if (!match || match[1] !== oid) throw new InvalidCheckout('Invalid frozen Git object');
         const size = Number(match[2]);
         if (!Number.isSafeInteger(size) || size > 2 ** 44)
           throw new Error('Oversized frozen Git object');
@@ -125,7 +126,7 @@ async function indexCheckout(
           hash.update(bytes);
           left -= bytes.length;
         }
-        if ((await take(1))[0] !== 10) throw new Error('Malformed frozen object');
+        if ((await take(1))[0] !== 10) throw new InvalidCheckout('Malformed frozen object');
         save.run(target, oid, hash.digest('hex'), size);
       }
       add.run(prefix + '/' + path, target, oid);
@@ -147,6 +148,8 @@ export class CompactIndex {
     );
   }
   async *names(directory: string, depth: number, signal?: AbortSignal) {
+    // An unreadable directory can leave a partially enumerated level.
+    this.db.prepare('DELETE FROM names WHERE depth=?').run(depth);
     const insert = this.db.prepare('INSERT INTO names VALUES(?,?,?)');
     for await (const entry of await opendir(directory)) {
       signal?.throwIfAborted();
@@ -166,21 +169,34 @@ export class CompactIndex {
     }
     this.db.prepare('DELETE FROM names WHERE depth=?').run(depth);
   }
-  async load(root: string, frozen: Freeze[], signal: AbortSignal) {
+  async load(
+    root: string,
+    frozen: Freeze[],
+    signal: AbortSignal,
+    failed: (path: string, error: unknown) => void,
+  ) {
     for (const { path, copy } of frozen) {
-      if (copy.status !== 'validated') throw new Error('Unvalidated compact Git freeze');
-      await indexCheckout(this.db, copy.git, dirname(path), path, signal);
-      for (const pointer of copy.pointers) {
-        if (!/^worktrees\/[^/]+\/gitdir$/.test(pointer.path)) continue;
-        const local = relative(root, resolve(root, path, dirname(pointer.path), pointer.target));
-        if (local.endsWith('/.git'))
-          await indexCheckout(
-            this.db,
-            join(copy.git, dirname(pointer.path)),
-            dirname(local),
-            path,
-            signal,
-          );
+      if (copy.status !== 'validated') continue;
+      this.db.exec('SAVEPOINT checkout');
+      try {
+        await indexCheckout(this.db, copy.git, dirname(path), path, signal);
+        for (const pointer of copy.pointers) {
+          if (!/^worktrees\/[^/]+\/gitdir$/.test(pointer.path)) continue;
+          const local = relative(root, resolve(root, path, dirname(pointer.path), pointer.target));
+          if (local.endsWith('/.git'))
+            await indexCheckout(
+              this.db,
+              join(copy.git, dirname(pointer.path)),
+              dirname(local),
+              path,
+              signal,
+            );
+        }
+        this.db.exec('RELEASE checkout');
+      } catch (error) {
+        this.db.exec('ROLLBACK TO checkout; RELEASE checkout');
+        if (!(error instanceof InvalidCheckout)) throw error;
+        failed(path, error);
       }
     }
   }

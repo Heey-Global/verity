@@ -1,3 +1,4 @@
+import { IncompleteBackupError } from './capture-errors.js';
 import { BackupDestination } from './destination.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -244,4 +245,16 @@ it('counts queue time against the one-hour pre-update deadline', async () => {
   await backup.close();
   service = undefined;
   await tick;
+});
+it('blocks updates on partial publication and surfaces the separately saved diagnostic', async () => {
+  const backup = await configuredService();
+  captureInstallation.mockRejectedValueOnce(new IncompleteBackupError(2));
+  await expect(backup.capturePreUpdate()).rejects.toThrow('Pre-update backup failed: incomplete');
+  const status = await backup.status();
+  expect(status.lastSuccess).toBeNull();
+  expect(status.attempt?.failure?.reason).toBe('incomplete');
+  expect(status.alerts).toContain('incomplete-backup');
+  captureInstallation.mockResolvedValue(undefined as never);
+  await backup.capturePreUpdate();
+  expect((await backup.status()).alerts).not.toContain('incomplete-backup');
 });

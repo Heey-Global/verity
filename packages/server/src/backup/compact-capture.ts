@@ -10,7 +10,8 @@ import type { CompactStore } from './compact-store.js';
 import { CompactIndex, type Freeze } from './compact-index.js';
 import { compactFile } from './compact-file.js';
 import { captureTree } from './filesystem.js';
-import { BackupFileChangedError } from './capture-errors.js';
+import { IncompleteBackupError } from './capture-errors.js';
+import type { CheckoutIssues } from './compact-issues.js';
 
 export interface CompactOutput {
   store: CompactStore;
@@ -24,6 +25,7 @@ export async function publishCompact(
   metadata: CaptureMetadata,
   frozen: Freeze[],
   discoveries: Map<string, string>,
+  issues: CheckoutIssues,
   database: AsyncIterable<CaptureEntry>,
   identity: () => AsyncIterable<CaptureEntry>,
   scopes: readonly string[],
@@ -50,21 +52,44 @@ export async function publishCompact(
       else {
         const pointer = work && file.path.endsWith('/.git');
         if (pointer && (!file.sizeBytes || file.sizeBytes > 4108n))
-          throw new Error('Invalid Git pointer size');
-        for await (const item of compactFile(file, run, signal, pointer ? undefined : candidate)) {
-          if (pointer && item.type === 'data') {
-            const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
-              Buffer.from(item.bytes, 'base64'),
-            );
-            const local = gitFileTarget(metadata, file.path, text, true);
-            const repo = frozen.find((g) => local.startsWith(g.path + '/'));
-            if (!repo) throw new Error('Unowned Git pointer');
-            const target = await openBackupPath(
-              repo.copy.git,
-              local.slice(repo.path.length + 1),
-              true,
-            );
-            await target.close();
+          issues.add(file.path, 'invalid-git');
+        for await (const item of compactFile(
+          file,
+          run,
+          signal,
+          pointer ? undefined : candidate,
+          work ? issues.source : undefined,
+        )) {
+          if (pointer && item.type === 'data' && file.sizeBytes && file.sizeBytes <= 4108n) {
+            try {
+              const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+                Buffer.from(item.bytes, 'base64'),
+              );
+              const local = gitFileTarget(metadata, file.path, text, true);
+              const repo = frozen.find((g) => local.startsWith(g.path + '/'));
+              if (!repo) throw new Error('Unowned Git pointer');
+              const target = await openBackupPath(
+                repo.copy.git,
+                local.slice(repo.path.length + 1),
+                true,
+              );
+              await target.close();
+            } catch (error) {
+              const code = (error as NodeJS.ErrnoException).code;
+              if (
+                code &&
+                ![
+                  'ENOENT',
+                  'EACCES',
+                  'EPERM',
+                  'ELOOP',
+                  'ENOTDIR',
+                  'ERR_ENCODING_INVALID_ENCODED_DATA',
+                ].includes(code)
+              )
+                throw error;
+              issues.add(file.path, 'invalid-git');
+            }
           }
 
           if (work && (item.type === 'file' || item.type === 'blob')) {
@@ -107,7 +132,7 @@ export async function publishCompact(
     options.onStage?.('database');
     yield* encode(database);
     options.onStage?.('git');
-    await index.load(sourceRoot, frozen, signal);
+    await index.load(sourceRoot, frozen, signal, issues.source);
     for (const { copy, repoKey } of [...frozen].sort((a, b) => (a.repoKey < b.repoKey ? -1 : 1))) {
       for (const [name, dir] of [
         ['git', copy.git],
@@ -139,8 +164,9 @@ export async function publishCompact(
           onExcludedSizeLimit: () => {},
           ...(work
             ? {
+                onSourceFailure: issues.source,
                 onGit: (path: string, kind: string) => {
-                  if (discoveries.get(path) !== kind) throw new BackupFileChangedError();
+                  if (discoveries.get(path) !== kind) issues.add(path, 'unstable');
                   discoveries.delete(path);
                 },
               }
@@ -149,9 +175,11 @@ export async function publishCompact(
         work,
       );
     }
-    if (discoveries.size) throw new BackupFileChangedError();
+    for (const path of discoveries.keys()) issues.add(path, 'unstable');
+    yield* issues.records(metadata.projects);
     yield* index.excluded();
-    yield* index.deleted();
+    for (const item of index.deleted())
+      if (item.type === 'deleted' && !issues.has(item.path)) yield item;
     for (const project of metadata.projects) {
       const { id, state, archived, paths, bytes, warnings } = project;
       yield { type: 'project', id, state, archived, size: Number(bytes) };
@@ -173,11 +201,13 @@ export async function publishCompact(
     options.onStage?.('publication');
   }
   try {
-    return await output.store.write(
-      { sequence: output.sequence, capturedAt: databaseAt, kind, complete: true },
+    const snapshot = await output.store.write(
+      { sequence: output.sequence, capturedAt: databaseAt, kind },
       records(),
       signal,
     );
+    if (!snapshot.complete) throw new IncompleteBackupError(snapshot.sequence);
+    return snapshot;
   } finally {
     index.close();
   }

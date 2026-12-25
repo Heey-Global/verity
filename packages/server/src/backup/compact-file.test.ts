@@ -85,3 +85,25 @@ it('applies the restore topology budget during capture', () => {
     for (let n = 0; n < 65000; n++) check.accept(item);
   }).toThrow('Oversized compact topology');
 });
+it('isolates only failed source reads before emitting a header', async () => {
+  const failures: string[] = [];
+  let attempts = 0;
+  const source = async function* () {
+    attempts++;
+    yield data;
+    throw new BackupFileChangedError();
+  };
+  const report = (path: string) => failures.push(path);
+  expect(await collect(compactFile({ ...file, source }, '', signal, undefined, report))).toEqual(
+    [],
+  );
+  expect(attempts).toBe(3);
+  expect(failures).toEqual([file.path]);
+  const large = async function* () {
+    yield Buffer.alloc(MAX_CHUNK + 1);
+  };
+  await expect(
+    collect(compactFile({ ...file, source: large }, '/missing/spool', signal, undefined, report)),
+  ).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(failures).toHaveLength(1);
+});

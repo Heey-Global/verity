@@ -225,3 +225,20 @@ it('keeps reachability local when two destinations share the host cache', async 
   for (const base of [f.root, other])
     await readCompact(base, f.name, 1, f.recoveryKey, async () => {});
 });
+it('limits rescue roots independently and retains shared pages and complete snapshots', async () => {
+  const f = await fixture();
+  async function* partial(): AsyncGenerator<CompactRecord> {
+    yield* sample();
+    yield { type: 'incomplete', id: 'p', reason: 'unstable', path: 'workspaces/p' };
+  }
+  await f.store.write(info, sample());
+  for (let sequence = 2; sequence <= 5; sequence++)
+    await f.store.write({ sequence, capturedAt: info.capturedAt, kind: 'manual' }, partial());
+  expect((await f.store.listPartial()).map((p) => p.sequence)).toEqual([5, 4, 3]);
+  await expect(readFile(join(f.repo, 'snapshot-2'))).rejects.toMatchObject({ code: 'ENOENT' });
+  await f.store.collect();
+  expect((await readCompact(f.root, f.name, 1, f.recoveryKey, async () => {})).complete).toBe(true);
+  expect((await readCompact(f.root, f.name, 3, f.recoveryKey, async () => {})).complete).toBe(
+    false,
+  );
+});

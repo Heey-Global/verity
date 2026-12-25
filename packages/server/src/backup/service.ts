@@ -543,7 +543,18 @@ export class BackupService {
           );
         } catch (error) {
           const failure = recordFailure('pre-update', startedAt, error, stage, combined);
-          await this.configured()
+          const pending =
+            failure.reason === 'incomplete'
+              ? this.state.update((current) => ({
+                  ...current,
+                  schedule: {
+                    ...current.schedule,
+                    lastAttempt: startedAt,
+                    failures: Math.min(1000000, current.schedule.failures + 1),
+                  },
+                }))
+              : this.configured();
+          await pending
             .then((current) => this.state.saveAttempt(current, { startedAt, failure }))
             .catch(this.options.onError);
           throw new PreUpdateFailure(failure, error);
@@ -693,12 +704,22 @@ export class BackupService {
           lastProbe: current.lastProbe,
           probe: this.probes?.status() ?? null,
           alerts: [
-            ...backupScheduleAlerts(current.schedule, Date.now(), current.confirmedAt),
+            ...backupScheduleAlerts(
+              { ...current.schedule, attempt },
+              Date.now(),
+              current.confirmedAt,
+            ),
             ...probeVerificationAlerts(current.confirmedAt, current.lastProbe, Date.now()),
             ...this.alerts
               .status()
               .filter(
-                (code) => !['stale-backup', 'consecutive-failures', 'probe-overdue'].includes(code),
+                (code) =>
+                  ![
+                    'incomplete-backup',
+                    'stale-backup',
+                    'consecutive-failures',
+                    'probe-overdue',
+                  ].includes(code),
               ),
             ...(secretsKey?.current === false
               ? [secretsKey.refused ? 'secrets-key-escrow-refused' : 'secrets-key-not-escrowed']
@@ -724,8 +745,9 @@ export class BackupService {
   }
   private async refreshAlerts(): Promise<void> {
     const current = await this.configured();
+    const attempt = await this.state.loadAttempt(current);
     const codes = [
-      ...backupScheduleAlerts(current.schedule, Date.now(), current.confirmedAt),
+      ...backupScheduleAlerts({ ...current.schedule, attempt }, Date.now(), current.confirmedAt),
       ...probeVerificationAlerts(current.confirmedAt, current.lastProbe, Date.now()),
     ];
     let present = true;

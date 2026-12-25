@@ -142,6 +142,28 @@ export async function readCompact(
   });
 }
 
+// Rescue is a verified record export only. Never dispatch installation,
+// pointer relocation, checkout commands or a normal restore from this path.
+export async function exportPartialCompact(
+  source: { base: string; name: string; sequence: number; key: string; signal?: AbortSignal },
+  consume: (record: CompactRecord) => Promise<void>,
+) {
+  const { base, name, sequence, key, signal } = source;
+  const manifest = await readCompact(base, name, sequence, key, async () => {}, signal);
+  if (manifest.complete) throw new Error('Expected incomplete snapshot for rescue');
+  return readCompact(
+    base,
+    name,
+    sequence,
+    key,
+    async (record) => {
+      await consume(record);
+    },
+    signal,
+    manifest,
+  );
+}
+
 // Cache lives only on trusted local storage. Neither restore nor reachability
 // depends on it. Authenticate the mapping as well as checking ciphertext.
 export class CompactStore {
@@ -170,8 +192,29 @@ export class CompactStore {
       }),
     );
   }
+  // Only signed incomplete roots participate in this independent window.
+  // Never rely on file times, names alone, or the disposable host cache.
+  private async partialRoots(root: string, signal?: AbortSignal) {
+    const partial: { sequence: number; capturedAt: string }[] = [];
+    for await (const entry of await opendir(root + '/.')) {
+      signal?.throwIfAborted();
+      if (!/^snapshot-[1-9][0-9]{0,15}$/.test(entry.name)) continue;
+      const snapshot = readRoot(
+        this.host.verificationKey,
+        await readBounded(join(root, entry.name), pageBytes),
+        this.name,
+        Number(entry.name.slice(9)),
+      );
+      if (!snapshot.complete)
+        partial.push({ sequence: snapshot.sequence, capturedAt: snapshot.capturedAt });
+    }
+    return partial.sort((a, b) => b.sequence - a.sequence);
+  }
+  async listPartial(signal?: AbortSignal) {
+    return this.locked((root) => this.partialRoots(root, signal));
+  }
   async write(
-    info: Pick<CompactRoot, 'sequence' | 'capturedAt' | 'kind' | 'complete'>,
+    info: Pick<CompactRoot, 'sequence' | 'capturedAt' | 'kind'> & { complete?: boolean },
     records: AsyncIterable<CompactRecord>,
     signal?: AbortSignal,
   ) {
@@ -201,7 +244,14 @@ export class CompactStore {
         blocks.push(id);
         ids = [];
       }
-      for await (const page of pack(records, info.complete)) {
+      let complete = true;
+      async function* tracked() {
+        for await (const record of records) {
+          if (record.type === 'incomplete') complete = false;
+          yield record;
+        }
+      }
+      for await (const page of pack(tracked(), () => info.complete ?? complete)) {
         signal?.throwIfAborted();
         if (++pages > blockSize * 16384) throw new Error('V2 page limit');
         const key = mac(page);
@@ -225,10 +275,34 @@ export class CompactStore {
         if (ids.length === blockSize) await flush();
       }
       if (ids.length) await flush();
-      const manifest: CompactRoot = { ...info, format: 2, repository: this.name, blocks, pages };
+      const manifest: CompactRoot = {
+        ...info,
+        complete,
+        format: 2,
+        repository: this.name,
+        blocks,
+        pages,
+      };
       const envelope = signRoot(this.host, manifest);
       signal?.throwIfAborted();
-      await writeDurable(join(root, 'snapshot-' + info.sequence), envelope, true);
+      const previous = complete ? [] : await this.partialRoots(root, signal);
+      if (previous.some((p) => p.sequence >= manifest.sequence))
+        throw new Error('Out of order partial snapshot');
+      signal?.throwIfAborted();
+      await writeDurable(join(root, 'snapshot-' + manifest.sequence), envelope, true);
+      // The scheduler skips normal maintenance on failure. Keep the latest
+      // three rescue roots here. Shared pages remain subject to normal GC.
+      for (const old of previous.slice(2)) {
+        const path = join(root, 'snapshot-' + old.sequence);
+        const snapshot = readRoot(
+          this.host.verificationKey,
+          await readBounded(path, pageBytes),
+          this.name,
+          old.sequence,
+        );
+        if (snapshot.complete) throw new Error('Changed partial snapshot');
+        await unlink(path);
+      }
       return manifest;
     });
   }

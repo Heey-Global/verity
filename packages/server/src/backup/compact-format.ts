@@ -87,6 +87,7 @@ const record = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('incomplete'),
+      path: path.optional(),
       id,
       reason: z.enum(['unstable', 'unreadable', 'invalid-git']),
     })
@@ -218,7 +219,7 @@ export class RecordCheck {
   }
 }
 
-export async function* pack(records: AsyncIterable<CompactRecord>, complete: boolean) {
+export async function* pack(records: AsyncIterable<CompactRecord>, complete: () => boolean) {
   const check = new RecordCheck();
   let parts: Buffer[] = [];
   let length = 0;
@@ -241,6 +242,6 @@ export async function* pack(records: AsyncIterable<CompactRecord>, complete: boo
     parts.push(part);
     length += part.length;
   }
-  check.finish(complete);
+  check.finish(complete());
   if (parts.length) yield Buffer.concat(parts);
 }

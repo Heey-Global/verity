@@ -53,6 +53,9 @@ it.each(Object.keys(backupAlertMessages))(
       alerts.setNotifier(notify);
       await alerts.refresh([code]);
       expect(alerts.status()).toEqual([code]);
+      expect(await readFile(join(root, 'operational-alerts'), 'utf8')).not.toContain(
+        'incomplete-backup',
+      );
       expect(notify).toHaveBeenCalledTimes(1);
       alerts = await BackupOperationalAlerts.open(root);
       alerts.setNotifier(notify);

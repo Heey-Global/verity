@@ -15,7 +15,7 @@ import { BackupLifecycleCoordinator } from './lifecycle.js';
 const exec = promisify(execFile);
 import { vi } from 'vitest';
 import { captureCompactInstallation } from './capture.js';
-import { CompactStore, readCompact } from './compact-store.js';
+import { CompactStore, readCompact, exportPartialCompact } from './compact-store.js';
 import { probeCompact } from './compact-restore.js';
 vi.mock('./database.js', () => ({
   beginDatabaseExport: async () => ({
@@ -176,7 +176,7 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     await captureCompactInstallation(options, { store, sequence: 1 });
     const kinds = new Map<string, string>();
     await readCompact(base, repositoryName, 1, recoveryKey, async (item) => {
-      if ('path' in item) kinds.set(item.path, item.type);
+      if ('path' in item && item.path) kinds.set(item.path, item.type);
     });
     expect(kinds.get('workspaces/project/file')).toBe('blob');
     expect(kinds.get('workspaces/project/session/file')).toBe('file');
@@ -186,9 +186,61 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     await captureCompactInstallation(options, { store, sequence: 2 });
     await chmod(join(project, 'session/.git'), 0o600);
     await writeFile(join(project, 'session/.git'), 'gitdir: /outside\n');
-    await expect(captureCompactInstallation(options, { store, sequence: 3 })).rejects.toThrow(
-      /path|pointer/i,
+    await expect(
+      captureCompactInstallation({ ...options, kind: 'pre-update' }, { store, sequence: 3 }),
+    ).rejects.toMatchObject({ name: 'IncompleteBackupError', sequence: 3 });
+    const partial = {
+      base,
+      name: repositoryName,
+      key: recoveryKey,
+      sequence: 3,
+      destination: root,
+    };
+    await expect(probeCompact(partial, async () => {})).rejects.toThrow(
+      'Incomplete compact snapshot',
     );
+    const issues: unknown[] = [];
+    const rescued: string[] = [];
+    await exportPartialCompact(partial, async (item) => {
+      if (item.type === 'incomplete') issues.push(item);
+      if (item.type === 'file') rescued.push(item.path);
+    });
+    expect(issues).toContainEqual({
+      type: 'incomplete',
+      path: 'workspaces/project',
+      id: 'project',
+      reason: 'invalid-git',
+    });
+    expect(rescued).toEqual(
+      expect.arrayContaining([
+        'database/catalog.json',
+        'identity/ca-key.age',
+        'knowledge/insight.md',
+        'workspaces/paused/keep',
+      ]),
+    );
+    await chmod(join(project, '.env'), 0);
+    try {
+      await expect(
+        captureCompactInstallation(options, { store, sequence: 4 }),
+      ).rejects.toMatchObject({ name: 'IncompleteBackupError' });
+      const reasons: string[] = [];
+      await readCompact(base, repositoryName, 4, recoveryKey, async (item) => {
+        if (item.type === 'incomplete') reasons.push(item.reason);
+      });
+      expect(reasons).toContain('unreadable');
+    } finally {
+      await chmod(join(project, '.env'), 0o600);
+    }
+    await chmod(join(source, 'knowledge'), 0);
+    try {
+      await expect(
+        captureCompactInstallation(options, { store, sequence: 5 }),
+      ).rejects.toMatchObject({ code: 'EACCES' });
+    } finally {
+      await chmod(join(source, 'knowledge'), 0o700);
+    }
+    expect((await store.listPartial()).map((p) => p.sequence)).toEqual([4, 3]);
     await rm(source, { recursive: true });
     await rm(state, { recursive: true });
     await probeCompact(
