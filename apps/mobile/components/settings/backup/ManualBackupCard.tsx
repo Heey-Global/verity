@@ -75,6 +75,10 @@ export function ManualBackupCard({
     return () => clearTimeout(timer);
   }, [error]);
   const attempt = status.attempt;
+  useEffect(() => {
+    if (accepted && !status.capturing && attempt?.startedAt === accepted.startedAt)
+      setAccepted(undefined);
+  }, [accepted, attempt, status.capturing]);
   // A transient read failure after a successful POST must not re-enable the button.
   // The next fresh status wins even if the optional attempt record was lost.
   const started =

@@ -596,6 +596,16 @@ describe('one-time backup', () => {
     );
     await act(async () => refocus());
     expect(await screen.findByText('Backup complete')).toBeOnTheScreen();
+    client.getBackupStatus.mockResolvedValue(
+      configured({
+        manual: manual(),
+        lastSuccess: startedAt + 500,
+        attempt: { startedAt: startedAt + 200, failure: null },
+      }),
+    );
+    await act(async () => refocus());
+    expect(screen.queryByText('Outcome unknown')).toBeNull();
+    expect(screen.getByText('Backup complete')).toBeOnTheScreen();
   });
 
   it('keeps a paused schedule paused and follows the capture through failure', async () => {
