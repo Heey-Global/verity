@@ -36,9 +36,22 @@ export const reason = z.enum([
   'ownership',
 ]);
 export type CleanupReason = z.infer<typeof reason>;
+const terminationBlocker = z.enum([
+  'clean_without_identity',
+  'runtime_not_applicable',
+  'runtime_missing',
+  'legacy_purge',
+  'unknown',
+]);
+export type TerminationBlocker = z.infer<typeof terminationBlocker>;
 const count = z.number().int().nonnegative();
 export const deletionDiagnosticsSchema = z.object({
   pending: count,
+  overdue: count.optional(),
+  terminationBlockers: z
+    .array(z.object({ blocker: terminationBlocker, count }))
+    .max(terminationBlocker.options.length)
+    .optional(),
   oldestAgeMs: count.nullable(),
   unknownAge: count,
   attempts: count,
@@ -74,10 +87,17 @@ export async function deletionDiagnostics(
   let unknownAge = 0,
     attempts = 0,
     maxAttempts = 0;
-  let pending = 0;
+  let pending = 0,
+    overdue = 0;
+  const blockers = new Map<TerminationBlocker, number>();
   for await (const row of rows) {
     pending++;
-    let state: { reason?: unknown; failures?: unknown; queuedAt?: unknown } | null;
+    let state: {
+      reason?: unknown;
+      terminationBlocker?: unknown;
+      failures?: unknown;
+      queuedAt?: unknown;
+    } | null;
     try {
       state = JSON.parse(row.payload) as typeof state;
     } catch {
@@ -85,10 +105,15 @@ export async function deletionDiagnostics(
     }
     const key = reason.safeParse(state?.reason).data ?? 'unknown';
     counts.set(key, (counts.get(key) ?? 0) + 1);
+    if (key === 'termination_unconfirmed') {
+      const blocker = terminationBlocker.safeParse(state?.terminationBlocker).data ?? 'unknown';
+      blockers.set(blocker, (blockers.get(blocker) ?? 0) + 1);
+    }
     const start = state?.queuedAt;
-    if (typeof start === 'number' && Number.isSafeInteger(start) && start >= 0)
+    if (typeof start === 'number' && Number.isSafeInteger(start) && start >= 0 && start <= now) {
+      if (now - start > 3600000) overdue++;
       oldestAgeMs = Math.max(oldestAgeMs ?? 0, now - start);
-    else unknownAge++;
+    } else unknownAge++;
     const n = state?.failures;
     if (typeof n === 'number' && Number.isSafeInteger(n) && n > 0) {
       attempts = Math.min(Number.MAX_SAFE_INTEGER, attempts + n);
@@ -97,6 +122,8 @@ export async function deletionDiagnostics(
   }
   return {
     pending,
+    overdue,
+    terminationBlockers: Array.from(blockers, ([blocker, count]) => ({ blocker, count })),
     oldestAgeMs: unknownAge ? null : oldestAgeMs,
     unknownAge,
     attempts,

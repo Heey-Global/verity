@@ -393,6 +393,8 @@ it('exposes only bounded deletion statistics and identifies legacy age gaps', as
   );
   expect(summary).toEqual({
     pending: 3,
+    overdue: 0,
+    terminationBlockers: [],
     oldestAgeMs: null,
     unknownAge: 2,
     attempts: 12,
@@ -457,4 +459,28 @@ it('serves capacity misses first after restart without repeating the cascade or 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('counts overdue waits independently of unknown ages and redacts unsupported termination evidence', async () => {
+  const rows = ['clean_without_identity', 'legacy_purge', '/private/path', undefined].map(
+    (terminationBlocker, i) => ({
+      payload: JSON.stringify({
+        reason: 'termination_unconfirmed',
+        terminationBlocker,
+        queuedAt: [0, 1, 2, undefined][i],
+      }),
+    }),
+  );
+  const result = await deletionDiagnostics(rows, 3600001);
+  expect(result).toMatchObject({
+    pending: 4,
+    overdue: 1,
+    unknownAge: 1,
+    terminationBlockers: [
+      { blocker: 'clean_without_identity', count: 1 },
+      { blocker: 'legacy_purge', count: 1 },
+      { blocker: 'unknown', count: 2 },
+    ],
+  });
+  expect(JSON.stringify(result)).not.toContain('private');
 });
