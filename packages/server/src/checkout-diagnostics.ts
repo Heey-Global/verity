@@ -601,7 +601,10 @@ export function createCheckoutReview(
           return true;
         })
         .catch(() => false);
-      results.push({ id: item.id, outcome: removed ? 'removed' : 'skipped_or_unconfirmed' });
+      results.push({
+        id: item.id,
+        outcome: removed ? 'retired_with_recovery' : 'skipped_or_unconfirmed',
+      });
     }
     return { results };
   }

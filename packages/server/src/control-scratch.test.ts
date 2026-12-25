@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createGitWorktreeProvisioner } from './worktree.js';
 import { writeFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -64,42 +65,32 @@ it('requires a matching registration, removes only the owned checkout and keeps 
     writeFileSync(join(path, '.git'), 'gitdir: ' + admin);
     writeFileSync(join(admin, 'HEAD'), 'ref: refs/heads/agent/0ed93724');
     writeFileSync(join(admin, 'gitdir'), join(repo, 'other', '.git'));
-    let dirty = true;
-    const calls: (readonly string[])[] = [];
-    const provisioner = createGitWorktreeProvisioner({
-      ...controlCheckout(root, path)!,
-      git: (args) => {
-        calls.push(args);
-        if (args.includes('remove')) {
-          if (dirty) return Promise.reject(new Error('dirty'));
-          rmSync(path, { recursive: true });
-          rmSync(admin, { recursive: true });
-        }
-        return Promise.resolve();
-      },
-    });
+    const provisioner = createGitWorktreeProvisioner(controlCheckout(root, path)!);
     await expect(provisioner.remove(path)).rejects.toThrow('worktree_unregistered');
-    expect(calls).toEqual([]);
-    writeFileSync(join(admin, 'gitdir'), join(path, '.git'));
-    writeFileSync(join(admin, 'locked'), 'Verity session: managed by server');
-    await expect(provisioner.remove(path)).rejects.toThrow('dirty');
-    expect(calls.at(-1)).toEqual([
-      '-C',
-      repo,
-      'worktree',
-      'lock',
-      '--reason',
-      'Verity session: managed by server',
-      path,
-    ]);
-    dirty = false;
-    calls.length = 0;
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('preserves ignored Control files and retires a clean checkout without deleting the branch', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'control-'));
+  try {
+    const repo = join(root, 'verity-control');
+    execFileSync('git', ['init', '-q', repo]);
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+    writeFileSync(join(repo, '.gitignore'), 'ignored\n');
+    git('add', '.gitignore');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'initial');
+    const path = join(repo, '.verity-sessions', 'agent-12345678');
+    git('worktree', 'add', '-q', '-b', 'test', path);
+    const provisioner = createGitWorktreeProvisioner(controlCheckout(root, path)!);
+    writeFileSync(join(path, 'ignored'), 'late');
+    await expect(provisioner.remove(path)).rejects.toThrow('Local changes');
+    rmSync(join(path, 'ignored'));
     await provisioner.remove(path);
     await provisioner.remove(path);
-    expect(calls).toEqual([
-      ['-C', repo, 'worktree', 'unlock', path],
-      ['-C', repo, 'worktree', 'remove', path],
-    ]);
+    expect(git('rev-parse', 'test')).toBe(git('rev-parse', 'HEAD'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

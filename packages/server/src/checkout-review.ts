@@ -44,6 +44,20 @@ async function absent(path: string) {
   );
 }
 export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal: AbortSignal) {
+  return inspect(c, remote, signal);
+}
+
+export async function retireControl(root: string, path: string) {
+  const result = await inspect(
+    { root, path, id: 'control', project: 'verity-control' },
+    undefined,
+    AbortSignal.timeout(8000),
+  );
+  if (result.group === 'local') throw new Error('Local changes');
+  await result.retire();
+}
+
+async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: AbortSignal) {
   const { root, path } = c;
   const stats = await lstat(path, { bigint: true });
   if (
@@ -137,7 +151,17 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
     const outside = Number((await git('rev-list', '--count', 'HEAD', '--not', '--remotes')).trim());
     if (!Number.isSafeInteger(outside) || outside < 0) throw new Error('Invalid history');
     const dirty = Object.values(status).some((n) => n > 0);
-    const confirmed = !dirty && (await remote(c.project, branch).catch(() => undefined)) === sha;
+    signal.throwIfAborted();
+    const confirmed =
+      !dirty &&
+      (remote === undefined ||
+        (await new Promise<string | undefined>((resolve) => {
+          const abort = () => resolve(undefined);
+          signal.addEventListener('abort', abort, { once: true });
+          void remote(c.project, branch)
+            .then(resolve, abort)
+            .finally(() => signal.removeEventListener('abort', abort));
+        })) === sha);
     signal.throwIfAborted();
     const after = await lstat(path, { bigint: true });
     if (

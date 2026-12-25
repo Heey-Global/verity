@@ -157,7 +157,9 @@ it('rechecks ownership and local changes after review before any Git removal', a
     const clean = join(root, '.verity-sessions', 'agent-87654321');
     git('worktree', 'add', '-q', '-b', 'clean', clean);
     const approved = await request();
-    expect((await review.remove(approved, authorize)).results[0]?.outcome).toBe('removed');
+    expect((await review.remove(approved, authorize)).results[0]?.outcome).toBe(
+      'retired_with_recovery',
+    );
     expect(git('rev-parse', 'clean')).toBe(sha);
     expect((await review('p', 0)).total).toBe(0);
   } finally {

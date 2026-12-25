@@ -548,7 +548,7 @@ const TOOL_DESCRIPTIONS: Record<GatewayToolName, string> = {
     "Omit invocationId to list this session's retained runs, newest first, with invocationId, startedAt, complete, terminationReason and exitCode; use it when a verity_secret_run call was cut off before it returned, and read a run that is still running (complete: false) again later. " +
     'This never executes the command again; completed output expires after one hour.',
   verity_remove_checkouts:
-    'Remove only the selected verified checkouts from one fresh Control review. First show the operator the counts, sizes and opaque item IDs. Keeping everything is the default. Requires a separate explicit approval card.',
+    'Retire only the selected verified checkouts, retaining a recovery copy without reclaiming disk space, from one fresh Control review. First show the operator the counts, sizes and opaque item IDs. Keeping everything is the default. Requires a separate explicit approval card.',
   verity_diagnostics: DIAGNOSTICS_TOOL_DESCRIPTION,
   verity_list_sessions: LIST_SESSIONS_TOOL_DESCRIPTION,
   verity_session_handoff: SESSION_HANDOFF_TOOL_DESCRIPTION,

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdtemp, opendir, realpath, rename, rmdir, unlink } from 'node:fs/promises';
-import { basename, dirname, join, relative } from 'node:path';
+import { lstat, mkdtemp, opendir, realpath, rename } from 'node:fs/promises';
+import { basename, join, relative } from 'node:path';
 import { openBackupPath } from './backup/git.js';
 import { checkRemovalLock, assertRegistrationAbsent } from './worktree-removal.js';
 import type { Candidate } from './checkout-review.js';
@@ -59,10 +59,9 @@ export async function verifiedFiles(
       }
     }
   }
-  const names = [...files.keys()];
+
   await visit(root);
   if (files.size) throw new Error('Missing tracked files');
-  return { names, dirs: dirs.reverse() };
 }
 
 export async function retireVerified(
@@ -85,12 +84,12 @@ export async function retireVerified(
   const path = join(recovery, 'checkout');
   signal.throwIfAborted();
   await rename(c.path, path);
-  let manifest;
+
   try {
     const moved = await lstat(path, { bigint: true });
     if (moved.dev !== current.dev || moved.ino !== current.ino)
       throw new Error('Checkout replaced');
-    manifest = await verifiedFiles(path, tree, admin, signal);
+    await verifiedFiles(path, tree, admin, signal);
     checkRemovalLock(c.root, name);
     await rename(admin, join(recovery, 'admin'));
   } catch (error) {
@@ -103,14 +102,8 @@ export async function retireVerified(
       await rename(path, c.path);
     throw error;
   }
-  for (const file of [...manifest.names, '.git']) {
-    signal.throwIfAborted();
-    const target = join(path, file);
-    if ((await realpath(dirname(target))) !== dirname(target))
-      throw new Error('Directory replaced');
-    await unlink(target);
-  }
-  for (const dir of manifest.dirs) await rmdir(dir);
+  // Rename preserves even late writes through descriptors opened before
+  // retirement. No automatic purge and no claim of reclaimed bytes.
   assertRegistrationAbsent(c.root, c.path);
   if (
     await lstat(c.path).then(
