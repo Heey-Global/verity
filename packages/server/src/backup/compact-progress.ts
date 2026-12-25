@@ -1,4 +1,7 @@
+import { z } from 'zod';
 import type { CompactRecord } from './compact-format.js';
+
+const projectId = z.string().uuid();
 
 // Process-local, one instance per attempt. Never retain records or warning messages.
 export class CompactProgress {
@@ -54,13 +57,7 @@ export class CompactProgress {
       affected: this.affected.size,
       projectRefs: Array.from(this.affected)
         .slice(0, 10)
-        .map(([id, n]) =>
-          /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)
-            ? id
-            : n
-              ? '#' + String(n)
-              : null,
-        )
+        .map(([id, n]) => (projectId.safeParse(id).success ? id : n ? '#' + String(n) : null))
         .filter((ref) => ref !== null),
       reasons: [...this.reasons],
       estimate: this.estimate === undefined ? null : String(this.estimate),
