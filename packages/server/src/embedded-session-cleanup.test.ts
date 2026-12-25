@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { createEmbeddedSessionCleanupBindings } from './embedded-session-cleanup.js';
-import { queueSessionCleanup } from './pending-session-cleanup.js';
+import { sandboxPersonTag } from './sandbox-identity.js';
+import { finishSessionCleanup, queueSessionCleanup } from './pending-session-cleanup.js';
 
 it('requires a missing project and a successful absence probe for runner termination', async () => {
   const dataVolumeRoot = await mkdtemp(join(tmpdir(), 'verity-runtime-'));
@@ -105,6 +106,55 @@ it('requires fresh broker fences from both shared and personal runtimes after re
     expect(await cleanupDeletedSessionRuntime!('old', projectId)).toBe('clean');
     replies.add(ids[1]!);
     expect(await cleanupDeletedSessionRuntime!('old', projectId)).toBe('fenced');
+  } finally {
+    await rm(dataVolumeRoot, { recursive: true, force: true });
+  }
+});
+
+it('reconstructs personal targets despite a shared-only legacy queue', async () => {
+  const dataVolumeRoot = await mkdtemp(join(tmpdir(), 'legacy-fence-'));
+  try {
+    const projectId = 'project';
+    const sessionId = 'old';
+    const root = join(dataVolumeRoot, 'pending-session-cleanup');
+    const personal = sandboxPersonTag('member') + '/' + projectId;
+    const payload = JSON.stringify({ session: { sessionId, projectId, worktree: '/work/old' } });
+    await queueSessionCleanup(root, {
+      sessionId,
+      sandboxCwd: '/work/old',
+      runnerProjectIds: [projectId],
+      bindings: [],
+    });
+    const updateSessionDeletionPayload = vi.fn(async () => {});
+    const { cleanupDeletedSessionRuntime } = createEmbeddedSessionCleanupBindings({
+      dataVolumeRoot,
+      config: { runnerSupervisor: true, controlPlaneRunner: false },
+      eventStore: {
+        getSessionDeletion: async () => ({ payload, cleanupPending: true }),
+        updateSessionDeletionPayload,
+        getProject: vi.fn().mockResolvedValue({ id: projectId }),
+        projectSandboxes: {
+          list: async () => [{ projectDefault: false, userId: 'member', projectId }],
+        } as unknown as import('@verity/store').EventStore['projectSandboxes'],
+        getSessionBackendStates: async () => [],
+      },
+      purgeRunnerArtifacts: async () => {},
+      sessionSandboxCwd: (path) => path,
+      sessionCleanupWorker: undefined,
+      cleanupProcessor: {
+        run: async () => {},
+        runSession: async (id, record, _wait, fence) => {
+          expect(record?.runnerProjectIds).toEqual([projectId, personal]);
+          fence?.(projectId);
+          await finishSessionCleanup(root, id);
+        },
+      },
+    });
+    expect(await cleanupDeletedSessionRuntime!(sessionId, projectId)).toBe('clean');
+    expect(updateSessionDeletionPayload).toHaveBeenCalledWith(
+      sessionId,
+      JSON.stringify({ cleanupRunners: [projectId, personal] }),
+    );
   } finally {
     await rm(dataVolumeRoot, { recursive: true, force: true });
   }

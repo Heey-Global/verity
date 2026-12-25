@@ -177,7 +177,7 @@ export function createEmbeddedSessionCleanupBindings(ctx: {
             : undefined;
           // Queue files may have been drained by the background worker before
           // this retry. Recover the pre-cascade set and include personal runners
-          // on legacy rows that were saved without that snapshot.
+          // on legacy rows. A retry may have rebuilt a shared-only queue.
           const project = projectId === null ? undefined : await eventStore.getProject(projectId);
           const runners = new Set([
             ...candidateRunnerProjectIds({
@@ -190,7 +190,6 @@ export function createEmbeddedSessionCleanupBindings(ctx: {
           ]);
           if (
             !retained?.cleanupRunners?.length &&
-            !before?.runnerProjectIds.length &&
             projectId !== null &&
             project &&
             eventStore.projectSandboxes
