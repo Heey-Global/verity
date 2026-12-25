@@ -1,0 +1,131 @@
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import { PURGE_LIST, purgeRetired } from './checkout-purge.js';
+import { inspectCandidate } from './checkout-review.js';
+import { REGENERABLE_DIRECTORIES } from './session-storage-usage.js';
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function fixture() {
+  const clones = mkdtempSync(join(tmpdir(), 'purge-'));
+  dirs.push(clones);
+  const root = join(clones, 'project');
+  mkdirSync(join(root, 'dist'), { recursive: true });
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
+  git('init', '-q');
+  writeFileSync(join(root, '.gitignore'), 'node_modules/\ndist/*\n!dist/kept\n.env\n');
+  writeFileSync(join(root, 'dist', 'kept'), 'tracked');
+  git('add', '.');
+  git('-c', 'user.name=T', '-c', 'user.email=test@example.com', 'commit', '-qm', 'initial');
+  const sha = git('rev-parse', 'HEAD');
+  const sessions = join(root, '.verity-sessions');
+  const path = join(sessions, 'agent-12345678');
+  git('worktree', 'add', '-q', '-b', 'test', path);
+  const dependency = join(path, 'app', 'node_modules', 'dep');
+  mkdirSync(dependency, { recursive: true });
+  writeFileSync(join(dependency, 'index.js'), 'installed');
+  writeFileSync(join(path, 'dist', 'output.js'), 'built');
+  const inspect = () =>
+    inspectCandidate(
+      { root, path, id: 'item', project: 'p' },
+      () => Promise.resolve(sha),
+      AbortSignal.timeout(30_000),
+    );
+  const recovery = () =>
+    join(
+      sessions,
+      readdirSync(sessions).find((name) => name.startsWith('.retired-'))!,
+    );
+  return { clones, root, path, dependency, inspect, recovery };
+}
+
+it('deletes exactly the ignored regenerable files and keeps everything tracked', async () => {
+  const f = fixture();
+  const outside = join(f.clones, 'outside');
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'file'), 'not ours');
+  symlinkSync(outside, join(f.dependency, 'link'));
+  chmodSync(f.dependency, 0o555);
+  const inspected = await f.inspect();
+  expect(inspected).toMatchObject({ group: 'pushed', regenerable: 2 });
+  await inspected.retire();
+  await purgeRetired(f.clones);
+  const copy = join(f.recovery(), 'checkout');
+  expect(readdirSync(join(copy, 'app'))).toEqual([]);
+  expect(readdirSync(join(copy, 'dist'))).toEqual(['kept']);
+  expect(readFileSync(join(outside, 'file'), 'utf8')).toBe('not ours');
+  expect(existsSync(join(f.recovery(), PURGE_LIST))).toBe(false);
+});
+
+it('still refuses any other ignored file', async () => {
+  const f = fixture();
+  writeFileSync(join(f.path, '.env'), 'secret');
+  expect((await f.inspect()).group).toBe('local');
+});
+
+it('invalidates a review when new regenerable folders appear', async () => {
+  const f = fixture();
+  const before = (await f.inspect()).fingerprint;
+  mkdirSync(join(f.path, 'node_modules'));
+  writeFileSync(join(f.path, 'node_modules', 'file'), 'new');
+  expect((await f.inspect()).fingerprint).not.toBe(before);
+});
+
+it('never deletes from a copy whose retirement did not finish', async () => {
+  const f = fixture();
+  await (await f.inspect()).retire();
+  // Startup may still put this checkout back into service.
+  renameSync(join(f.recovery(), 'admin'), join(f.clones, 'admin'));
+  await purgeRetired(f.clones);
+  expect(existsSync(join(f.recovery(), 'checkout', 'dist', 'output.js'))).toBe(true);
+});
+
+it.each([
+  ['node_modules/..', 'the checkout itself'],
+  ['node_modules/../dist/kept', 'a tracked file by detour'],
+  ['../../victim/node_modules/', 'another checkout'],
+  ['link/node_modules/', 'a folder behind a link'],
+  ['.gitignore', 'a file that cannot be regenerated'],
+])('refuses a tampered list entry %s, which names %s', async (entry) => {
+  const f = fixture();
+  await (await f.inspect()).retire();
+  const copy = join(f.recovery(), 'checkout');
+  const victim = join(f.root, '.verity-sessions', 'victim');
+  mkdirSync(join(victim, 'node_modules'), { recursive: true });
+  mkdirSync(join(copy, 'node_modules'));
+  symlinkSync(victim, join(copy, 'link'));
+  writeFileSync(join(f.recovery(), PURGE_LIST), JSON.stringify([entry]));
+  await purgeRetired(f.clones);
+  expect(existsSync(join(victim, 'node_modules'))).toBe(true);
+  expect(readFileSync(join(copy, 'dist', 'kept'), 'utf8')).toBe('tracked');
+  expect(existsSync(join(copy, '.gitignore'))).toBe(true);
+});
+
+it('names every deleted folder on the approval card', () => {
+  // The card is the only place a person learns what is lost for good.
+  const card = readFileSync(
+    new URL('../../mobile/src/ui/permissionSummary.ts', import.meta.url),
+    'utf8',
+  );
+  const sentence = /Permanently deletes [^']+/.exec(card)?.[0] ?? '';
+  for (const name of [...REGENERABLE_DIRECTORIES, '*.tsbuildinfo'])
+    expect(sentence).toMatch(new RegExp(`(^| )${name.replace(/[.*]/g, '\\$&')}[ ,]`));
+});

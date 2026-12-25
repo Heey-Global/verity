@@ -175,6 +175,7 @@ it('identifies the exact checkout selection and keeps unknown fields visible', (
   const input = {
     projectId: 'test-project',
     action: 'remove_verified_checkouts',
+    deleteRegenerable: true,
     review: '186f259d-0fa5-44bc-8cb4-7f6a11c4893a',
     items: ['1234567890abcdef', 'abcdef1234567890'],
   };
@@ -183,7 +184,8 @@ it('identifies the exact checkout selection and keeps unknown fields visible', (
   expect(summary.title).toBe('Retire these 2 checkouts?');
   expect(summary.lines.map((l) => l.text)).toEqual([
     expect.stringContaining(input.projectId),
-    expect.stringContaining('Recovery copies'),
+    expect.stringContaining('recovery copies'),
+    expect.stringContaining('Permanently deletes'),
     ...input.items,
     expect.stringContaining(input.review),
   ]);
@@ -191,4 +193,6 @@ it('identifies the exact checkout selection and keeps unknown fields visible', (
     false,
   );
   expect(permissionSummary('verity_remove_checkouts', { ...input, items: [] }).covered).toBe(false);
+  const { deleteRegenerable: _, ...silent } = input;
+  expect(permissionSummary('verity_remove_checkouts', silent).covered).toBe(false);
 });

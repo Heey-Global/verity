@@ -17,6 +17,7 @@ import { sql, type Kysely } from 'kysely';
 import { z } from 'zod';
 import { reason } from './deletion-diagnostics.js';
 import { inspectClone } from './checkout-inventory.js';
+import { purgeRetired } from './checkout-purge.js';
 import { legacySessionCodePath } from './project-code.js';
 import type { SessionStorageReport } from './session-storage.js';
 
@@ -491,6 +492,12 @@ export function createCheckoutReview(
   remote: RemoteHead,
 ) {
   let running = false;
+  // Large folders outlast a request. Whatever a restart interrupts is resumed here.
+  let purging = Promise.resolve();
+  const purge = () => {
+    if (root) purging = purging.then(() => purgeRetired(root)).catch(() => undefined);
+  };
+  purge();
   const receipts = reviewReceipts();
   const review = async (project: string, offset: number) => {
     if (running) throw new Error('Review busy');
@@ -522,6 +529,7 @@ export function createCheckoutReview(
           group: 'uncheckable' as const,
           reason: 'ownership_incomplete' as const,
           status: null,
+          regenerable: null,
           outsideKnownRemotes: null,
           fingerprint: null,
         };
@@ -622,13 +630,8 @@ export function createCheckoutReview(
             tx,
           );
           if (!locked.rows[0]?.locked || (await lookup())?.path !== c.path) return false;
-          const fresh = await reviewItem(c, remote, signal);
-          if (
-            fresh.group !== 'pushed' ||
-            fresh.fingerprint !== item.fingerprint ||
-            fresh.bytes !== item.bytes
-          )
-            return false;
+          const fresh = await inspectCandidate(c, remote, signal);
+          if (fresh.group !== 'pushed' || fresh.fingerprint !== item.fingerprint) return false;
           await authorize();
           if (signal.aborted || Date.now() >= selection.expires) return false;
           const final = await inspectCandidate(c, remote, signal);
@@ -651,7 +654,8 @@ export function createCheckoutReview(
         outcome: removed ? 'retired_with_recovery' : 'skipped_or_unconfirmed',
       });
     }
+    purge();
     return { results };
   }
-  return Object.assign(review, { remove });
+  return Object.assign(review, { remove, purged: () => purging });
 }

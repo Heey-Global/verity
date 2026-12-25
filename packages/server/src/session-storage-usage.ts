@@ -400,7 +400,7 @@ export function dryRunSnapshot(report: SessionStorageReport) {
 
 /** Ignored paths a build or install recreates from tracked sources. Anything
  *  else ignored (an `.env`, local notes, data) still keeps a worktree. */
-const REGENERABLE_DIRECTORIES = new Set([
+export const REGENERABLE_DIRECTORIES: ReadonlySet<string> = new Set([
   'node_modules',
   'dist',
   'build',
