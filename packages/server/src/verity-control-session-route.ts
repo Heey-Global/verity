@@ -1,3 +1,4 @@
+import { allocation } from './checkout-allocation.js';
 import { legacyAdministratorId, viewerId } from './view-state-routes.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
@@ -57,9 +58,8 @@ export function registerVerityControlSessionRoute(
 
   const createControlSession = async (model: string, userId?: string | null): Promise<string> => {
     const sessionId = randomUUID();
-    const worktree = await deps.worktrees.add(deps.makeBranch('verity-control'), (path) =>
-      deps.eventStore.reserveCheckout(path, sessionId, null),
-    );
+    const reserve = allocation(deps.eventStore, sessionId, () => null);
+    const worktree = await deps.worktrees.add(deps.makeBranch('verity-control'), reserve);
     try {
       await deps.eventStore.createSession({
         sessionId,
@@ -72,6 +72,7 @@ export function registerVerityControlSessionRoute(
     } catch (error) {
       await deps.deleteSessionEverywhere(sessionId).catch(() => false);
       await deps.worktrees.remove(worktree).catch(() => undefined);
+      await reserve.failed(worktree);
       throw error;
     }
   };
@@ -92,9 +93,8 @@ export function registerVerityControlSessionRoute(
           };
         }
         const sessionId = randomUUID();
-        const worktree = await deps.worktrees.add(deps.makeBranch('verity-control'), (path) =>
-          deps.eventStore.reserveCheckout(path, sessionId, project.id),
-        );
+        const reserve = allocation(deps.eventStore, sessionId, () => project.id);
+        const worktree = await deps.worktrees.add(deps.makeBranch('verity-control'), reserve);
         try {
           await deps.eventStore.createSession({
             sessionId,
@@ -108,6 +108,7 @@ export function registerVerityControlSessionRoute(
         } catch (error) {
           await deps.deleteSessionEverywhere(sessionId).catch(() => false);
           await deps.worktrees.remove(worktree).catch(() => undefined);
+          await reserve.failed(worktree);
           throw error;
         }
       }

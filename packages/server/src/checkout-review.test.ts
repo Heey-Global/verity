@@ -32,6 +32,22 @@ it('requires fresh host evidence and ignores checkout filters', async () => {
     const remote = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(sha);
     expect((await inspectCandidate(c, remote, signal)).group).toBe('uncheckable');
     expect((await inspectCandidate(c, remote, signal)).group).toBe('pushed');
+    git(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      'commit',
+      '--allow-empty',
+      '-qm',
+      'next',
+    );
+    const moved = () => {
+      git('update-ref', 'refs/heads/test', git('rev-parse', 'HEAD'));
+      return Promise.resolve(sha);
+    };
+    await expect(inspectCandidate(c, moved, signal)).rejects.toThrow('Branch changed');
+    git('update-ref', 'refs/heads/test', sha);
     writeFileSync(join(path, 'file'), 'modified');
     writeFileSync(join(path, 'private'), 'data');
     const result = await inspectCandidate(c, remote, signal);

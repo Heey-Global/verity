@@ -1,3 +1,4 @@
+import { allocation } from './checkout-allocation.js';
 import { controlOpenCodeSelectionRefusal } from './opencode-access.js';
 import { parseSpawnRequestBody, type SpawnBody } from './session-create-schema.js';
 import { isLocalProject } from '@verity/store';
@@ -138,8 +139,7 @@ export function registerSessionCreateRoute(
     }
     const sessionId = body.sessionId ?? randomUUID();
     let projectId: string | undefined;
-    const reserve = (path: string) =>
-      deps.eventStore.reserveCheckout(path, sessionId, projectId ?? null);
+    const reserve = allocation(deps.eventStore, sessionId, () => projectId ?? null);
     let projectWorktree: string | undefined;
     let projectSettings: ProjectSettingsRecord | undefined;
     let projectWorktrees: WorktreeProvisioner | undefined;
@@ -515,6 +515,7 @@ export function registerSessionCreateRoute(
         !(await deps.eventStore.listSessions()).some((owner) => owner.worktree === worktree)
       ) {
         await allocatedWorktree.remove(worktree).catch(() => undefined);
+        await reserve.failed(worktree);
       }
       // The project was deleted while this spawn was still provisioning, which
       // the check at the top of the route could not have seen — it read the

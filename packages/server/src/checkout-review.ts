@@ -147,8 +147,15 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
       (await realpath(path)) !== path
     )
       throw new Error('Changed checkout');
-    const tree = confirmed ? await git('ls-tree', '-rz', 'HEAD') : '';
-    if (confirmed) await verifiedFiles(path, tree, admin, signal);
+    const tree = confirmed ? await git('ls-tree', '-rz', sha) : '';
+    if (confirmed) {
+      await verifiedFiles(path, tree, admin, signal);
+      if (
+        (await git('rev-parse', '--verify', 'HEAD^{commit}')).trim() !== sha ||
+        (await read(join(admin, 'HEAD'))) !== head
+      )
+        throw new Error('Branch changed');
+    }
     const identity = [stats.dev, stats.ino, stats.ctimeNs].join('/');
     const fingerprint = createHash('sha256')
       .update(

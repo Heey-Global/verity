@@ -1,3 +1,4 @@
+import { allocation } from './checkout-allocation.js';
 import { isLocalProject } from '@verity/store';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -121,9 +122,8 @@ export function createHandoffSessionCreator({
                 .catch(() => undefined)
             )?.userId ?? null)
           : null;
-        const worktree = await provisioner.add(makeBranch(name), (path) =>
-          deps.eventStore.reserveCheckout(path, sessionId, project.id),
-        );
+        const reserve = allocation(deps.eventStore, sessionId, () => project.id);
+        const worktree = await provisioner.add(makeBranch(name), reserve);
         try {
           await deps.eventStore.createSession({
             sessionId,
@@ -135,6 +135,7 @@ export function createHandoffSessionCreator({
           });
         } catch (error) {
           await provisioner.remove(worktree).catch(() => undefined);
+          await reserve.failed(worktree);
           throw error;
         }
         return { sessionId };
