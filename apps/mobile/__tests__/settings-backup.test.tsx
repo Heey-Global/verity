@@ -579,12 +579,21 @@ describe('one-time backup', () => {
     await fireEvent.press(action());
     await fireEvent.press(action());
     expect(client.startBackupNow).toHaveBeenCalledTimes(1);
+    client.getBackupStatus.mockResolvedValueOnce({ ...initial });
+    await act(async () => {
+      jest.advanceTimersByTime(15000);
+    });
+    client.getBackupStatus.mockRejectedValueOnce(new Error('temporary'));
+    await act(async () => accept({ startedAt }));
+    expect(screen.getByText('Backing up…')).toBeOnTheScreen();
     client.getBackupStatus.mockResolvedValue({
       ...initial,
       capturing: true,
       manual: { ...data, startedAt },
     });
-    await act(async () => accept({ startedAt }));
+    await act(async () => {
+      jest.advanceTimersByTime(15000);
+    });
     expect(screen.getByText(/Started today/)).toBeOnTheScreen();
     expect(screen.queryByText('Back up now')).toBeNull();
     client.getBackupStatus.mockResolvedValue({

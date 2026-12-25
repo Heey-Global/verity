@@ -77,6 +77,10 @@ it('checks current administrator authority on every registered backup route', as
       app.inject({ method: 'POST', url: '/api/backups/start', headers, payload: {} });
     const accepted = await start();
     expect(accepted.statusCode).toBe(202);
+    service.startManual.mockRejectedValueOnce(new Error('private'));
+    const unavailable = await start();
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.body).not.toContain('private');
     expect(accepted.json()).toEqual({ startedAt: 123 });
     for (const [result, code] of [
       ['busy', 409],

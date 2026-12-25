@@ -609,22 +609,19 @@ export class BackupService {
   /** Keep the operation lock through completion, but acknowledge the durable reservation. */
   async startManual(): Promise<number | 'busy' | 'unconfigured' | 'space'> {
     if (this.active || this.preUpdateStarted !== null) return 'busy';
-    const accepted = Promise.withResolvers<number | 'unconfigured' | 'space'>();
-    const work = this.run(async () => {
-      if (!(await this.state.load())) return accepted.resolve('unconfigured');
-      const capacity = await this.destination.capacity().catch(() => null);
-      if (capacity && capacity.availableBytes < BACKUP_RESERVE) return accepted.resolve('space');
-      this.shutdown.signal.throwIfAborted();
-      await this.runScheduled(accepted.resolve);
-    });
-    void work.then(
-      () => accepted.reject(new Error('Backup was not reserved')),
-      (error: unknown) => {
-        accepted.reject(error);
+    return new Promise((resolve, reject) => {
+      const work = this.run(async () => {
+        if (!(await this.state.load())) return resolve('unconfigured');
+        const capacity = await this.destination.capacity().catch(() => null);
+        if (capacity && capacity.availableBytes < BACKUP_RESERVE) return resolve('space');
+        this.shutdown.signal.throwIfAborted();
+        await this.runScheduled(resolve);
+      });
+      void work.catch((error: unknown) => {
+        reject(error);
         this.options.onError(error);
-      },
-    );
-    return accepted.promise;
+      });
+    });
   }
   private async runScheduled(manual?: (startedAt: number) => void): Promise<void> {
     try {

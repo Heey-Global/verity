@@ -158,10 +158,14 @@ it('gives up when the caller aborts the wait', async () => {
 it('acknowledges a paused manual run before completion and refuses overlapping work', async () => {
   const backup = await configuredService();
   await backup.setPaused(true);
-  const finish = Promise.withResolvers<never>();
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
   captureInstallation.mockImplementationOnce(async (input) => {
     await input.onEstimate?.(12345n);
-    return finish.promise;
+    await pending;
+    return undefined as never;
   });
   const first = backup.startManual();
   expect(await backup.startManual()).toBe('busy');
@@ -178,7 +182,7 @@ it('acknowledges a paused manual run before completion and refuses overlapping w
     );
     expect(await backup.startManual()).toBe('busy');
   } finally {
-    finish.resolve(undefined as never);
+    finish();
   }
   await vi.waitFor(async () =>
     expect(await backup.status()).toMatchObject({

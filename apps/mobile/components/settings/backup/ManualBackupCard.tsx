@@ -1,5 +1,5 @@
 import { VerityApiError, type BackupStatus, type VerityClient } from '@verity/mobile';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
@@ -48,6 +48,11 @@ export function ManualBackupCard({
 }) {
   const { theme } = useUnistyles();
   const sending = useRef(false);
+  // A poll may have finished while the start request was in flight.
+  const latest = useRef(status);
+  useLayoutEffect(() => {
+    latest.current = status;
+  }, [status]);
   const [busy, setBusy] = useState(false);
   const [accepted, setAccepted] = useState<{ startedAt: number; previous: Available }>();
   const [error, setError] = useState<{ message: string; previous: number | undefined }>();
@@ -62,7 +67,10 @@ export function ManualBackupCard({
     setBusy(true);
     setError(undefined);
     try {
-      setAccepted({ startedAt: (await client.startBackupNow()).startedAt, previous: status });
+      setAccepted({
+        startedAt: (await client.startBackupNow()).startedAt,
+        previous: latest.current,
+      });
     } catch (reason) {
       setError({ message: startError(reason), previous: attempt?.startedAt });
     } finally {
