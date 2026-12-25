@@ -328,22 +328,23 @@ function BackupStatusView({ status }: { status: Available }) {
   const rows = backupStatusRows(status);
   const replaced = secretsKeyReplacedNotice(status);
   // The manual action card already shows the attempt and any space warning.
-  const alerts = status.manual
-    ? status.alerts.filter((code) => {
-        if (
-          code === 'insufficient-space' &&
-          (status.manual?.blocked || status.manual?.insufficient)
-        )
-          return false;
-        return (
-          !status.attempt?.failure ||
-          !(
-            code === 'consecutive-failures' ||
-            (code === 'stale-backup' && status.lastSuccess == null)
+  const alerts =
+    status.manual && !status.capturing
+      ? status.alerts.filter((code) => {
+          if (
+            code === 'insufficient-space' &&
+            (status.manual?.blocked || status.manual?.insufficient)
           )
-        );
-      })
-    : status.alerts;
+            return false;
+          return (
+            !status.attempt?.failure ||
+            !(
+              code === 'consecutive-failures' ||
+              (code === 'stale-backup' && status.lastSuccess == null)
+            )
+          );
+        })
+      : status.alerts;
   return (
     <>
       {alerts.length > 0 || (!status.manual && status.attempt?.failure) ? (

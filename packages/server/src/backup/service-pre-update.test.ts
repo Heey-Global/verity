@@ -210,3 +210,14 @@ it('blocks only known reserve shortfalls before reservation', async () => {
   expect((await backup.status()).attempt).toBeUndefined();
   expect(captureInstallation).not.toHaveBeenCalled();
 });
+
+it('keeps status available when destination capacity stalls and coalesces polls', async () => {
+  const backup = await configuredService();
+  const read = vi
+    .spyOn(BackupDestination.prototype, 'capacity')
+    .mockImplementation(() => new Promise(() => {}));
+  const results = await Promise.all([backup.status(), backup.status()]);
+  expect(read).toHaveBeenCalledOnce();
+  for (const status of results)
+    expect(status.manual).toMatchObject({ availableBytes: null, sameDisk: null, blocked: false });
+});

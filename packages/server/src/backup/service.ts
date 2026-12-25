@@ -12,7 +12,7 @@ import type { PoolClient } from 'pg';
 import { captureInstallation } from './capture.js';
 import type { BackupKind } from './format.js';
 import { manualCapacity } from './manual-capacity.js';
-import { BACKUP_RESERVE, BackupDestination, BackupSpaceError } from './destination.js';
+import { BackupDestination, BackupSpaceError } from './destination.js';
 import { readCaptureInventory, UNASSIGNED_BACKUP_SCOPE } from './inventory.js';
 import { backupHelperSupportsHybrid, requestBackupIdentity } from './identity-request.js';
 import { backupLifecycle } from './lifecycle.js';
@@ -591,8 +591,8 @@ export class BackupService {
     return new Promise((resolve, reject) => {
       const work = this.run(async () => {
         if (!(await this.state.load())) return resolve('unconfigured');
-        const capacity = await this.destination.capacity().catch(() => null);
-        if (capacity && capacity.availableBytes < BACKUP_RESERVE) return resolve('space');
+        const capacity = await manualCapacity(this.destination, this.options.root, this.alerts);
+        if (capacity.blocked) return resolve('space');
         this.shutdown.signal.throwIfAborted();
         await this.runScheduled(resolve);
       });
