@@ -1,15 +1,13 @@
 import type { PoolClient } from 'pg';
 import { statfs } from 'node:fs/promises';
-import { join } from 'node:path';
 import { recoverHostKeys } from './crypto.js';
 import { type BackupDatabaseCatalog, importDatabaseExport } from './database.js';
 import type { BackupKind } from './format.js';
 import { openBackupPath } from './git.js';
-import { readBounded } from './repository.js';
 import { prepareRestoredGit } from './restore-git.js';
 import { verifyRestoredIdentity } from './restore-identity.js';
 import { readRevocations } from './revocations.js';
-import { readRecovery, type RecoveryManifest } from './recovery-source.js';
+import { readRecoveryKeys, readRecovery, type RecoveryManifest } from './recovery-source.js';
 import type { ProbePhase } from './probe-jobs.js';
 
 export interface BackupProbeOptions {
@@ -51,7 +49,6 @@ export async function probeSnapshot(options: BackupProbeOptions): Promise<Backup
     options.signal?.throwIfAborted();
     await options.phase?.(value);
   };
-  const repositories = join(options.backupRoot, 'repositories');
   const snapshot = await readRecovery(
     {
       source: options.backupRoot,
@@ -67,7 +64,7 @@ export async function probeSnapshot(options: BackupProbeOptions): Promise<Backup
   if (!manifest.capture) throw new Error('Snapshot has no recoverable installation inventory');
   await phase('release');
   await options.checkRelease(manifest, options.architecture);
-  const keys = await readBounded(join(repositories, manifest.repository, 'keys'), 16384);
+  const keys = await readRecoveryKeys(options.backupRoot, manifest.repository);
   await recoverHostKeys(options.recoveryKey, keys, options.signal);
   const filesystem = await statfs(options.stagingParent, { bigint: true });
   if (filesystem.bavail * filesystem.bsize < total + 64n * 1024n * 1024n)

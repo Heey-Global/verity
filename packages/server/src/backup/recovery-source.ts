@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { rm } from 'node:fs/promises';
 import { inspectCompact, stageInspectedCompact } from './compact-restore.js';
-import { readSnapshot } from './repository.js';
+import { openBackupPath } from './git.js';
+import { validateRepositoryName } from './format.js';
+import { readBounded, readSnapshot } from './repository.js';
 import { stageSnapshot } from './staging.js';
 import type { BackupManifest } from './format.js';
 import type { RestoreSelection } from './restore-job.js';
@@ -60,4 +62,15 @@ export async function readRecovery(selection: Selection, key: string, signal?: A
       return { tree, dispose: () => rm(tree, { recursive: true, force: true }) };
     },
   };
+}
+
+// Keep both intermediate directories pinned while opening the bounded key bundle.
+export async function readRecoveryKeys(source: string, repository: string) {
+  validateRepositoryName(repository);
+  const directory = await openBackupPath(source, 'repositories/' + repository, true);
+  try {
+    return await readBounded('/proc/self/fd/' + String(directory.fd) + '/keys', 16384);
+  } finally {
+    await directory.close();
+  }
 }

@@ -1,5 +1,5 @@
 import { discardCompactScratch, disposeRecoveryTree } from './compact-restore.js';
-import { readRecovery, type RecoveryManifest } from './recovery-source.js';
+import { readRecoveryKeys, readRecovery, type RecoveryManifest } from './recovery-source.js';
 import { mkdir, rename, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
@@ -140,10 +140,7 @@ export class InstallerRestoreStaging {
           throw new Error('Restored deployment identity changed');
         const keys = await recoverHostKeys(
           key,
-          await readBounded(
-            join(job.selection.source, 'repositories', job.selection.repository, 'keys'),
-            16384,
-          ),
+          await readRecoveryKeys(job.selection.source, job.selection.repository),
           signal,
         );
         const catalog = JSON.parse(
