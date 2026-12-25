@@ -221,3 +221,27 @@ it('keeps status available when destination capacity stalls and coalesces polls'
   for (const status of results)
     expect(status.manual).toMatchObject({ availableBytes: null, sameDisk: null, blocked: false });
 });
+it('counts queue time against the one-hour pre-update deadline', async () => {
+  const backup = await configuredService();
+  captureInstallation.mockImplementation(
+    (input) =>
+      new Promise((_resolve, reject) =>
+        input.signal.addEventListener('abort', () => reject(new Error('shutdown'))),
+      ),
+  );
+  const tick = backup.tick();
+  await vi.waitFor(() => expect(captureInstallation).toHaveBeenCalledOnce());
+  const controller = new AbortController();
+  const timer = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(controller.signal);
+  const waiting = backup.capturePreUpdate();
+  expect(timer).toHaveBeenCalledWith(3600000);
+  timer.mockRestore();
+  controller.abort(new DOMException('timeout', 'TimeoutError'));
+  await expect(waiting).rejects.toMatchObject({
+    diagnostic: { stage: 'waiting', reason: 'deadline' },
+  });
+  expect(captureInstallation).toHaveBeenCalledOnce();
+  await backup.close();
+  service = undefined;
+  await tick;
+});

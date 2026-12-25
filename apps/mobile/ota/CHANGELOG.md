@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.103.6](https://github.com/Heey-Global/verity/compare/mobile-v1.103.5...mobile-v1.103.6) (2026-12-25)
+
+
+### Features
+
+* **backup:** start a one-time backup and show retry and storage status ([#3727](https://github.com/Heey-Global/verity/issues/3727)) ([16eeca9](https://github.com/Heey-Global/verity/commit/16eeca9b19b4db5d119fb29fad56cffb51fe1c9c))
+
 ## [1.103.5](https://github.com/Heey-Global/verity/compare/mobile-v1.103.4...mobile-v1.103.5) (2026-12-25)
 
 

@@ -145,8 +145,9 @@ describe('durable backup schedule', () => {
     const timeout = vi.spyOn(AbortSignal, 'timeout');
     const abort = new AbortController();
     timeout.mockReturnValue(abort.signal);
-    f.setCapture(async () => {
+    f.setCapture(async (signal) => {
       abort.abort();
+      signal.throwIfAborted();
     });
     try {
       await new BackupScheduler(f.dependencies).tick();
@@ -278,4 +279,21 @@ it('releases the manual slot on abort even while shared revocations are pending'
   expect(f.state().attempt?.failure?.reason).toBe('interrupted');
   expect(scheduler.capturing).toBe(false);
   expect(f.events).toEqual([]);
+});
+
+it('records a committed snapshot even when the deadline fires during cleanup', async () => {
+  const f = fixture();
+  const abort = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(abort.signal);
+  try {
+    f.setCapture(async () => {
+      abort.abort(new DOMException('timeout', 'TimeoutError'));
+    });
+    await new BackupScheduler(f.dependencies).tick();
+    expect(f.state().lastSuccess).toBe(f.dependencies.now());
+    expect(f.state().failures).toBe(0);
+    expect(f.events).not.toContain('maintain');
+  } finally {
+    timeout.mockRestore();
+  }
 });

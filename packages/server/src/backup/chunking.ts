@@ -10,7 +10,14 @@ const GEAR = Array.from({ length: 256 }, (_, index) => {
   return (value ^ (value >>> 16)) >>> 0;
 });
 
-export async function* chunkContent(source: AsyncIterable<Uint8Array>): AsyncGenerator<Buffer> {
+export async function* chunkContent(
+  source: AsyncIterable<Uint8Array>,
+  profile: 'file' | 'copy' = 'file',
+): AsyncGenerator<Buffer> {
+  // Each object consumes a manifest reference. Keep COPY content-defined,
+  // but leave room for file entries even on multi-GiB database exports.
+  // Never exceed the 1 MiB format-1 restore bound.
+  const minimum = profile === 'copy' ? 768 * 1024 : MIN_CHUNK;
   let buffer = Buffer.allocUnsafe(MAX_CHUNK);
   let length = 0;
   let hash = 0;
@@ -19,7 +26,7 @@ export async function* chunkContent(source: AsyncIterable<Uint8Array>): AsyncGen
       if ((length & 65535) === 0) await yieldToServer();
       buffer[length++] = byte;
       hash = ((hash << 1) + GEAR[byte]!) >>> 0;
-      if (length >= MIN_CHUNK && ((hash & MASK) === 0 || length === MAX_CHUNK)) {
+      if (length >= minimum && ((hash & MASK) === 0 || length === MAX_CHUNK)) {
         yield buffer.subarray(0, length);
         buffer = Buffer.allocUnsafe(MAX_CHUNK);
         length = 0;

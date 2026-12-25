@@ -70,7 +70,10 @@ it.skipIf(!adminUrl)(
       ])
         await expect(reader.query(statement)).rejects.toThrow();
       const snapshotClient = await reader.connect();
-      const exporting = await beginDatabaseExport(snapshotClient);
+      const exporting = await beginDatabaseExport(snapshotClient, {
+        signal: AbortSignal.timeout(60000),
+        deadline: performance.now() + 60000,
+      });
       try {
         expect(
           (await snapshotClient.query('SHOW transaction_read_only')).rows[0].transaction_read_only,

@@ -11,7 +11,10 @@ function relative(handle: FileHandle, name: string): string {
 }
 export interface CaptureTreeOptions {
   prefix: string;
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
+  /** Estimation ignores excluded bytes. Capture records a lower bound if the accounting budget runs out. */
+  skipExcludedSize?: boolean;
+  onExcludedSizeLimit?: () => void;
   excludeRegenerable: boolean;
   onExcluded: (path: string, bytes: bigint) => void;
   /** A frozen Git copy must report any replacement since directory enumeration. */
@@ -33,11 +36,17 @@ async function excludedSize(
   parent: FileHandle,
   name: string,
   depth: number,
-  budget: { count: number },
+  budget: { count: number; limited: boolean; onLimit: (() => void) | undefined },
   signal?: AbortSignal,
 ): Promise<bigint> {
   signal?.throwIfAborted();
-  if (++budget.count > 1000000) throw new Error('Excluded backup path count exceeds limit');
+  if (budget.limited) return 0n;
+  if (++budget.count > 1000000) {
+    if (!budget.onLimit) throw new Error('Excluded backup path count exceeds limit');
+    budget.limited = true;
+    budget.onLimit();
+    return 0n;
+  }
   if (depth > 256) throw new Error('Backup directory depth exceeds limit');
   const path = relative(parent, name);
   const info = await lstat(path, { bigint: true });
@@ -52,8 +61,10 @@ async function excludedSize(
       throw new Error('Backup directory changed during inventory');
     const entries = await opendir(`/proc/self/fd/${directory.fd}`);
     let size = 0n;
-    for await (const entry of entries)
+    for await (const entry of entries) {
       size += await excludedSize(directory, entry.name, depth + 1, budget, signal);
+      if (budget.limited) break;
+    }
     return size;
   } finally {
     await directory.close();
@@ -72,7 +83,7 @@ export async function* captureTree(
     constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
   );
   let count = 0;
-  const excludedBudget = { count: 0 };
+  const excludedBudget = { count: 0, limited: false, onLimit: options.onExcludedSizeLimit };
   async function* walk(
     parent: FileHandle,
     prefix: string,
@@ -106,7 +117,9 @@ export async function* captureTree(
       ) {
         options.onExcluded(
           path,
-          await excludedSize(parent, entry.name, depth, excludedBudget, options.signal),
+          options.skipExcludedSize
+            ? 0n
+            : await excludedSize(parent, entry.name, depth, excludedBudget, options.signal),
         );
         continue;
       }
@@ -146,6 +159,7 @@ export async function* captureTree(
             const buffer = Buffer.allocUnsafe(256 * 1024);
             let position = 0;
             while (position < Number(actual.size)) {
+              options.signal?.throwIfAborted();
               const { bytesRead } = await file.read(
                 buffer,
                 0,

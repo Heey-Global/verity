@@ -255,6 +255,7 @@ export class BackupRepository {
     files: AsyncIterable<CaptureEntry>,
     info: { release: string; schema: string | number; capturedAt: string; kind?: BackupKind },
     finalizeMetadata?: () => CaptureMetadata,
+    signal?: AbortSignal,
   ): Promise<BackupManifest> {
     return this.withLock(async () => {
       const state = await this.readState();
@@ -271,102 +272,119 @@ export class BackupRepository {
       // Reserve monotonically even when this run fails or a snapshot is later deleted.
       await this.write(join(this.root, 'sequence'), Buffer.from(String(state.next)), false);
       let metadataBytes = 1024;
-      for await (const file of files) {
-        metadataBytes += Buffer.byteLength(file.path) + 128;
-        if (metadataBytes > 7 * 1024 * 1024) throw new Error('Backup metadata exceeds limit');
-        validateBackupPath(file.path);
-        if (file.kind === 'directory') {
-          manifest.directories!.push({ path: file.path, mode: file.mode });
-          continue;
-        }
-        if (file.kind === 'symlink') {
-          metadataBytes += Buffer.byteLength(file.target);
-          manifest.symlinks!.push({ path: file.path, target: file.target });
-          continue;
-        }
-        const entry: BackupFile = { path: file.path, mode: file.mode, objects: [] };
-        for (let attempt = 0; attempt < 3; attempt++) {
-          entry.objects = [];
-          try {
-            for await (const chunk of chunkContent(
-              typeof file.source === 'function' ? file.source(attempt) : file.source,
-            )) {
-              const work = backupWork();
-              const fingerprint = work
-                ? ((await work.call('fingerprint', chunk, {
-                    key: this.host.fingerprintKey,
-                  })) as string)
-                : createHmac('sha256', Buffer.from(this.host.fingerprintKey, 'base64url'))
-                    .update(chunk)
-                    .digest('hex');
-              let object = state.index[fingerprint];
-              if (object && !(await this.objectValid(object))) object = undefined;
-              if (!object) {
-                const ciphertext = work
-                  ? Buffer.from(
-                      (await work.call('encrypt', chunk, {
-                        key: this.host.recipient,
-                      })) as Uint8Array,
-                    )
-                  : Buffer.from(
-                      await new Response(
-                        await encryptStream(
-                          this.host.recipient,
-                          Readable.toWeb(Readable.from([chunk])) as ReadableStream<Uint8Array>,
-                        ),
-                      ).arrayBuffer(),
-                    );
-                object = {
-                  id: randomBytes(32).toString('hex'),
-                  digest: digest(ciphertext),
-                  ciphertextBytes: ciphertext.length,
-                  plaintextBytes: chunk.length,
-                };
-                await this.write(join(this.root, 'objects', object.id), ciphertext, true);
-                state.index[fingerprint] = object;
-                // Preserve completed work when capture is interrupted before a manifest exists.
-                await this.write(
-                  join(this.stateRoot, 'index'),
-                  encodeBoundedLocalIndex(state.index, this.host.fingerprintKey),
-                  false,
-                );
-              }
-              metadataBytes += 256;
-              if (metadataBytes > 7 * 1024 * 1024) throw new Error('Backup metadata exceeds limit');
-              entry.objects.push(object);
-              if (entry.objects.length > 100000)
-                throw new Error('Backup file object count exceeds limit');
-            }
-            break;
-          } catch (error) {
-            if (
-              !(error instanceof BackupFileChangedError) ||
-              typeof file.source !== 'function' ||
-              attempt === 2
-            )
-              throw error;
+      let newObjects = 0;
+      let checkpointed = 0;
+      const checkpoint = async () => {
+        await this.write(
+          join(this.stateRoot, 'index'),
+          encodeBoundedLocalIndex(state.index, this.host.fingerprintKey),
+          false,
+        );
+        checkpointed = newObjects;
+      };
+      let plaintext: Buffer;
+      try {
+        for await (const file of files) {
+          metadataBytes += Buffer.byteLength(file.path) + 128;
+          if (metadataBytes > 7 * 1024 * 1024) throw new Error('Backup metadata exceeds limit');
+          validateBackupPath(file.path);
+          if (file.kind === 'directory') {
+            manifest.directories!.push({ path: file.path, mode: file.mode });
+            continue;
           }
+          if (file.kind === 'symlink') {
+            metadataBytes += Buffer.byteLength(file.target);
+            manifest.symlinks!.push({ path: file.path, target: file.target });
+            continue;
+          }
+          const entry: BackupFile = { path: file.path, mode: file.mode, objects: [] };
+          const beforeFile = metadataBytes;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            metadataBytes = beforeFile;
+            entry.objects = [];
+            try {
+              for await (const chunk of chunkContent(
+                typeof file.source === 'function' ? file.source(attempt) : file.source,
+                file.path.startsWith('database/tables/') ? 'copy' : 'file',
+              )) {
+                const work = backupWork();
+                const fingerprint = work
+                  ? ((await work.call('fingerprint', chunk, {
+                      key: this.host.fingerprintKey,
+                    })) as string)
+                  : createHmac('sha256', Buffer.from(this.host.fingerprintKey, 'base64url'))
+                      .update(chunk)
+                      .digest('hex');
+                let object = state.index[fingerprint];
+                if (object && !(await this.objectValid(object))) object = undefined;
+                if (!object) {
+                  const ciphertext = work
+                    ? Buffer.from(
+                        (await work.call('encrypt', chunk, {
+                          key: this.host.recipient,
+                        })) as Uint8Array,
+                      )
+                    : Buffer.from(
+                        await new Response(
+                          await encryptStream(
+                            this.host.recipient,
+                            Readable.toWeb(Readable.from([chunk])) as ReadableStream<Uint8Array>,
+                          ),
+                        ).arrayBuffer(),
+                      );
+                  object = {
+                    id: randomBytes(32).toString('hex'),
+                    digest: digest(ciphertext),
+                    ciphertextBytes: ciphertext.length,
+                    plaintextBytes: chunk.length,
+                  };
+                  await this.write(join(this.root, 'objects', object.id), ciphertext, true);
+                  state.index[fingerprint] = object;
+                  // Checkpoint the first object and then each batch. The complete
+                  // index is still synced before publication. A crash can cost
+                  // reuse of at most 63 new objects, never a published reference.
+                  if (++newObjects === 1 || newObjects % 64 === 0) await checkpoint();
+                }
+                metadataBytes += 256;
+                if (metadataBytes > 7 * 1024 * 1024)
+                  throw new Error('Backup metadata exceeds limit');
+                entry.objects.push(object);
+                if (entry.objects.length > 100000)
+                  throw new Error('Backup file object count exceeds limit');
+              }
+              break;
+            } catch (error) {
+              if (
+                !(error instanceof BackupFileChangedError) ||
+                typeof file.source !== 'function' ||
+                attempt === 2
+              )
+                throw error;
+            }
+          }
+          if (file.unstable?.()) entry.unstable = true;
+          manifest.files.push(entry);
+          if (manifest.files.length > 50000) throw new Error('Backup path count exceeds limit');
         }
-        if (file.unstable?.()) entry.unstable = true;
-        manifest.files.push(entry);
-        if (manifest.files.length > 50000) throw new Error('Backup path count exceeds limit');
+        if (finalizeMetadata) manifest.capture = finalizeMetadata();
+        // Validate our own output against the same bounds as restore before publication.
+        plaintext = Buffer.from(JSON.stringify(manifest));
+        parseManifest(plaintext, this.name, manifest.sequence);
+        for (const object of manifest.files.flatMap((file) => file.objects)) {
+          signal?.throwIfAborted();
+          if (!(await this.objectValid(object)))
+            throw new Error('Backup object unavailable before publication');
+        }
+        await checkpoint();
+      } catch (error) {
+        // Keep completed ciphertext reusable without masking the original failure.
+        if (checkpointed !== newObjects) await checkpoint().catch(() => undefined);
+        throw error;
       }
-      if (finalizeMetadata) manifest.capture = finalizeMetadata();
-      // Validate our own output against the same bounds as restore before publication.
-      const plaintext = Buffer.from(JSON.stringify(manifest));
-      parseManifest(plaintext, this.name, manifest.sequence);
-      for (const object of manifest.files.flatMap((file) => file.objects)) {
-        if (!(await this.objectValid(object)))
-          throw new Error('Backup object unavailable before publication');
-      }
-      await this.write(
-        join(this.stateRoot, 'index'),
-        encodeBoundedLocalIndex(state.index, this.host.fingerprintKey),
-        false,
-      );
       const sealed = await sealMetadata(this.host, plaintext);
+      const reference = join(this.stateRoot, 'references', String(manifest.sequence));
       await this.write(
-        join(this.stateRoot, 'references', String(manifest.sequence)),
+        reference,
         encodeLocalIndex(
           {
             repository: this.name,
@@ -383,7 +401,16 @@ export class BackupRepository {
         ),
         true,
       );
-      await this.write(
+      try {
+        signal?.throwIfAborted();
+        await this.destination?.assertWritable(BigInt(sealed.length));
+        signal?.throwIfAborted();
+      } catch (error) {
+        await rm(reference, { force: true });
+        throw error;
+      }
+      // A failed directory sync can still leave a published snapshot needing its reference.
+      await writeDurable(
         join(this.root, 'snapshots', `${manifest.sequence}-${manifest.kind}`),
         sealed,
         true,
