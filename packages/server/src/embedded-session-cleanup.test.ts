@@ -87,7 +87,7 @@ it('requires fresh broker fences from both shared and personal runtimes after re
         getSessionDeletion: async () => ({ payload, cleanupPending: true }),
         getProject: vi.fn().mockResolvedValue({ id: projectId }),
         projectSandboxes: {
-          list: async () => [],
+          list: async () => [{ projectDefault: false, userId: 'created-later', projectId }],
         } as unknown as import('@verity/store').EventStore['projectSandboxes'],
         getSessionBackendStates: async () => [],
       },

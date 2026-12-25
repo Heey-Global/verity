@@ -188,7 +188,13 @@ export function createEmbeddedSessionCleanupBindings(ctx: {
             ...(before?.runnerProjectIds ?? []),
             ...(retained?.cleanupRunners ?? []),
           ]);
-          if (projectId !== null && project && eventStore.projectSandboxes) {
+          if (
+            !retained?.cleanupRunners?.length &&
+            !before?.runnerProjectIds.length &&
+            projectId !== null &&
+            project &&
+            eventStore.projectSandboxes
+          ) {
             for (const sandbox of await eventStore.projectSandboxes.list(projectId))
               if (!sandbox.projectDefault)
                 runners.add(sandboxPersonTag(sandbox.userId) + '/' + projectId);
@@ -201,7 +207,7 @@ export function createEmbeddedSessionCleanupBindings(ctx: {
             )
               throw new Error('Invalid cleanup runner scope');
           }
-          if (deletion?.cleanupPending && before && !retained?.cleanupRunners) {
+          if (deletion?.cleanupPending && !retained?.cleanupRunners?.length) {
             await eventStore.updateSessionDeletionPayload?.(
               sessionId,
               JSON.stringify({ cleanupRunners: [...runners] }),
