@@ -115,8 +115,8 @@ export class BackupService {
         if (attempt) await state.saveAttempt(updated, attempt).catch(options.onError);
         return updated.schedule;
       },
-      capture: async (signal, onStage) => {
-        await this.capture(signal, onStage);
+      capture: async (signal, onStage, kind) => {
+        await this.capture(signal, onStage, kind);
       },
       maintain: () => this.maintain(),
       syncRevocations: () => this.syncRevocations(),
@@ -643,9 +643,12 @@ export class BackupService {
     alerts: string[];
   }> {
     const capacity = await manualCapacity(this.destination, this.options.root, this.alerts);
-    const busy = this.scheduler.capturing;
+    // Keep an overlapping run visible for this poll if it finishes while reading
+    // state. The next idle poll will read its committed schedule and diagnostics.
+    const observedStart = this.scheduler.startedAt ?? this.preUpdateStarted;
     const current = await this.state.load();
-    const attempt = current && !busy ? await this.state.loadAttempt(current) : undefined;
+    const attempt =
+      current && observedStart === null ? await this.state.loadAttempt(current) : undefined;
     // The escrow's records must not take the whole backup status down with them.
     const secretsKey = current
       ? await this.options.safeKeyEscrow
@@ -664,20 +667,21 @@ export class BackupService {
         void this.escrowSafeKey().catch(this.options.onError);
       }
     }
+    const startedAt = this.scheduler.startedAt ?? this.preUpdateStarted ?? observedStart;
     return current
       ? {
           ...(secretsKey === undefined ? {} : { secretsKey }),
           configured: true,
           manual: {
             ...capacity,
-            startedAt: this.scheduler.startedAt ?? this.preUpdateStarted,
+            startedAt,
             nextAttemptAt: nextAttemptAt(current.schedule),
           },
           paused: current.schedule.paused,
           intervalMs: current.schedule.intervalMs,
           lastSuccess: current.schedule.lastSuccess,
-          attempt: this.scheduler.capturing ? undefined : attempt,
-          capturing: this.scheduler.capturing || this.preUpdateStarted !== null,
+          attempt: startedAt === null ? attempt : undefined,
+          capturing: startedAt !== null,
           keyGeneration: current.keyGeneration,
           lastProbe: current.lastProbe,
           probe: this.probes?.status() ?? null,

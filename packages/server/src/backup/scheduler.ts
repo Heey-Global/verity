@@ -16,7 +16,11 @@ export interface BackupScheduleDependencies {
   update: (
     change: (state: BackupScheduleState) => BackupScheduleState,
   ) => Promise<BackupScheduleState>;
-  capture: (signal: AbortSignal, stage: (value: CaptureStage) => void) => Promise<void>;
+  capture: (
+    signal: AbortSignal,
+    stage: (value: CaptureStage) => void,
+    kind: 'manual' | 'scheduled',
+  ) => Promise<void>;
   maintain: () => Promise<void>;
   syncRevocations: () => Promise<void>;
   now?: () => number;
@@ -159,9 +163,13 @@ export class BackupScheduler {
           await sync;
           signal.throwIfAborted();
         }
-        await this.dependencies.capture(signal, (value) => {
-          stage = value;
-        });
+        await this.dependencies.capture(
+          signal,
+          (value) => {
+            stage = value;
+          },
+          manual ? 'manual' : 'scheduled',
+        );
         timeout.throwIfAborted();
       } catch (error) {
         const failure = recordFailure(manual ? 'manual' : 'scheduled', now, error, stage, signal);

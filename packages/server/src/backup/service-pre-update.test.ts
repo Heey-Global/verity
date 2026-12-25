@@ -163,6 +163,7 @@ it('acknowledges a paused manual run before completion and refuses overlapping w
     finish = resolve;
   });
   captureInstallation.mockImplementationOnce(async (input) => {
+    expect(input.kind).toBe('manual');
     await input.onEstimate?.(12345n);
     await pending;
     return undefined as never;
