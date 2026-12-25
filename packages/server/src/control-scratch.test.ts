@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { createGitWorktreeProvisioner } from './worktree.js';
+import { writeFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { formerControlScratchAbsent } from './control-scratch.js';
+import { controlCheckout, formerControlScratchAbsent } from './control-scratch.js';
 it('requires absence under both scratch roots and rejects aliases and unrelated paths', () => {
   const root = mkdtempSync(join(tmpdir(), 'scratch-'));
   try {
@@ -24,6 +25,67 @@ it('requires absence under both scratch roots and rejects aliases and unrelated 
     expect(formerControlScratchAbsent(path, join(root, 'other'))).toBe(false);
   } finally {
     vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('only accepts direct, canonical Control checkouts under the server clone', () => {
+  const root = mkdtempSync(join(tmpdir(), 'control-'));
+  try {
+    const repoDir = join(root, 'verity-control'),
+      worktreeRoot = join(repoDir, '.verity-sessions');
+    const path = join(worktreeRoot, 'agent-0ed93724');
+    mkdirSync(repoDir);
+    expect(controlCheckout(root, path)).toMatchObject({
+      repoDir,
+      worktreeRoot,
+      strictRemoval: true,
+    });
+    expect(controlCheckout(root, '/work/.verity-sessions/agent-0ed93724')).toBeUndefined();
+    expect(controlCheckout(root, path + '/nested')).toBeUndefined();
+    mkdirSync(path, { recursive: true });
+    expect(controlCheckout(root, path)?.strictRemoval).toBe(true);
+    symlinkSync(path, join(worktreeRoot, 'agent-12345678'));
+    expect(() => controlCheckout(root, join(worktreeRoot, 'agent-12345678'))).toThrow();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('requires a matching registration, removes only the owned checkout and keeps its branch', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'control-'));
+  try {
+    const repo = join(root, 'verity-control'),
+      name = 'agent-0ed93724';
+    const path = join(repo, '.verity-sessions', name),
+      admin = join(repo, '.git', 'worktrees', name);
+    mkdirSync(path, { recursive: true });
+    mkdirSync(admin, { recursive: true });
+    writeFileSync(join(path, '.git'), 'gitdir: ' + admin);
+    writeFileSync(join(admin, 'HEAD'), 'ref: refs/heads/agent/0ed93724');
+    writeFileSync(join(admin, 'gitdir'), join(repo, 'other', '.git'));
+    const calls: (readonly string[])[] = [];
+    const provisioner = createGitWorktreeProvisioner({
+      ...controlCheckout(root, path)!,
+      git: (args) => {
+        calls.push(args);
+        if (args.includes('remove')) {
+          rmSync(path, { recursive: true });
+          rmSync(admin, { recursive: true });
+        }
+        return Promise.resolve();
+      },
+    });
+    await expect(provisioner.remove(path)).rejects.toThrow('worktree_unregistered');
+    expect(calls).toEqual([]);
+    writeFileSync(join(admin, 'gitdir'), join(path, '.git'));
+    await provisioner.remove(path);
+    await provisioner.remove(path);
+    expect(calls).toEqual([
+      ['-C', repo, 'worktree', 'unlock', path],
+      ['-C', repo, 'worktree', 'remove', path],
+    ]);
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });

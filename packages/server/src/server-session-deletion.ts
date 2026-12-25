@@ -1,4 +1,4 @@
-import { formerControlScratchAbsent } from './control-scratch.js';
+import { controlCheckout, formerControlScratchAbsent } from './control-scratch.js';
 import { CONTROL_PLANE_PROJECT_ID } from './control-plane-project.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { FastifyInstance } from 'fastify';
@@ -342,6 +342,10 @@ export function installSessionDeletion(
             formerControlScratchAbsent(session.worktree, deps.spawnWorktreeRoot)
           )
             return true;
+          if (session.projectId === CONTROL_PLANE_PROJECT_ID && deps.projectCloneRoot) {
+            const target = controlCheckout(deps.projectCloneRoot, session.worktree);
+            if (target) cleanupWorktrees = createGitWorktreeProvisioner(target);
+          }
           await cleanupWorktrees.remove(session.worktree);
         } catch (error) {
           payload.reason = worktreeRemovalReason(error);
