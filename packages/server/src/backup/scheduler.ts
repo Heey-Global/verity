@@ -133,6 +133,7 @@ export class BackupScheduler {
     // Reserve an attempt before starting work. A crash is retried after the first backoff.
     let reserved = false;
     let finished: BackupScheduleState;
+    let skipMaintenance = false;
     this.started = now;
     try {
       await this.dependencies.update((current) => {
@@ -173,7 +174,9 @@ export class BackupScheduler {
           manual ? 'manual' : 'scheduled',
           deadline,
         );
-        timeout.throwIfAborted();
+        // Capture checks cancellation before publishing. Once it resolves the
+        // snapshot is committed, even if the deadline elapsed during cleanup.
+        skipMaintenance = signal.aborted;
       } catch (error) {
         const failure = recordFailure(manual ? 'manual' : 'scheduled', now, error, stage, signal);
         await this.dependencies.update((current) => ({
@@ -196,6 +199,6 @@ export class BackupScheduler {
       this.started = null;
     }
     // A pause selected during capture also prevents its subsequent retention and GC.
-    if (!finished.paused) await this.dependencies.maintain();
+    if (!finished.paused && !skipMaintenance) await this.dependencies.maintain();
   }
 }
