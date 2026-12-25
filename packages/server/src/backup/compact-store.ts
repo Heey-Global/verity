@@ -104,6 +104,7 @@ export async function readCompact(
   key: string,
   consume: (item: CompactRecord, complete: boolean) => Promise<void>,
   signal?: AbortSignal,
+  expected?: CompactRoot,
 ) {
   if (!Number.isSafeInteger(sequence) || sequence < 1) throw new Error('Invalid V2 sequence');
   return location(base, name, false, async (root) => {
@@ -113,6 +114,8 @@ export async function readCompact(
       name,
       sequence,
     );
+    if (expected && JSON.stringify(expected) !== JSON.stringify(manifest))
+      throw new Error('Compact snapshot changed');
     const check = new RecordCheck();
     for await (const id of references(manifest, (id) => object(root, id))) {
       signal?.throwIfAborted();

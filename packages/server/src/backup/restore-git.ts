@@ -69,6 +69,7 @@ export async function prepareRestoredGit(
   metadata: CaptureMetadata,
   liveRoot: string = root,
   signal?: AbortSignal,
+  reconstruct?: () => Promise<void>,
 ): Promise<string[]> {
   signal?.throwIfAborted();
   metadata = captureMetadataSchema.parse(metadata);
@@ -92,6 +93,7 @@ export async function prepareRestoredGit(
     await pinned.close();
     for await (const entry of captureTree(join(root, source), {
       prefix: source,
+      compactRestore: !!reconstruct,
       excludeRegenerable: false,
       ...(signal ? { signal } : {}),
       onExcluded: () => {
@@ -128,6 +130,13 @@ export async function prepareRestoredGit(
         throw new Error('Invalid Git pointer inventory');
       const path = `${git.path}/${pointer.path}`;
       const local = movedTarget(metadata, dirname(path), pointer.target, git.projectId);
+      if (
+        reconstruct &&
+        pointer.path.endsWith('commondir') &&
+        local !== git.path &&
+        !local.startsWith(git.path + '/modules/')
+      )
+        throw new Error('Untrusted compact Git common directory');
       const target = await openBackupPath(root, local, pointer.path.endsWith('commondir'));
       await target.close();
       await replaceControl(root, path, join(root, local) + '\n');
@@ -144,6 +153,7 @@ export async function prepareRestoredGit(
   for (const scope of ['workspaces', 'sessions']) {
     for await (const entry of captureTree(join(root, scope), {
       prefix: scope,
+      compactRestore: !!reconstruct,
       excludeRegenerable: false,
       ...(signal ? { signal } : {}),
       onExcluded: () => undefined,
@@ -161,6 +171,16 @@ export async function prepareRestoredGit(
       );
       if (!project) throw new Error('Restored worktree has no project');
       const local = movedTarget(metadata, dirname(entry.path), match[1]!, project.id);
+      if (
+        reconstruct &&
+        !metadata.git.some(
+          (repo) =>
+            repo.projectId === project.id &&
+            (local.startsWith(repo.path + '/modules/') ||
+              local.startsWith(repo.path + '/worktrees/')),
+        )
+      )
+        throw new Error('Untrusted compact Git pointer');
       const target = await openBackupPath(root, local, true);
       await target.close();
       await replaceControl(root, entry.path, `gitdir: ${join(root, local)}\n`);
@@ -204,6 +224,10 @@ export async function prepareRestoredGit(
       )
         warnings.push(`${git.projectId}: Code incomplete`);
     }
+    if (reconstruct) {
+      if (warnings.length) throw new Error('Invalid compact Git repository');
+      await reconstruct();
+    }
   } finally {
     for (const [path, local] of pointerUpdates) {
       const contents = path.endsWith('/.git')
@@ -212,7 +236,7 @@ export async function prepareRestoredGit(
       await replaceControl(root, path, contents);
     }
     try {
-      await restoreUserFiles(root, metadata);
+      await restoreUserFiles(root, metadata, signal, !!reconstruct);
     } finally {
       await rm(privateRoot, { recursive: true, force: true });
     }
@@ -225,6 +249,7 @@ async function restoreUserFiles(
   root: string,
   metadata: CaptureMetadata,
   signal?: AbortSignal,
+  compactRestore = false,
 ): Promise<void> {
   // No more Git commands after reinstating user-written files, even when validation failed.
   for (const git of metadata.git) {
@@ -233,6 +258,7 @@ async function restoreUserFiles(
     const source = join(root, 'git', git.repoKey, 'user-files');
     for await (const entry of captureTree(source, {
       prefix: 'user-files',
+      compactRestore,
       excludeRegenerable: false,
       ...(signal ? { signal } : {}),
       onExcluded: () => {
