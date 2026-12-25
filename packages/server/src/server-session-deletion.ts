@@ -265,9 +265,16 @@ export function installSessionDeletion(
         );
         if (result === 'deferred') return false;
         payload.reason = 'termination_unconfirmed';
-        if (result === 'not-applicable' && !terminationConfirmed) return false;
-        if (result === 'clean' && !terminationConfirmed && !payload.runnerIdentity) return false;
+        if (result === 'not-applicable' && !terminationConfirmed) {
+          payload.terminationBlocker = 'runtime_not_applicable';
+          return false;
+        }
+        if (result === 'clean' && !terminationConfirmed && !payload.runnerIdentity) {
+          payload.terminationBlocker = 'clean_without_identity';
+          return false;
+        }
       } else if (!terminationConfirmed) {
+        payload.terminationBlocker = 'runtime_missing';
         payload.reason = 'termination_unconfirmed';
         return false;
       }

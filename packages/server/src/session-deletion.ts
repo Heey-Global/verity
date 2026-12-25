@@ -1,4 +1,4 @@
-import type { CleanupReason } from './deletion-diagnostics.js';
+import type { CleanupReason, TerminationBlocker } from './deletion-diagnostics.js';
 import type { EventStore, SessionRecord } from '@verity/store';
 
 export interface SessionDeletionPayload {
@@ -6,6 +6,7 @@ export interface SessionDeletionPayload {
   previewIds: string[];
   runnerIdentity?: { turnId: string; startCommandId: string };
   terminationConfirmed?: boolean;
+  terminationBlocker?: TerminationBlocker;
   artifactBindings?: { backend: string; backendSessionId: string }[];
   legacyArtifactsRequired?: boolean;
   legacyArtifactsPurged?: boolean;
@@ -253,7 +254,9 @@ export function createSessionDeletionManager(options: {
                 id,
                 async (retained) => {
                   Object.assign(payload, JSON.parse(retained) as SessionDeletionPayload);
+                  payload.terminationBlocker = 'unknown';
                   if (needsLegacyPurge(payload)) {
+                    payload.terminationBlocker = 'legacy_purge';
                     payload.reason = 'termination_unconfirmed';
                     if (
                       !(confirmed.has(id) || payload.terminationConfirmed) &&
@@ -267,6 +270,7 @@ export function createSessionDeletionManager(options: {
                     payload.reason = options.beforeDelete ? 'legacy_purge' : 'legacy_unavailable';
                     await purgeLegacy(id, payload);
                   }
+                  payload.terminationBlocker = 'unknown';
                   payload.reason = 'cleanup_error';
                   const done = await options.cleanup(
                     payload,

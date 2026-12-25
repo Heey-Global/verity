@@ -793,8 +793,13 @@ describe('DELETE /sessions/:id', () => {
       await server.ready();
       await vi.waitFor(async () => {
         const row = await ctx.store.getSessionDeletion('old');
-        if (reason) expect(JSON.parse(row!.payload).reason).toBe(reason);
-        else expect(row?.cleanupPending).toBe(false);
+        if (reason) {
+          expect(JSON.parse(row!.payload).reason).toBe(reason);
+          if (reason === 'termination_unconfirmed')
+            expect(JSON.parse(row!.payload).terminationBlocker).toBe(
+              result === 'clean' ? 'clean_without_identity' : 'runtime_not_applicable',
+            );
+        } else expect(row?.cleanupPending).toBe(false);
       });
       expect(remove).toHaveBeenCalledTimes(reason ? 0 : 1);
     } finally {
