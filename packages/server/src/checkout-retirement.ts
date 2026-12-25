@@ -154,6 +154,8 @@ export async function retireVerified(
       )
     )
       await rename(path, c.path);
+    // Fails harmlessly while anything is still in there.
+    await rmdir(recovery).catch(() => undefined);
     throw error;
   }
   // Rename preserves even late writes through descriptors opened before
