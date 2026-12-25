@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { ProjectEgressStore } from './project-egress.js';
 import { DeletedProjectError } from './deleted-project-error.js';
 import { sql, type Kysely } from 'kysely';
@@ -90,25 +91,30 @@ export class SessionMoveStore {
     },
     readBackendStates: (sessionId: string) => Promise<readonly { backendSessionId: string }[]>,
   ): Promise<void> {
-    await this.db
-      .insertInto('session_moves')
-      .values({
-        session_id: input.sessionId,
-        operation_id: input.operationId,
-        source_project_id: input.sourceProjectId,
-        source_worktree: input.sourceWorktree,
-        target_project_id: input.targetProjectId,
-        target_worktree: input.targetWorktree,
-        branch: input.branch,
-        on_commits: input.onCommits,
-        backend_ids_json: JSON.stringify([
-          input.sessionId,
-          ...(await readBackendStates(input.sessionId)).map((binding) => binding.backendSessionId),
-        ]),
-        notice: '',
-        result_json: null,
-      })
-      .execute();
+    await this.db.transaction().execute(async (tx) => {
+      await lockDestination(tx, input.targetWorktree);
+      await tx
+        .insertInto('session_moves')
+        .values({
+          session_id: input.sessionId,
+          operation_id: input.operationId,
+          source_project_id: input.sourceProjectId,
+          source_worktree: input.sourceWorktree,
+          target_project_id: input.targetProjectId,
+          target_worktree: input.targetWorktree,
+          branch: input.branch,
+          on_commits: input.onCommits,
+          backend_ids_json: JSON.stringify([
+            input.sessionId,
+            ...(await readBackendStates(input.sessionId)).map(
+              (binding) => binding.backendSessionId,
+            ),
+          ]),
+          notice: '',
+          result_json: null,
+        })
+        .execute();
+    });
   }
 
   /**
@@ -245,6 +251,7 @@ export class SessionMoveStore {
         .deleteFrom('session_links')
         .where((eb) => eb.or([eb('session_a', '=', sessionId), eb('session_b', '=', sessionId)]))
         .execute();
+      await lockDestination(tx, move.target_worktree);
       await tx
         .updateTable('sessions')
         .set({ project_id: move.target_project_id, worktree: move.target_worktree })
@@ -318,26 +325,29 @@ export class SessionMoveStore {
       .select('backend_session_id')
       .where('session_id', '=', input.sessionId)
       .execute();
-    await this.db
-      .insertInto('session_moves')
-      .values({
-        session_id: input.sessionId,
-        operation_id: input.operationId,
-        source_project_id: input.projectId,
-        source_worktree: input.sourceWorktree,
-        target_project_id: input.projectId,
-        target_worktree: input.targetWorktree,
-        branch: input.branch,
-        on_commits: 'leave',
-        backend_ids_json: JSON.stringify([
-          input.sessionId,
-          ...bindings.map((row) => row.backend_session_id),
-        ]),
-        notice: '',
-        result_json: null,
-      })
-      .onConflict((oc) => oc.columns(['session_id', 'operation_id']).doNothing())
-      .execute();
+    await this.db.transaction().execute(async (tx) => {
+      await lockDestination(tx, input.targetWorktree);
+      await tx
+        .insertInto('session_moves')
+        .values({
+          session_id: input.sessionId,
+          operation_id: input.operationId,
+          source_project_id: input.projectId,
+          source_worktree: input.sourceWorktree,
+          target_project_id: input.projectId,
+          target_worktree: input.targetWorktree,
+          branch: input.branch,
+          on_commits: 'leave',
+          backend_ids_json: JSON.stringify([
+            input.sessionId,
+            ...bindings.map((row) => row.backend_session_id),
+          ]),
+          notice: '',
+          result_json: null,
+        })
+        .onConflict((oc) => oc.columns(['session_id', 'operation_id']).doNothing())
+        .execute();
+    });
   }
 
   /**
@@ -387,6 +397,7 @@ export class SessionMoveStore {
         ]),
       ];
       await tx.deleteFrom('session_backend_state').where('session_id', '=', sessionId).execute();
+      await lockDestination(tx, move.target_worktree);
       await tx
         .updateTable('sessions')
         .set({ worktree: move.target_worktree })
@@ -429,6 +440,7 @@ export class SessionMoveStore {
       if (session.worktree === next) return;
       if (session.worktree !== previous)
         throw new Error('Session changed workspace during migration');
+      await lockDestination(tx, next);
       await tx
         .updateTable('sessions')
         .set({ worktree: next })
@@ -438,4 +450,22 @@ export class SessionMoveStore {
       await tx.insertInto('session_pending_note').values({ session_id: sessionId, note }).execute();
     });
   }
+}
+
+async function lockDestination(tx: Kysely<Database>, path: string) {
+  const key = resolve(path);
+  const result = await sql<{
+    locked: boolean;
+  }>`select pg_try_advisory_xact_lock(hashtext(${'session-worktree:' + key})) as locked`.execute(
+    tx,
+  );
+  if (
+    !result.rows[0]?.locked ||
+    (await tx
+      .selectFrom('checkout_reservations')
+      .select('session_id')
+      .where('worktree', '=', key)
+      .executeTakeFirst())
+  )
+    throw new Error('Checkout reserved');
 }

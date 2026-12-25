@@ -77,6 +77,11 @@ async function snapshot(db: Kysely<Database>) {
         .select(['session_id', 'worktree', 'project_id'])
         .limit(limit + 1)
         .execute(),
+      reservations: await tx
+        .selectFrom('checkout_reservations')
+        .select(['worktree', 'session_id', 'project_id'])
+        .limit(limit + 1)
+        .execute(),
       moves: await tx
         .selectFrom('session_moves')
         .select([
@@ -96,8 +101,6 @@ async function snapshot(db: Kysely<Database>) {
         .execute(),
       extras: await tx
         .selectFrom('session_repository_workspaces as w')
-        .innerJoin('project_repositories as r', 'r.id', 'w.repository_id')
-        .whereRef('r.project_id', '=', 'w.project_id')
         .select(['w.project_id', 'w.session_id', 'w.worktree', 'w.repository_id'])
         .limit(limit + 1)
         .execute(),
@@ -146,6 +149,7 @@ export async function buildCheckoutReport(
   const sampledAt = Date.parse(inventory?.observedAt ?? '');
   const truncated =
     data.sessions.length > limit ||
+    data.reservations.length > limit ||
     data.moves.length > limit ||
     data.extras.length > limit ||
     data.repositories.length > limit ||
@@ -181,6 +185,8 @@ export async function buildCheckoutReport(
       owner: 'retained',
     });
   }
+  for (const claim of data.reservations)
+    record(claim.worktree, { project: claim.project_id, owner: 'retained' });
   const projects = new Map<string | null, z.infer<typeof project>>();
   const roots = new Map<string, string[]>();
   function group(key: string | null) {
@@ -241,7 +247,9 @@ export async function buildCheckoutReport(
   }
   // The cascade removes workspace rows, but cleanup still owns the
   // per-session repository root. Require a known repository slot as well.
-  const repos = new Set(data.repositories.map((r) => JSON.stringify([r.project_id, slot(r.id)])));
+  const protectedRoots = new Set(
+    [...data.sessions, ...data.reservations, ...data.moves].map((s) => slot(s.session_id)),
+  );
   const pendingRoots = new Map<string, Claim[]>();
   const matched = new Set<string>();
   for (const row of data.pending) {
@@ -315,8 +323,11 @@ export async function buildCheckoutReport(
       });
     for (const [checkout, modifiedAt] of result.paths) {
       const list = claims.get(checkout) ?? [];
-      if (repos.has(JSON.stringify([key, basename(checkout)])))
+      if (basename(dirname(dirname(checkout))) === '.verity-repositories') {
         list.push(...(pendingRoots.get(dirname(checkout)) ?? []));
+        if (!list.length && protectedRoots.has(basename(dirname(checkout))))
+          list.push({ owner: 'retained', project: key });
+      }
       const conflict = list.length > 1 || list.some((c) => c.project !== key);
       const claim =
         list.find((c) => c.owner === 'existing' && c.project === key) ??

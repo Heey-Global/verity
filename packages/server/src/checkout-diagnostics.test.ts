@@ -32,6 +32,7 @@ function fixture() {
   const data: Parameters<typeof buildCheckoutReport>[1] = {
     projects: [{ id: 'secret-project', owner: 'private', repo: 'clone', clone_dir: null }],
     sessions: [],
+    reservations: [],
     moves: [],
     repositories: [],
     extras: [],
@@ -283,4 +284,29 @@ it('protects a retained move source and an unfinished destination without exposi
   const report = await buildCheckoutReport(root, data);
   expect(report.entries.map((e) => e.owner)).toEqual(['retained', 'retained']);
   expect(JSON.stringify(report)).not.toContain('private-id');
+});
+
+it('retains interrupted allocations and transfers only to their intended owner', async () => {
+  const ctx = await createIsolatedTestDb();
+  try {
+    const { root, add, data } = fixture();
+    const worktree = add('reserved');
+    const sessionId = 'intended';
+    await ctx.store.reserveCheckout(worktree, sessionId, null);
+    const reservations = await ctx.db
+      .selectFrom('checkout_reservations')
+      .select(['worktree', 'session_id', 'project_id'])
+      .execute();
+    expect(reservations).toHaveLength(1);
+    data.reservations = reservations.map((r) => ({ ...r, project_id: 'secret-project' }));
+    expect((await buildCheckoutReport(root, data)).entries[0]?.owner).toBe('retained');
+    await expect(ctx.store.reserveCheckout(worktree, 'other', null)).rejects.toThrow('reserved');
+    await expect(
+      ctx.store.createSession({ worktree, sessionId: 'other', model: 'test' }),
+    ).rejects.toThrow('reserved');
+    await ctx.store.createSession({ worktree, sessionId, model: 'test' });
+    expect(await ctx.db.selectFrom('checkout_reservations').selectAll().execute()).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
 });

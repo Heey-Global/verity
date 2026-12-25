@@ -11,5 +11,6 @@ interface SessionCoordinationRequestsTable {
 }
 
 export interface SessionCoordinationDatabase {
+  checkout_reservations: { worktree: string; session_id: string; project_id: string | null };
   session_coordination_requests: SessionCoordinationRequestsTable;
 }

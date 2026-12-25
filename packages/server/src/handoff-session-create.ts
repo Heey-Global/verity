@@ -121,7 +121,9 @@ export function createHandoffSessionCreator({
                 .catch(() => undefined)
             )?.userId ?? null)
           : null;
-        const worktree = await provisioner.add(makeBranch(name));
+        const worktree = await provisioner.add(makeBranch(name), (path) =>
+          deps.eventStore.reserveCheckout(path, sessionId, project.id),
+        );
         try {
           await deps.eventStore.createSession({
             sessionId,

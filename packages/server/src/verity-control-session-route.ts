@@ -56,8 +56,10 @@ export function registerVerityControlSessionRoute(
   };
 
   const createControlSession = async (model: string, userId?: string | null): Promise<string> => {
-    const worktree = await deps.worktrees.add(deps.makeBranch('verity-control'));
     const sessionId = randomUUID();
+    const worktree = await deps.worktrees.add(deps.makeBranch('verity-control'), (path) =>
+      deps.eventStore.reserveCheckout(path, sessionId, null),
+    );
     try {
       await deps.eventStore.createSession({
         sessionId,
@@ -89,8 +91,10 @@ export function registerVerityControlSessionRoute(
               "No allowed model is available for this project. Connect an allowed agent or choose an available default in the project's Agents settings.",
           };
         }
-        const worktree = await deps.worktrees.add(deps.makeBranch('verity-control'));
         const sessionId = randomUUID();
+        const worktree = await deps.worktrees.add(deps.makeBranch('verity-control'), (path) =>
+          deps.eventStore.reserveCheckout(path, sessionId, project.id),
+        );
         try {
           await deps.eventStore.createSession({
             sessionId,

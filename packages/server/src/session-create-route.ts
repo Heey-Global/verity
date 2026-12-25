@@ -136,7 +136,10 @@ export function registerSessionCreateRoute(
       reply.code(400);
       return { error: deps.PROJECT_MODEL_ERROR };
     }
+    const sessionId = body.sessionId ?? randomUUID();
     let projectId: string | undefined;
+    const reserve = (path: string) =>
+      deps.eventStore.reserveCheckout(path, sessionId, projectId ?? null);
     let projectWorktree: string | undefined;
     let projectSettings: ProjectSettingsRecord | undefined;
     let projectWorktrees: WorktreeProvisioner | undefined;
@@ -212,6 +215,7 @@ export function registerSessionCreateRoute(
         projectWorktrees = deps.worktrees;
         projectWorktree = await projectWorktrees.add(
           deps.makeBranch(body.name ?? 'verity-control'),
+          reserve,
         );
       } else {
         if (!deps.provisioner || !deps.projectCloneRoot || !deps.projectBackend) {
@@ -447,7 +451,10 @@ export function registerSessionCreateRoute(
             ...worktreeOpts,
           });
         await deps.refreshProjectToken?.(project);
-        projectWorktree = await projectWorktrees.add(deps.makeBranch(body.name, body.issue));
+        projectWorktree = await projectWorktrees.add(
+          deps.makeBranch(body.name, body.issue),
+          reserve,
+        );
       }
     }
 
@@ -459,7 +466,7 @@ export function registerSessionCreateRoute(
       projectWorktree ??
       (await (async () => {
         allocatedWorktree = deps.worktrees;
-        return deps.worktrees.add(deps.makeBranch(body.name, body.issue));
+        return deps.worktrees.add(deps.makeBranch(body.name, body.issue), reserve);
       })());
     if (projectWorktree !== undefined && projectWorktrees !== undefined) {
       allocatedWorktree = projectWorktrees;
@@ -483,7 +490,7 @@ export function registerSessionCreateRoute(
     // A client-minted id (see `spawnBody.sessionId`) is used verbatim — the app has
     // already opened the chat on it. That it cannot clash with an existing session
     // is enforced by the route below, before this ever runs.
-    const sessionId = body.sessionId ?? randomUUID();
+
     const displayName = body.name?.trim();
     try {
       await deps.eventStore.createSession({

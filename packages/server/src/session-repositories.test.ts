@@ -56,6 +56,7 @@ function harness(
     getProjectRepository: vi.fn(async (_project: string, id: string) =>
       id === 'r' && !revoked ? repository : undefined,
     ),
+    reserveCheckout: vi.fn().mockResolvedValue(undefined),
     listSessionRepositoryWorkspaces: vi.fn(async () => workspaces),
     upsertSessionRepositoryWorkspace: save,
   } as unknown as EventStore;

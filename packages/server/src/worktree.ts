@@ -37,7 +37,7 @@ const execFileAsync = promisify(execFile);
  */
 export interface WorktreeProvisioner {
   /** Create a worktree on a NEW branch off the base; resolves its absolute path. */
-  add(branch: string): Promise<string>;
+  add(branch: string, reserve?: (path: string) => Promise<void>): Promise<string>;
   /** Remove a worktree (best-effort cleanup of a failed/finished start). */
   remove(worktreePath: string): Promise<void>;
 }
@@ -1215,7 +1215,7 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
   const baseBranch = opts.baseBranch ?? 'HEAD';
   const git = opts.git ?? defaultGitRunner;
   return {
-    add: async (branch) => {
+    add: async (branch, reserve) => {
       mkdirSync(opts.worktreeRoot, { recursive: true });
       // Heal the whole repo's admin links on every spawn, not just at startup: a
       // `gitdir` rots WHILE the server is up (a worktree created container-side
@@ -1249,6 +1249,7 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
           opts.fetchConnection,
         );
       }
+      await reserve?.(worktreePath);
       await git(['-C', opts.repoDir, 'worktree', 'add', worktreePath, '-b', branch, base]);
       manageNewWorktree(opts.repoDir, worktreePath, worktreeName);
       // When we branched off a freshly-fetched tip (`base === 'FETCH_HEAD'`), FF
@@ -1378,12 +1379,11 @@ export function createGitWorktreeProvisioner(opts: GitWorktreeOptions): Worktree
  */
 export function createScratchProvisioner(opts: { worktreeRoot: string }): WorktreeProvisioner {
   return {
-    // Sync fs under the hood, but the interface is async (the git provisioner is)
-    // — return resolved promises rather than marking these `async` with no await.
-    add: (branch) => {
+    add: async (branch, reserve) => {
       const worktreePath = join(opts.worktreeRoot, dirNameFor(branch));
+      await reserve?.(worktreePath);
       mkdirSync(worktreePath, { recursive: true });
-      return Promise.resolve(worktreePath);
+      return worktreePath;
     },
     remove: (worktreePath) => {
       const rel = relative(resolve(opts.worktreeRoot), resolve(worktreePath));

@@ -327,6 +327,12 @@ export class ProjectRepositoryStore {
         .where('session_id', '=', input.sessionId)
         .where('repository_id', '=', input.repositoryId)
         .executeTakeFirstOrThrow();
+      await tx
+        .deleteFrom('checkout_reservations')
+        .where('worktree', '=', row.worktree)
+        .where('session_id', '=', row.session_id)
+        .where('project_id', '=', row.project_id)
+        .execute();
       return {
         sessionId: row.session_id,
         projectId: row.project_id,
