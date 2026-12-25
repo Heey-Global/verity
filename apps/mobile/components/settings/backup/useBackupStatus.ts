@@ -12,7 +12,7 @@ const IDLE_POLL_MS = 15000;
 
 export type BackupStatusState =
   | { kind: 'loading' }
-  | { kind: 'ready'; status: BackupStatus }
+  | { kind: 'ready'; status: BackupStatus; stale?: boolean }
   | { kind: 'error'; message: string };
 
 export function useBackupStatus(
@@ -45,7 +45,7 @@ export function useBackupStatus(
       // One failed poll keeps the last good status (and the polling) in place.
       setState((previous) =>
         previous.kind === 'ready' && !denied
-          ? previous
+          ? { ...previous, stale: true }
           : {
               kind: 'error',
               message: denied

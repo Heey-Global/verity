@@ -224,6 +224,12 @@ function BackupView({ client }: { client: VerityClient }) {
 
   return (
     <SettingsScaffold title="Backup" detail state={banner} onRetry={retry}>
+      {state.kind === 'ready' && state.stale && status.manual ? (
+        <HintBox
+          title="Status unavailable"
+          message="Showing the last known status. The current backup result is unknown. We’ll keep checking."
+        />
+      ) : null}
       {status.manual ? (
         <ManualBackupCard status={status} manual={status.manual} client={client} reload={reload} />
       ) : null}

@@ -586,6 +586,7 @@ describe('one-time backup', () => {
     client.getBackupStatus.mockRejectedValueOnce(new Error('temporary'));
     await act(async () => accept({ startedAt }));
     expect(screen.getByText('Backing up…')).toBeOnTheScreen();
+    expect(screen.getByText('Status unavailable')).toBeOnTheScreen();
     client.getBackupStatus.mockResolvedValue({
       ...initial,
       capturing: true,
@@ -595,6 +596,7 @@ describe('one-time backup', () => {
       jest.advanceTimersByTime(15000);
     });
     expect(screen.getByText(/Started today/)).toBeOnTheScreen();
+    expect(screen.queryByText('Status unavailable')).toBeNull();
     expect(screen.queryByText('Back up now')).toBeNull();
     client.getBackupStatus.mockResolvedValue({
       ...initial,
