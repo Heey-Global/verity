@@ -488,3 +488,22 @@ describe('new recovery key', () => {
     expect(client.confirmBackupKeyReplacement).not.toHaveBeenCalled();
   });
 });
+it('shows the failed attempt without guessing a storage problem', async () => {
+  backupClient({
+    getBackupStatus: jest.fn().mockResolvedValue(
+      configured({
+        lastSuccess: null,
+        attempt: {
+          startedAt: Date.now(),
+          failure: { stage: 'identity', reason: 'identity-timeout' },
+        },
+        alerts: ['consecutive-failures', 'stale-backup'],
+      }),
+    ),
+  });
+  await render(<BackupScreen />);
+  expect(await screen.findByText('Identity check timed out')).toBeOnTheScreen();
+  expect(screen.getByText('No successful backup yet')).toBeOnTheScreen();
+  expect(screen.getByText('Last attempt started')).toBeOnTheScreen();
+  expect(screen.queryByText(/disk space/i)).toBeNull();
+});

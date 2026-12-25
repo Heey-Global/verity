@@ -263,11 +263,12 @@ describe('the pre-update backup', () => {
     const requestPostgresUpgrade = vi.fn(async () => operation);
     const app = routes({ requestPostgresUpgrade }, true, { backup: backup.service });
     await upgrade(app, body);
-    backup.finish(new Error('/run/verity-backups is full'));
+    backup.finish(Object.assign(new Error('/run/verity-backups is full'), { code: '25P03' }));
     await vi.waitFor(async () =>
       expect((await preparationOf(app)).preparation).toMatchObject({
         state: 'failed',
         failure: 'backup-failed',
+        diagnostic: { stage: 'preparation', reason: 'database-disconnected' },
       }),
     );
     // The reason is a closed code; the destination's own error stays on the Server.

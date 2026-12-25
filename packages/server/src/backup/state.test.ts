@@ -58,8 +58,30 @@ describe('confirmed host-only backup state', () => {
       }));
       await restarted.update((state) => ({
         ...state,
-        schedule: { ...state.schedule, lastAttempt: 2000, failures: 1 },
+        schedule: {
+          ...state.schedule,
+          lastAttempt: 2000,
+          failures: 1,
+        },
       }));
+      const before = await readFile(join(root, 'state'), 'utf8');
+      const current = (await store.load())!;
+      const attempt = {
+        startedAt: 2000,
+        failure: { stage: 'identity', reason: 'identity-timeout' },
+      } as const;
+      await restarted.saveAttempt(current, attempt);
+      expect(await readFile(join(root, 'state'), 'utf8')).toBe(before);
+      expect(await store.loadAttempt(current)).toEqual(attempt);
+      expect(await store.loadAttempt({ ...current, keyGeneration: 2 })).toBeUndefined();
+      expect(
+        await store.loadAttempt({
+          ...current,
+          schedule: { ...current.schedule, lastSuccess: 3000 },
+        }),
+      ).toBeUndefined();
+      await writeFile(join(root, 'last-attempt'), 'damaged');
+      expect(await store.loadAttempt(current)).toBeUndefined();
       expect((await store.load())!.schedule).toMatchObject({
         paused: true,
         failures: 1,

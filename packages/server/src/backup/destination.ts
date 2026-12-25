@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, rm, statfs, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 
+export class BackupDestinationError extends Error {}
 export class BackupSpaceError extends Error {}
 
 /** Pin the mounted directory, and recheck both its pathname and installer marker before writes. */
@@ -31,6 +32,16 @@ export class BackupDestination {
   }
 
   async assertPresent(): Promise<void> {
+    try {
+      await this.verifyMount();
+    } catch (error) {
+      throw new BackupDestinationError(
+        error instanceof Error ? error.message : 'Backup destination unavailable',
+        { cause: error },
+      );
+    }
+  }
+  private async verifyMount(): Promise<void> {
     const pinned = await this.directory.stat({ bigint: true });
     const current = await lstat(this.path, { bigint: true });
     if (!current.isDirectory() || current.ino !== pinned.ino || current.dev !== pinned.dev)

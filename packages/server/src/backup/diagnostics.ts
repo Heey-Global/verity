@@ -1,0 +1,116 @@
+import { z } from 'zod';
+import { BackupFileChangedError } from './capture-errors.js';
+import { BackupSpaceError, BackupDestinationError } from './destination.js';
+import { BackupLockBusyError } from './repository-lock.js';
+
+export const diagnosticSchema = z
+  .object({
+    stage: z.enum([
+      'waiting',
+      'preparation',
+      'identity',
+      'staging',
+      'destination',
+      'database',
+      'inventory',
+      'files',
+      'git',
+      'publication',
+    ]),
+    reason: z.enum([
+      'identity-timeout',
+      'repository-locked',
+      'destination-unavailable',
+      'space',
+      'staging-space',
+      'database-disconnected',
+      'inventory',
+      'git-ownership',
+      'unreadable',
+      'file-changed',
+      'size-limit',
+      'deadline',
+      'interrupted',
+      'unknown',
+    ]),
+  })
+  .strict();
+export type Diagnostic = z.infer<typeof diagnosticSchema>;
+export type CaptureStage = Diagnostic['stage'];
+export const attemptSchema = z
+  .object({ startedAt: z.number().int().nonnegative(), failure: diagnosticSchema.nullable() })
+  .strict();
+export type Attempt = z.infer<typeof attemptSchema>;
+
+// Keep the original exception available to internal callers without serializing it.
+export class PreUpdateFailure extends Error {
+  constructor(
+    readonly diagnostic: Diagnostic,
+    error: unknown,
+  ) {
+    super('Pre-update backup failed: ' + diagnostic.reason, { cause: error });
+  }
+}
+export function diagnose(error: unknown, stage: CaptureStage, signal?: AbortSignal): Diagnostic {
+  const cause = error instanceof Error ? error : undefined;
+  if (error instanceof PreUpdateFailure) return error.diagnostic;
+  const rawCode = (cause as NodeJS.ErrnoException | undefined)?.code;
+  const code = typeof rawCode === 'string' ? rawCode : undefined;
+  const message = cause?.message;
+  function classify(): Diagnostic['reason'] {
+    if (signal?.aborted)
+      return signal.reason instanceof Error && signal.reason.name === 'TimeoutError'
+        ? 'deadline'
+        : 'interrupted';
+    if (error instanceof BackupDestinationError) return 'destination-unavailable';
+    if (error instanceof BackupSpaceError) return 'space';
+    if (error instanceof BackupLockBusyError || message === 'Backup repository lock lost')
+      return 'repository-locked';
+    if (error instanceof BackupFileChangedError || message === 'Backup file changed while reading')
+      return 'file-changed';
+    if (
+      stage === 'identity' &&
+      (cause?.name === 'TimeoutError' ||
+        (cause?.cause instanceof Error && cause.cause.name === 'TimeoutError'))
+    )
+      return 'identity-timeout';
+    if (cause?.name === 'AbortError' || message === 'Backup service is closed')
+      return 'interrupted';
+    if (code === 'ENOSPC' || code === 'EDQUOT')
+      return stage === 'staging' || stage === 'git' ? 'staging-space' : 'space';
+    if (
+      code === '25P03' ||
+      code?.startsWith('08') ||
+      ['57P01', '57P02', '57P03', 'ECONNRESET', 'EPIPE', 'ECONNREFUSED'].includes(code ?? '') ||
+      message === 'Connection terminated unexpectedly'
+    )
+      return 'database-disconnected';
+    if (message === 'Git directory has no captured project ownership') return 'git-ownership';
+    if (
+      message?.endsWith('limit exceeded') ||
+      message?.endsWith('exceeds limit') ||
+      message?.endsWith('exceeds size limit')
+    )
+      return 'size-limit';
+    if (code === 'EACCES' || code === 'EPERM' || code === 'ENOENT') return 'unreadable';
+    if (
+      stage === 'inventory' ||
+      message === 'Database schema changed while opening backup snapshot'
+    )
+      return 'inventory';
+    return 'unknown';
+  }
+  return { stage, reason: classify() };
+}
+export function recordFailure(
+  kind: 'scheduled' | 'pre-update',
+  startedAt: number,
+  error: unknown,
+  stage: CaptureStage,
+  signal: AbortSignal,
+): Diagnostic {
+  const diagnostic = diagnose(error, stage, signal);
+
+  console.warn(JSON.stringify({ event: 'backup-capture-failed', kind, startedAt, ...diagnostic }));
+  return diagnostic;
+}
