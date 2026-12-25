@@ -17,7 +17,13 @@ interface CheckoutReservationsTable {
   created_at: Generated<Date>;
 }
 
+interface CheckoutAlertsTable {
+  kind: string;
+  state: JSONColumnType<Record<string, unknown>>;
+}
+
 export interface SessionCoordinationDatabase {
+  checkout_alerts: CheckoutAlertsTable;
   checkout_reservations: CheckoutReservationsTable;
   session_coordination_requests: SessionCoordinationRequestsTable;
 }
