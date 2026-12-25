@@ -349,15 +349,15 @@ function CompactDetails({
     <SettingsGroup title={running ? 'Backup progress' : 'Latest compact attempt'}>
       <Group>
         <Row
-          title="Backup contents"
+          title="Backup scope"
           subtitle="Database, server identity, Git, workspaces, sessions, knowledge and retained archives"
         />
         <Row
-          title="Saved directly"
+          title="Processed for direct storage"
           subtitle={String(data.direct) + ' files · ' + size(data.directBytes)}
         />
         <Row
-          title="Rebuilt from Git on restore"
+          title="Git references for reconstruction"
           subtitle={String(data.rebuilt) + ' files · ' + size(data.rebuiltBytes)}
         />
         <Row
@@ -368,7 +368,8 @@ function CompactDetails({
           <Row
             title="Large workspace and session files"
             subtitle={
-              String(data.large) + ' saved directly (100 MiB or more). Includes ignored files.'
+              String(data.large) +
+              ' processed for direct storage (100 MiB or more). Includes ignored files.'
             }
           />
         ) : null}

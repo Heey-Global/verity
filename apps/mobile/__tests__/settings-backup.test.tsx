@@ -766,3 +766,34 @@ it('separates incomplete compact data from the last full backup', async () => {
   expect(screen.getByText('2 files · 20 B')).toBeOnTheScreen();
   expect(screen.getByText(/Includes ignored files/)).toBeOnTheScreen();
 });
+
+it('reports processing without claiming an unpublished backup was saved', async () => {
+  backupClient({
+    getBackupStatus: jest.fn().mockResolvedValue(
+      configured({
+        attempt: {
+          startedAt: Date.now(),
+          failure: { stage: 'publication', reason: 'interrupted' },
+        },
+        compact: {
+          direct: 5,
+          rebuilt: 2,
+          excluded: 1,
+          large: 1,
+          projects: 3,
+          affected: 0,
+          directBytes: '150000000',
+          rebuiltBytes: '20',
+          estimate: '200000000',
+          addedBytes: null,
+          projectRefs: [],
+          reasons: [],
+        },
+      }),
+    ),
+  });
+  await render(<BackupScreen />);
+  expect(await screen.findByText('Processed for direct storage')).toBeOnTheScreen();
+  expect(screen.queryByText(/saved directly/i)).toBeNull();
+  expect(screen.queryByText('Added to repository')).toBeNull();
+});
