@@ -184,7 +184,7 @@ export async function buildCheckoutReport(
       p.id === CONTROL_PLANE_PROJECT_ID &&
       (!root ||
         !(await lstat(join(root, p.id)).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== 'ENOENT') throw error;
+          if (error.code !== 'ENOENT') item.incomplete = report.incomplete = true;
           return undefined;
         })))
     ) {
