@@ -1,3 +1,4 @@
+import { chmodSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, renameSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,7 +21,8 @@ it('requires fresh host evidence and ignores checkout filters', async () => {
       execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
     git('init', '-q');
     writeFileSync(join(root, 'file'), 'original');
-    git('add', 'file');
+    symlinkSync('file', join(root, 'link'));
+    git('add', 'file', 'link');
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'initial');
     const sha = git('rev-parse', 'HEAD');
     const path = join(root, '.verity-sessions', 'agent-12345678');
@@ -29,6 +31,28 @@ it('requires fresh host evidence and ignores checkout filters', async () => {
     const signal = AbortSignal.timeout(6000);
     const admin = join(root, '.git', 'worktrees', 'agent-12345678');
     const index = readFileSync(join(admin, 'index'));
+    await expect(
+      inspectCandidate(
+        c,
+        () => {
+          chmodSync(join(path, 'file'), 0o755);
+          return Promise.resolve(sha);
+        },
+        signal,
+      ),
+    ).rejects.toThrow('Executable bit changed');
+    chmodSync(join(path, 'file'), 0o644);
+    await expect(
+      inspectCandidate(
+        c,
+        () => {
+          writeFileSync(join(admin, 'index'), 'changed');
+          return Promise.resolve(sha);
+        },
+        signal,
+      ),
+    ).rejects.toThrow('Index changed');
+    writeFileSync(join(admin, 'index'), index);
     const remote = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(sha);
     expect((await inspectCandidate(c, remote, signal)).group).toBe('uncheckable');
     expect((await inspectCandidate(c, remote, signal)).group).toBe('pushed');
@@ -42,8 +66,10 @@ it('requires fresh host evidence and ignores checkout filters', async () => {
       '-qm',
       'next',
     );
+    git('pack-refs', '--all');
     const moved = () => {
       git('update-ref', 'refs/heads/test', git('rev-parse', 'HEAD'));
+      git('pack-refs', '--all');
       return Promise.resolve(sha);
     };
     await expect(inspectCandidate(c, moved, signal)).rejects.toThrow('Branch changed');

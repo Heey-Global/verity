@@ -187,9 +187,30 @@ async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: Abo
       (await realpath(path)) !== path
     )
       throw new Error('Changed checkout');
+    const verifyMetadata = async () => {
+      signal.throwIfAborted();
+      const ref = head.slice(5);
+      const loose = join(common, ref);
+      let current: string | undefined;
+      if (await absent(loose)) {
+        const packed = await bounded(root, join(common, 'packed-refs'), 1024 * 1024);
+        current = packed
+          .toString()
+          .split('\n')
+          .find((line) => line.endsWith(' ' + ref))
+          ?.split(' ')[0];
+        if (!(await absent(loose))) throw new Error('Branch changed');
+      } else current = await read(loose);
+      if (current !== sha || (await read(join(admin, 'HEAD'))) !== head)
+        throw new Error('Branch changed');
+      if (!(await bounded(root, join(admin, 'index'), 8 * 1024 * 1024)).equals(index))
+        throw new Error('Index changed');
+      signal.throwIfAborted();
+    };
     const tree = confirmed ? await git('ls-tree', '-rz', sha) : '';
     if (confirmed) {
       await verifiedFiles(path, tree, admin, signal, sidecar);
+      await verifyMetadata();
       if (
         (await git('rev-parse', '--verify', 'HEAD^{commit}')).trim() !== sha ||
         (await read(join(admin, 'HEAD'))) !== head
@@ -212,7 +233,7 @@ async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: Abo
       .update(index)
       .digest('hex');
     return {
-      retire: () => retireVerified(c, tree, identity, sidecar, signal),
+      retire: () => retireVerified(c, tree, identity, verifyMetadata, sidecar, signal),
       fingerprint,
       status,
       outside,

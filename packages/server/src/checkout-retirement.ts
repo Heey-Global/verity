@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdtemp, opendir, realpath, rename } from 'node:fs/promises';
+import { lstat, mkdtemp, opendir, readlink, realpath, rename } from 'node:fs/promises';
 import { basename, join, relative } from 'node:path';
 import { openBackupPath } from './backup/git.js';
 import { checkRemovalLock, assertRegistrationAbsent } from './worktree-removal.js';
@@ -17,12 +17,12 @@ export async function verifiedFiles(
   sidecar: string | undefined,
   original = root,
 ) {
-  const files = new Map<string, string>();
+  const files = new Map<string, { mode: string; hash: string }>();
   for (const line of tree.split('\0')) {
     if (!line) continue;
-    const match = /^100(?:644|755) blob ([a-f0-9]{40})\t(.+)$/u.exec(line);
+    const match = /^(100644|100755|120000) blob ([a-f0-9]{40})\t(.+)$/u.exec(line);
     if (!match || files.size >= 5000) throw new Error('Unsupported tree');
-    files.set(match[2]!, match[1]!);
+    files.set(match[3]!, { mode: match[1]!, hash: match[2]! });
   }
   const dirs: string[] = [];
   let remaining = 64 * 1024 * 1024;
@@ -51,11 +51,27 @@ export async function verifiedFiles(
         }
         continue;
       }
+      const expected = files.get(name);
+      if (expected?.mode === '120000') {
+        if (!entry.isSymbolicLink()) throw new Error('Symlink replaced');
+        const link = await readlink(path, { encoding: 'buffer' });
+        if (
+          createHash('sha1')
+            .update('blob ' + link.length + '\0')
+            .update(link)
+            .digest('hex') !== expected.hash
+        )
+          throw new Error('Symlink changed');
+        files.delete(name);
+        continue;
+      }
       if (!entry.isFile() || (!files.has(name) && name !== '.git'))
         throw new Error('Unexpected file');
       const f = await openBackupPath(root, name, false);
       try {
         const stat = await f.stat();
+        if (expected && ((stat.mode & 0o100) !== 0) !== (expected.mode === '100755'))
+          throw new Error('Executable bit changed');
         remaining -= stat.size;
         if (remaining < 0 || stat.nlink !== 1) throw new Error('File budget');
         const bytes = Buffer.alloc(stat.size + 1);
@@ -68,7 +84,7 @@ export async function verifiedFiles(
           createHash('sha1')
             .update('blob ' + stat.size + '\0')
             .update(content)
-            .digest('hex') !== files.get(name)
+            .digest('hex') !== expected?.hash
         )
           throw new Error('Local changes');
         files.delete(name);
@@ -86,6 +102,7 @@ export async function retireVerified(
   c: Candidate,
   tree: string,
   identity: string,
+  verifyMetadata: () => Promise<void>,
   sidecar: string | undefined,
   signal: AbortSignal,
 ) {
@@ -102,6 +119,7 @@ export async function retireVerified(
   const recovery = await mkdtemp(join(c.root, '.git', 'verity-retired-'));
   const path = join(recovery, 'checkout');
   signal.throwIfAborted();
+  await verifyMetadata();
   await rename(c.path, path);
 
   try {
@@ -109,6 +127,7 @@ export async function retireVerified(
     if (moved.dev !== current.dev || moved.ino !== current.ino)
       throw new Error('Checkout replaced');
     await verifiedFiles(path, tree, admin, signal, sidecar, c.path);
+    await verifyMetadata();
     checkRemovalLock(c.root, name);
     await rename(admin, join(recovery, 'admin'));
   } catch (error) {
