@@ -673,7 +673,8 @@ local-work and remote-commit checks.
 Retirement moves the checkout to `.verity-sessions/.retired-*/checkout` in the
 project clone, with its Git registration beside it in `admin` and its former
 `.git` file in `git-pointer`. The branch stays. These copies free no disk space
-and are not purged automatically.
+and are not purged automatically. If the server stops in the middle of a
+retirement, its next start puts the checkout back.
 
 ## Containers and release images
 

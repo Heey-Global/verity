@@ -1,3 +1,4 @@
+import { restoreInterruptedRetirements } from './checkout-retirement-recovery.js';
 import { execFile, execFileSync } from 'node:child_process';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
@@ -689,6 +690,16 @@ export function healAdminGitdirsAtStartup(
   repoDir: string | undefined,
   hostCloneRoot: string | undefined,
 ): void {
+  // Checkouts are only ever retired from project clones, and have to be back in
+  // place before their registrations are judged.
+  for (const entry of hostCloneRoot ? safeReaddir(hostCloneRoot) : []) {
+    if (!entry.isDirectory()) continue;
+    try {
+      restoreInterruptedRetirements(join(hostCloneRoot!, entry.name));
+    } catch {
+      // ignore — one unreadable clone must not block the server
+    }
+  }
   for (const [root, heal] of [
     [repoDir, repairAdminGitdirs],
     [hostCloneRoot, repairProjectAdminGitdirs],
