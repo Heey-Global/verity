@@ -1,5 +1,5 @@
 import { allocation } from './checkout-allocation.js';
-import { chmodSync } from 'node:fs';
+import { chmodSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, renameSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -224,6 +224,9 @@ it('rechecks ownership and local changes after review before any Git removal', a
       ).results[0]?.outcome,
     ).toBe('skipped_or_unconfirmed');
     expect(attempts).toBe(3);
+    expect(
+      readdirSync(join(root, '.git')).filter((name) => name.startsWith('verity-retired-')),
+    ).toEqual([]);
     await expect(allocation(ctx.store, 'collision', () => 'p')(path)).rejects.toThrow(
       'already claimed',
     );

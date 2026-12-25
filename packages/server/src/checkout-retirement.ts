@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdtemp, opendir, readlink, realpath, rename } from 'node:fs/promises';
+import { lstat, mkdtemp, opendir, readlink, realpath, rename, rmdir } from 'node:fs/promises';
 import { basename, join, relative } from 'node:path';
 import { openBackupPath } from './backup/git.js';
 import { checkRemovalLock, assertRegistrationAbsent } from './worktree-removal.js';
@@ -118,9 +118,15 @@ export async function retireVerified(
   // registrations. A crash leaves the exact original path in admin/gitdir.
   const recovery = await mkdtemp(join(c.root, '.git', 'verity-retired-'));
   const path = join(recovery, 'checkout');
-  signal.throwIfAborted();
-  await verifyMetadata();
-  await rename(c.path, path);
+  try {
+    signal.throwIfAborted();
+    await verifyMetadata();
+    await rename(c.path, path);
+  } catch (error) {
+    // Only discard an empty recovery directory, never a moved checkout.
+    await rmdir(recovery).catch(() => undefined);
+    throw error;
+  }
 
   try {
     const moved = await lstat(path, { bigint: true });
