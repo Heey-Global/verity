@@ -39,6 +39,43 @@ it('validates remote access even when the caller supplies a default branch', asy
   }
 });
 
+it('connects a repository whose name starts with a dot but never a path segment', async () => {
+  const app = Fastify();
+  const add = vi.fn((input: unknown) => Promise.resolve(input));
+  const repositoryFor = vi.fn().mockResolvedValue({
+    operations: { defaultBranch: vi.fn().mockResolvedValue('main') },
+  });
+  registerProjectRepositoriesRoutes(app, {
+    store: {
+      getProject: vi.fn().mockResolvedValue({ id: 'p', kind: 'github' }),
+      addProjectRepository: add,
+    } as unknown as EventStore,
+    repositoryFor,
+  });
+  const connect = (owner: string, repo: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/projects/p/repositories',
+      payload: { name: repo, kind: 'github', owner, repo },
+    });
+  try {
+    expect((await connect('team', '.github')).statusCode).toBe(200);
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ owner: 'team', repo: '.github' }));
+    repositoryFor.mockClear();
+    // URL encoding leaves dots alone, so these would address another API path.
+    for (const [owner, repo] of [
+      ['team', '.'],
+      ['team', '..'],
+      ['team', '../other'],
+      ['..', 'site'],
+    ] as const)
+      expect((await connect(owner, repo)).statusCode).toBe(400);
+    expect(repositoryFor).not.toHaveBeenCalled();
+  } finally {
+    await app.close();
+  }
+});
+
 it('reads each repository AGENTS.md on its own and never reports an outage as no file', async () => {
   const app = Fastify();
   const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' };

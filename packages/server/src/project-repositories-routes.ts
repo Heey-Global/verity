@@ -15,12 +15,19 @@ const identity = z
   .min(1)
   .max(100)
   .regex(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/u);
+/** A repository may start with a dot (`.github`), but `.` and `..` would become
+ *  path segments in code host URLs. */
+const repositoryName = z
+  .string()
+  .min(1)
+  .max(100)
+  .regex(/^(?!\.{1,2}$)[a-zA-Z0-9_.][a-zA-Z0-9_.-]*$/u);
 const create = z
   .object({
     name: z.string().trim().min(1).max(100),
     kind: z.enum(['github', 'forgejo']),
     owner: identity,
-    repo: identity,
+    repo: repositoryName,
     forgeConnectionId: z.string().min(1).nullable().optional(),
     defaultBranch: z.string().refine(isSafeRefName).nullable().optional(),
   })
