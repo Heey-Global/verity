@@ -1,3 +1,4 @@
+import { checkRemovalLock } from './worktree-removal.js';
 import { matchesPointer, retireVerified, verifiedFiles } from './checkout-retirement.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -66,7 +67,7 @@ async function inspect(c: Candidate, remote: RemoteHead | undefined, signal: Abo
     (await realpath(path)) !== path
   )
     throw new Error('Invalid candidate');
-  const admin = join(root, '.git', 'worktrees', basename(path));
+  const admin = checkRemovalLock(root, basename(path));
   const common = join(root, '.git');
   const read = async (p: string) => (await bounded(root, p)).toString().trim();
   if (

@@ -77,6 +77,16 @@ async function readClaims(tx: Kysely<Database>) {
     projects: await tx
       .selectFrom('projects')
       .select(['id', 'owner', 'repo', 'clone_dir'])
+      // Installation-only picker entries have no provisioned clone. Filter
+      // before applying the project cap. Session claims remain global.
+      .where((eb) =>
+        eb.or([
+          eb('kind', '!=', 'github'),
+          eb('state', '!=', 'absent'),
+          eb('overview_visible', '=', true),
+          eb('clone_dir', 'is not', null),
+        ]),
+      )
       .orderBy('id')
       .limit(129)
       .execute(),

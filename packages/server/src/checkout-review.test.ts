@@ -131,6 +131,22 @@ it('rechecks ownership and local changes after review before any Git removal', a
         action: 'remove_verified_checkouts' as const,
       };
     };
+    await ctx.store.upsertProject({
+      id: 'picker',
+      owner: 'local',
+      repo: 'absent',
+      containerName: 'absent',
+      state: 'absent',
+    });
+    await ctx.db
+      .updateTable('projects')
+      .set({ overview_visible: false, kind: 'github', clone_dir: null })
+      .where('id', '=', 'picker')
+      .execute();
+    const lock = join(root, '.git', 'worktrees', 'agent-12345678', 'locked');
+    writeFileSync(lock, 'manual');
+    expect((await review('p', 0)).approval).toBeNull();
+    rmSync(lock);
     const first = await request();
     writeFileSync(join(path, 'local'), 'keep');
     const authorize = vi.fn().mockResolvedValue(undefined);
