@@ -2,6 +2,7 @@
 // new key takes over only when the operator confirms they saved it, and leaving
 // earlier discards it on the server so the current key stays in force.
 import { VerityApiError, type BackupKeyOffer, type VerityClient } from '@verity/mobile';
+import { getRandomBytes } from 'expo-crypto';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator } from 'react-native';
@@ -46,7 +47,7 @@ function BackupNewKeyView({ client }: { client: VerityClient }) {
         if (status.available) generation.current = status.keyGeneration;
       })
       .catch(() => undefined)
-      .then(() => client.beginBackupKeyReplacement())
+      .then(() => client.beginBackupKeyReplacement(getRandomBytes))
       .then((next) => {
         // The operator left while the key was being generated.
         if (left.current) {

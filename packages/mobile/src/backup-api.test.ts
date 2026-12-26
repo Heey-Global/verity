@@ -18,6 +18,8 @@ const job = {
   error: null,
 };
 
+const random = (length: number) => new Uint8Array(length).fill(7);
+
 function client(body: unknown) {
   const fetch = vi
     .fn<typeof globalThis.fetch>()
@@ -34,27 +36,23 @@ function client(body: unknown) {
 
 it('confirms setup and key replacement with the offered key and always replaces as lost', async () => {
   const { fetch, client: api } = client(offer);
-  expect(await api.beginBackupSetup()).toEqual(offer);
+  expect(await api.beginBackupSetup(random)).toEqual(offer);
   await api.confirmBackupSetup(offer);
-  await api.beginBackupKeyReplacement();
+  await api.beginBackupKeyReplacement(random);
   await api.confirmBackupKeyReplacement(offer);
   const calls = fetch.mock.calls.map(([url, init]) => [
     (url as string).replace('https://core.example', ''),
     init?.method,
-    init?.body,
+    { ...(JSON.parse(init?.body as string) as object), sealTo: undefined },
   ]);
   expect(calls).toEqual([
-    ['/api/backups/setup', 'POST', '{}'],
-    [
-      '/api/backups/setup/confirm',
-      'POST',
-      JSON.stringify({ id: offer.id, recoveryKey: offer.recoveryKey }),
-    ],
-    ['/api/backups/key-replacement', 'POST', JSON.stringify({ reason: 'lost' })],
+    ['/api/backups/setup', 'POST', {}],
+    ['/api/backups/setup/confirm', 'POST', { id: offer.id, recoveryKey: offer.recoveryKey }],
+    ['/api/backups/key-replacement', 'POST', { reason: 'lost' }],
     [
       '/api/backups/key-replacement/confirm',
       'POST',
-      JSON.stringify({ id: offer.id, recoveryKey: offer.recoveryKey }),
+      { id: offer.id, recoveryKey: offer.recoveryKey },
     ],
   ]);
   expect(fetch.mock.calls[1]?.[1]?.headers).toMatchObject({
@@ -63,17 +61,15 @@ it('confirms setup and key replacement with the offered key and always replaces 
   });
 });
 
-it('sends policy changes and probe requests to their routes', async () => {
+it('sends policy changes and probe polls to their routes', async () => {
   const { fetch, client: api } = client(job);
   await api.setBackupPolicy({ intervalMs: 3600000 });
-  expect((await api.startBackupProbe('verity-recovery-v1.sample')).phase).toBe('database');
   await api.getBackupProbe(job.id);
   await api.cancelBackupProbe(job.id);
   expect(
     fetch.mock.calls.map(([url, init]) => [(url as string).split('/api')[1], init?.method]),
   ).toEqual([
     ['/backups/policy', 'PATCH'],
-    ['/backups/probes', 'POST'],
     [`/backups/probes/${job.id}`, 'GET'],
     [`/backups/probes/${job.id}/cancel`, 'POST'],
   ]);

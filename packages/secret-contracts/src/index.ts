@@ -387,3 +387,14 @@ export {
   type PastedSecretConfidence,
   type PastedSecretFormat,
 } from './pasted-secrets.js';
+export {
+  RECOVERY_KEY_PROOF_LABEL,
+  RECOVERY_KEY_TRANSPORT_LABEL,
+  recoveryKeyProofSchema,
+  recoveryKeyProofText,
+  recoveryKeyTransportPublicKeySchema,
+  recoveryKeyTransportText,
+  sealedRecoveryKeySchema,
+  type RecoveryKeyTransportPurpose,
+  type SealedRecoveryKey,
+} from './backup-key-transport.js';

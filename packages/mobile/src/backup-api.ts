@@ -1,5 +1,16 @@
 import { z } from 'zod';
 
+import { VerityApiError } from './api-error.js';
+import {
+  createRecoveryKeyTransportKey,
+  openRecoveryKey,
+  recoveryKeyProof,
+  sealRecoveryKey,
+  type RandomBytes,
+} from './backup-key-transport.js';
+
+export type { RandomBytes } from './backup-key-transport.js';
+
 export const backupDiagnosticSchema = z.object({
   stage: z.string().max(32),
   reason: z.string().max(40),
@@ -69,6 +80,8 @@ export const backupStatusSchema = z.discriminatedUnion('available', [
     manual: manualBackupSchema.optional().catch(undefined),
     capturing: z.boolean().optional(),
     keyGeneration: z.number().optional(),
+    /** The recovery key only ever travelled sealed; absent from older servers. */
+    sealedKey: z.boolean().optional(),
     lastProbe: z.object({ finishedAt: z.number(), sequence: z.number() }).nullable().optional(),
     probe: backupProbeJobSchema.nullable().optional(),
     /** The Secret Safe key's escrow for the recovery key. A shape this app does not
@@ -87,13 +100,78 @@ export const backupStatusSchema = z.discriminatedUnion('available', [
 ]);
 export type BackupStatus = z.infer<typeof backupStatusSchema>;
 
-/** A newly generated recovery key, shown once. It becomes active on confirmation. */
-export const backupKeyOfferSchema = z.object({
+const sealedKeySchema = z.object({ enc: z.string(), ciphertext: z.string() });
+const plainOfferSchema = z.object({
   id: z.string().uuid(),
   recoveryKey: z.string().min(1),
   expiresAt: z.number(),
 });
-export type BackupKeyOffer = z.infer<typeof backupKeyOfferSchema>;
+const sealedOfferSchema = z.object({
+  id: z.string().uuid(),
+  sealedRecoveryKey: sealedKeySchema,
+  expiresAt: z.number(),
+});
+const probeKeySchema = z.object({ id: z.string().uuid(), publicKey: z.string() });
+
+/** A newly generated recovery key, shown once. It becomes active on confirmation. */
+export type BackupKeyOffer = z.infer<typeof plainOfferSchema> & {
+  /** It arrived sealed for this device, so confirming must not send it back. */
+  sealed?: true;
+};
+
+type BackupPost = (path: string, body: object) => Promise<unknown>;
+
+/**
+ * Asks for a new recovery key, sealed for a key pair made for this request (ADR 0041).
+ * A server from before that ignores the public key, or refuses the unknown field with
+ * 400, and answers with the key itself.
+ */
+export async function requestBackupKeyOffer(
+  post: BackupPost,
+  path: string,
+  body: object,
+  randomBytes: RandomBytes,
+): Promise<BackupKeyOffer> {
+  const key = createRecoveryKeyTransportKey(randomBytes);
+  try {
+    const answer = await post(path, { ...body, sealTo: key.publicKey }).catch((error: unknown) => {
+      if (error instanceof VerityApiError && error.status === 400) return post(path, body);
+      throw error;
+    });
+    const sealed = sealedOfferSchema.safeParse(answer);
+    if (!sealed.success) return plainOfferSchema.parse(answer);
+    const { id, expiresAt, sealedRecoveryKey } = sealed.data;
+    const recoveryKey = openRecoveryKey(key, 'offer', id, sealedRecoveryKey);
+    return { id, recoveryKey, expiresAt, sealed: true };
+  } finally {
+    key.secretKey.fill(0);
+  }
+}
+
+/** Proves receipt of a sealed key; Verity keeps no copy of the key either way. */
+export function backupKeyConfirmation(offer: BackupKeyOffer): object {
+  return offer.sealed
+    ? { id: offer.id, proof: recoveryKeyProof(offer.id, offer.recoveryKey) }
+    : { id: offer.id, recoveryKey: offer.recoveryKey };
+}
+
+/** Starts a restore test with the saved key, sealed for a single-use key of the server. */
+export async function requestBackupProbe(
+  post: BackupPost,
+  recoveryKey: string,
+  randomBytes: RandomBytes,
+): Promise<BackupProbeJob> {
+  const answer = await post('/api/backups/probes/key', {}).catch((error: unknown) => {
+    // A server from before ADR 0041 has no such route.
+    if (error instanceof VerityApiError && error.status === 404) return undefined;
+    throw error;
+  });
+  if (answer === undefined)
+    return backupProbeJobSchema.parse(await post('/api/backups/probes', { recoveryKey }));
+  const key = probeKeySchema.parse(answer);
+  const sealed = sealRecoveryKey(key.publicKey, 'probe', key.id, recoveryKey, randomBytes);
+  return backupProbeJobSchema.parse(await post('/api/backups/probes', { keyId: key.id, sealed }));
+}
 
 type BackupRequest = (path: string, init: RequestInit) => Promise<Response>;
 

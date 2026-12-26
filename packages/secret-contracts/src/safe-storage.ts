@@ -43,7 +43,7 @@ export const SAFE_SECRET_VALUE_MAX_BYTES = 64 * 1024;
 /** AES-GCM adds a 16-byte tag; base64 bounds this to within one 3-byte block. */
 const CIPHERTEXT_MAX_BASE64 = Math.ceil((SAFE_SECRET_VALUE_MAX_BYTES + 16) / 3) * 4;
 /** Standard base64 of exactly `bytes` bytes; a length check alone admits neighbours. */
-function exactBase64(bytes: number) {
+export function exactBase64(bytes: number) {
   const rest = bytes % 3;
   const body = `[A-Za-z0-9+/]{${Math.floor(bytes / 3) * 4 + rest}}`;
   const tail = rest === 0 ? '' : rest === 1 ? '[AQgw]==' : '[AEIMQUYcgkosw048]=';

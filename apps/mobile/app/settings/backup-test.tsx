@@ -2,6 +2,7 @@
 // operator pastes, without changing anything, and reports whether it worked.
 // This is also how the operator learns that the key they saved is the right one.
 import { type BackupProbeJob, type VerityClient } from '@verity/mobile';
+import { getRandomBytes } from 'expo-crypto';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
@@ -76,7 +77,7 @@ function BackupTestView({ client }: { client: VerityClient }) {
     // The key is sent once and never kept on this screen.
     setKey('');
     void client
-      .startBackupProbe(recoveryKey)
+      .startBackupProbe(recoveryKey, getRandomBytes)
       .then(setJob)
       .catch(() => setError('Could not start the test. Try again.'))
       .finally(() => setBusy(false));

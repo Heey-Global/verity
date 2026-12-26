@@ -9,7 +9,8 @@ TLS or pairing identity; use the installer identity rotation procedure for that 
    `{"reason":"exposed"}` returns an in-memory candidate ID and a new recovery key.
    Save the key outside the server. No backup configuration changes at this point.
 2. Confirm with `POST /api/backups/key-replacement/confirm`, supplying `id` and
-   `recoveryKey`. Confirmation validates the key against the candidate, records a durable
+   either `recoveryKey` or, for a [sealed transfer](adr/0041-sealed-recovery-key-transfer.md),
+   the `proof` of holding it. Confirmation validates the key against the candidate, records a durable
    intent containing only host signing material and public encryption recipients, and
    publishes a separate repository and key generation. Historical repositories remain
    encrypted to their original key.

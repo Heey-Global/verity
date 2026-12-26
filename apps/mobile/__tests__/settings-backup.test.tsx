@@ -412,7 +412,7 @@ describe('restore test', () => {
     await fireEvent.changeText(field, `  ${KEY}  `);
     await fireEvent.press(screen.getByText('Test restore'));
     expect(await screen.findByText('Checking the database')).toBeOnTheScreen();
-    expect(client.startBackupProbe).toHaveBeenCalledWith(KEY);
+    expect(client.startBackupProbe).toHaveBeenCalledWith(KEY, expect.any(Function));
     expect(screen.queryByPlaceholderText('Paste your recovery key')).toBeNull();
     await fireEvent.press(screen.getByText('Cancel test'));
     await waitFor(() => expect(client.cancelBackupProbe).toHaveBeenCalledWith(job().id));
