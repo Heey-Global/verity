@@ -231,12 +231,10 @@ export class BackupService {
             ...createProbeExecution(
               {
                 ...probe,
-                compactGeneration: async () => {
+                compactGeneration: async (signal) => {
                   const current = await service.configured();
                   const store = service.compactStore(current);
-                  return (await store.catalog()).some((item) => item.complete)
-                    ? current.repositoryNumber
-                    : undefined;
+                  return (await store.hasComplete(signal)) ? current.repositoryNumber : undefined;
                 },
               },
               state.root,

@@ -16,7 +16,7 @@ export interface ProbeRuntimeOptions {
   network: string;
   tufCachePath: string;
   // Use legacy probes until the first complete compact snapshot.
-  compactGeneration?: () => Promise<number | undefined>;
+  compactGeneration?: (signal: AbortSignal) => Promise<number | undefined>;
 }
 export function probeResourcePrefix(job: Pick<ProbeJob, 'installationId' | 'id'>): string {
   z.string().uuid().parse(job.installationId);
@@ -117,7 +117,7 @@ export function createProbeExecution(
     execute: async (job, recoveryKey, signal, phase, selected) => {
       signal.throwIfAborted();
       const root = await backupRoot();
-      const generation = await options.compactGeneration?.();
+      const generation = await options.compactGeneration?.(signal);
       const target =
         generation !== undefined
           ? await newestCompactSnapshot(

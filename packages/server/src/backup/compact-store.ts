@@ -110,35 +110,45 @@ export async function newestCompactSnapshot(
   signal: AbortSignal,
 ) {
   const verification = decodeRecoveryKey(key).verificationKey;
-  return location(base, repository, false, async (root) => {
-    const candidates: number[] = [];
-    for await (const entry of await opendir(root + '/.')) {
-      signal.throwIfAborted();
-      if (!entry.name.startsWith('snapshot-')) continue;
-      const number = Number(entry.name.slice('snapshot-'.length));
-      if (
-        !entry.isFile() ||
-        !Number.isSafeInteger(number) ||
-        number < 1 ||
-        entry.name !== 'snapshot-' + String(number) ||
-        candidates.length >= 100000
-      )
-        throw new Error('Invalid compact snapshot candidate');
-      candidates.push(number);
-    }
-    for (const sequence of candidates.sort((a, b) => b - a)) {
-      signal.throwIfAborted();
-      const manifest = readRoot(
-        verification,
-        await readBounded(join(root, 'snapshot-' + String(sequence)), pageBytes),
-        repository,
-        sequence,
-      );
-      if (manifest.complete)
-        return { format: 2 as const, repository, sequence, kind: manifest.kind };
-    }
-    throw new Error('No complete compact snapshot');
-  });
+  const target = await location(base, repository, false, (root) =>
+    findComplete(root, repository, verification, signal),
+  );
+  if (!target) throw new Error('No complete compact snapshot');
+  return target;
+}
+
+async function findComplete(
+  root: string,
+  repository: string,
+  verification: string,
+  signal: AbortSignal,
+) {
+  const candidates: number[] = [];
+  for await (const entry of await opendir(root + '/.')) {
+    signal.throwIfAborted();
+    if (!entry.name.startsWith('snapshot-')) continue;
+    const number = Number(entry.name.slice('snapshot-'.length));
+    if (
+      !entry.isFile() ||
+      !Number.isSafeInteger(number) ||
+      number < 1 ||
+      entry.name !== 'snapshot-' + String(number) ||
+      candidates.length >= 100000
+    )
+      throw new Error('Invalid compact snapshot candidate');
+    candidates.push(number);
+  }
+  for (const sequence of candidates.sort((a, b) => b - a)) {
+    signal.throwIfAborted();
+    const manifest = readRoot(
+      verification,
+      await readBounded(join(root, 'snapshot-' + String(sequence)), pageBytes),
+      repository,
+      sequence,
+    );
+    if (manifest.complete) return { format: 2 as const, repository, sequence, kind: manifest.kind };
+  }
+  return undefined;
 }
 
 export async function readCompact(
@@ -222,10 +232,10 @@ export class CompactStore {
   spaceGuard(destination: BackupDestination, run: string) {
     return new CompactSpace(destination, run, this.base, join(this.state, 'compact-v2', this.name));
   }
-  private async locked<T>(fn: (root: string, db: DatabaseSync) => Promise<T>) {
+  private async locked<T>(fn: (root: string, db: DatabaseSync) => Promise<T>, create = true) {
     const local = join(this.state, 'compact-v2', this.name);
     await mkdir(local, { recursive: true, mode: 0o700 });
-    return location(this.base, this.name, true, (root) =>
+    return location(this.base, this.name, create, (root) =>
       withRepositoryLock(root + '/.', async () => {
         const db = new DatabaseSync(join(local, 'index.sqlite'));
         try {
@@ -239,41 +249,47 @@ export class CompactStore {
       }),
     );
   }
-  async catalog() {
+  async hasComplete(signal: AbortSignal) {
     let entered = false;
     try {
       return await location(this.base, this.name, false, async (root) => {
         entered = true;
-        const entries = [];
-        for await (const entry of await opendir(root + '/.')) {
-          if (!entry.name.startsWith('snapshot-')) continue;
-          if (
-            !entry.isFile() ||
-            !/^snapshot-[1-9][0-9]{0,15}$/.test(entry.name) ||
-            entries.length >= 50000
-          )
-            throw new Error('Invalid V2 catalog');
-          const bytes = await readBounded(join(root, entry.name), pageBytes);
-          const { sequence, capturedAt, kind, complete } = readRoot(
-            this.host.verificationKey,
-            bytes,
-            this.name,
-            Number(entry.name.slice(9)),
-          );
-          entries.push({
-            sequence,
-            capturedAt,
-            preUpdate: kind === 'pre-update',
-            complete,
-            hash: digest(bytes),
-          });
-        }
-        return entries;
+        return !!(await findComplete(root, this.name, this.host.verificationKey, signal));
       });
     } catch (error) {
-      if (!entered && (error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      if (!entered && (error as NodeJS.ErrnoException).code === 'ENOENT') return false;
       throw error;
     }
+  }
+
+  async catalog() {
+    return location(this.base, this.name, false, async (root) => {
+      const entries = [];
+      for await (const entry of await opendir(root + '/.')) {
+        if (!entry.name.startsWith('snapshot-')) continue;
+        if (
+          !entry.isFile() ||
+          !/^snapshot-[1-9][0-9]{0,15}$/.test(entry.name) ||
+          entries.length >= 50000
+        )
+          throw new Error('Invalid V2 catalog');
+        const bytes = await readBounded(join(root, entry.name), pageBytes);
+        const { sequence, capturedAt, kind, complete } = readRoot(
+          this.host.verificationKey,
+          bytes,
+          this.name,
+          Number(entry.name.slice(9)),
+        );
+        entries.push({
+          sequence,
+          capturedAt,
+          preUpdate: kind === 'pre-update',
+          complete,
+          hash: digest(bytes),
+        });
+      }
+      return entries;
+    });
   }
 
   // Only signed incomplete roots participate in this independent window.
@@ -480,6 +496,6 @@ export class CompactStore {
         });
       db.exec('DELETE FROM pages WHERE id NOT IN (SELECT id FROM live); DROP TABLE temp.live');
       return removed;
-    });
+    }, !policy);
   }
 }
