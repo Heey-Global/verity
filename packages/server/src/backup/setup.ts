@@ -66,6 +66,11 @@ export class BackupSetup {
     if (this.busy) throw new Error('Backup setup is already in progress');
     this.pending = undefined;
   }
+  /** The offered key arrived in the clear, which a later confirmation cannot undo. */
+  expose(recoveryKey: string): void {
+    if (this.pending && recoveryKeyProof(this.pending.id, recoveryKey) === this.pending.proof)
+      this.pending.sealed = false;
+  }
   async confirm(
     id: string,
     confirmation: BackupKeyConfirmation,
@@ -85,8 +90,7 @@ export class BackupSetup {
         );
       if (typeof confirmation === 'string') {
         await confirmRecoveryKey(confirmation, candidate.host);
-        // The key came back in the clear, which a later retry with a proof cannot undo.
-        candidate.sealed = false;
+        this.expose(confirmation);
       } else if (
         !/^[0-9a-f]{64}$/.test(confirmation.proof) ||
         !timingSafeEqual(

@@ -90,7 +90,14 @@ describe('setup offers', () => {
       retried.confirm(again.id, key, () => Promise.reject(new Error('disk'))),
     ).rejects.toThrow('disk');
     await retried.confirm(again.id, { proof: recoveryKeyProof(again.id, key) }, commit);
-    expect(commits).toEqual([false, false, false]);
+    // Nor does it matter whether the attempt got as far as the confirmation.
+    const refused = setup();
+    const third = await refused.begin(app.publicKey);
+    const sent = openRecoveryKey(app, 'offer', third.id, third.sealedRecoveryKey!);
+    refused.expose('another key');
+    refused.expose(sent);
+    await refused.confirm(third.id, { proof: recoveryKeyProof(third.id, sent) }, commit);
+    expect(commits).toEqual([false, false, false, false]);
   });
 });
 

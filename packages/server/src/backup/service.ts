@@ -321,6 +321,7 @@ export class BackupService {
     });
   }
   async confirmSetup(id: string, confirmation: BackupKeyConfirmation): Promise<void> {
+    if (typeof confirmation === 'string') await this.exposeKey(confirmation);
     return this.run(() =>
       this.setup.confirm(id, confirmation, async (host, sealed) => {
         await mkdir(this.state.root, { recursive: true, mode: 0o700 });
@@ -410,7 +411,6 @@ export class BackupService {
     });
   }
   async confirmKeyReplacement(id: string, confirmation: BackupKeyConfirmation): Promise<void> {
-    // Outside the lock: a busy service refuses the retry, but the key was sent all the same.
     if (typeof confirmation === 'string') await this.exposeKey(confirmation);
     return this.run(async () => {
       const pending = await this.replacement.load();
@@ -638,8 +638,13 @@ export class BackupService {
       this.preUpdateStarted = null;
     }
   }
-  /** An app from before ADR 0041 just sent this key in the clear. */
+  /**
+   * An app from before ADR 0041 just sent this key in the clear. Called before taking the
+   * operation lock: a busy service refuses the request, but the key was sent all the same.
+   */
   private async exposeKey(recoveryKey: string): Promise<void> {
+    this.setup.expose(recoveryKey);
+    this.replacementSetup.expose(recoveryKey);
     const pending = await this.replacement.load();
     for (const state of [
       await this.state.load(),
