@@ -214,6 +214,42 @@ describe('local network guard', () => {
     expect(sync).toHaveBeenCalledTimes(3);
   });
 
+  it('starts a guard container that disappeared again within one run', async () => {
+    const root = dataRoot();
+    const startContainer = vi.fn(() => Promise.resolve());
+    const guard = createLocalNetworkGuard({
+      docker: {
+        listNetworks: () => Promise.resolve([]),
+        listContainers: () =>
+          Promise.resolve([
+            {
+              id: 'g1',
+              names: ['verity-local-network-guard'],
+              labels: guardContainerSpec({ image: 'server', dataVolume: 'verity-data', gid: 1 })
+                .labels,
+            },
+          ]),
+        inspectContainer: () => Promise.resolve({ id: 'g1', running: false, image: 'server' }),
+        startContainer,
+      } as never,
+      policies: {
+        policies: () => Promise.resolve(new Map()),
+        requestFromSandbox: () => Promise.resolve({ covered: true }),
+      },
+      dataVolume: 'verity-data',
+      dataVolumeRoot: root,
+      image: () => Promise.resolve('server'),
+      gid: 1,
+      log: { warn: vi.fn(), info: vi.fn() },
+      wait: () => Promise.resolve(),
+    });
+    guards.push(guard);
+    // Nothing listens on the control socket here, so every try fails after the start.
+    await guard.refresh();
+    expect(guard.status()).toBe('open');
+    expect(startContainer.mock.calls.length).toBeGreaterThan(1);
+  });
+
   it('reports a failing block once, not on every run', async () => {
     const { guard, sync, warn } = setup();
     sync.mockRejectedValue(new Error('nft failed'));

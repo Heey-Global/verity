@@ -272,13 +272,14 @@ export function createLocalNetworkGuard(options: {
         return;
       } catch (error) {
         const problem = error instanceof Error ? error.message : 'unknown';
+        // The container itself may be gone; the next try starts it again.
+        ready = false;
         // A guard that just started needs a moment to open its socket.
         if (index < tries && !closed) {
           await wait(500);
           continue;
         }
         status = 'open';
-        ready = false;
         if (problem !== lastProblem)
           options.log.warn(
             { err: error },
