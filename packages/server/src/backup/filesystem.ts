@@ -1,4 +1,4 @@
-import { BackupFileChangedError } from './capture-errors.js';
+import { BackupFileChangedError, BackupPathError } from './capture-errors.js';
 import { constants } from 'node:fs';
 import { lstat, open, opendir, readlink, type FileHandle } from 'node:fs/promises';
 import { posix } from 'node:path';
@@ -102,8 +102,10 @@ export async function* captureTree(
       if (++count > (options.compactRestore ? 100_000_000 : 50000))
         throw new Error('Backup path count exceeds limit');
       const path = posix.join(prefix, entry.name);
-      validateBackupPath(path);
       try {
+        // Inside, so that one such name costs its own checkout and not the whole backup.
+        validateBackupPath(path);
+        if (entry.name.includes('\uFFFD')) throw new BackupPathError();
         const fdPath = relative(parent, entry.name);
         const info = await lstat(fdPath, { bigint: true });
         if (entry.name === '.git' && options.onGit) {
@@ -205,10 +207,11 @@ export async function* captureTree(
             sizeBytes: info.size,
             unstable: () => unstable,
           };
-        } else if (!info.isSocket()) {
-          // Sockets are regenerable control state; device nodes/FIFOs must never block the Server.
-          throw new Error('Unsupported special file in backup scope');
-        } else options.onExcluded(path, 0n);
+        } else {
+          // Sockets, FIFOs and device nodes hold no data of their own and are never opened:
+          // reading one could block the Server. Without them the rest is still complete.
+          options.onExcluded(path, 0n);
+        }
       } catch (error) {
         if (!options.onSourceFailure) throw error;
         options.onSourceFailure(path, error);
