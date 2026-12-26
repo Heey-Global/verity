@@ -54,7 +54,10 @@ if [ "${ARTIFACT_ONLY:-false}" != true ]; then
   require_release_labels false true
 
   publish_status=0
-  gh release edit "$TAG" --draft=false --prerelease=false --latest=false || publish_status=$?
+  # The Server is the component people install, so only its production release
+  # carries GitHub's "Latest" badge. The caller has already refused versions
+  # older than the current stable channel.
+  gh release edit "$TAG" --draft=false --prerelease=false --latest=true || publish_status=$?
   lookup_status=0
   is_draft="$(gh release view "$TAG" --json isDraft --jq '.isDraft')" || lookup_status=$?
   if [ "$lookup_status" -ne 0 ]; then

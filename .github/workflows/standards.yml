@@ -27,5 +27,6 @@ jobs:
     uses: Heey-Global/.github/.github/workflows/standards.yml@0ea4d78758eaa85bad5b7bfcb49a7d3176db795a # v1.0.0
     with:
       dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+      latest-component: root
       exceptions: |
         release-please: server releases keep plain vX.Y.Z tags for existing installations

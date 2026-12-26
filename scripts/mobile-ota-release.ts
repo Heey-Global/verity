@@ -1126,7 +1126,7 @@ function finishRelease(candidate: Artifact, staging = false) {
         candidate.tag,
         '--prerelease',
         '--title',
-        `Mobile ${candidate.version} (OTA)`,
+        candidate.tag,
         '--notes-file',
         notesFile,
         '--latest=false',
@@ -1140,7 +1140,7 @@ function finishRelease(candidate: Artifact, staging = false) {
       candidate.tag,
       '--draft',
       '--title',
-      `Mobile ${candidate.version} (OTA)`,
+      candidate.tag,
       '--notes-file',
       notesFile,
       '--latest=false',
@@ -1148,6 +1148,9 @@ function finishRelease(candidate: Artifact, staging = false) {
   gh(
     'release',
     'edit',
+    candidate.tag,
+    // Releases staged before titles followed the tag are corrected here.
+    '--title',
     candidate.tag,
     '--draft=false',
     `--prerelease=${staging}`,

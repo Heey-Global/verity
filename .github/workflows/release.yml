@@ -915,7 +915,7 @@ jobs:
             jq -e '(.isDraft | type) == "boolean" and (.isPrerelease | type) == "boolean"' <<< "$state" >/dev/null || return 1
             # A retry must preserve a production release approved in the meantime.
             if jq -e '.isDraft or .isPrerelease' <<< "$state" >/dev/null; then
-              gh release edit "$MOBILE_TAG" --draft=false --prerelease=true --latest=false
+              gh release edit "$MOBILE_TAG" --title "$MOBILE_TAG" --draft=false --prerelease=true --latest=false
             fi
           }
           # Artifact-only bridges have no release-please PR; publish their pinned
@@ -1235,7 +1235,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]; then
-            gh release edit "$TAG" --draft=false --latest=false
+            gh release edit "$TAG" --title "$TAG" --draft=false --latest=false
           fi
 
   self-update-gate:
