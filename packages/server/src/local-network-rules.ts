@@ -43,7 +43,7 @@ export interface LocalNetworkState {
   builds: string[];
   /** Name servers build steps query directly; the guard reads them from its host. */
   buildResolvers: string[];
-  /** Name servers an administrator configured for sandboxes instead of Docker's resolver. */
+  /** Name servers sandboxes may query: the configured ones, Docker's and the host's. */
   sandboxResolvers: string[];
   allowed: LocalNetworkAllowance[];
 }
@@ -102,7 +102,7 @@ export function parseLocalNetworkState(value: unknown): LocalNetworkState {
     sandboxes: listOf(value.sandboxes, isBridge, MAX_NETWORKS),
     builds: listOf(value.builds, isBridge, MAX_NETWORKS),
     buildResolvers: listOf(value.buildResolvers ?? [], isAddress, 16),
-    sandboxResolvers: listOf(value.sandboxResolvers ?? [], isAddress, 32),
+    sandboxResolvers: listOf(value.sandboxResolvers ?? [], isAddress, 48),
     allowed: listOf(value.allowed, isAllowance, MAX_ALLOWED),
   };
 }

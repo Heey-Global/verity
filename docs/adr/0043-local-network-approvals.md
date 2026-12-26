@@ -36,8 +36,9 @@ approval: private IPv4 and IPv6 addresses, `100.64.0.0/10`, and the Docker host 
   `/etc/verity-local-network` with a systemd unit that loads them before Docker.
 - **Removing a rule ends its connections.** A sandbox's outgoing packets are always checked;
   only replies to connections opened from outside pass without a rule.
-- **Configured name servers stay reachable.** Sandboxes may query the servers in
-  `VERITY_SANDBOX_DNS_SERVERS` and in `dns` of `/etc/docker/daemon.json`, and image build steps the host's own, on port 53 only.
+- **Name servers stay reachable**, on port 53 only: the host's own for sandboxes and image
+  build steps, and for sandboxes also those in `VERITY_SANDBOX_DNS_SERVERS` and in `dns` of
+  `/etc/docker/daemon.json`.
 - **Image build steps are covered too**, without the option to ask for an approval.
 - **A missing block is visible, not fatal.** If the guard cannot run, sandboxes still start.
   The Sandbox and Network pages then say that the local network is open, and the Server logs

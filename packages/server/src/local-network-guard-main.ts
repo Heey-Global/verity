@@ -112,7 +112,7 @@ async function writeBootRules(state: LocalNetworkState): Promise<boolean> {
  * The name servers a build step uses. BuildKit takes the host's resolver file, or systemd's
  * own list when that file only names the local stub, and hands it to the step unchanged.
  */
-async function buildResolvers(): Promise<string[]> {
+async function hostResolvers(): Promise<string[]> {
   const host = process.env.VERITY_LOCAL_NETWORK_HOST_ROOT;
   if (host === undefined) return [];
   for (const path of ['etc/resolv.conf', 'run/systemd/resolve/resolv.conf']) {
@@ -184,10 +184,13 @@ const server = createServer((request, response) => {
   request.on('end', () => {
     const run = queue.then(async () => {
       const sent = parseLocalNetworkState(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      const hostServers = await hostResolvers();
       const state = {
         ...sent,
-        buildResolvers: await buildResolvers(),
-        sandboxResolvers: [...sent.sandboxResolvers, ...(await daemonResolvers())],
+        buildResolvers: hostServers,
+        // Docker before 26 sends a container's queries to the host's servers from the
+        // container's own network, so sandboxes need them as well.
+        sandboxResolvers: [...sent.sandboxResolvers, ...(await daemonResolvers()), ...hostServers],
       };
       const attempts = await apply(state);
       // A host that cannot take the boot unit is still guarded now; the Server reports the gap.

@@ -319,6 +319,7 @@ def main():
     settings.write_text(json.dumps({**original, 'dns': [DAEMON_DNS]}))
     guard.sync()
     check('the name server from daemon.json is reachable', run(lookup, check=False) == LAN)
+    settings.write_text(json.dumps(original))
     same = run(['docker', 'exec', sandbox, 'python3', '-c', f'import socket; socket.create_connection(("{peer}", 8000), 3); print("ok")'], check=False)
     check('containers of one project network reach each other', same == 'ok')
     for index in range(len(runtimes)):
@@ -345,10 +346,11 @@ def main():
     output = hold(sandbox).communicate(timeout=90)[0].split()
     check('a one-time approval ends by itself', output[:1] == ['ok'] and output[-1:] == ['ended'] and time.time() - began < 25, f'{len(output) - 1} messages')
 
-    guard.sync(allowed=[], sandboxResolvers=[LAN])
-    expect(sandbox, 'configured name server', {f'{LAN}@53': True, lan: False})
+    # Docker before 26 queries the host's name server from the container's own network.
+    guard.sync(allowed=[], sandboxResolvers=[DAEMON_DNS])
+    expect(sandbox, 'configured name servers', {f'{LAN}@53': True, f'{DAEMON_DNS}@53': True, lan: False})
     guard.sync(sandboxResolvers=[])
-    expect(sandbox, 'other name server', {f'{LAN}@53': False})
+    expect(sandbox, 'other name server', {f'{DAEMON_DNS}@53': False})
     # The very change that replaces the rules must still report what they refused.
     expect(sandbox, 'before a change', {f'{TEN}@9000': False})
     check('a changed rule does not lose refused attempts', any(
