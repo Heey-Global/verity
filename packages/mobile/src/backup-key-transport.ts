@@ -52,7 +52,11 @@ export interface RecoveryKeyTransportKey {
 export function createRecoveryKeyTransportKey(randomBytes: RandomBytes): RecoveryKeyTransportKey {
   const seed = freshSeed(randomBytes, 32);
   const { publicKey, secretKey } = XWing.keygen(seed);
-  return { publicKey: toBase64(publicKey), secretKey: Uint8Array.from(secretKey) };
+  // The seed is the secret key itself, so only the copy the caller wipes may remain.
+  const key = { publicKey: toBase64(publicKey), secretKey: Uint8Array.from(secretKey) };
+  secretKey.fill(0);
+  seed.fill(0);
+  return key;
 }
 
 export function openRecoveryKey(
