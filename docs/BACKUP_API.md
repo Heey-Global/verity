@@ -14,16 +14,22 @@ use `Cache-Control: no-store`.
 | --- | --- | --- |
 | `GET /api/backups/status` | None | Availability and, when available, configuration status |
 | `POST /api/backups/start` | `{}` | `202` with `{ startedAt }` after reservation |
-| `POST /api/backups/setup` | None | `{ id, recoveryKey, expiresAt }` |
-| `POST /api/backups/setup/confirm` | `{ id, recoveryKey }` | `{ ok: true }` |
+| `POST /api/backups/setup` | `{ sealTo? }` | `{ id, sealedRecoveryKey, expiresAt }`, or `recoveryKey` without `sealTo` |
+| `POST /api/backups/setup/confirm` | `{ id, proof }` or `{ id, recoveryKey }` | `{ ok: true }` |
 | `POST /api/backups/setup/cancel` | None | `{ ok: true }` |
-| `POST /api/backups/key-replacement` | `{ reason: "lost" \| "exposed" }` | `{ id, recoveryKey, expiresAt }` |
-| `POST /api/backups/key-replacement/confirm` | `{ id, recoveryKey }` | `{ ok: true }` |
+| `POST /api/backups/key-replacement` | `{ reason: "lost" \| "exposed", sealTo? }` | As for setup |
+| `POST /api/backups/key-replacement/confirm` | `{ id, proof }` or `{ id, recoveryKey }` | `{ ok: true }` |
 | `POST /api/backups/key-replacement/cancel` | None | `{ ok: true }` |
 | `PATCH /api/backups/policy` | `{ paused?: boolean, intervalMs?: number }` | `{ ok: true }` |
-| `POST /api/backups/probes` | `{ recoveryKey }` | `202` with a key-free job record |
+| `POST /api/backups/probes/key` | `{}` | `{ id, publicKey, expiresAt }`, for one restore test |
+| `POST /api/backups/probes` | `{ keyId, sealed }` or `{ recoveryKey }` | `202` with a key-free job record |
 | `GET /api/backups/probes/:id` | None | Current or most recent job record |
 | `POST /api/backups/probes/:id/cancel` | None | Job record after requesting cancellation |
+
+Clients seal the recovery key as described in
+[ADR 0041](adr/0041-sealed-recovery-key-transfer.md). The forms with a plain
+`recoveryKey` remain for older apps. Status reports `sealedKey: true` while the
+current key only ever travelled sealed.
 
 Policy changes require at least one field. `intervalMs` is an integer from
 3,600,000 (hourly) through 86,400,000 (daily); the default is six hours. Omitted

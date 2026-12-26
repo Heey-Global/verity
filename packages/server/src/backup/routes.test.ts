@@ -31,6 +31,10 @@ it('checks current administrator authority on every registered backup route', as
     cancelKeyReplacement: vi.fn(async () => undefined),
     startManual: vi.fn(async (): Promise<number | 'busy' | 'space' | 'unconfigured'> => 123),
     setPolicy: vi.fn(async () => undefined),
+    createProbeKey: vi.fn(() => ({ id: randomUUID(), publicKey: '', expiresAt: 1 })),
+    startSealedProbe: vi.fn(async () => {
+      throw new Error('unused');
+    }),
     startProbe: vi.fn(async () => {
       throw new Error('not configured');
     }),
@@ -152,7 +156,7 @@ it('checks current administrator authority on every registered backup route', as
         })
       ).statusCode,
     ).toBe(200);
-    expect(service.beginKeyReplacement).toHaveBeenCalledWith('exposed');
+    expect(service.beginKeyReplacement).toHaveBeenCalledWith('exposed', undefined);
     expect(
       (
         await app.inject({
@@ -208,6 +212,10 @@ it('requires installer resources, validates input and never echoes recovery mate
     cancelKeyReplacement: vi.fn(async () => undefined),
     startManual: vi.fn(async (): Promise<number | 'busy' | 'space' | 'unconfigured'> => 123),
     setPolicy: vi.fn(async () => undefined),
+    createProbeKey: vi.fn(() => ({ id: randomUUID(), publicKey: '', expiresAt: 1 })),
+    startSealedProbe: vi.fn(async () => {
+      throw new Error('unused');
+    }),
     startProbe: vi.fn(async () => {
       throw new Error('not configured');
     }),
@@ -302,6 +310,10 @@ it('starts, polls and cancels probe jobs with current admin checks and safe fail
     cancelKeyReplacement: vi.fn(async () => undefined),
     startManual: vi.fn(async (): Promise<number | 'busy' | 'space' | 'unconfigured'> => 123),
     setPolicy: vi.fn(async () => undefined),
+    createProbeKey: vi.fn(() => ({ id: randomUUID(), publicKey: '', expiresAt: 1 })),
+    startSealedProbe: vi.fn(async () => {
+      throw new Error('unused');
+    }),
     startProbe: vi.fn(async () => job),
     probeStatus: vi.fn((requested) => (requested === id ? job : null)),
     cancelProbe: vi.fn(async () => ({ ...job, status: 'cancelling' as const })),
@@ -385,6 +397,60 @@ it('reports an expired key offer distinctly so clients start over instead of ret
       expect(response.json()).toEqual({ error: 'backup key offer expired' });
       expect(response.body).not.toContain(payload.recoveryKey);
     }
+  } finally {
+    await app.close();
+  }
+});
+
+it('passes sealed transfers through without a recovery key', async () => {
+  const app = Fastify();
+  const sealTo = Buffer.alloc(1216, 1).toString('base64');
+  const sealed = {
+    enc: Buffer.alloc(1120, 2).toString('base64'),
+    ciphertext: Buffer.alloc(48, 3).toString('base64'),
+  };
+  const id = randomUUID();
+  const service = {
+    beginSetup: vi.fn(async () => ({ id, sealedRecoveryKey: sealed, expiresAt: 1 })),
+    beginKeyReplacement: vi.fn(async () => ({ id, sealedRecoveryKey: sealed, expiresAt: 1 })),
+    confirmSetup: vi.fn(async () => undefined),
+    confirmKeyReplacement: vi.fn(async () => undefined),
+    createProbeKey: vi.fn(() => ({ id, publicKey: sealTo, expiresAt: 1 })),
+    startSealedProbe: vi.fn(async () => ({ id })),
+    startProbe: vi.fn(),
+  };
+  registerBackupRoutes(app, {
+    userId: () => 'admin',
+    isAdministrator: () => Promise.resolve(true),
+    service: service as never,
+  });
+  const post = (path: string, payload: object) =>
+    app.inject({ method: 'POST', url: `/api/backups${path}`, payload });
+  try {
+    expect((await post('/setup', { sealTo })).json()).toEqual({
+      id,
+      sealedRecoveryKey: sealed,
+      expiresAt: 1,
+    });
+    expect(service.beginSetup).toHaveBeenCalledWith(sealTo);
+    await post('/key-replacement', { reason: 'lost', sealTo });
+    expect(service.beginKeyReplacement).toHaveBeenCalledWith('lost', sealTo);
+    const proof = 'ab'.repeat(32);
+    await post('/setup/confirm', { id, proof });
+    await post('/key-replacement/confirm', { id, proof });
+    expect(service.confirmSetup).toHaveBeenCalledWith(id, { proof });
+    expect(service.confirmKeyReplacement).toHaveBeenCalledWith(id, { proof });
+    expect((await post('/probes/key', {})).json()).toMatchObject({ publicKey: sealTo });
+    expect((await post('/probes', { keyId: id, sealed })).statusCode).toBe(202);
+    expect(service.startSealedProbe).toHaveBeenCalledWith(id, sealed);
+    expect(service.startProbe).not.toHaveBeenCalled();
+    for (const [path, payload] of [
+      ['/setup', { sealTo: 'AAAA' }],
+      ['/setup/confirm', { id, proof: 'short' }],
+      ['/setup/confirm', { id, proof, recoveryKey: 'both' }],
+      ['/probes', { keyId: id, sealed: { ...sealed, enc: 'AAAA' } }],
+    ] as const)
+      expect((await post(path, payload)).statusCode).toBe(400);
   } finally {
     await app.close();
   }

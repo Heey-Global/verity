@@ -3,6 +3,11 @@ import { z } from 'zod';
 import { BackupLockBusyError } from './repository-lock.js';
 import type { BackupService } from './service.js';
 import { BackupSetupExpiredError } from './setup.js';
+import {
+  recoveryKeyProofSchema,
+  recoveryKeyTransportPublicKeySchema,
+  sealedRecoveryKeySchema,
+} from '@verity/secret-contracts';
 
 type BackupApi = Pick<
   BackupService,
@@ -16,6 +21,8 @@ type BackupApi = Pick<
   | 'cancelKeyReplacement'
   | 'setPolicy'
   | 'startProbe'
+  | 'createProbeKey'
+  | 'startSealedProbe'
   | 'probeStatus'
   | 'cancelProbe'
 >;
@@ -25,9 +32,15 @@ export interface BackupRouteDependencies {
   service?: BackupApi | undefined;
   unavailableReason?: () => 'installer-required' | 'runtime-unavailable';
 }
-const confirmation = z
-  .object({ id: z.string().uuid(), recoveryKey: z.string().min(1).max(4096) })
-  .strict();
+// Apps from before ADR 0041 return the key itself; later ones prove they hold it.
+const confirmation = z.union([
+  z.object({ id: z.string().uuid(), recoveryKey: z.string().min(1).max(4096) }).strict(),
+  z.object({ id: z.string().uuid(), proof: recoveryKeyProofSchema }).strict(),
+]);
+const confirmed = (body: z.infer<typeof confirmation>) =>
+  'proof' in body ? { proof: body.proof } : body.recoveryKey;
+const sealTo = recoveryKeyTransportPublicKeySchema.optional();
+const setupRequest = z.object({ sealTo }).optional();
 const policy = z
   .object({
     paused: z.boolean().optional(),
@@ -35,7 +48,10 @@ const policy = z
   })
   .strict()
   .refine((value) => value.paused !== undefined || value.intervalMs !== undefined);
-const probeRequest = z.object({ recoveryKey: z.string().min(1).max(4096) }).strict();
+const probeRequest = z.union([
+  z.object({ recoveryKey: z.string().min(1).max(4096) }).strict(),
+  z.object({ keyId: z.string().uuid(), sealed: sealedRecoveryKeySchema }).strict(),
+]);
 const probeId = z.object({ id: z.string().uuid() }).strict();
 
 export function registerBackupRoutes(app: FastifyInstance, deps: BackupRouteDependencies): void {
@@ -87,14 +103,16 @@ export function registerBackupRoutes(app: FastifyInstance, deps: BackupRouteDepe
         return reply.code(503).send({ error: 'backup start unavailable' });
       }
     });
-    app.post('/api/backups/setup', { bodyLimit: 16384 }, async (_request, reply) =>
-      execute(reply, () => deps.service!.beginSetup()),
-    );
+    app.post('/api/backups/setup', { bodyLimit: 16384 }, async (request, reply) => {
+      const body = setupRequest.safeParse(request.body ?? undefined);
+      if (!body.success) return reply.code(400).send({ error: 'invalid backup setup' });
+      return execute(reply, () => deps.service!.beginSetup(body.data?.sealTo));
+    });
     app.post('/api/backups/setup/confirm', { bodyLimit: 16384 }, async (request, reply) => {
       const body = confirmation.safeParse(request.body);
       if (!body.success) return reply.code(400).send({ error: 'invalid backup confirmation' });
       return execute(reply, async () => {
-        await deps.service!.confirmSetup(body.data.id, body.data.recoveryKey);
+        await deps.service!.confirmSetup(body.data.id, confirmed(body.data));
         return { ok: true };
       });
     });
@@ -106,11 +124,13 @@ export function registerBackupRoutes(app: FastifyInstance, deps: BackupRouteDepe
     );
     app.post('/api/backups/key-replacement', { bodyLimit: 16384 }, async (request, reply) => {
       const body = z
-        .object({ reason: z.enum(['lost', 'exposed']) })
+        .object({ reason: z.enum(['lost', 'exposed']), sealTo })
         .strict()
         .safeParse(request.body);
       if (!body.success) return reply.code(400).send({ error: 'invalid replacement request' });
-      return execute(reply, () => deps.service!.beginKeyReplacement(body.data.reason));
+      return execute(reply, () =>
+        deps.service!.beginKeyReplacement(body.data.reason, body.data.sealTo),
+      );
     });
     app.post(
       '/api/backups/key-replacement/confirm',
@@ -121,9 +141,9 @@ export function registerBackupRoutes(app: FastifyInstance, deps: BackupRouteDepe
         if (!body.success) return reply.code(400).send({ error: 'invalid backup confirmation' });
         return execute(reply, async () => {
           try {
-            await deps.service!.confirmKeyReplacement(body.data.id, body.data.recoveryKey);
+            await deps.service!.confirmKeyReplacement(body.data.id, confirmed(body.data));
           } finally {
-            body.data.recoveryKey = '';
+            if ('recoveryKey' in body.data) body.data.recoveryKey = '';
           }
           return { ok: true };
         });
@@ -146,14 +166,20 @@ export function registerBackupRoutes(app: FastifyInstance, deps: BackupRouteDepe
         return { ok: true };
       });
     });
+    app.post('/api/backups/probes/key', { bodyLimit: 1024 }, async (_request, reply) =>
+      execute(reply, () => Promise.resolve().then(() => deps.service!.createProbeKey())),
+    );
     app.post('/api/backups/probes', { bodyLimit: 16384 }, async (request, reply) => {
       const body = probeRequest.safeParse(request.body);
       // Do not retain the submitted secret in the request object after dispatch.
       request.body = undefined;
       if (!body.success) return reply.code(400).send({ error: 'invalid probe request' });
       return execute(reply, async () => {
-        const pending = deps.service!.startProbe(body.data.recoveryKey);
-        body.data.recoveryKey = '';
+        const pending =
+          'sealed' in body.data
+            ? deps.service!.startSealedProbe(body.data.keyId, body.data.sealed)
+            : deps.service!.startProbe(body.data.recoveryKey);
+        if ('recoveryKey' in body.data) body.data.recoveryKey = '';
         const job = await pending;
         reply.code(202);
         return job;

@@ -8,6 +8,7 @@ import {
   type BackupStatus,
   type VerityClient,
 } from '@verity/mobile';
+import { getRandomBytes } from 'expo-crypto';
 import { router, type Href } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
@@ -97,7 +98,7 @@ function BackupView({ client }: { client: VerityClient }) {
     setBusy(true);
     setError(undefined);
     void client
-      .beginBackupSetup()
+      .beginBackupSetup(getRandomBytes)
       .then((offer) => {
         // The operator left while the key was being generated.
         if (left.current) {

@@ -92,7 +92,10 @@ import {
   requestBackupStart,
   backupProbeJobSchema,
   requestBackupStatus,
-  backupKeyOfferSchema,
+  backupKeyConfirmation,
+  requestBackupKeyOffer,
+  requestBackupProbe,
+  type RandomBytes,
   type BackupKeyOffer,
   type BackupProbeJob,
   type BackupStatus,
@@ -3970,30 +3973,28 @@ export class VerityClient {
   async startBackupNow(): Promise<{ startedAt: number }> {
     return requestBackupStart(this.send);
   }
-  async beginBackupSetup(): Promise<BackupKeyOffer> {
-    return backupKeyOfferSchema.parse(await this.backupPost('/api/backups/setup'));
+  /** `randomBytes` must be secure: the new key travels sealed for a key made from it. */
+  async beginBackupSetup(randomBytes: RandomBytes): Promise<BackupKeyOffer> {
+    return requestBackupKeyOffer(this.backupPosts, '/api/backups/setup', {}, randomBytes);
   }
-  /** Sends back the key the app was given; Verity keeps no copy of it. */
   async confirmBackupSetup(offer: BackupKeyOffer): Promise<void> {
-    await this.backupCommand('/api/backups/setup/confirm', {
-      id: offer.id,
-      recoveryKey: offer.recoveryKey,
-    });
+    await this.backupCommand('/api/backups/setup/confirm', backupKeyConfirmation(offer));
   }
   async cancelBackupSetup(): Promise<void> {
     await this.backupCommand('/api/backups/setup/cancel');
   }
   /** Always the "lost" replacement: older snapshots stay readable with the old key. */
-  async beginBackupKeyReplacement(): Promise<BackupKeyOffer> {
-    return backupKeyOfferSchema.parse(
-      await this.backupPost('/api/backups/key-replacement', { reason: 'lost' }),
+  async beginBackupKeyReplacement(randomBytes: RandomBytes): Promise<BackupKeyOffer> {
+    const lost = { reason: 'lost' };
+    return requestBackupKeyOffer(
+      this.backupPosts,
+      '/api/backups/key-replacement',
+      lost,
+      randomBytes,
     );
   }
   async confirmBackupKeyReplacement(offer: BackupKeyOffer): Promise<void> {
-    await this.backupCommand('/api/backups/key-replacement/confirm', {
-      id: offer.id,
-      recoveryKey: offer.recoveryKey,
-    });
+    await this.backupCommand('/api/backups/key-replacement/confirm', backupKeyConfirmation(offer));
   }
   async cancelBackupKeyReplacement(): Promise<void> {
     await this.backupCommand('/api/backups/key-replacement/cancel');
@@ -4005,10 +4006,8 @@ export class VerityClient {
       body: JSON.stringify(policy),
     });
   }
-  async startBackupProbe(recoveryKey: string): Promise<BackupProbeJob> {
-    return backupProbeJobSchema.parse(
-      await this.backupPost('/api/backups/probes', { recoveryKey }),
-    );
+  async startBackupProbe(recoveryKey: string, randomBytes: RandomBytes): Promise<BackupProbeJob> {
+    return requestBackupProbe(this.backupPosts, recoveryKey, randomBytes);
   }
   async getBackupProbe(id: string): Promise<BackupProbeJob> {
     const res = await this.request(`/api/backups/probes/${encodeURIComponent(id)}`, {
@@ -4029,6 +4028,7 @@ export class VerityClient {
       body: JSON.stringify(body),
     });
   }
+  private readonly backupPosts = (path: string, body: object) => this.backupPost(path, body);
   private async backupPost(path: string, body: object = {}): Promise<unknown> {
     const res = await this.backupCommand(path, body);
     return res.json();

@@ -34,7 +34,10 @@ import {
   nextAttemptAt,
   validateScheduleState,
 } from './scheduler.js';
-import { BackupSetup } from './setup.js';
+import { BackupSetup, type BackupKeyConfirmation, type BackupKeyOffer } from './setup.js';
+import { ProbeTransportKeys, SealedKeyRecord } from './key-delivery.js';
+import { confirmRecoveryKey } from './crypto.js';
+import type { SealedRecoveryKey } from '@verity/secret-contracts';
 import type { SafeKeyEscrowStatus, SafeKeyEscrowSync } from './safe-key-escrow.js';
 import { BackupKeyReplacement, type ReplacementReason } from './key-replacement.js';
 import { retireBackupIdentity } from './identity-request.js';
@@ -80,6 +83,8 @@ export class BackupService {
   private readonly setup: BackupSetup;
   private readonly replacementSetup: BackupSetup;
   private readonly replacement: BackupKeyReplacement;
+  private readonly sealedKey: SealedKeyRecord;
+  private readonly probeKeys = new ProbeTransportKeys();
   private replacementReason: ReplacementReason | undefined;
   private readonly scheduler: BackupScheduler;
   private readonly shutdown = new AbortController();
@@ -106,6 +111,7 @@ export class BackupService {
     this.setup = new BackupSetup(configured, Date.now, false, supportsHybrid);
     this.replacementSetup = new BackupSetup(configured, Date.now, true, supportsHybrid);
     this.replacement = new BackupKeyReplacement(state);
+    this.sealedKey = new SealedKeyRecord(state.root);
     this.scheduler = new BackupScheduler({
       shutdown: this.shutdown.signal,
       load: async () => (await this.configured()).schedule,
@@ -304,17 +310,20 @@ export class BackupService {
       .catch(() => undefined);
     return work;
   }
-  async beginSetup(): Promise<{ id: string; recoveryKey: string; expiresAt: number }> {
-    return this.run(() => this.setup.begin());
+  beginSetup(): Promise<{ id: string; recoveryKey: string; expiresAt: number }>;
+  beginSetup(sealTo: string | undefined): Promise<BackupKeyOffer>;
+  async beginSetup(sealTo?: string): Promise<BackupKeyOffer> {
+    return this.run(() => this.setup.begin(sealTo));
   }
   async cancelSetup(): Promise<void> {
     return this.run(() => {
       this.setup.cancel();
     });
   }
-  async confirmSetup(id: string, recoveryKey: string): Promise<void> {
+  async confirmSetup(id: string, confirmation: BackupKeyConfirmation): Promise<void> {
+    if (typeof confirmation === 'string') await this.exposeKey(confirmation);
     return this.run(() =>
-      this.setup.confirm(id, recoveryKey, async (host) => {
+      this.setup.confirm(id, confirmation, async (host, sealed) => {
         await mkdir(this.state.root, { recursive: true, mode: 0o700 });
         await withRepositoryLock(join(this.state.root, 'setup.lock'), async () => {
           if (await this.state.load()) throw new Error('Backups are already configured');
@@ -356,7 +365,10 @@ export class BackupService {
           await this.repository(current).initialize();
           await registerBackupGeneration(this.state.root, current);
           await this.identity(current, this.shutdown.signal);
+          await this.sealedKey.settle(current, sealed());
           await this.state.create(current);
+          // From here on exposeKey finds the state; this covers the time before.
+          if (!sealed()) await this.sealedKey.revoke(current);
           await this.options.store.setBackupJournaling(true);
         });
         this.escrowSafeKeyAfterCommit();
@@ -374,14 +386,19 @@ export class BackupService {
     if (current)
       await this.options.safeKeyEscrow?.sync(current.host.recipient, current.keyGeneration);
   }
-  async beginKeyReplacement(
+  beginKeyReplacement(
     reason: ReplacementReason,
-  ): Promise<{ id: string; recoveryKey: string; expiresAt: number }> {
+  ): Promise<{ id: string; recoveryKey: string; expiresAt: number }>;
+  beginKeyReplacement(
+    reason: ReplacementReason,
+    sealTo: string | undefined,
+  ): Promise<BackupKeyOffer>;
+  async beginKeyReplacement(reason: ReplacementReason, sealTo?: string): Promise<BackupKeyOffer> {
     return this.run(async () => {
       if (reason !== 'lost' && reason !== 'exposed') throw new Error('Invalid replacement reason');
       const pending = await this.replacement.load();
       if (pending && !pending.complete) throw new Error('Confirmed replacement requires retry');
-      const candidate = await this.replacementSetup.begin();
+      const candidate = await this.replacementSetup.begin(sealTo);
       this.replacementReason = reason;
       return candidate;
     });
@@ -395,7 +412,8 @@ export class BackupService {
       this.replacementReason = undefined;
     });
   }
-  async confirmKeyReplacement(id: string, recoveryKey: string): Promise<void> {
+  async confirmKeyReplacement(id: string, confirmation: BackupKeyConfirmation): Promise<void> {
+    if (typeof confirmation === 'string') await this.exposeKey(confirmation);
     return this.run(async () => {
       const pending = await this.replacement.load();
       if (pending?.id === id) {
@@ -404,7 +422,7 @@ export class BackupService {
         return;
       }
       if (pending && !pending.complete) throw new Error('Confirmed replacement requires retry');
-      await this.replacementSetup.confirm(id, recoveryKey, async (host) => {
+      await this.replacementSetup.confirm(id, confirmation, async (host, sealed) => {
         const previous = await this.configured();
         if (!this.replacementReason) throw new Error('Replacement reason missing');
         await this.destination.assertWritable();
@@ -432,6 +450,7 @@ export class BackupService {
             failures: 0,
           },
         };
+        await this.sealedKey.settle(next, sealed());
         await this.replacement.save({
           format: 1,
           id,
@@ -440,6 +459,7 @@ export class BackupService {
           next,
           complete: false,
         });
+        if (!sealed()) await this.sealedKey.revoke(next);
         await this.resumeReplacement();
       });
       this.escrowSafeKeyAfterCommit();
@@ -621,9 +641,40 @@ export class BackupService {
       this.preUpdateStarted = null;
     }
   }
+  /**
+   * An app from before ADR 0041 just sent this key in the clear. Called before taking the
+   * operation lock: a busy service refuses the request, but the key was sent all the same.
+   */
+  private async exposeKey(recoveryKey: string): Promise<void> {
+    this.setup.expose(recoveryKey);
+    this.replacementSetup.expose(recoveryKey);
+    const pending = await this.replacement.load();
+    for (const state of [
+      await this.state.load(),
+      pending && !pending.complete ? pending.next : undefined,
+    ])
+      if (
+        state &&
+        (await this.sealedKey.covers(state)) &&
+        (await confirmRecoveryKey(recoveryKey, state.host).then(
+          () => true,
+          () => false,
+        ))
+      )
+        await this.sealedKey.revoke(state);
+  }
   async startProbe(recoveryKey: string): Promise<ProbeJob> {
     if (this.closed || !this.probes) throw new Error('Restore probe unavailable');
+    await this.exposeKey(recoveryKey);
     return this.probes.start(recoveryKey);
+  }
+  createProbeKey(): { id: string; publicKey: string; expiresAt: number } {
+    if (this.closed || !this.probes) throw new Error('Restore probe unavailable');
+    return this.probeKeys.create();
+  }
+  async startSealedProbe(keyId: string, sealed: SealedRecoveryKey): Promise<ProbeJob> {
+    if (this.closed || !this.probes) throw new Error('Restore probe unavailable');
+    return this.probes.start(this.probeKeys.open(keyId, sealed));
   }
   probeStatus(id: string): ProbeJob | null {
     return this.probes?.status(id) ?? null;
@@ -685,6 +736,8 @@ export class BackupService {
       nextAttemptAt: number | null;
     };
     keyGeneration?: number;
+    /** The current recovery key only ever travelled sealed (ADR 0041). */
+    sealedKey?: boolean;
     lastProbe?: BackupState['lastProbe'];
     probe?: ProbeJob | null;
     secretsKey?: SafeKeyEscrowStatus;
@@ -734,6 +787,7 @@ export class BackupService {
           attempt: startedAt === null ? attempt : undefined,
           capturing: startedAt !== null,
           keyGeneration: current.keyGeneration,
+          sealedKey: await this.sealedKey.covers(current),
           lastProbe: current.lastProbe,
           probe: this.probes?.status() ?? null,
           alerts: [
@@ -841,6 +895,7 @@ export class BackupService {
     if (this.timer) clearInterval(this.timer);
     this.shutdown.abort();
     this.probes?.abort();
+    this.probeKeys.clear();
     try {
       await Promise.allSettled([this.active, this.revocationActive, this.healthActive]);
     } finally {

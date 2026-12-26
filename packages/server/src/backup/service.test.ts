@@ -6,6 +6,12 @@ import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import {
+  createRecoveryKeyTransportKey,
+  openRecoveryKey,
+  recoveryKeyProof,
+  sealRecoveryKey,
+} from '@verity/vault';
 import { BackupService, type BackupServiceOptions } from './service.js';
 import { BackupSetupExpiredError } from './setup.js';
 import * as identityRequest from './identity-request.js';
@@ -28,6 +34,11 @@ vi.mock('node:fs/promises', async (originalImport) => {
     },
   };
 });
+
+/** A finished probe releases the operation lock a moment after its status changes. */
+async function retryBusy<T>(action: () => Promise<T>): Promise<T> {
+  return vi.waitFor(action, { timeout: 10000 });
+}
 
 it('commits only after identity confirmation, skips abandoned repositories and syncs revocations while paused', async () => {
   const root = await mkdtemp(join(tmpdir(), 'backup-service-'));
@@ -313,16 +324,49 @@ it('commits only after identity confirmation, skips abandoned repositories and s
       service!.confirmKeyReplacement(abandoned.id, abandoned.recoveryKey),
     ).rejects.toThrow('expired');
     expect(await readFile(join(root, 'backup-state/state'), 'utf8')).toBe(beforeReplacement);
-    const replacement = await service!.beginKeyReplacement('lost');
+    expect((await service!.status()).sealedKey).toBe(false);
+    const app = createRecoveryKeyTransportKey();
+    const sealedOffer = await service!.beginKeyReplacement('lost', app.publicKey);
+    const replacement = {
+      id: sealedOffer.id,
+      recoveryKey: openRecoveryKey(app, 'offer', sealedOffer.id, sealedOffer.sealedRecoveryKey!),
+    };
     helper.mockRejectedValueOnce(new Error('temporary publication failure'));
     await expect(
-      service!.confirmKeyReplacement(replacement.id, replacement.recoveryKey),
+      service!.confirmKeyReplacement(replacement.id, {
+        proof: recoveryKeyProof(replacement.id, replacement.recoveryKey),
+      }),
     ).rejects.toThrow('temporary publication failure');
     expect(await readFile(join(root, 'backup-state/state'), 'utf8')).toBe(beforeReplacement);
     expect(await readFile(join(root, 'backup-state/key-replacement'), 'utf8')).not.toContain(
       replacement.recoveryKey,
     );
     await expect(service!.cancelKeyReplacement()).rejects.toThrow('cannot be cancelled');
+    const evidence = join(root, 'backup-state/sealed-key-3');
+    const sealedEvidence = await readFile(evidence);
+    // Retrying the pending replacement with the key itself exposes it.
+    helper.mockRejectedValueOnce(new Error('temporary publication failure'));
+    await expect(
+      service!.confirmKeyReplacement(replacement.id, replacement.recoveryKey),
+    ).rejects.toThrow('temporary publication failure');
+    await expect(readFile(evidence)).rejects.toThrow('ENOENT');
+    await writeFile(evidence, sealedEvidence);
+    // Also when the service is busy and refuses the retry itself.
+    let release!: () => void;
+    helper.mockImplementationOnce(
+      () => new Promise((_, reject) => (release = () => reject(new Error('stopped')))),
+    );
+    const busy = expect(
+      service!.confirmKeyReplacement(replacement.id, { proof: 'unused' }),
+    ).rejects.toThrow('stopped');
+    await vi.waitFor(() => expect(release).toBeDefined());
+    await expect(
+      service!.confirmKeyReplacement(replacement.id, replacement.recoveryKey),
+    ).rejects.toThrow('already in progress');
+    await expect(readFile(evidence)).rejects.toThrow('ENOENT');
+    release();
+    await busy;
+    await writeFile(evidence, sealedEvidence);
     await service!.setPolicy({ paused: true, intervalMs: 7200000 });
     await service!.close();
     expect(unsubscribe).toHaveBeenCalledOnce();
@@ -332,6 +376,22 @@ it('commits only after identity confirmation, skips abandoned repositories and s
       keyGeneration: 3,
       repositoryNumber: 3,
     });
+    // The evidence outlives the interrupted publication and a sealed restore test, but not
+    // an older app that sends the key in the clear.
+    expect((await service!.status()).sealedKey).toBe(true);
+    const settled = (id: string) =>
+      expect.poll(() => service!.probeStatus(id)?.status, { timeout: 10000 }).not.toBe('running');
+    const probeKey = service!.createProbeKey();
+    const sealedProbe = await service!.startSealedProbe(
+      probeKey.id,
+      sealRecoveryKey(probeKey.publicKey, 'probe', probeKey.id, replacement.recoveryKey),
+    );
+    await settled(sealedProbe.id);
+    expect((await service!.status()).sealedKey).toBe(true);
+    await settled((await retryBusy(() => service!.startProbe(candidate.recoveryKey))).id);
+    expect((await service!.status()).sealedKey).toBe(true);
+    await settled((await retryBusy(() => service!.startProbe(replacement.recoveryKey))).id);
+    expect((await service!.status()).sealedKey).toBe(false);
     const laterEvent = {
       id: randomUUID(),
       deviceId: 'revoked-after-replacement',
