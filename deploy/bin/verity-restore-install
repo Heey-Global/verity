@@ -25,6 +25,7 @@ verity_restore_install() {
   if [[ -n $job_id && ! $(jq -er '.phase' "$job_file") =~ ^(accepted|aborted)$ ]]; then
     [[ -z $opt_restore_repository || $opt_restore_repository = "$(jq -er '.selection.repository' "$job_file")" ]] || die 'repository differs from the active restore checkpoint'
     [[ -z $opt_restore_snapshot || $opt_restore_snapshot = "$(jq -er '.selection.sequence' "$job_file")" ]] || die 'snapshot differs from the active restore checkpoint'
+    [[ -z ${opt_restore_format:-} || ${opt_restore_format:-} = "$(jq -er '.selection.format // 1' "$job_file")" ]] || die 'snapshot format differs from the active restore checkpoint'
     [[ -z $opt_restore_kind || $opt_restore_kind = "$(jq -er '.selection.kind' "$job_file")" ]] || die 'snapshot kind differs from the active restore checkpoint'
     [[ $opt_restore_new_identity != 1 || $(jq -er '.selection.newIdentity' "$job_file") = true ]] || die 'identity mode differs from the active restore checkpoint'
   fi
@@ -156,7 +157,7 @@ verity_restore_install() {
   if [[ -z $job_id || $(jq -er '.phase' "$job_file") = aborted || ( $opt_restore_action = trial && -n $opt_restore_repository && $(jq -er '.phase' "$job_file") = accepted ) ]]; then
     [[ $opt_restore_action = trial ]] || die 'begin a restore trial first'
     [[ -n $opt_restore_repository && $opt_restore_snapshot =~ ^[1-9][0-9]*$ && $opt_restore_kind =~ ^(manual|scheduled|pre-update)$ ]] || die 'new restore requires explicit repository, snapshot and kind'
-    selection=$(jq -n --arg source "$source_path" --arg repository "$opt_restore_repository" --argjson sequence "$opt_restore_snapshot" --arg kind "$opt_restore_kind" --argjson newIdentity "$opt_restore_new_identity" '{source:$source,repository:$repository,sequence:$sequence,kind:$kind,newIdentity:($newIdentity==1)}')
+    selection=$(jq -n --argjson format "${opt_restore_format:-1}" --arg source "$source_path" --arg repository "$opt_restore_repository" --argjson sequence "$opt_restore_snapshot" --arg kind "$opt_restore_kind" --argjson newIdentity "$opt_restore_new_identity" '{format:$format,source:$source,repository:$repository,sequence:$sequence,kind:$kind,newIdentity:($newIdentity==1)}')
     _verity_restore_call begin
     job_id=$(jq -er '.id' <<<"$response")
     selection='null'

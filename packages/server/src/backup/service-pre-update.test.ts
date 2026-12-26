@@ -14,10 +14,10 @@ import { writeBackupIdentityFixture } from './testing.js';
 
 vi.mock('./capture.js', async (originalImport) => ({
   ...(await originalImport<typeof import('./capture.js')>()),
-  captureInstallation: vi.fn(),
+  captureCompactInstallation: vi.fn(),
 }));
 
-const captureInstallation = vi.mocked(capture.captureInstallation);
+const captureCompactInstallation = vi.mocked(capture.captureCompactInstallation);
 let root: string;
 let service: BackupService | undefined;
 
@@ -82,7 +82,7 @@ async function configuredService(): Promise<BackupService> {
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'backup-pre-update-'));
-  captureInstallation.mockReset();
+  captureCompactInstallation.mockReset();
 });
 afterEach(async () => {
   await service?.close();
@@ -93,13 +93,13 @@ afterEach(async () => {
 
 it('captures a pre-update snapshot and counts it as the latest success', async () => {
   const backup = await configuredService();
-  captureInstallation.mockResolvedValue(undefined as never);
+  captureCompactInstallation.mockResolvedValue(undefined as never);
   expect(await backup.takesPreUpdateSnapshots()).toBe(true);
   const before = Date.now();
   await backup.capturePreUpdate();
-  expect(captureInstallation).toHaveBeenCalledOnce();
+  expect(captureCompactInstallation).toHaveBeenCalledOnce();
   // The kind is what retention keeps the last two of; a scheduled kind would be pruned.
-  expect(captureInstallation.mock.calls[0]![0].kind).toBe('pre-update');
+  expect(captureCompactInstallation.mock.calls[0]![0].kind).toBe('pre-update');
   expect((await backup.status()).lastSuccess).toBeGreaterThanOrEqual(before);
 });
 
@@ -107,13 +107,13 @@ it('waits for a scheduled capture instead of failing beside it', async () => {
   const backup = await configuredService();
   let release!: () => void;
   const order: string[] = [];
-  captureInstallation.mockImplementationOnce(async (input) => {
+  captureCompactInstallation.mockImplementationOnce(async (input) => {
     order.push(`start:${input.kind}`);
     await new Promise<void>((resolve) => (release = resolve));
     order.push(`end:${input.kind}`);
     return undefined as never;
   });
-  captureInstallation.mockImplementation(async (input) => {
+  captureCompactInstallation.mockImplementation(async (input) => {
     order.push(`start:${input.kind}`);
     return undefined as never;
   });
@@ -126,12 +126,13 @@ it('waits for a scheduled capture instead of failing beside it', async () => {
   release();
   await scheduled;
   await preUpdate;
+  expect(captureCompactInstallation.mock.calls.map((call) => call[1].sequence)).toEqual([1, 2]);
   expect(order).toEqual(['start:scheduled', 'end:scheduled', 'start:pre-update']);
 });
 
 it('reports a failed capture and takes no snapshot while backups are paused', async () => {
   const backup = await configuredService();
-  captureInstallation.mockRejectedValueOnce(new Error('destination is full'));
+  captureCompactInstallation.mockRejectedValueOnce(new Error('destination is full'));
   await expect(backup.capturePreUpdate()).rejects.toThrow('Pre-update backup failed: unknown');
   expect((await backup.status()).lastSuccess).toBeNull();
   await backup.setPaused(true);
@@ -141,19 +142,19 @@ it('reports a failed capture and takes no snapshot while backups are paused', as
 it('gives up when the caller aborts the wait', async () => {
   const backup = await configuredService();
   // Hangs until the service shuts down, like a scheduled run stuck on a slow destination.
-  captureInstallation.mockImplementation(
+  captureCompactInstallation.mockImplementation(
     (input) =>
       new Promise((_resolve, reject) =>
         input.signal.addEventListener('abort', () => reject(new Error('aborted'))),
       ),
   );
   void backup.tick();
-  await vi.waitFor(() => expect(captureInstallation).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(captureCompactInstallation).toHaveBeenCalledOnce());
   const controller = new AbortController();
   const waiting = backup.capturePreUpdate(controller.signal);
   controller.abort(new Error('upgrade cancelled'));
   await expect(waiting).rejects.toThrow('interrupted');
-  expect(captureInstallation).toHaveBeenCalledOnce();
+  expect(captureCompactInstallation).toHaveBeenCalledOnce();
 });
 
 it('acknowledges a paused manual run before completion and refuses overlapping work', async () => {
@@ -163,7 +164,7 @@ it('acknowledges a paused manual run before completion and refuses overlapping w
   const pending = new Promise<void>((resolve) => {
     finish = resolve;
   });
-  captureInstallation.mockImplementationOnce(async (input) => {
+  captureCompactInstallation.mockImplementationOnce(async (input) => {
     expect(input.kind).toBe('manual');
     await input.onEstimate?.(12345n);
     await pending;
@@ -194,7 +195,7 @@ it('acknowledges a paused manual run before completion and refuses overlapping w
       lastSuccess: expect.any(Number),
     }),
   );
-  expect(captureInstallation).toHaveBeenCalledOnce();
+  expect(captureCompactInstallation).toHaveBeenCalledOnce();
 });
 it('blocks only known reserve shortfalls before reservation', async () => {
   const backup = await configuredService();
@@ -209,7 +210,7 @@ it('blocks only known reserve shortfalls before reservation', async () => {
   });
   expect(await backup.startManual()).toBe('space');
   expect((await backup.status()).attempt).toBeUndefined();
-  expect(captureInstallation).not.toHaveBeenCalled();
+  expect(captureCompactInstallation).not.toHaveBeenCalled();
 });
 
 it('keeps status available when destination capacity stalls and coalesces polls', async () => {
@@ -224,14 +225,14 @@ it('keeps status available when destination capacity stalls and coalesces polls'
 });
 it('counts queue time against the one-hour pre-update deadline', async () => {
   const backup = await configuredService();
-  captureInstallation.mockImplementation(
+  captureCompactInstallation.mockImplementation(
     (input) =>
       new Promise((_resolve, reject) =>
         input.signal.addEventListener('abort', () => reject(new Error('shutdown'))),
       ),
   );
   const tick = backup.tick();
-  await vi.waitFor(() => expect(captureInstallation).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(captureCompactInstallation).toHaveBeenCalledOnce());
   const controller = new AbortController();
   const timer = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(controller.signal);
   const waiting = backup.capturePreUpdate();
@@ -241,20 +242,20 @@ it('counts queue time against the one-hour pre-update deadline', async () => {
   await expect(waiting).rejects.toMatchObject({
     diagnostic: { stage: 'waiting', reason: 'deadline' },
   });
-  expect(captureInstallation).toHaveBeenCalledOnce();
+  expect(captureCompactInstallation).toHaveBeenCalledOnce();
   await backup.close();
   service = undefined;
   await tick;
 });
 it('blocks updates on partial publication and surfaces the separately saved diagnostic', async () => {
   const backup = await configuredService();
-  captureInstallation.mockRejectedValueOnce(new IncompleteBackupError(2));
+  captureCompactInstallation.mockRejectedValueOnce(new IncompleteBackupError(2));
   await expect(backup.capturePreUpdate()).rejects.toThrow('Pre-update backup failed: incomplete');
   const status = await backup.status();
   expect(status.lastSuccess).toBeNull();
   expect(status.attempt?.failure?.reason).toBe('incomplete');
   expect(status.alerts).toContain('incomplete-backup');
-  captureInstallation.mockResolvedValue(undefined as never);
+  captureCompactInstallation.mockResolvedValue(undefined as never);
   await backup.capturePreUpdate();
   expect((await backup.status()).alerts).not.toContain('incomplete-backup');
 });

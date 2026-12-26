@@ -139,9 +139,10 @@ These operations require their complete server and installer adapters.
 
 ## Restore probe jobs
 
-Start accepts only a recovery key and selects the newest committed snapshot of
-this installation by repository number and then sequence. Names select a
-candidate; its header, manifest and objects must authenticate. An invalid newest
+Start accepts only a recovery key and selects the newest complete V2 snapshot
+in the current repository by sequence. Only authenticated partial roots are skipped.
+Until the first complete V2 snapshot in this repository, the probe can select
+V1 by repository number and sequence. The selected data must authenticate. An invalid newest
 candidate fails the job without silently falling back to an older snapshot.
 A successful start returns `202` once the job metadata is durably recorded;
 this is acceptance of work, not successful verification.
@@ -154,7 +155,7 @@ Compact verification records carry `format: 2` alongside repository and sequence
 The job's own record version is independent. A result must match all three
 selection fields before it counts as verified. Phases are
 `selecting`, `release`, `staging`, `identity`, `git`, `database`, `revocations` and
-`cleanup`; they are milestones, not percentage estimates. Status is `running`,
+`cleanup`. V2 checks Git during staging before identity verification. Status is `running`,
 `cancelling`, `succeeded`, `failed`, `cancelled` or `interrupted`. Errors contain
 only `probe-failed`, `cleanup-failed`, `timed-out`, `interrupted` or null.
 There is one bounded current/last record rather than an unbounded job history;
@@ -279,8 +280,7 @@ and dependencies, and agent gateway sign-ins are outside the backup.
 ## Compact backup status
 
 The optional `compact` object on the administrator status response describes
-one attempt in the current process and key generation. It is absent with the
-active V1 writer and after restart. Ignore missing or malformed details.
+one attempt in the current process and key generation. It is absent after restart. Ignore missing or malformed details.
 Use `capturing` for activity and `lastSuccess` for the last full success.
 An `incomplete` failure and `incomplete-backup` alert indicate a partial
 publication. Retry after remediation. Normal restore tests require a full backup.

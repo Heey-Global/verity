@@ -27,6 +27,7 @@ import { prepareRestoredGit } from './restore-git.js';
 type Header = Extract<CompactRecord, { type: 'capture' }>;
 type BlobRecord = Extract<CompactRecord, { type: 'blob' }>;
 type Source = {
+  onGit?: () => Promise<void>;
   base: string;
   name: string;
   sequence: number;
@@ -298,6 +299,7 @@ async function extract(
   db.exec('COMMIT');
   for (const scope of ['workspaces', 'sessions'])
     await mkdir(join(root, scope), { recursive: true, mode: 0o700 });
+  await source.onGit?.();
   await prepareRestoredGit(root, plan.metadata, liveRoot, signal, async () => {
     for (const { repo } of db
       .prepare("SELECT DISTINCT repo FROM queue WHERE kind='blob'")

@@ -461,13 +461,13 @@ original recipient and recovery key.
 
 ## Compact capture and recovery
 
-V1 remains the active writer. The separate `compact-v2` namespace keeps existing
+V2 is the writer for all installations. The separate `compact-v2` namespace keeps existing
 snapshots readable. A compact snapshot can reference verified bytes in its own
 frozen Git data. Changed or ignored files outside regenerable exclusions still
 need direct storage. Reinstall dependencies after recovery. Keep incomplete
 snapshots separate from full recovery points, even when publication succeeded.
 
-Activation requires installer and probe acceptance on an isolated fresh host,
+Release verification includes installer and probe acceptance on an isolated fresh host,
 including database, identity, release and large installation checks. Preserve
-a tested V1 baseline. Follow the [storage and rollback procedure](../BACKUP_RECOVERY_CONCEPT.md#compact-storage-and-rollback)
+a tested V1 baseline where available. Follow the [storage and rollback procedure](../BACKUP_RECOVERY_CONCEPT.md#compact-storage-and-rollback)
 for a verified move or return to V1.

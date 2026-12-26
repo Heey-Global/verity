@@ -234,6 +234,7 @@ it('limits rescue roots independently and retains shared pages and complete snap
   await f.store.write(info, sample());
   for (let sequence = 2; sequence <= 5; sequence++)
     await f.store.write({ sequence, capturedAt: info.capturedAt, kind: 'manual' }, partial());
+  expect(await f.store.expected(false)).toBe(5);
   expect((await f.store.listPartial()).map((p) => p.sequence)).toEqual([5, 4, 3]);
   await expect(readFile(join(f.repo, 'snapshot-2'))).rejects.toMatchObject({ code: 'ENOENT' });
   await f.store.collect();
@@ -254,6 +255,25 @@ it('selects only the newest complete signed root in the pinned generation', asyn
   }
   await f.store.write({ sequence: 3, capturedAt: info.capturedAt, kind: 'manual' }, partial());
   expect(await select()).toEqual({ format: 2, repository: f.name, sequence: 2, kind: 'scheduled' });
+  await writeFile(join(f.repo, 'snapshot-1'), 'broken');
+  const signal = new AbortController().signal;
+  expect(await f.store.hasComplete(signal)).toBe(true);
   await writeFile(join(f.repo, 'snapshot-3'), 'broken');
+  await expect(f.store.hasComplete(signal)).rejects.toThrow();
   await expect(select()).rejects.toThrow();
+});
+
+it('refuses stale legacy probes and maintenance when compact data disappears', async () => {
+  const f = await fixture();
+  const signal = new AbortController().signal;
+  expect(await f.store.hasComplete(signal)).toBe(false);
+  await f.store.write(info, sample());
+  await rm(join(f.repo, 'snapshot-1'));
+  await expect(f.store.hasComplete(signal)).rejects.toThrow('Missing latest');
+  await rm(f.repo, { recursive: true });
+  await expect(f.store.hasComplete(signal)).rejects.toThrow();
+  await expect(f.store.catalog()).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(
+    f.store.collect(undefined, { roots: new Map(), remove: new Set(), allowed: async () => true }),
+  ).rejects.toMatchObject({ code: 'ENOENT' });
 });

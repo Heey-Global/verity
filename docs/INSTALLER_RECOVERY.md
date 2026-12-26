@@ -22,13 +22,17 @@ that capability are refused before live state changes.
 ## Select and verify
 
 Run the installer as root. Select the repository, sequence and kind explicitly;
-never select a snapshot using its copied file modification time. Repository and
-snapshot names can be inspected below `repositories/<repository>/snapshots/`.
+never select a snapshot using its copied file modification time. For V2, look under
+`compact-v2/<repository>/snapshot-<sequence>`. Copy the whole backup destination,
+including `repositories` with its key bundles. Select the original kind
+(`scheduled`, `manual` or `pre-update`). The installer authenticates the selection.
+Legacy snapshots under `repositories/<repository>/snapshots/` use
+`--restore-format 1` (also the default for older commands and checkpoints).
 
 ```sh
 verity-install --restore /mnt/copied-backup \
   --restore-repository <installation-id>-r1 \
-  --restore-snapshot 1 --restore-kind manual
+  --restore-format 2 --restore-snapshot 1 --restore-kind manual
 ```
 
 The default action is `trial`. Add `--new-identity` to the initial command when

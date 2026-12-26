@@ -568,10 +568,23 @@ export class BackupRepository {
     return references;
   }
 
-  private async readState(): Promise<RepositoryState> {
+  async reserveSequence(): Promise<number> {
+    return this.withLock(async () => {
+      const next = await this.nextSequence();
+      await this.write(join(this.root, 'sequence'), Buffer.from(String(next)), false);
+      return next;
+    });
+  }
+
+  private async nextSequence() {
     const sequence = (await readBounded(join(this.root, 'sequence'), 32)).toString();
     if (!/^(0|[1-9][0-9]*)$/.test(sequence) || !Number.isSafeInteger(Number(sequence) + 1))
       throw new Error('Invalid backup sequence');
+    return Number(sequence) + 1;
+  }
+
+  private async readState(): Promise<RepositoryState> {
+    const next = await this.nextSequence();
     const value: unknown = decodeLocalIndex(
       await readBounded(join(this.stateRoot, 'index'), 32 * 1024 * 1024),
       this.host.fingerprintKey,
@@ -598,7 +611,7 @@ export class BackupRepository {
         1,
       );
     }
-    return { next: Number(sequence) + 1, index };
+    return { next, index };
   }
 
   private async objectValid(object: BackupObject): Promise<boolean> {

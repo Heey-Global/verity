@@ -40,13 +40,13 @@ import { writeBackupIdentityFixture } from '/app/packages/server/dist/backup/tes
 import { generateBackupKeys, recoverHostKeys } from '/app/packages/server/dist/backup/crypto.js';
 import { BackupDestination } from '/app/packages/server/dist/backup/destination.js';
 import { openCaIdentityReceipt } from '/app/packages/server/dist/backup/identity-receipt.js';
-import { BackupRepository, readSnapshot } from '/app/packages/server/dist/backup/repository.js';
+import { BackupRepository } from '/app/packages/server/dist/backup/repository.js';
 import { maintainBackupGenerations } from '/app/packages/server/dist/backup/generation-maintenance.js';
 import { RESTORE_EPHEMERAL_TABLES } from '/app/packages/server/dist/backup/restore-database.js';
 import { probeSnapshot } from '/app/packages/server/dist/backup/probe.js';
 import { createProbeDatabase } from '/app/packages/server/dist/backup/probe-database.js';
-import { stageSnapshot } from '/app/packages/server/dist/backup/staging.js';
-import { prepareRestoredGit } from '/app/packages/server/dist/backup/restore-git.js';
+import { readRecovery } from '/app/packages/server/dist/backup/recovery-source.js';
+import { newestCompactSnapshot } from '/app/packages/server/dist/backup/compact-store.js';
 import { BackupLifecycleCoordinator } from '/app/packages/server/dist/backup/lifecycle.js';
 import { BackupRevocationJournal } from '/app/packages/server/dist/backup/revocations.js';
 import { InstallerRestoreJob } from '/app/packages/server/dist/backup/restore-job.js';
@@ -1137,17 +1137,10 @@ async function restore() {
         state?.schedule.lastSuccess >= activatedAfter,
         'restored host must complete a new capture after activation',
       );
-      assert.notDeepEqual(
-        await readdir(
-          join(
-            root,
-            'new-backups/repositories',
-            `${state.installationId}-r${state.repositoryNumber}`,
-            'snapshots',
-          ),
-        ),
-        [],
+      const snapshots = await readdir(
+        join(root, 'new-backups/compact-v2', `${state.installationId}-r${state.repositoryNumber}`),
       );
+      assert.ok(snapshots.some((name) => /^snapshot-[1-9][0-9]*$/.test(name)));
       return;
     }
     if (action === 'verify-enabled-restart') {
@@ -1253,56 +1246,19 @@ async function restore() {
       assert.equal(available.status, 200);
       assert.equal(available.body.available, true);
       const repository = `${state.installationId}-r${state.repositoryNumber}`;
-      const names = (
-        await readdir(join(root, 'new-backups/repositories', repository, 'snapshots'))
-      ).filter((name) => name.endsWith('-scheduled'));
-      assert.ok(names.length > 0);
-      const sequence = Math.max(...names.map((name) => Number(name.split('-')[0])));
-      const manifest = await readSnapshot(
-        join(root, 'new-backups/repositories'),
-        repository,
-        sequence,
-        input.recoveryKey,
-        'scheduled',
-      );
-      assert.equal(manifest.kind, 'scheduled');
+      const source = join(root, 'new-backups');
+      const target = await newestCompactSnapshot(source, repository, input.recoveryKey, signal);
+      const { sequence } = target;
+      assert.equal(target.kind, 'scheduled');
+      const snapshot = await readRecovery({ source, ...target }, input.recoveryKey, signal);
+      assert.ok(snapshot.database > 0n);
       console.log('BACKUP_ACCEPTANCE_RESTART sealed API and scheduled manifest verified');
-      const restored = await stageSnapshot(
-        root,
-        join(root, 'new-backups/repositories'),
-        manifest,
-        input.recoveryKey,
-      );
-      const gitWarnings = await prepareRestoredGit(restored, manifest.capture, restored, signal);
-      if (gitWarnings.length) {
-        console.log(
-          'BACKUP_ACCEPTANCE_GIT ' +
-            JSON.stringify({
-              warnings: gitWarnings.length,
-              repositories: manifest.capture.git.map((entry) => ({
-                fixtureProject: input.expectedContent.projects.findIndex(
-                  (project) => project.id === entry.projectId,
-                ),
-                status: ['validated', 'not-validated', 'unstable', 'alternates-dropped'].includes(
-                  entry.status,
-                )
-                  ? entry.status
-                  : 'other',
-                connectivity: entry.findings.includes('connectivity'),
-                changed: entry.findings.includes('changed-during-freeze'),
-                unsafePointer: entry.findings.some((finding) =>
-                  finding.startsWith('unsafe-pointer:'),
-                ),
-              })),
-            }),
-        );
-        const logs = await exec('docker', ['logs', server.id]);
-        for (const line of (logs.stdout + logs.stderr).split('\n'))
-          if (line.startsWith('BACKUP_ACCEPTANCE_')) console.log(line);
+      const staged = await snapshot.stage(root);
+      try {
+        await assertRestoredFiles(staged.tree, input.expectedContent);
+      } finally {
+        await staged.dispose();
       }
-      assert.deepEqual(gitWarnings, []);
-      await assertRestoredFiles(restored, input.expectedContent);
-      assert.ok(manifest.files.some((file) => file.path.startsWith('database/tables/')));
       console.log('BACKUP_ACCEPTANCE_RESTART authenticated filesystem restored');
       const network = 'verity-sealed-scheduled-probe';
       await docker.ensureNetwork(network);
@@ -1333,6 +1289,7 @@ async function restore() {
         signal,
       });
       await probeSnapshot({
+        format: 2,
         backupRoot: join(root, 'new-backups'),
         repository,
         sequence,

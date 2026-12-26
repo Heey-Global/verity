@@ -53,4 +53,4 @@ The separate PostgreSQL tests in `capture.test.ts` and
 `compact-installer.test.ts` exercise real capture, database import, identity
 checks and V1 compatibility on smaller fixtures. Confirm they ran against
 the repository's disposable PostgreSQL test cluster before counting them.
-They do not authorize an installer run or activate the compact writer.
+The server uses V2 by default. These checks do not exercise a fresh host.

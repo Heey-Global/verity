@@ -70,14 +70,16 @@ export async function probeSnapshot(options: BackupProbeOptions): Promise<Backup
   if (filesystem.bavail * filesystem.bsize < total + 64n * 1024n * 1024n)
     throw new Error('Insufficient restore probe staging space');
   await phase('staging');
-  const { tree: stage, dispose } = await snapshot.stage(options.stagingParent);
+  const { tree: stage, dispose } = await snapshot.stage(options.stagingParent, undefined, () =>
+    phase('git'),
+  );
   try {
     // The entire snapshot is extracted/authenticated even when a component is unused by this release.
     await phase('identity');
     const identity = await verifyRestoredIdentity(stage, options.recoveryKey, options.signal);
     const deploymentId = identity.deploymentId;
     identity.caPrivateKey.fill(0);
-    await phase('git');
+    if (manifest.format === 1) await phase('git');
     const warnings =
       manifest.format === 2
         ? []

@@ -110,35 +110,45 @@ export async function newestCompactSnapshot(
   signal: AbortSignal,
 ) {
   const verification = decodeRecoveryKey(key).verificationKey;
-  return location(base, repository, false, async (root) => {
-    const candidates: number[] = [];
-    for await (const entry of await opendir(root + '/.')) {
-      signal.throwIfAborted();
-      if (!entry.name.startsWith('snapshot-')) continue;
-      const number = Number(entry.name.slice('snapshot-'.length));
-      if (
-        !entry.isFile() ||
-        !Number.isSafeInteger(number) ||
-        number < 1 ||
-        entry.name !== 'snapshot-' + String(number) ||
-        candidates.length >= 100000
-      )
-        throw new Error('Invalid compact snapshot candidate');
-      candidates.push(number);
-    }
-    for (const sequence of candidates.sort((a, b) => b - a)) {
-      signal.throwIfAborted();
-      const manifest = readRoot(
-        verification,
-        await readBounded(join(root, 'snapshot-' + String(sequence)), pageBytes),
-        repository,
-        sequence,
-      );
-      if (manifest.complete)
-        return { format: 2 as const, repository, sequence, kind: manifest.kind };
-    }
-    throw new Error('No complete compact snapshot');
-  });
+  const target = await location(base, repository, false, (root) =>
+    findComplete(root, repository, verification, signal),
+  );
+  if (!target) throw new Error('No complete compact snapshot');
+  return target;
+}
+
+async function findComplete(
+  root: string,
+  repository: string,
+  verification: string,
+  signal: AbortSignal,
+) {
+  const candidates: number[] = [];
+  for await (const entry of await opendir(root + '/.')) {
+    signal.throwIfAborted();
+    if (!entry.name.startsWith('snapshot-')) continue;
+    const number = Number(entry.name.slice('snapshot-'.length));
+    if (
+      !entry.isFile() ||
+      !Number.isSafeInteger(number) ||
+      number < 1 ||
+      entry.name !== 'snapshot-' + String(number) ||
+      candidates.length >= 100000
+    )
+      throw new Error('Invalid compact snapshot candidate');
+    candidates.push(number);
+  }
+  for (const sequence of candidates.sort((a, b) => b - a)) {
+    signal.throwIfAborted();
+    const manifest = readRoot(
+      verification,
+      await readBounded(join(root, 'snapshot-' + String(sequence)), pageBytes),
+      repository,
+      sequence,
+    );
+    if (manifest.complete) return { format: 2 as const, repository, sequence, kind: manifest.kind };
+  }
+  return undefined;
 }
 
 export async function readCompact(
@@ -222,10 +232,10 @@ export class CompactStore {
   spaceGuard(destination: BackupDestination, run: string) {
     return new CompactSpace(destination, run, this.base, join(this.state, 'compact-v2', this.name));
   }
-  private async locked<T>(fn: (root: string, db: DatabaseSync) => Promise<T>) {
+  private async locked<T>(fn: (root: string, db: DatabaseSync) => Promise<T>, create = true) {
     const local = join(this.state, 'compact-v2', this.name);
     await mkdir(local, { recursive: true, mode: 0o700 });
-    return location(this.base, this.name, true, (root) =>
+    return location(this.base, this.name, create, (root) =>
       withRepositoryLock(root + '/.', async () => {
         const db = new DatabaseSync(join(local, 'index.sqlite'));
         try {
@@ -239,6 +249,85 @@ export class CompactStore {
       }),
     );
   }
+  // Host state, separate from the disposable page index. Record intent before
+  // publication so a crash cannot turn a missing V2 root into a successful V1 probe.
+  private checkpointPath(complete: boolean) {
+    return join(this.state, (complete ? 'complete-' : 'partial-') + this.name);
+  }
+
+  async expected(complete: boolean) {
+    try {
+      const value = (await readBounded(this.checkpointPath(complete), 32)).toString();
+      if (!/^(0|[1-9][0-9]*)$/.test(value) || !Number.isSafeInteger(Number(value)))
+        throw new Error('Invalid V2 checkpoint');
+      return Number(value);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+      throw error;
+    }
+  }
+
+  async partialCatalogExpected() {
+    try {
+      await lstat(this.checkpointPath(false));
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+
+  private checkpoint(complete: boolean, sequence: number) {
+    return writeDurable(this.checkpointPath(complete), Buffer.from(String(sequence)), false);
+  }
+
+  async hasComplete(signal: AbortSignal) {
+    const expected = await this.expected(true);
+    let entered = false;
+    try {
+      return await location(this.base, this.name, false, async (root) => {
+        entered = true;
+        const selected = await findComplete(root, this.name, this.host.verificationKey, signal);
+        if ((selected?.sequence ?? 0) < expected)
+          throw new Error('Missing latest complete V2 snapshot');
+        return !!selected;
+      });
+    } catch (error) {
+      if (!expected && !entered && (error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+
+  async catalog() {
+    return location(this.base, this.name, false, async (root) => {
+      const entries = [];
+      for await (const entry of await opendir(root + '/.')) {
+        if (!entry.name.startsWith('snapshot-')) continue;
+        if (
+          !entry.isFile() ||
+          !/^snapshot-[1-9][0-9]{0,15}$/.test(entry.name) ||
+          entries.length >= 50000
+        )
+          throw new Error('Invalid V2 catalog');
+        const bytes = await readBounded(join(root, entry.name), pageBytes);
+        const { sequence, capturedAt, kind, complete } = readRoot(
+          this.host.verificationKey,
+          bytes,
+          this.name,
+          Number(entry.name.slice(9)),
+        );
+        entries.push({
+          sequence,
+          capturedAt,
+          preUpdate: kind === 'pre-update',
+          complete,
+          hash: digest(bytes),
+        });
+      }
+      return entries;
+    });
+  }
+
   // Only signed incomplete roots participate in this independent window.
   // Never rely on file times, names alone, or the disposable host cache.
   private async partialRoots(root: string, signal?: AbortSignal) {
@@ -340,7 +429,24 @@ export class CompactStore {
       signal?.throwIfAborted();
       await space?.check(root);
       signal?.throwIfAborted();
-      await writeDurable(join(root, 'snapshot-' + manifest.sequence), envelope, true);
+      const prior = await this.expected(complete);
+      if (manifest.sequence < prior) throw new Error('V2 sequence regression');
+      const publication = join(root, 'snapshot-' + manifest.sequence);
+      // Partial captures may never recur. Require their directory before
+      // linking, but advance the partial sequence only after durable publication.
+      if (complete) await this.checkpoint(true, manifest.sequence);
+      else if (!prior) await this.checkpoint(false, 0);
+      try {
+        await writeDurable(publication, envelope, true);
+      } catch (error) {
+        // A directory sync can fail after publication. Only undo a reservation
+        // when this pinned directory proves the root was never linked.
+        await lstat(publication).catch(async (failure: NodeJS.ErrnoException) => {
+          if (complete && failure.code === 'ENOENT') await this.checkpoint(true, prior);
+        });
+        throw error;
+      }
+      if (!complete) await this.checkpoint(false, manifest.sequence);
       if (space) space.added += BigInt(envelope.length);
       // The scheduler skips normal maintenance on failure. Keep the latest
       // three rescue roots here. Shared pages remain subject to normal GC.
@@ -360,7 +466,14 @@ export class CompactStore {
   }
 
   // Only collect unreferenced objects. Retention of published roots is separate.
-  async collect(signal?: AbortSignal) {
+  async collect(
+    signal?: AbortSignal,
+    policy?: {
+      roots: Map<number, string>;
+      remove: Set<number>;
+      allowed: () => Promise<boolean>;
+    },
+  ) {
     return this.locked(async (root, db) => {
       db.exec(
         'PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-4096; CREATE TEMP TABLE live(id TEXT PRIMARY KEY) WITHOUT ROWID; BEGIN',
@@ -368,6 +481,8 @@ export class CompactStore {
       const mark = db.prepare('INSERT OR IGNORE INTO live VALUES(?)');
       const has = db.prepare('SELECT 1 FROM live WHERE id=?');
       const shards: string[] = [];
+      const seen = new Set<number>();
+      let newestRetained = 0;
       for await (const entry of await opendir(root + '/.')) {
         signal?.throwIfAborted();
         if (/^[a-f0-9]{2}$/.test(entry.name)) {
@@ -376,12 +491,20 @@ export class CompactStore {
         }
         if (/^\.pending-[0-9a-f]{32}$/.test(entry.name)) continue;
         if (!/^snapshot-[1-9][0-9]{0,15}$/.test(entry.name)) throw new Error('Unknown V2 entry');
+        const bytes = await readBounded(join(root, entry.name), pageBytes);
         const manifest = readRoot(
           this.host.verificationKey,
-          await readBounded(join(root, entry.name), pageBytes),
+          bytes,
           this.name,
           Number(entry.name.slice(9)),
         );
+        if (policy) {
+          if (policy.roots.get(manifest.sequence) !== digest(bytes))
+            throw new Error('Changed V2 catalog');
+          seen.add(manifest.sequence);
+          if (policy.remove.has(manifest.sequence)) continue;
+          if (manifest.complete) newestRetained = Math.max(newestRetained, manifest.sequence);
+        }
         for (const id of manifest.blocks) mark.run(id);
         for await (const id of references(manifest, (id) => object(root, id))) {
           signal?.throwIfAborted();
@@ -389,6 +512,25 @@ export class CompactStore {
         }
       }
       db.exec('COMMIT');
+      if (policy) {
+        if (seen.size !== policy.roots.size) throw new Error('Missing V2 root');
+        const handle = await openBackupDirectory(root + '/.');
+        try {
+          for (const sequence of policy.remove) {
+            if (!(await policy.allowed())) return 0;
+            const path = join(root, 'snapshot-' + sequence);
+            if (digest(await readBounded(path, pageBytes)) !== policy.roots.get(sequence))
+              throw new Error('Changed V2 root');
+            // Retention is the only operation allowed to retire a complete checkpoint.
+            if (sequence === (await this.expected(true)))
+              await this.checkpoint(true, newestRetained);
+            await unlink(path);
+          }
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+      }
       let removed = 0;
       const cutoff = Date.now() - GC_GRACE_MS;
       for (const shard of shards)
@@ -404,6 +546,7 @@ export class CompactStore {
             const file = join(path, entry.name);
             const stat = await lstat(file);
             if (stat.isFile() && stat.mtimeMs < cutoff) {
+              if (policy && !(await policy.allowed())) return;
               await unlink(file);
               removed++;
             }
@@ -411,6 +554,6 @@ export class CompactStore {
         });
       db.exec('DELETE FROM pages WHERE id NOT IN (SELECT id FROM live); DROP TABLE temp.live');
       return removed;
-    });
+    }, !policy);
   }
 }
