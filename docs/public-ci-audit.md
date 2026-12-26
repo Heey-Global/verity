@@ -24,6 +24,7 @@ route trusted or untrusted work to a persistent project runner.
 | `.github/actions/postgres/action.yml` | Public | Generic Docker-based ephemeral PostgreSQL action; no secrets or publisher identity. |
 | `.github/workflows/secret-job-worker.yml` | Public | Fork-safe `pull_request` smoke on a fresh GitHub-hosted runner with read-only contents permission and an isolated DinD daemon. |
 | `.github/workflows/release-image-audit.yml` | Public | Read-only, GitHub-hosted inspection of already-public release metadata and images. |
+| `.github/workflows/standards.yml` | Public, exception to the read-only rule | Calls the shared `Heey-Global/.github` workflow at a pinned commit on GitHub-hosted runners. On same-repository pull requests, one job may write issues and pull requests to add the `breaking-change` label. It reads only the event data, never checks out pull request code, and receives no project secret. Fork pull requests keep a read-only token. |
 | All other `.github/workflows/*.yml` | Public | Core CI and official release automation on fresh GitHub-hosted runners; write permissions and secrets are limited to trusted non-PR triggers. |
 | `apps/mobile/.eas/workflows/deploy-testflight.yml` | Public | Reviewable definition of the official iOS build and submission process; credentials remain in EAS. |
 | `apps/mobile/.eas/workflows/recover-testflight.yml` | Public | Reviewable TestFlight recovery process; credentials remain in EAS. |
