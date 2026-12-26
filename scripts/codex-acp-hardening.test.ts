@@ -98,6 +98,7 @@ it.each([
   '2.13.0',
   '2.14.0',
   '2.14.1',
+  '2.16.1',
   '99.0.0',
 ])('requires the pinned adapter to match the audited security version (rejects %s)', (version) => {
   const manifest = JSON.parse(
