@@ -31,16 +31,12 @@ it('rejects arbitrary persisted reasons and separates deadline, cancellation and
   );
 });
 it('names class, code and code location of a failure, but nothing the message quotes', () => {
-  const failure = Object.assign(
-    new TypeError("open '/work/private\n    at secret (leak.js:1:1)'"),
-    {
-      code: 'EMFILE',
-    },
-  );
-  failure.stack = `${failure.name}: open\n    at walk (file:///app/dist/backup/filesystem.js:107:15)`;
+  const message = "open '/work/private\n    at secret (leak.js:1:1)'";
+  const failure = Object.assign(new TypeError(message), { code: 'EMFILE' });
+  failure.stack = `TypeError: ${message}\n    at walk (file:///app/dist/backup/filesystem.js:107:15)`;
   expect(origin(failure)).toEqual({ error: 'TypeError', code: 'EMFILE', at: 'filesystem.js:107' });
   const odd = Object.assign(new Error('x'), { name: 'a private name', code: 'a b' });
-  odd.stack = '';
+  odd.stack = 'rewritten\n    at secret (leak.js:1:1)';
   expect(origin(odd)).toEqual({ error: 'unknown' });
   expect(origin('text')).toEqual({ error: 'unknown' });
 });

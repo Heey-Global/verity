@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { dirname, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { BackupPathError } from './capture-errors.js';
+import { validateBackupPath } from './format.js';
 import { backupCommand } from './priority.js';
 import type { FrozenGit } from './git.js';
 import type { CompactRecord } from './compact-format.js';
@@ -89,6 +91,20 @@ async function* entries(git: string, signal: AbortSignal) {
   }
 }
 
+/**
+ * A tracked name the format cannot hold. The frozen index keeps it, and where the file still
+ * exists, the walk marks the checkout; only the comparison has to do without it.
+ */
+function representable(path: string) {
+  try {
+    validateBackupPath(path);
+    return true;
+  } catch (error) {
+    if (error instanceof BackupPathError) return false;
+    throw error;
+  }
+}
+
 async function indexCheckout(
   db: DatabaseSync,
   git: string,
@@ -120,6 +136,7 @@ async function indexCheckout(
     for await (const entry of entries(git, signal)) {
       signal.throwIfAborted();
       const { oid, path } = entry;
+      if (!representable(prefix + '/' + path)) continue;
       if (charge) await charge(1024 + Buffer.byteLength(path) * 2);
       if (!cached.get(target, oid)) {
         proc.child.stdin.write(oid + '\n');
@@ -164,7 +181,8 @@ export class CompactIndex {
   async *names(directory: string, depth: number, signal?: AbortSignal) {
     // An unreadable directory can leave a partially enumerated level.
     this.db.prepare('DELETE FROM names WHERE depth=?').run(depth);
-    const insert = this.db.prepare('INSERT INTO names VALUES(?,?,?)');
+    // Names that are not UTF-8 may decode to the same text; the walk reports the first one.
+    const insert = this.db.prepare('INSERT OR IGNORE INTO names VALUES(?,?,?)');
     for await (const entry of await opendir(directory)) {
       signal?.throwIfAborted();
       if (this.charge) await this.charge(2048);

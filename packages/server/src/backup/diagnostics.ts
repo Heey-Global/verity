@@ -119,7 +119,10 @@ export function diagnose(error: unknown, stage: CaptureStage, signal?: AbortSign
 export function origin(error: unknown): { error: string; code?: string; at?: string } {
   const cause = error instanceof Error ? error : undefined;
   const code = (cause as NodeJS.ErrnoException | undefined)?.code;
-  const at = /^\s+at .*?([\w.-]+\.[jt]s:\d+)(?::\d+)?\)?$/m.exec(cause?.stack ?? '')?.[1];
+  // The stack repeats the message, and a quoted name may look like a frame: read behind it.
+  const start = cause?.stack?.indexOf(cause.message) ?? -1;
+  const frames = start < 0 ? '' : cause!.stack!.slice(start + cause!.message.length);
+  const at = /^\s+at .*?([\w.-]+\.[jt]s:\d+)(?::\d+)?\)?$/m.exec(frames)?.[1];
   return {
     error: cause && /^\w{1,64}$/.test(cause.name) ? cause.name : 'unknown',
     ...(typeof code === 'string' && /^\w{1,64}$/.test(code) ? { code } : {}),

@@ -88,6 +88,10 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     await writeFile(join(project, 'index-only'), 'index-only-content');
     await exec('git', ['-C', project, 'add', 'index-only'], { env });
     await rm(join(project, 'index-only'));
+    // Tracked, gone from the checkout, and unnameable in the backup.
+    await writeFile(join(project, 'Icon\r'), 'icon');
+    await exec('git', ['-C', project, 'add', 'Icon\r'], { env });
+    await rm(join(project, 'Icon\r'));
     const hostileMarker = join(root, 'hostile-git-executed');
     await exec('git', ['-C', project, 'config', 'extensions.worktreeConfig', 'true'], { env });
     const include = join(root, 'hostile-include');
@@ -281,15 +285,19 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
       await chmod(join(project, '.env'), 0o600);
     }
     // A name the format cannot hold costs this checkout its completeness, nothing else.
-    const odd = join(project, 'line\nbreak');
-    await writeFile(odd, 'x');
+    const odd = join(project, 'odd');
+    await mkdir(odd);
+    await writeFile(join(odd, 'line\nbreak'), 'x');
+    // Two names that are not UTF-8 and read as the same text.
+    for (const byte of [0xe4, 0xf6])
+      await writeFile(Buffer.concat([Buffer.from(odd + '/'), Buffer.from([byte])]), 'x');
     const named: CompactOutput = { store, sequence: 5 };
     await expect(captureCompactInstallation(options, named)).rejects.toMatchObject({
       name: 'IncompleteBackupError',
     });
     expect(named.progress?.read()).toMatchObject({ affected: 1 });
     expect(named.progress?.read().reasons).toContain('unreadable');
-    await rm(odd);
+    await rm(odd, { recursive: true });
     await chmod(join(source, 'knowledge'), 0);
     try {
       await expect(
