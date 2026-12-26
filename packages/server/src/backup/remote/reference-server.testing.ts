@@ -15,7 +15,7 @@ import {
   type RemoteEntry,
 } from './contract.js';
 
-export interface PendingEntry {
+interface PendingEntry {
   parts: Map<number, Buffer>;
   catalog?: Buffer;
   committed?: { request: CommitRequest; entry: RemoteEntry };

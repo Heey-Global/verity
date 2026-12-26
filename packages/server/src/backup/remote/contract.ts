@@ -9,7 +9,7 @@ export const MAX_REMOTE_CATALOG_BYTES = 8 * 1024 * 1024 + 65600;
 export const MISSING_BATCH = 1000;
 /** Raw 32-byte object IDs per reference part. */
 export const REFERENCES_PER_PART = 32768;
-export const MAX_REFERENCE_PARTS = 4096;
+const MAX_REFERENCE_PARTS = 4096;
 
 export const objectIdSchema = z.string().regex(/^[0-9a-f]{64}$/);
 /** Random; says nothing about the installation, the sequence or the kind of a snapshot. */
@@ -41,7 +41,7 @@ export type CommitAnswer = z.infer<typeof commitAnswerSchema>;
 export const missingAnswerSchema = z.object({
   missing: z.array(objectIdSchema).max(MISSING_BATCH),
 });
-export const remoteEntrySchema = commitAnswerSchema.extend({
+const remoteEntrySchema = commitAnswerSchema.extend({
   id: remoteIdSchema,
   type: z.enum(['snapshot', 'update']),
 });

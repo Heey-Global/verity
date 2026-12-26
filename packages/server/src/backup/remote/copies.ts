@@ -27,7 +27,7 @@ const failureCodes = [
   'service-error',
   'local-error',
 ] as const;
-export type RemoteFailureCode = (typeof failureCodes)[number];
+type RemoteFailureCode = (typeof failureCodes)[number];
 
 const time = z.number().int().nonnegative();
 const stateSchema = z

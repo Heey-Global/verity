@@ -15,7 +15,7 @@ import {
 export const ignore = () => undefined;
 
 /** `no-premium` hides the remote location; the others show it. */
-export type RemoteState = 'no-premium' | 'off' | 'uploading' | 'current' | 'problem';
+type RemoteState = 'no-premium' | 'off' | 'uploading' | 'current' | 'problem';
 
 /** The app's own switches; Verity Backup appears only with Premium. */
 export function Locations({ premium, remote }: { premium: boolean; remote: boolean }) {
