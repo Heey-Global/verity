@@ -35,7 +35,17 @@ function fixture() {
   writeFileSync(join(root, '.gitignore'), 'node_modules/\ndist/*\n!dist/kept\n.env\n');
   writeFileSync(join(root, 'dist', 'kept'), 'tracked');
   git('add', '.');
-  git('-c', 'user.name=T', '-c', 'user.email=test@example.com', 'commit', '-qm', 'initial');
+  git(
+    '-c',
+    'user.name=T',
+    '-c',
+    'user.email=test@example.com',
+    '-c',
+    'commit.gpgsign=false',
+    'commit',
+    '-qm',
+    'initial',
+  );
   const sha = git('rev-parse', 'HEAD');
   const sessions = join(root, '.verity-sessions');
   const path = join(sessions, 'agent-12345678');
@@ -198,4 +208,21 @@ it('lets a backup start in the middle of a large folder', async () => {
   } finally {
     clock.mockRestore();
   }
+});
+
+it('refuses a review whose files no retirement could list', async () => {
+  const f = fixture();
+  for (let i = 0; i < 5000; i++) writeFileSync(join(f.path, 'dist', String(i)), '');
+  await expect(f.inspect()).rejects.toThrow('too_big');
+  writeFileSync(join(f.path, 'notes'), 'local work');
+  expect(await f.inspect()).toMatchObject({ group: 'local', status: { untracked: 1 } });
+});
+
+it('counts a clone it cannot read as unfinished', async () => {
+  const f = fixture();
+  const sessions = join(f.root, '.verity-sessions');
+  renameSync(sessions, join(f.clones, 'moved'));
+  expect(await f.purge()).toBe(0);
+  writeFileSync(sessions, 'not a folder');
+  expect(await f.purge()).toBe(1);
 });
