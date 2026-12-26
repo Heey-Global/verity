@@ -1,3 +1,4 @@
+import { discardCompactScratch, disposeRecoveryTree } from './compact-restore.js';
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DockerClient } from '../docker.js';
@@ -92,10 +93,11 @@ export function createRestorePreparation(options: {
       await removeRestoreDatabase(options.docker, job, 'staging');
       signal?.throwIfAborted();
       // Previous-volume and host checkpoints are deliberately outside these disposable paths.
-      await rm(join(options.root, job.id, 'tree'), { recursive: true, force: true });
+      if (job.selection.format === 2) await discardCompactScratch(join(options.root, job.id));
+      await disposeRecoveryTree(join(options.root, job.id, 'tree'));
       await rm(join(options.root, job.id, 'host'), { recursive: true, force: true });
       await rm(join(options.root, job.id, 'trial'), { recursive: true, force: true });
-      await rm(join(options.root, job.id, 'verification'), { recursive: true, force: true });
+      await disposeRecoveryTree(join(options.root, job.id, 'verification'));
       for (const name of ['database', 'host-keys', 'devices', 'database-canonicalized', 'safe-key'])
         await rm(join(options.root, job.id, name), { force: true });
       try {

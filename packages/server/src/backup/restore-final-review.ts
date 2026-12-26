@@ -5,8 +5,7 @@ import { assertRestoreDatabaseAuthority } from './restore-database-authority.js'
 import { authenticateRestoreAdministrator } from './restore-auth.js';
 import { restoreDatabaseResources } from './restore-database-runtime.js';
 import { readRevocations } from './revocations.js';
-import { readSnapshot } from './repository.js';
-import { createHash } from 'node:crypto';
+import { readRecovery } from './recovery-source.js';
 import type { RestoreJob } from './restore-job.js';
 
 /** Revalidate both recovery factors and revocations at the final acceptance boundary. */
@@ -22,18 +21,8 @@ export async function recheckRestoreDevices(options: {
   const { job, client, signal } = options;
   signal?.throwIfAborted();
   if (!job.verified) throw new Error('Verified restore required');
-  const snapshot = await readSnapshot(
-    join(job.selection.source, 'repositories'),
-    job.selection.repository,
-    job.selection.sequence,
-    options.recoveryKey,
-    job.selection.kind,
-    signal,
-  );
-  if (
-    createHash('sha256').update(JSON.stringify(snapshot)).digest('hex') !==
-    job.verified.manifestHash
-  )
+  const snapshot = await readRecovery(job.selection, options.recoveryKey, signal);
+  if (snapshot.hash !== job.verified.manifestHash)
     throw new Error('Snapshot changed since restore verification');
   const review = await new BackupDeviceReview(join(options.root, job.id, 'trial')).load();
   if (review?.status !== 'complete') throw new Error('Explicit device review required');

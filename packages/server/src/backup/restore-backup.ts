@@ -1,3 +1,4 @@
+import { readRecoveryKeys } from './recovery-source.js';
 import { registerBackupGeneration } from './generation-maintenance.js';
 import { lstat, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -32,10 +33,7 @@ export async function initializeRestoredBackup(options: {
   signal?.throwIfAborted();
   const host = await recoverHostKeys(
     options.recoveryKey,
-    await readBounded(
-      join(job.selection.source, 'repositories', job.selection.repository, 'keys'),
-      16384,
-    ),
+    await readRecoveryKeys(job.selection.source, job.selection.repository),
     signal,
   );
   const store = new BackupStateStore(options.stateRoot, job.installationId);

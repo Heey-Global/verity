@@ -4,7 +4,7 @@ import { chmod, chown, mkdir, open, opendir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createDockerClient } from '../docker.js';
 import { readInstallerRestoreRequest } from './restore-installer-protocol.js';
-import { InstallerRestoreJob, type RestoreJob } from './restore-job.js';
+import { sameRestoreSelection, InstallerRestoreJob, type RestoreJob } from './restore-job.js';
 import { createRestoreLifecycle } from './restore-lifecycle.js';
 import { readBounded, writeDurable } from './repository.js';
 import { BackupDestination } from './destination.js';
@@ -211,7 +211,7 @@ export async function runInstallerRestore(): Promise<void> {
     else {
       const job = await manager.status();
       if (!job || job.id !== config.jobId) throw new Error('Restore job not found');
-      if (config.selection && JSON.stringify(config.selection) !== JSON.stringify(job.selection))
+      if (config.selection && !sameRestoreSelection(config.selection, job.selection))
         throw new Error('Restore selection does not match the active checkpoint');
       if (config.action === 'advance')
         result = await manager.advance(job.id, request.recoveryKey, signal);

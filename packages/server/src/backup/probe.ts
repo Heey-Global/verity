@@ -1,20 +1,19 @@
 import type { PoolClient } from 'pg';
-import { rm, statfs } from 'node:fs/promises';
-import { join } from 'node:path';
+import { statfs } from 'node:fs/promises';
 import { recoverHostKeys } from './crypto.js';
 import { type BackupDatabaseCatalog, importDatabaseExport } from './database.js';
-import type { BackupKind, BackupManifest } from './format.js';
+import type { BackupKind } from './format.js';
 import { openBackupPath } from './git.js';
-import { readBounded, readSnapshot } from './repository.js';
 import { prepareRestoredGit } from './restore-git.js';
 import { verifyRestoredIdentity } from './restore-identity.js';
 import { readRevocations } from './revocations.js';
-import { stageSnapshot } from './staging.js';
+import { readRecoveryKeys, readRecovery, type RecoveryManifest } from './recovery-source.js';
 import type { ProbePhase } from './probe-jobs.js';
 
 export interface BackupProbeOptions {
   signal?: AbortSignal;
   phase?: (phase: ProbePhase) => Promise<void>;
+  format?: 1 | 2;
   backupRoot: string;
   repository: string;
   sequence: number;
@@ -23,15 +22,16 @@ export interface BackupProbeOptions {
   stagingParent: string;
   architecture: 'amd64' | 'arm64';
   /** Resolve the signed image and prove native architecture/schema support before allocating staging. */
-  checkRelease: (manifest: BackupManifest, architecture: 'amd64' | 'arm64') => Promise<void>;
+  checkRelease: (manifest: RecoveryManifest, architecture: 'amd64' | 'arm64') => Promise<void>;
   /** Must create a disposable DB, migrate using the pinned image, and drop it in finally. */
   withDatabase: (
-    manifest: BackupManifest,
+    manifest: RecoveryManifest,
     estimatedBytes: bigint,
     run: (client: PoolClient) => Promise<void>,
   ) => Promise<void>;
 }
 export interface BackupProbeResult {
+  format: 1 | 2;
   repository: string;
   sequence: number;
   finishedAt: string;
@@ -49,38 +49,28 @@ export async function probeSnapshot(options: BackupProbeOptions): Promise<Backup
     options.signal?.throwIfAborted();
     await options.phase?.(value);
   };
-  const repositories = join(options.backupRoot, 'repositories');
-  const manifest = await readSnapshot(
-    repositories,
-    options.repository,
-    options.sequence,
+  const snapshot = await readRecovery(
+    {
+      source: options.backupRoot,
+      repository: options.repository,
+      sequence: options.sequence,
+      kind: options.kind,
+      ...(options.format === undefined ? {} : { format: options.format }),
+    },
     options.recoveryKey,
-    options.kind,
     options.signal,
   );
+  const { manifest, total, database } = snapshot;
   if (!manifest.capture) throw new Error('Snapshot has no recoverable installation inventory');
   await phase('release');
   await options.checkRelease(manifest, options.architecture);
-  const keys = await readBounded(join(repositories, manifest.repository, 'keys'), 16384);
+  const keys = await readRecoveryKeys(options.backupRoot, manifest.repository);
   await recoverHostKeys(options.recoveryKey, keys, options.signal);
-  let total = 0n;
-  let database = 0n;
-  for (const file of manifest.files)
-    for (const object of file.objects) {
-      total += BigInt(object.plaintextBytes);
-      if (file.path.startsWith('database/')) database += BigInt(object.plaintextBytes);
-    }
   const filesystem = await statfs(options.stagingParent, { bigint: true });
   if (filesystem.bavail * filesystem.bsize < total + 64n * 1024n * 1024n)
     throw new Error('Insufficient restore probe staging space');
   await phase('staging');
-  const stage = await stageSnapshot(
-    options.stagingParent,
-    repositories,
-    manifest,
-    options.recoveryKey,
-    options.signal,
-  );
+  const { tree: stage, dispose } = await snapshot.stage(options.stagingParent);
   try {
     // The entire snapshot is extracted/authenticated even when a component is unused by this release.
     await phase('identity');
@@ -88,7 +78,10 @@ export async function probeSnapshot(options: BackupProbeOptions): Promise<Backup
     const deploymentId = identity.deploymentId;
     identity.caPrivateKey.fill(0);
     await phase('git');
-    const warnings = await prepareRestoredGit(stage, manifest.capture, stage, options.signal);
+    const warnings =
+      manifest.format === 2
+        ? []
+        : await prepareRestoredGit(stage, manifest.capture, stage, options.signal);
     if (warnings.length) throw new Error('Restore probe found incomplete Git history');
     const catalogFile = await openBackupPath(stage, 'database/catalog.json', false);
     let catalog: BackupDatabaseCatalog;
@@ -102,6 +95,8 @@ export async function probeSnapshot(options: BackupProbeOptions): Promise<Backup
     } finally {
       await catalogFile.close();
     }
+    if (manifest.format === 2 && catalog.capturedAt !== manifest.capturedAt)
+      throw new Error('Compact database snapshot mismatch');
     let imported = false;
     await phase('database');
     await options.withDatabase(manifest, database * 3n, async (client) => {
@@ -139,16 +134,17 @@ export async function probeSnapshot(options: BackupProbeOptions): Promise<Backup
     );
     options.signal?.throwIfAborted();
     return {
+      format: manifest.format,
       repository: manifest.repository,
       sequence: manifest.sequence,
       finishedAt: new Date().toISOString(),
       deploymentId,
-      files: manifest.files.length,
+      files: snapshot.files,
       plaintextBytes: total.toString(),
       warnings,
       revocationFindings: journal.findings,
     };
   } finally {
-    await rm(stage, { recursive: true, force: true });
+    await dispose();
   }
 }

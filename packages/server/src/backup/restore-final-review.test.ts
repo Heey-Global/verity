@@ -17,7 +17,7 @@ vi.mock('./revocations.js', () => ({ readRevocations: fake.journal }));
 vi.mock('./restore-auth.js', () => ({ authenticateRestoreAdministrator: fake.authenticate }));
 it('rechecks both factors and new journal/outbox revocations before keeping any reviewed device', async () => {
   const root = await mkdtemp(join(tmpdir(), 'restore-final-review-'));
-  const snapshot = { authenticated: true };
+  const snapshot = { authenticated: true, files: [] };
   const job: RestoreJob = {
     format: 1,
     id: randomUUID(),
@@ -95,7 +95,7 @@ it('rechecks both factors and new journal/outbox revocations before keeping any 
     expect(query).toHaveBeenLastCalledWith('ROLLBACK');
     expect(query.mock.calls.some(([sql]) => sql.startsWith('DELETE'))).toBe(false);
     query.mockClear();
-    fake.snapshot.mockResolvedValueOnce({ authenticated: 'replacement' });
+    fake.snapshot.mockResolvedValueOnce({ authenticated: 'replacement', files: [] });
     await expect(recheckRestoreDevices(options)).rejects.toThrow('Snapshot changed');
     expect(query).not.toHaveBeenCalled();
   } finally {

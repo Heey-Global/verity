@@ -26,7 +26,11 @@ const jobSchema = z
     startedAt: z.number().int().nonnegative(),
     finishedAt: z.number().int().nonnegative().nullable(),
     snapshot: z
-      .object({ repository: z.string().max(128), sequence: z.number().int().positive() })
+      .object({
+        format: z.literal(2).optional(),
+        repository: z.string().max(128),
+        sequence: z.number().int().positive(),
+      })
       .strict()
       .nullable(),
     error: z.enum(['probe-failed', 'cleanup-failed', 'timed-out', 'interrupted']).nullable(),
@@ -42,7 +46,7 @@ export interface ProbeJobDependencies {
     recoveryKey: string,
     signal: AbortSignal,
     phase: (phase: ProbePhase) => Promise<void>,
-    selected: (repository: string, sequence: number) => Promise<void>,
+    selected: (repository: string, sequence: number, format?: 1 | 2) => Promise<void>,
   ) => Promise<BackupProbeResult>;
   cleanup: (job: ProbeJob) => Promise<void>;
   verified: (result: BackupProbeResult) => Promise<void>;
@@ -139,7 +143,10 @@ export class BackupProbeJobs {
             recoveryKey,
             controller.signal,
             (phase) => this.save({ phase }),
-            (repository, sequence) => this.save({ snapshot: { repository, sequence } }),
+            (repository, sequence, format) =>
+              this.save({
+                snapshot: { repository, sequence, ...(format === 2 ? { format } : {}) },
+              }),
           );
         } catch {
           failed = true;
@@ -156,6 +163,14 @@ export class BackupProbeJobs {
           cleanupFailed = true;
         }
         if (failed || cleanupFailed || !result) throw new Error('Backup probe failed');
+        const selected = this.current.snapshot;
+        if (
+          !selected ||
+          (selected.format ?? 1) !== result.format ||
+          selected.repository !== result.repository ||
+          selected.sequence !== result.sequence
+        )
+          throw new Error('Probe selection changed');
         controller.signal.throwIfAborted();
         // Cancellation ends before this atomic success commit; cleanup is already complete.
         this.committing = true;

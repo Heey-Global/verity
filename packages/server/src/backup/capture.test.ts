@@ -6,7 +6,12 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:f
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { captureInstallation, type CompleteCaptureOptions } from './capture.js';
+import { CompactStore } from './compact-store.js';
+import {
+  captureCompactInstallation,
+  captureInstallation,
+  type CompleteCaptureOptions,
+} from './capture.js';
 import { writeBackupIdentityFixture } from './testing.js';
 import { probeSnapshot, type BackupProbeOptions } from './probe.js';
 import { decodeRecoveryKey, generateBackupKeys } from './crypto.js';
@@ -165,6 +170,17 @@ describe.skipIf(!adminUrl)('integrated capture components with PostgreSQL', () =
         },
       };
       const manifest = await captureInstallation(options);
+      // The same sequence can exist in both namespaces. Exercise explicit V2
+      // followed by legacy V1 after discarding all source and local state.
+      await captureCompactInstallation(options, {
+        store: new CompactStore(
+          join(root, 'backup'),
+          join(root, 'host-state'),
+          repositoryName,
+          host,
+        ),
+        sequence: manifest.sequence,
+      });
       expect(manifest.capture!.git[0]!.status).toBe('validated');
       expect(manifest.capture!.projects[1]!.bytes).toBe('11');
       expect(manifest.capture!.activeTurns).toEqual(['session-active']);
@@ -309,7 +325,32 @@ describe.skipIf(!adminUrl)('integrated capture components with PostgreSQL', () =
           }
         },
       };
+      const compact = await probeSnapshot({
+        ...probeOptions,
+        format: 2,
+        checkRelease: async (snapshot, architecture) => {
+          expect(snapshot.format).toBe(2);
+          expect(snapshot.capture?.activeTurns).toEqual(['session-active']);
+          await probeOptions.checkRelease(snapshot, architecture);
+        },
+      });
+      expect(compact.format).toBe(2);
+      expect(compact.deploymentId).toBe('deployment-fixture');
+      expect(compact.files).toBeGreaterThan(0);
+      await expect(probeSnapshot({ ...probeOptions, format: 2, kind: 'manual' })).rejects.toThrow(
+        'selection mismatch',
+      );
+      await expect(
+        probeSnapshot({
+          ...probeOptions,
+          format: 2,
+          checkRelease: async () => {
+            throw new Error('unsupported image');
+          },
+        }),
+      ).rejects.toThrow('unsupported image');
       const report = await probeSnapshot(probeOptions);
+      expect(report.format).toBe(1);
       expect(report.deploymentId).toBe('deployment-fixture');
       expect(report.files).toBe(manifest.files.length);
       expect(report.warnings).toEqual([]);
@@ -335,7 +376,7 @@ describe.skipIf(!adminUrl)('integrated capture components with PostgreSQL', () =
       await admin.end();
       await rm(root, { recursive: true, force: true });
     }
-  });
+  }, 120000);
 });
 
 it.skipIf(!adminUrl)(

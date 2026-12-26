@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { afterEach, it, expect } from 'vitest';
 import { generateBackupKeys } from './crypto.js';
 import { BackupRepository, readSnapshot } from './repository.js';
-import { CompactStore, readCompact } from './compact-store.js';
+import { CompactStore, readCompact, newestCompactSnapshot } from './compact-store.js';
 import { blockSize, digest, signRoot, RecordCheck, type CompactRecord } from './compact-format.js';
 
 const roots: string[] = [];
@@ -241,4 +241,19 @@ it('limits rescue roots independently and retains shared pages and complete snap
   expect((await readCompact(f.root, f.name, 3, f.recoveryKey, async () => {})).complete).toBe(
     false,
   );
+});
+
+it('selects only the newest complete signed root in the pinned generation', async () => {
+  const f = await fixture();
+  const select = () =>
+    newestCompactSnapshot(f.root, f.name, f.recoveryKey, new AbortController().signal);
+  await f.store.write(info, sample());
+  await f.store.write({ ...info, sequence: 2, kind: 'scheduled' }, sample());
+  async function* partial(): AsyncGenerator<CompactRecord> {
+    yield { type: 'incomplete', id: 'p', path: 'sessions/s', reason: 'unstable' };
+  }
+  await f.store.write({ sequence: 3, capturedAt: info.capturedAt, kind: 'manual' }, partial());
+  expect(await select()).toEqual({ format: 2, repository: f.name, sequence: 2, kind: 'scheduled' });
+  await writeFile(join(f.repo, 'snapshot-3'), 'broken');
+  await expect(select()).rejects.toThrow();
 });

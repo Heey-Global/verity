@@ -1,5 +1,6 @@
+import { readRecoveryKeys } from './recovery-source.js';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { symlink, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it, vi } from 'vitest';
@@ -100,3 +101,26 @@ it('publishes the new installation CA before activation, retries partial activat
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it.each(['repositories', 'generation'])(
+  'refuses a linked %s directory when opening the host key bundle',
+  async (component) => {
+    const root = await mkdtemp(join(tmpdir(), 'recovery-keys-'));
+    try {
+      const name = randomUUID() + '-r1';
+      const source = join(root, 'source'),
+        outside = join(root, 'other');
+      await mkdir(source);
+      await mkdir(join(outside, name), { recursive: true });
+      await writeFile(join(outside, name, 'keys'), 'unrelated');
+      if (component === 'repositories') await symlink(outside, join(source, 'repositories'));
+      else {
+        await mkdir(join(source, 'repositories'));
+        await symlink(join(outside, name), join(source, 'repositories', name));
+      }
+      await expect(readRecoveryKeys(source, name)).rejects.toThrow('unsafe type');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

@@ -28,7 +28,12 @@ it('requires an explicit selection and a bounded stdin-only credential envelope 
     masterPassword: 'private-master-password',
   };
   await expect(readInstallerRestoreRequest(input(body))).resolves.toMatchObject(body);
+  const compact = { ...config, selection: { ...config.selection, format: 2 } };
+  await expect(
+    readInstallerRestoreRequest(input({ ...body, configuration: compact })),
+  ).resolves.toMatchObject({ configuration: compact });
   for (const configuration of [
+    { ...config, selection: { ...config.selection, format: 3 } },
     { ...config, selection: undefined },
     { ...config, action: 'review' },
     { ...config, root: '/etc/../other' },

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import {
   InstallerRestoreJob,
+  sameRestoreSelection,
   type RestoreJobAdapters,
   type RestoreSelection,
 } from './restore-job.js';
@@ -68,12 +69,12 @@ it('checkpoints every transition and requires explicit calls to advance without 
 it('retains a pending operation after failure and resumes it only on explicit retry', async () => {
   const f = await fixture();
   try {
-    const job = await f.manager.begin(f.input);
+    const job = await f.manager.begin({ ...f.input, format: 2 });
     await f.manager.advance(job.id, 'secret');
     vi.mocked(f.adapters.stage).mockRejectedValueOnce(new Error('disk full'));
     await expect(f.manager.advance(job.id, 'secret')).rejects.toThrow('disk full');
     const restarted = new InstallerRestoreJob(f.root, f.adapters);
-    expect((await restarted.status())!.phase).toBe('staging');
+    expect(await restarted.status()).toMatchObject({ phase: 'staging', selection: { format: 2 } });
     expect(f.adapters.stage).toHaveBeenCalledOnce();
     expect((await restarted.advance(job.id, 'secret')).phase).toBe('staged');
     expect(f.adapters.stage).toHaveBeenCalledTimes(2);
@@ -193,3 +194,16 @@ it.each(['promoted', 'accepting'] as const)(
     }
   },
 );
+
+it('treats omitted and explicit V1 as the same checkpoint without allowing a switch to V2', async () => {
+  const f = await fixture();
+  try {
+    const { selection } = await f.manager.begin(f.input);
+    expect(sameRestoreSelection(selection, { ...f.input, format: 1 })).toBe(true);
+    expect(sameRestoreSelection({ ...f.input, format: 1 }, selection)).toBe(true);
+    expect(sameRestoreSelection(selection, { ...f.input, format: 2 })).toBe(false);
+    expect(sameRestoreSelection(selection, { ...f.input, newIdentity: true })).toBe(false);
+  } finally {
+    await f.remove();
+  }
+});

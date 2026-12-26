@@ -1,3 +1,5 @@
+import { generateBackupKeys } from './crypto.js';
+import { CompactStore } from './compact-store.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -157,6 +159,44 @@ it('treats already-removed Docker resources as clean during restart and final cl
     );
     await expect(f.execution.cleanup(f.job)).resolves.toBeUndefined();
     expect(f.docker.removeContainer).toHaveBeenCalledTimes(3);
+  } finally {
+    await f.remove();
+  }
+});
+
+it('only probes the explicitly configured compact generation and never falls back to V1', async () => {
+  const f = await fixture();
+  try {
+    const { host, recoveryKey } = await generateBackupKeys();
+    const generation = vi.fn(async () => 1);
+    const compact = createProbeExecution(
+      {
+        docker: f.docker as unknown as DockerClient,
+        network: 'test',
+        tufCachePath: join(f.root, 'tuf'),
+        compactGeneration: generation,
+      },
+      join(f.root, 'state'),
+      async () => f.root,
+      'amd64',
+    );
+    const selected = vi.fn();
+    const run = () =>
+      compact.execute(f.job, recoveryKey, new AbortController().signal, vi.fn(), selected);
+    await expect(run()).rejects.toThrow();
+    expect(fake.probe).not.toHaveBeenCalled();
+    const store = new CompactStore(f.root, join(f.root, 'private'), f.repository, host);
+    await store.write(
+      { sequence: 7, capturedAt: new Date().toISOString(), kind: 'manual' },
+      (async function* () {
+        yield { type: 'directory' as const, path: 'knowledge', mode: 0o700 };
+      })(),
+    );
+    await run();
+    expect(selected).toHaveBeenCalledWith(f.repository, 7, 2);
+    expect(fake.probe).toHaveBeenCalledWith(
+      expect.objectContaining({ format: 2, repository: f.repository, sequence: 7, kind: 'manual' }),
+    );
   } finally {
     await f.remove();
   }
