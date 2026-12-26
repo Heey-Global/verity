@@ -15,6 +15,8 @@ const MAX_RETRY_MS = 60 * 60_000;
 /** How often an unknown or refused entitlement is asked for again. */
 const RECHECK_MS = 10 * 60_000;
 const MAX_RESTARTS = 3;
+/** How long a status waits for an answer about the subscription, once per recheck. */
+const FIRST_ANSWER_MS = 3000;
 
 /** What the app may show; never a message of the service or an exception text. */
 const failureCodes = [
@@ -123,6 +125,7 @@ export class RemoteCopies {
   private failures = 0;
   private nextAttempt = 0;
   private checkedAt: number | undefined;
+  private answer: Promise<void> | undefined;
   private closed = false;
   private tail: Promise<unknown> = Promise.resolve();
 
@@ -145,7 +148,15 @@ export class RemoteCopies {
 
   /** Undefined hides the location: the subscription does not include it, and never did. */
   async status(): Promise<RemoteStatus | undefined> {
-    const granted = this.granted();
+    const before = this.checkedAt;
+    let granted = this.granted();
+    if (this.checkedAt !== before) this.answer = this.firstAnswer();
+    // The setup screen asks only once: without the answer it would not offer the location.
+    // Everyone asking meanwhile waits for the same answer, for example Settings behind it.
+    if (!granted && !this.state.enabled && this.answer) {
+      await this.answer;
+      granted = this.granted();
+    }
     if (!granted && !this.state.enabled) return undefined;
     const { enabled, localHistory, last, failure } = this.state;
     return {
@@ -252,6 +263,14 @@ export class RemoteCopies {
     this.active?.abort.abort();
     await this.settled();
     await this.tail;
+  }
+
+  /** From the check just started, or from a connection that is already being made. */
+  private async firstAnswer(): Promise<void> {
+    const deadline = performance.now() + FIRST_ANSWER_MS;
+    while (this.options.uplink.granted() === undefined && performance.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    this.answer = undefined;
   }
 
   private granted(): boolean {

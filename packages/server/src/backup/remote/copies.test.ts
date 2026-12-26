@@ -384,3 +384,24 @@ it('asks Uplink again before a retry that someone requested', async () => {
   expect(f.check).toHaveBeenLastCalledWith(true);
   expect(await f.copies.status()).toMatchObject({ failure: null });
 });
+
+it('waits a moment for the first answer about the subscription, but not forever', async () => {
+  const f = await setup();
+  // While Uplink is still connecting, the check does nothing and the answer comes by itself.
+  f.world.granted = undefined;
+  setTimeout(() => (f.world.granted = true), 100);
+  // Settings asks first, the Backup screen a moment later; both need the answer.
+  const [settings, screen] = await Promise.all([f.copies.status(), f.copies.status()]);
+  expect(settings).toMatchObject({ enabled: false });
+  expect(screen).toMatchObject({ enabled: false });
+
+  const offline = await setup();
+  offline.world.granted = undefined;
+  const started = performance.now();
+  expect(await offline.copies.status()).toBeUndefined();
+  expect(performance.now() - started).toBeLessThan(6000);
+  // Later polls answer at once instead of waiting each time.
+  const again = performance.now();
+  expect(await offline.copies.status()).toBeUndefined();
+  expect(performance.now() - again).toBeLessThan(1000);
+});
