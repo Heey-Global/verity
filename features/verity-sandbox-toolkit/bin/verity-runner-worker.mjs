@@ -30511,6 +30511,25 @@ import { createHash as createHash2 } from "node:crypto";
 import { lstat as lstat2, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join, sep as sep2 } from "node:path";
 
+// packages/session/dist/acp-prompt-usage.js
+var ZERO_USAGE = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheCreationTokens: 0
+};
+function promptUsage(result3) {
+  const value = result3.usage;
+  if (value === null || value === void 0)
+    return ZERO_USAGE;
+  return {
+    inputTokens: value.inputTokens ?? 0,
+    outputTokens: value.outputTokens ?? 0,
+    cacheReadTokens: value.cachedReadTokens ?? 0,
+    cacheCreationTokens: value.cachedWriteTokens ?? 0
+  };
+}
+
 // packages/session/dist/acp-adapter.js
 import { randomUUID } from "node:crypto";
 
@@ -31620,12 +31639,6 @@ function assertPermissionMode(value, allowedModes) {
 }
 
 // packages/session/dist/acp-backend.js
-var ZERO_USAGE = {
-  inputTokens: 0,
-  outputTokens: 0,
-  cacheReadTokens: 0,
-  cacheCreationTokens: 0
-};
 var AGENT_KILL_ESCALATION_MS = 5e3;
 var COOPERATIVE_CANCEL_TIMEOUT_MS = 5e3;
 var killedAgents = /* @__PURE__ */ new WeakSet();
@@ -31812,17 +31825,6 @@ ${directive}`
 }
 function promptBlocks(opts, profile) {
   return [{ type: "text", text: profile.promptText(opts) }, ...imageBlocks(opts.attachments)];
-}
-function usage(result3) {
-  const value = result3.usage;
-  if (value === null || value === void 0)
-    return ZERO_USAGE;
-  return {
-    inputTokens: value.inputTokens ?? 0,
-    outputTokens: value.outputTokens ?? 0,
-    cacheReadTokens: value.cachedReadTokens ?? 0,
-    cacheCreationTokens: value.cachedWriteTokens ?? 0
-  };
 }
 function recordInput(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
@@ -32227,7 +32229,7 @@ async function runAcpTurn(opts, profile) {
       loadingSession = false;
       promptDispatched = true;
       let prompt;
-      const promptUsage = { ...ZERO_USAGE };
+      const promptUsage2 = { ...ZERO_USAGE };
       for (let attempt = 0; ; attempt += 1) {
         capacityText = "";
         capacityProse = false;
@@ -32239,11 +32241,11 @@ async function runAcpTurn(opts, profile) {
           // instead of replaying the original request after side effects.
           prompt: attempt === 0 ? promptBlocks(turnOpts, profile) : [{ type: "text", text: "Continue from where you stopped." }]
         });
-        const attemptUsage = usage(prompt);
-        promptUsage.inputTokens += attemptUsage.inputTokens;
-        promptUsage.outputTokens += attemptUsage.outputTokens;
-        promptUsage.cacheReadTokens += attemptUsage.cacheReadTokens;
-        promptUsage.cacheCreationTokens += attemptUsage.cacheCreationTokens;
+        const attemptUsage = promptUsage(prompt);
+        promptUsage2.inputTokens += attemptUsage.inputTokens;
+        promptUsage2.outputTokens += attemptUsage.outputTokens;
+        promptUsage2.cacheReadTokens += attemptUsage.cacheReadTokens;
+        promptUsage2.cacheCreationTokens += attemptUsage.cacheCreationTokens;
         await drainUpdates();
         capacityFailure = capacityText.trim() === capacityMessage;
         if (capacityText !== "" && !capacityFailure) {
@@ -32290,11 +32292,11 @@ async function runAcpTurn(opts, profile) {
               ...imageBlocks(message.attachments)
             ]
           }).then((answer) => {
-            const answerUsage = usage(answer);
-            promptUsage.inputTokens += answerUsage.inputTokens;
-            promptUsage.outputTokens += answerUsage.outputTokens;
-            promptUsage.cacheReadTokens += answerUsage.cacheReadTokens;
-            promptUsage.cacheCreationTokens += answerUsage.cacheCreationTokens;
+            const answerUsage = promptUsage(answer);
+            promptUsage2.inputTokens += answerUsage.inputTokens;
+            promptUsage2.outputTokens += answerUsage.outputTokens;
+            promptUsage2.cacheReadTokens += answerUsage.cacheReadTokens;
+            promptUsage2.cacheCreationTokens += answerUsage.cacheCreationTokens;
           }).catch(() => {
             if (stopped || closedOut || agentExited)
               return;
@@ -32393,7 +32395,7 @@ async function runAcpTurn(opts, profile) {
       }
       await writer.write({
         t: "result",
-        usage: promptUsage,
+        usage: promptUsage2,
         stopReason: prompt.stopReason,
         telemetry: {
           backend: profile.telemetryBackend,

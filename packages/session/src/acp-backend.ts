@@ -11,7 +11,7 @@ import type {
   RequestPermissionResponse,
   SessionUpdate,
 } from '@agentclientprotocol/sdk/unstable';
-import { planningToolName, type AgentEvent, type Usage } from '@verity/events';
+import { planningToolName, type AgentEvent } from '@verity/events';
 import type { PermissionDecision, PermissionRequest } from './index.js';
 import type {
   RunResult,
@@ -20,6 +20,7 @@ import type {
   SteerMessage,
 } from './backend-contract.js';
 import { isExplicitPreExecutionRejection, isUsageLimitError } from './backend-contract.js';
+import { promptUsage as usage, ZERO_USAGE } from './acp-prompt-usage.js';
 import {
   AcpEventAdapter,
   AcpTextStream,
@@ -37,13 +38,6 @@ import {
   type BackgroundHoldOutcome,
 } from './background-work.js';
 import { assertSafeArgs, nodeSpawner } from './runner.js';
-
-const ZERO_USAGE: Usage = {
-  inputTokens: 0,
-  outputTokens: 0,
-  cacheReadTokens: 0,
-  cacheCreationTokens: 0,
-};
 
 /**
  * SIGTERM → SIGKILL grace for the AGENT process. Every kill in this file used to be a
@@ -402,32 +396,6 @@ function withSystemDirective(opts: RunTurnOptions, directive: string): RunTurnOp
 
 function promptBlocks(opts: RunTurnOptions, profile: AcpBackendProfile): ContentBlock[] {
   return [{ type: 'text', text: profile.promptText(opts) }, ...imageBlocks(opts.attachments)];
-}
-
-/**
- * Per-turn token counts an Agent attaches to its `session/prompt` result.
- *
- * ACP SDK 2.16 removed this unstable field from `PromptResponse` in favour of `token_usage`
- * session updates, which an Agent sends only to a Client that advertises
- * `session.tokenUsage`. The pinned Agents still report usage here, and the SDK does not
- * validate prompt results, so the field reaches Verity unchanged and is read from the wire.
- */
-interface PromptResultUsage {
-  readonly inputTokens?: number | null;
-  readonly outputTokens?: number | null;
-  readonly cachedReadTokens?: number | null;
-  readonly cachedWriteTokens?: number | null;
-}
-
-function usage(result: acp.PromptResponse): Usage {
-  const value = (result as { readonly usage?: PromptResultUsage | null }).usage;
-  if (value === null || value === undefined) return ZERO_USAGE;
-  return {
-    inputTokens: value.inputTokens ?? 0,
-    outputTokens: value.outputTokens ?? 0,
-    cacheReadTokens: value.cachedReadTokens ?? 0,
-    cacheCreationTokens: value.cachedWriteTokens ?? 0,
-  };
 }
 
 function recordInput(value: unknown): Record<string, unknown> {
