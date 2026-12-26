@@ -1,6 +1,16 @@
 import { z } from 'zod';
 import { auditEventListSchema } from './audit.js';
 
+/** What the Server's settings say about networks. */
+export const networkSettingsShape = {
+  /** System-wide network protection, and whether this host's egress service answers. */
+  projectEgressEnabled: z.boolean().optional(),
+  projectEgressAvailable: z.boolean().optional(),
+  projectEgressStatus: z.object({ available: z.boolean(), reason: z.string().max(64) }).optional(),
+  /** Set where an update closed the local network to projects that already existed. */
+  localNetworkChanged: z.boolean().optional(),
+};
+
 const target = z.object({
   host: z.string().min(1),
   protocol: z.enum(['tcp', 'udp']),
@@ -21,6 +31,8 @@ const projectEgressRequestSchema = z.object({
 export const projectEgressPolicySchema = z.object({
   protection: z.enum(['on', 'off', 'unavailable']).optional(),
   sandboxProtection: z.enum(['protected', 'open', 'stopped', 'unknown']).optional(),
+  /** Whether the local network needs approvals; absent from servers that cannot block it. */
+  localNetwork: z.enum(['enforced', 'open']).optional(),
   revision: z.number().int().nonnegative(),
   /** Absent from servers that predate "Allow once"; they accept only always and for_now. */
   allowOnce: z.literal(true).optional(),
@@ -100,6 +112,18 @@ export function createProjectEgressClient(request: Request) {
       input: { host: string; revision: number; blocked: boolean },
     ): Promise<void> => {
       await request(`/projects/${encodeURIComponent(id)}/egress/host-block`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+    },
+
+    /** A permanent rule before anything asked for it. */
+    allowProjectEgress: async (
+      id: string,
+      input: { target: { host: string; protocol: 'tcp' | 'udp'; port: number }; revision: number },
+    ): Promise<void> => {
+      await request(`/projects/${encodeURIComponent(id)}/egress/permanent`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(input),

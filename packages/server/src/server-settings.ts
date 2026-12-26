@@ -135,6 +135,9 @@ export function installSettings(
       ),
       ...(await googleAccountSettingsStatus(deps.eventStore, viewerId(request))),
       projectEgressAvailable: (await deps.projectEgressAvailable?.()) === true,
+      ...(deps.localNetwork?.changedExistingProjects() === true
+        ? { localNetworkChanged: true }
+        : {}),
       ...(deps.projectEgressStatus
         ? { projectEgressStatus: await deps.projectEgressStatus() }
         : {}),

@@ -28,6 +28,10 @@ Release notes identify required coordinated upgrades.
 ## Security model
 
 - A project Sandbox is the primary boundary around repository-controlled code.
+- Project Sandboxes reach the internet. Destinations on the operator's local network or
+  VPN and on the Docker host need an approval per project
+  ([ADR 0043](docs/adr/0043-local-network-approvals.md)). If the host cannot enforce
+  this, Sandboxes still start and the app reports that the local network is open.
 - The self-hosted Server is a trusted control-plane component.
 - The control-plane Runner is intentionally host-root-equivalent when it holds
   the Docker socket. Project Sandboxes must never receive that socket.

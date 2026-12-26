@@ -25,6 +25,14 @@ export function installConnections(app: FastifyInstance, ctx: ServerContext): vo
       app.log.warn({ err }, 'Could not record pending network audit events'),
     );
   }
+  const localNetwork = ctx.deps.localNetwork;
+  if (localNetwork) {
+    app.addHook('onReady', (done) => {
+      localNetwork.start();
+      done();
+    });
+    app.addHook('onClose', () => localNetwork.close());
+  }
   registerProjectEgressRoutes(
     app,
     projectEgress,
@@ -50,6 +58,7 @@ export function installConnections(app: FastifyInstance, ctx: ServerContext): vo
       return { protection, sandboxProtection };
     },
     createProjectEgressResume({ store: ctx.deps.eventStore, conductor: ctx.conductor }),
+    localNetwork,
   );
   const networkShares = {
     store: ctx.deps.eventStore,

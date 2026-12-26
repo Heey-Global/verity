@@ -1,0 +1,33 @@
+name: local-network
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/local-network.yml'
+      - 'scripts/probes/local-network/**'
+      - 'deploy/gvisor-ci.Dockerfile'
+      - 'deploy/gvisor/versions.env'
+      - 'packages/server/src/local-network-*.ts'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-network-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+      - run: npm ci --workspace @verity/server --include-workspace-root --ignore-scripts
+      - name: Exercise the guard on a real Docker daemon
+        run: bash scripts/probes/local-network/ci.sh

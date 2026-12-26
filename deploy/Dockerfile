@@ -256,7 +256,7 @@ FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba5
 # smbclient: carries out network share (SMB 3, encrypted) operations for agents.
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends git ca-certificates tini openssh-client openssl ffmpeg expect util-linux systemd jq python3 python3-samba smbclient; \
+    apt-get install -y --no-install-recommends git ca-certificates tini openssh-client openssl ffmpeg expect util-linux systemd jq python3 python3-samba smbclient nftables; \
     rm -rf /var/lib/apt/lists/*
 
 # `ctr` comes from the same verified static bundle. The Server never talks to

@@ -13,6 +13,7 @@ export type SandboxNoticeKind =
   | 'start'
   | 'action'
   | 'warning'
+  | 'localNetwork'
   | 'verification';
 
 /** One part of the storage a refused operation would have needed. */
@@ -52,6 +53,7 @@ const TITLES: Record<SandboxNoticeKind, string> = {
   start: 'Start failed',
   action: 'Action failed',
   warning: 'Sandbox warning',
+  localNetwork: 'Local network block missing',
   verification: 'Verification outdated',
 };
 

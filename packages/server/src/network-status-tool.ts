@@ -40,7 +40,7 @@ const NOTES: Record<NetworkDestinationStatus, string> = {
   denied: 'A person denied this destination. Do not retry it; ask the user how to proceed.',
   blocked: 'This host is blocked for the project. Do not retry it or route around the block.',
   not_requested:
-    'No current request or approval exists. A protected sandbox requests approval when it looks up the host; tell the user if the connection keeps failing.',
+    'No current request or approval exists. A protected sandbox requests approval when it looks up the host, and any sandbox when it connects to an address on the local network or VPN; tell the user if the connection keeps failing.',
 };
 
 /** Classify one destination the way admission does. A temporary grant lasts until the
@@ -104,7 +104,7 @@ export function createNetworkStatusTool(deps: {
       } catch (error) {
         if (error instanceof ProjectEgressError)
           throw new ControlPlaneSessionAuthorityError(
-            'Use one exact public host name or IP address, without a scheme, path or wildcard.',
+            'Use one exact host name or IP address, without a scheme, path or wildcard.',
           );
         throw error;
       }

@@ -546,6 +546,7 @@ export async function buildEmbeddedServer(
     });
   let docker: DockerClient | undefined;
   let projectEgress: ProjectEgressLifecycle | undefined = config.projectEgress;
+  let localNetwork: ReturnType<typeof createEmbeddedProvisioning>['localNetwork'];
   const projectEgressHealth = projectEgressAvailability(
     () => projectEgress,
     projectEgressStatusReader(config.projectEgressSocketPath),
@@ -750,7 +751,7 @@ export async function buildEmbeddedServer(
       config,
       eventStore,
     ));
-    ({ provisioner, deprovisioner, installProjectCleanup, projectCleanup } =
+    ({ provisioner, deprovisioner, installProjectCleanup, projectCleanup, localNetwork } =
       createEmbeddedProvisioning({
         config,
         dockerBaseUrl,
@@ -1121,9 +1122,6 @@ export async function buildEmbeddedServer(
     ...(listenerDiscovery ? { listenerDiscovery } : {}),
     ...(localPreviewManager ? { localPreviewManager } : {}),
     ...(managedDevServerManager ? { managedDevServerManager } : {}),
-    ...(projectEgress
-      ? { projectEgressResolve: projectEgress.resolveDirect.bind(projectEgress) }
-      : {}),
     ...createEmbeddedCodeReview(config, projectDocker, () => projectRelayLifecycle, reviewLock),
     projectEgressAvailable: async (fresh) => (await projectEgressHealth(fresh)).available,
     projectEgressStatus: projectEgressHealth,
@@ -1267,6 +1265,7 @@ export async function buildEmbeddedServer(
       config,
       projectDocker,
       projectEgress,
+      localNetwork,
       defaultProjectImage,
       devcontainerFeature,
       provisioner,

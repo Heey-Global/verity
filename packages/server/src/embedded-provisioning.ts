@@ -1,8 +1,9 @@
 import type { ProjectRecord } from '@verity/store';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import type { EmbeddedServerConfig } from './embedded-types.js';
+import { createLocalNetworkGuard, guardSandboxStarts } from './local-network-guard.js';
 import {
   ProvisionerImpl,
   type ProvisionerOptions,
@@ -144,6 +145,21 @@ export function createEmbeddedProvisioning({
   projectEgress,
   runtime,
 }: ProvisioningContext) {
+  const localNetwork =
+    config.dataVolume === undefined || config.dataVolumeRoot === undefined
+      ? undefined
+      : createLocalNetworkGuard({
+          docker,
+          policies: eventStore.projectEgress,
+          dataVolume: config.dataVolume,
+          dataVolumeRoot: config.dataVolumeRoot,
+          image: async () => (await docker.inspectContainer(hostname())).image,
+          gid: process.getgid?.() ?? 1000,
+          log: {
+            warn: (obj, msg) => runtime.log.warn(obj, msg),
+            info: (obj, msg) => runtime.log.info(obj, msg),
+          },
+        });
   const provisioner = new ProvisionerImpl({
     ...sandboxUpdateLifecycleHooks({
       store: eventStore,
@@ -177,7 +193,7 @@ export function createEmbeddedProvisioning({
     buildDiagnostics,
     store: eventStore,
     db,
-    docker,
+    docker: localNetwork === undefined ? docker : guardSandboxStarts(docker, localNetwork),
     defaultImageRef: defaultProjectImage,
     admitImageOverride: config.admitProjectImageOverride,
     projectTokenMint,
@@ -401,5 +417,5 @@ export function createEmbeddedProvisioning({
       await projectCleanup.stop();
     });
   }
-  return { provisioner, deprovisioner, installProjectCleanup, projectCleanup };
+  return { provisioner, deprovisioner, installProjectCleanup, projectCleanup, localNetwork };
 }

@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { useConnectionRecovered, useHidesConnectionError } from '../hooks/useServerConnection';
-import { portLabel } from '../lib/networkEgressTarget';
+import { localNetworkLabel, portLabel } from '../lib/networkEgressTarget';
 import { FIREWALL_ICON, firewallLeading } from './network/firewallLeading';
 import {
   ApprovalCard,
@@ -167,6 +167,7 @@ export function NetworkApprovalPrompt({
   if (!request && (!error || hidesLoadFailure)) return null;
   const expired = request?.expiresAt != null && request.expiresAt <= Date.now();
   const stale = request !== undefined && (request.revision !== policy?.revision || expired);
+  const local = request ? localNetworkLabel(request.target.host) : undefined;
   const refreshAction: ApprovalAction = {
     label: 'Refresh network requests',
     icon: 'refresh-cw',
@@ -261,7 +262,7 @@ export function NetworkApprovalPrompt({
               ),
               detail: (
                 <Text variant="footnote" tone="muted">
-                  {portLabel(request.target)}
+                  {[local, portLabel(request.target)].filter(Boolean).join(' · ')}
                 </Text>
               ),
             }}
@@ -270,7 +271,7 @@ export function NetworkApprovalPrompt({
             <ApprovalNote icon="rotate-cw">
               {legacy
                 ? 'The agent retries automatically after approval.'
-                : 'Allow once opens this host and port for five minutes. Allow for this project keeps it open until you remove the rule in network settings. The agent retries automatically.'}
+                : `Allow once opens this ${local ? 'device' : 'host'} and port for five minutes. Allow for this project keeps it open until you remove the rule in network settings. The agent retries automatically.`}
             </ApprovalNote>
           ) : null}
           {pending.length > 1 ? (

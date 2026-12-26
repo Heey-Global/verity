@@ -21,6 +21,7 @@ import {
 import { StyleSheet } from 'react-native-unistyles';
 
 import { FeedCard, useInboxFeed } from '../inbox/InboxFeed';
+import { LocalNetworkNotice } from './LocalNetworkNotice';
 import { HostResources } from './HostResources';
 import { Group, Row, Text } from '../ui';
 import { taskAccountScope } from '../../lib/tasksStore';
@@ -178,6 +179,7 @@ export function HomeInbox({
       testID="home-inbox"
     >
       <ProjectInquiryCards client={client} />
+      <LocalNetworkNotice client={client} />
       <ProjectWork
         client={client}
         sessions={workSessions}

@@ -159,6 +159,24 @@ function SandboxSection({
   // nothing (see `healthSchema.imageRebuildSupported`).
   const [rebuildSupported, setRebuildSupported] = useState(false);
   const [interruptionSupported, setInterruptionSupported] = useState(false);
+  const [localNetworkOpen, setLocalNetworkOpen] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve()
+      .then(() => client.getProjectEgress(project.id, true))
+      .then((policy) => {
+        // Network protection closes the local network on its own, without this block.
+        if (active)
+          setLocalNetworkOpen(
+            policy.localNetwork === 'open' && policy.sandboxProtection !== 'protected',
+          );
+      })
+      // Unknown is not a warning: an older server or a read-only member has no status.
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [client, project.id]);
 
   useEffect(() => {
     let active = true;
@@ -653,6 +671,13 @@ function SandboxSection({
     });
   if (error && error !== warning && error !== project.provisionError)
     notices.push({ notice: sandboxNotice('action', error, { running }) });
+  if (localNetworkOpen)
+    notices.push({
+      notice: sandboxNotice(
+        'localNetwork',
+        'Could not be set up on this server. The server log names the reason.',
+      ),
+    });
   if (driftNotice) notices.push({ notice: sandboxNotice('verification', driftNotice) });
 
   const versions = [
@@ -702,6 +727,7 @@ function SandboxSection({
           label: statusLabel,
         }}
         needsRepair={statusIntent === 'needsSetup'}
+        localNetworkOpen={localNetworkOpen}
         notices={notices}
         update={
           updateSummary

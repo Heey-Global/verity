@@ -5,6 +5,10 @@ the protocol Windows Explorer and macOS Finder use for shared folders. An
 administrator connects a share once; each project then gets individual folders
 on it, read only or read and write.
 
+This does not need a network approval for the project's sandbox: the Verity server
+connects to the NAS, not the sandbox. A tool that connects from the sandbox itself, such
+as `ssh` or `rsync`, asks for access to the NAS's address and port first.
+
 ## Requirements
 
 - The Verity server must reach the NAS on the network, for example because both
