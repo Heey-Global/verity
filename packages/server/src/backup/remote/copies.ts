@@ -125,6 +125,7 @@ export class RemoteCopies {
   private failures = 0;
   private nextAttempt = 0;
   private checkedAt: number | undefined;
+  private answer: Promise<void> | undefined;
   private closed = false;
   private tail: Promise<unknown> = Promise.resolve();
 
@@ -149,12 +150,11 @@ export class RemoteCopies {
   async status(): Promise<RemoteStatus | undefined> {
     const before = this.checkedAt;
     let granted = this.granted();
+    if (this.checkedAt !== before) this.answer = this.firstAnswer();
     // The setup screen asks only once: without the answer it would not offer the location.
-    // It may come from the check just started or from a connection already being made.
-    if (!granted && !this.state.enabled && this.checkedAt !== before) {
-      const deadline = performance.now() + FIRST_ANSWER_MS;
-      while (this.options.uplink.granted() === undefined && performance.now() < deadline)
-        await new Promise((resolve) => setTimeout(resolve, 50));
+    // Everyone asking meanwhile waits for the same answer, for example Settings behind it.
+    if (!granted && !this.state.enabled && this.answer) {
+      await this.answer;
       granted = this.granted();
     }
     if (!granted && !this.state.enabled) return undefined;
@@ -263,6 +263,14 @@ export class RemoteCopies {
     this.active?.abort.abort();
     await this.settled();
     await this.tail;
+  }
+
+  /** From the check just started, or from a connection that is already being made. */
+  private async firstAnswer(): Promise<void> {
+    const deadline = performance.now() + FIRST_ANSWER_MS;
+    while (this.options.uplink.granted() === undefined && performance.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    this.answer = undefined;
   }
 
   private granted(): boolean {

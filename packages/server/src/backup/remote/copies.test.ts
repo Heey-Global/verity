@@ -390,7 +390,10 @@ it('waits a moment for the first answer about the subscription, but not forever'
   // While Uplink is still connecting, the check does nothing and the answer comes by itself.
   f.world.granted = undefined;
   setTimeout(() => (f.world.granted = true), 100);
-  expect(await f.copies.status()).toMatchObject({ enabled: false });
+  // Settings asks first, the Backup screen a moment later; both need the answer.
+  const [settings, screen] = await Promise.all([f.copies.status(), f.copies.status()]);
+  expect(settings).toMatchObject({ enabled: false });
+  expect(screen).toMatchObject({ enabled: false });
 
   const offline = await setup();
   offline.world.granted = undefined;
