@@ -6,7 +6,9 @@ import { createMaintenanceNetwork } from './maintenance-network.js';
 // project-controlled Git configuration with the local network open, and nothing would fail.
 it('puts the Git helper on a network the guard covers, after its rules are in place', async () => {
   const order: string[] = [];
-  const ensureNetwork = vi.fn((name: string, _options?: { labels?: Record<string, string> }) => {
+  const ensureNetwork = vi.fn<
+    (name: string, options?: { labels?: Record<string, string> }) => Promise<void>
+  >((name) => {
     order.push(name);
     return Promise.resolve();
   });
