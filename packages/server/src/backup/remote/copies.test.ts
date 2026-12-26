@@ -308,3 +308,15 @@ it('starts nothing while switching off is under way', async () => {
   expect(f.token).toHaveBeenCalledTimes(1);
   expect(f.server.received).toEqual([]);
 });
+
+it('ends up off when switched on and off at once', async () => {
+  const f = await setup();
+  await f.capture(1, 'one');
+  await Promise.all([f.copies.setEnabled(true), f.copies.setEnabled(false)]);
+  await f.copies.settled();
+  expect((await f.copies.status())!.enabled).toBe(false);
+  expect(entries(f)).toEqual([]);
+  f.copies.trigger();
+  await f.copies.settled();
+  expect(entries(f)).toEqual([]);
+});

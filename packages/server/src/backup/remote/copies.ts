@@ -112,6 +112,7 @@ export class RemoteCopies {
   private wanted = false;
   /** Switching off is under way: nothing may start until it is saved. */
   private stopping = false;
+  private switching: Promise<unknown> = Promise.resolve();
   private progress: UploadProgress | null = null;
   private failures = 0;
   private nextAttempt = 0;
@@ -151,7 +152,13 @@ export class RemoteCopies {
   }
 
   /** Switching off stops uploads; the service keeps what it promised to keep. */
-  async setEnabled(enabled: boolean): Promise<void> {
+  setEnabled(enabled: boolean): Promise<void> {
+    // One change at a time: the last one asked for is the one that applies.
+    const change = this.switching.then(() => this.applySwitch(enabled));
+    this.switching = change.catch(() => undefined);
+    return change;
+  }
+  private async applySwitch(enabled: boolean): Promise<void> {
     if (enabled) {
       if (!this.granted()) throw new RemoteSwitchError('not-entitled');
       const blocked = await this.blocker();
@@ -209,6 +216,7 @@ export class RemoteCopies {
   }
   async close(): Promise<void> {
     this.closed = true;
+    await this.switching;
     this.active?.abort.abort();
     await this.settled();
     await this.tail;
