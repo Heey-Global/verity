@@ -234,6 +234,7 @@ it('limits rescue roots independently and retains shared pages and complete snap
   await f.store.write(info, sample());
   for (let sequence = 2; sequence <= 5; sequence++)
     await f.store.write({ sequence, capturedAt: info.capturedAt, kind: 'manual' }, partial());
+  expect(await f.store.expected(false)).toBe(5);
   expect((await f.store.listPartial()).map((p) => p.sequence)).toEqual([5, 4, 3]);
   await expect(readFile(join(f.repo, 'snapshot-2'))).rejects.toMatchObject({ code: 'ENOENT' });
   await f.store.collect();

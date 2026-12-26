@@ -135,6 +135,9 @@ it('keeps live generations, expires only globally unretained history and retries
         records(),
       );
     await maintainBackupGenerations(local, destination, b, later);
+    // Crash before a first partial publication leaves only the directory marker.
+    await writeFile(join(local, 'partial-' + first.name), '0');
+    expect(await store.partialCatalogExpected()).toBe(true);
     const directory = join(target, 'compact-v2', first.name);
     await rename(directory, join(root, 'offline'));
     await expect(maintainBackupGenerations(local, destination, b, later)).rejects.toThrow(

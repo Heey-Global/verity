@@ -267,6 +267,16 @@ export class CompactStore {
     }
   }
 
+  async partialCatalogExpected() {
+    try {
+      await lstat(this.checkpointPath(false));
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+
   private checkpoint(complete: boolean, sequence: number) {
     return writeDurable(this.checkpointPath(complete), Buffer.from(String(sequence)), false);
   }
@@ -422,17 +432,21 @@ export class CompactStore {
       const prior = await this.expected(complete);
       if (manifest.sequence < prior) throw new Error('V2 sequence regression');
       const publication = join(root, 'snapshot-' + manifest.sequence);
-      await this.checkpoint(complete, manifest.sequence);
+      // Partial captures may never recur. Require their directory before
+      // linking, but advance the partial sequence only after durable publication.
+      if (complete) await this.checkpoint(true, manifest.sequence);
+      else if (!prior) await this.checkpoint(false, 0);
       try {
         await writeDurable(publication, envelope, true);
       } catch (error) {
         // A directory sync can fail after publication. Only undo a reservation
         // when this pinned directory proves the root was never linked.
         await lstat(publication).catch(async (failure: NodeJS.ErrnoException) => {
-          if (failure.code === 'ENOENT') await this.checkpoint(complete, prior);
+          if (complete && failure.code === 'ENOENT') await this.checkpoint(true, prior);
         });
         throw error;
       }
+      if (!complete) await this.checkpoint(false, manifest.sequence);
       if (space) space.added += BigInt(envelope.length);
       // The scheduler skips normal maintenance on failure. Keep the latest
       // three rescue roots here. Shared pages remain subject to normal GC.

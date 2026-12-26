@@ -115,7 +115,8 @@ export async function maintainBackupGenerations(
     const complete = await store.expected(true);
     const partial = await store.expected(false);
     if (!present.has(repository.name)) {
-      if (complete || partial) throw new Error('Missing compact generation catalog');
+      if (complete || partial || (await store.partialCatalogExpected()))
+        throw new Error('Missing compact generation catalog');
       continue;
     }
     const entries = await store.catalog();
