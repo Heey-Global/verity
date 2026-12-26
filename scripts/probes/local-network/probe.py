@@ -296,12 +296,17 @@ def main():
     expect(sandbox, 'unguarded', dict.fromkeys([*local, public], True))
     expect(sandbox6, 'unguarded', dict.fromkeys([*local6, public, public6], True))
 
+    # Tables of project network protection, written by the host's newer nft. An nft in the
+    # guard that cannot read them fails on every call, whatever its own rules are.
+    run(f"nft -f {HERE / 'fence.nft'}")
+    fence = run('nft list tables')
     guard = Guard([bridge, bridge6])
     guard.sync()
     for name in v4:
         expect(name, 'guarded', {**dict.fromkeys(local, False), public: True})
     for name in v6:
         expect(name, 'guarded', {**dict.fromkeys(local6, False), public: True, public6: True})
+    check('tables of project network protection stay in place', all(line in run('nft list tables') for line in fence.splitlines()))
     refused = guard.sync()
     check('a refused attempt is reported with its real port', {
         'bridge': bridge, 'address': LAN, 'protocol': 'tcp', 'port': 9000} in refused)

@@ -25,6 +25,10 @@ node --input-type=module -e "
   const { guardContainerSpec } = await import('file://$work/spec.mjs');
   console.log(JSON.stringify(guardContainerSpec({ image: 'guard:local', dataVolume: 'verity-data', gid: 1000 })));
 " >"$work/spec.json"
+npx esbuild scripts/probes/local-network/fence-rules.ts --bundle --platform=node --format=esm \
+  --banner:js='import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' \
+  --outfile="$work/fence-rules.mjs"
+node "$work/fence-rules.mjs" >"$work/fence.nft"
 cp scripts/probes/local-network/probe.py "$work/"
 
 export_image() {
@@ -33,7 +37,9 @@ export_image() {
   docker export "$id" -o "$2"
   docker rm "$id" >/dev/null
 }
-docker build -t "$name-guard" -f scripts/probes/local-network/Guard.Dockerfile "$work"
+# The nft the Server image ships, from the same stage.
+docker build -t "$name-nft" --target nftables -f deploy/Dockerfile .
+docker build -t "$name-guard" --build-arg "NFTABLES_IMAGE=$name-nft" -f scripts/probes/local-network/Guard.Dockerfile "$work"
 export_image "$name-guard" "$work/guard.tar"
 docker build -t "$name-probe" -f scripts/probes/local-network/Probe.Dockerfile "$work"
 export_image "$name-probe" "$work/probe.tar"

@@ -4,7 +4,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 
 jest.mock('expo-router', () => ({
   router: { push: jest.fn() },
-  useFocusEffect: jest.fn(),
+  // Runs on mount, like a screen gaining focus.
+  useFocusEffect: (effect: () => void | (() => void)) => {
+    const { useEffect } = jest.requireActual<typeof import('react')>('react');
+    useEffect(effect, [effect]);
+  },
 }));
 
 const mockServer = { url: 'https://one.example', id: undefined as string | undefined };
@@ -111,7 +115,10 @@ it('allows a device in advance and refuses an internet address', async () => {
 // A missing block must never read as protection, on either page that reports it.
 it('says that the local network is open when the block is missing', async () => {
   await render(
-    <ProjectDestinations client={clientFor(policy({ localNetwork: 'open' }))} projectId="p1" />,
+    <ProjectDestinations
+      client={clientFor(policy({ localNetwork: 'open', localNetworkProblem: 'guard_container' }))}
+      projectId="p1"
+    />,
   );
   expect(await screen.findByText(/reach every device on your local network/u)).toBeTruthy();
   expect(screen.queryByText('Needs approval')).toBeNull();
@@ -140,6 +147,22 @@ it('does not call the internet open while the sandbox state is unknown', async (
   expect(screen.queryByText('Open')).toBeNull();
 });
 
+// After an update nobody opens a project just to check. Without this, a missing block shows
+// nowhere on the first screen.
+it('warns on Home while the block is missing, and offers no way to dismiss it', async () => {
+  const client = {
+    getVeritySettings: jest.fn(async () => ({
+      localNetworkChanged: true,
+      localNetworkProblem: 'firewall_rules',
+    })),
+  } as unknown as VerityClient;
+  await render(<LocalNetworkNotice client={client} />);
+  expect(await screen.findByText('Local network is open')).toBeTruthy();
+  expect(screen.getByText('The server’s firewall did not accept the rules.')).toBeTruthy();
+  expect(screen.getByText('Open server logs')).toBeTruthy();
+  expect(screen.queryByText('Got it')).toBeNull();
+});
+
 it('leaves the status of full network protection unchanged', async () => {
   await render(
     <ProjectDestinations
@@ -166,7 +189,7 @@ it('announces the change once, and only where it changed something', async () =>
   const later = settings(true);
   await render(<LocalNetworkNotice client={later} />);
   await waitFor(() => expect(screen.queryByText('Got it')).toBeNull());
-  expect(later.getVeritySettings).not.toHaveBeenCalled();
+  expect(later.getVeritySettings).toHaveBeenCalled();
   await screen.unmount();
   // Another server announces its own change, and keeps the answer under a new address.
   mockServer.id = 'server-two';
@@ -177,5 +200,5 @@ it('announces the change once, and only where it changed something', async () =>
   const moved = settings(true);
   await render(<LocalNetworkNotice client={moved} />);
   await waitFor(() => expect(screen.queryByText('Got it')).toBeNull());
-  expect(moved.getVeritySettings).not.toHaveBeenCalled();
+  expect(moved.getVeritySettings).toHaveBeenCalled();
 });

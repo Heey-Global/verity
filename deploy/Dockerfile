@@ -239,6 +239,26 @@ RUN mkdir /protected-toolchain \
     && node /protected-toolchain/devcontainer.js --version \
     && /protected-toolchain/docker-buildx version
 
+# nft for the local network guard (ADR 0043). The guard works in the host's network namespace,
+# next to tables the host's own nft wrote. The runtime base's nft 1.0.6 crashes when it reads
+# tables a newer nft created, such as those of project network protection, and then no rule can
+# be loaded at all. This stage brings a current nft with its own libraries, because the runtime
+# base has an older C library.
+# ---------------------------------------------------------------------------
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS nftables
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends nftables; \
+    rm -rf /var/lib/apt/lists/*; \
+    install -d /nft/lib/verity-nft /nft/sbin; \
+    ldd /usr/sbin/nft | awk '$2 == "=>" { print $3 } $1 ~ /^\// { print $1 }' \
+      | xargs -I '{}' cp -L '{}' /nft/lib/verity-nft/; \
+    cp /usr/sbin/nft /nft/lib/verity-nft/nft; \
+    mv /nft/lib/verity-nft/ld-linux-*.so.* /nft/lib/verity-nft/ld.so; \
+    printf '%s\n' '#!/bin/sh' 'd=/usr/local/lib/verity-nft' \
+      'exec "$d/ld.so" --library-path "$d" "$d/nft" "$@"' > /nft/sbin/nft; \
+    chmod 0755 /nft/sbin/nft /nft/lib/verity-nft/ld.so /nft/lib/verity-nft/nft
+
 # Stage 4: runtime — the shipped image.
 # ---------------------------------------------------------------------------
 # renovate: datasource=docker depName=node
@@ -256,8 +276,10 @@ FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba5
 # smbclient: carries out network share (SMB 3, encrypted) operations for agents.
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends git ca-certificates tini openssh-client openssl ffmpeg expect util-linux systemd jq python3 python3-samba smbclient nftables; \
+    apt-get install -y --no-install-recommends git ca-certificates tini openssh-client openssl ffmpeg expect util-linux systemd jq python3 python3-samba smbclient; \
     rm -rf /var/lib/apt/lists/*
+COPY --from=nftables /nft/ /usr/local/
+RUN nft --version
 
 # `ctr` comes from the same verified static bundle. The Server never talks to
 # containerd itself; it runs `ctr` in a short-lived helper container to retire

@@ -1,6 +1,19 @@
 import { z } from 'zod';
 import { auditEventListSchema } from './audit.js';
 
+/** Why the local network block is missing. A reason from a newer Server reads as `internal`. */
+const localNetworkProblem = z
+  .enum([
+    'no_container_image',
+    'other_installation',
+    'guard_container',
+    'guard_unreachable',
+    'firewall_rules',
+    'internal',
+  ])
+  .catch('internal');
+export type LocalNetworkProblem = z.infer<typeof localNetworkProblem>;
+
 /** What the Server's settings say about networks. */
 export const networkSettingsShape = {
   /** System-wide network protection, and whether this host's egress service answers. */
@@ -9,6 +22,8 @@ export const networkSettingsShape = {
   projectEgressStatus: z.object({ available: z.boolean(), reason: z.string().max(64) }).optional(),
   /** Set where an update closed the local network to projects that already existed. */
   localNetworkChanged: z.boolean().optional(),
+  /** Set while sandboxes reach the local network because the block could not be set up. */
+  localNetworkProblem: localNetworkProblem.optional(),
 };
 
 const target = z.object({
@@ -33,6 +48,7 @@ export const projectEgressPolicySchema = z.object({
   sandboxProtection: z.enum(['protected', 'open', 'stopped', 'unknown']).optional(),
   /** Whether the local network needs approvals; absent from servers that cannot block it. */
   localNetwork: z.enum(['enforced', 'open']).optional(),
+  localNetworkProblem: localNetworkProblem.optional(),
   revision: z.number().int().nonnegative(),
   /** Absent from servers that predate "Allow once"; they accept only always and for_now. */
   allowOnce: z.literal(true).optional(),

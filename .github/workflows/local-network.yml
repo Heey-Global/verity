@@ -5,9 +5,12 @@ on:
     paths:
       - '.github/workflows/local-network.yml'
       - 'scripts/probes/local-network/**'
+      - 'deploy/Dockerfile'
       - 'deploy/gvisor-ci.Dockerfile'
       - 'deploy/gvisor/versions.env'
       - 'packages/server/src/local-network-*.ts'
+      - 'packages/server/src/project-egress-build-host.ts'
+      - 'packages/server/src/project-egress-host.ts'
   workflow_dispatch: {}
 
 permissions:

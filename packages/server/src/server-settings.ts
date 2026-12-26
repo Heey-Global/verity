@@ -138,6 +138,9 @@ export function installSettings(
       ...(deps.localNetwork?.changedExistingProjects() === true
         ? { localNetworkChanged: true }
         : {}),
+      ...(deps.localNetwork?.status() === 'open'
+        ? { localNetworkProblem: deps.localNetwork.problem() ?? 'internal' }
+        : {}),
       ...(deps.projectEgressStatus
         ? { projectEgressStatus: await deps.projectEgressStatus() }
         : {}),

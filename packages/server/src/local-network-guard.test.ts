@@ -184,9 +184,11 @@ describe('local network guard', () => {
 
   it('claims the block only after the guard confirmed the rules', async () => {
     const { guard, sync } = setup();
-    expect(guard.status()).toBe('open');
+    // No claim either way before the first attempt has ended.
+    expect(guard.status()).toBeUndefined();
     await guard.refresh();
     expect(guard.status()).toBe('enforced');
+    expect(guard.problem()).toBeUndefined();
     expect(sync).toHaveBeenCalledWith(
       expect.objectContaining({ sandboxes: ['br-aaaaaaaaaaaa'], builds: ['verity-bk0'] }),
     );
@@ -247,6 +249,7 @@ describe('local network guard', () => {
     // Nothing listens on the control socket here, so every try fails after the start.
     await guard.refresh();
     expect(guard.status()).toBe('open');
+    expect(guard.problem()).toBe('guard_unreachable');
     expect(startContainer.mock.calls.length).toBeGreaterThan(1);
   });
 

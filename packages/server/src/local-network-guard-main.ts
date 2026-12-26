@@ -43,8 +43,15 @@ function nft(args: string[], input?: string): Promise<string> {
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => (problem += chunk));
     child.on('error', reject);
     child.stdin.on('error', () => undefined);
-    child.on('close', (code) =>
-      code === 0 ? resolve(output) : reject(new Error(problem.slice(0, 500) || 'nft failed')),
+    // A crash prints nothing, so the signal is the only trace of it.
+    child.on('close', (code, signal) =>
+      code === 0
+        ? resolve(output)
+        : reject(
+            new Error(
+              problem.slice(0, 500) || `nft ended with ${signal ?? `code ${String(code)}`}`,
+            ),
+          ),
     );
     child.stdin.end(input);
   });
