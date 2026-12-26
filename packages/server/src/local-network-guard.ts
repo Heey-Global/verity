@@ -172,6 +172,8 @@ export function createLocalNetworkGuard(options: {
   let queue: Promise<void> = Promise.resolve();
   const recent = new Map<string, number[]>();
   const asked = new Map<string, number>();
+  /** Targets that already have a card or an answer; repeating them takes no slot. */
+  const known = new Set<string>();
 
   const introduction = join(directory, 'introduced');
   let changedExisting: boolean | undefined;
@@ -228,8 +230,12 @@ export function createLocalNetworkGuard(options: {
       const key = `${projectId}|${attempt.protocol}|${attempt.address}|${String(attempt.port)}`;
       if (asked.has(key)) continue;
       const times = (recent.get(projectId) ?? []).filter((at) => at > minuteAgo);
-      if (times.length >= REQUESTS_PER_MINUTE) continue;
-      recent.set(projectId, [...times, now()]);
+      if (!known.has(key)) {
+        if (times.length >= REQUESTS_PER_MINUTE) continue;
+        recent.set(projectId, [...times, now()]);
+        if (known.size >= 10_000) known.clear();
+        known.add(key);
+      }
       asked.set(key, now());
       await options.policies.requestFromSandbox(projectId, target).catch((error: unknown) => {
         // A blocked host or a full list is an answer, not a fault.

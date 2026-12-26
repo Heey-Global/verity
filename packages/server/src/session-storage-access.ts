@@ -3,6 +3,7 @@ import type { EventStore, ProjectRecord } from '@verity/store';
 import type { GitOutput } from './branches.js';
 import { DockerError, type DockerClient } from './docker.js';
 import { PROJECT_RUNSC_RUNTIME } from './gvisor-runtime-config.js';
+import type { MaintenanceNetwork } from './maintenance-network.js';
 import { MaintenanceImageError, type MaintenanceImages } from './maintenance-image.js';
 import {
   gitAuthHeader,
@@ -81,6 +82,8 @@ export function sessionStorageAccess(deps: {
   admitImage?: ((ref: string) => Promise<string>) | undefined;
   maintenanceImages: MaintenanceImages | undefined;
   projectTokenMint: (project: ProjectRecord) => Promise<string | undefined>;
+  /** The guarded network for a Git helper beside a sleeping project. */
+  maintenanceNetwork?: ((projectId: string) => Promise<MaintenanceNetwork>) | undefined;
   hostCloneRoot: string;
   dockerBaseUrl: string;
   dataVolume: string | undefined;
@@ -255,6 +258,9 @@ export function sessionStorageAccess(deps: {
             hostRoot,
             dockerBaseUrl: config.dockerBaseUrl,
             maintenance: {
+              ...(deps.maintenanceNetwork
+                ? { attachment: await deps.maintenanceNetwork(project.id) }
+                : {}),
               ...(preparedWorktreeImages.has(project.id)
                 ? {
                     fallback: {

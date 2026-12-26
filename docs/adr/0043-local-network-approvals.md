@@ -39,6 +39,8 @@ approval: private IPv4 and IPv6 addresses, `100.64.0.0/10`, and the Docker host 
 - **Name servers stay reachable**, on port 53 only: the host's own for sandboxes and image
   build steps, and for sandboxes also those in `VERITY_SANDBOX_DNS_SERVERS` and in `dns` of
   `/etc/docker/daemon.json`.
+- **Helpers follow the project.** Verity's short-lived Git helper beside a sleeping project
+  reads configuration the sandbox can write, so it runs on the project's guarded network.
 - **Image build steps are covered too**, without the option to ask for an approval.
 - **A missing block is visible, not fatal.** If the guard cannot run, sandboxes still start.
   The Sandbox and Network pages then say that the local network is open, and the Server logs

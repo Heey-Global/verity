@@ -1060,6 +1060,7 @@ export async function buildEmbeddedServer(
     config,
     eventStore,
     projectDocker,
+    localNetwork,
     provisioner,
     withStorageProjectMutation,
     devServers: () => managedDevServerManager,

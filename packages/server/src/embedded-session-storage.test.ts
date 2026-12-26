@@ -32,6 +32,7 @@ function context(): Context {
     config: {},
     eventStore: {} as Context['eventStore'],
     projectDocker: undefined,
+    localNetwork: undefined,
     provisioner: undefined,
     withStorageProjectMutation: async (_id, run) => run(),
     devServers: () => undefined,

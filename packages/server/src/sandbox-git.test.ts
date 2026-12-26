@@ -538,6 +538,7 @@ it('keeps maintenance writes and fetch networking opt-in, including a retired te
       hostRoot: '/data/p',
       exec,
       maintenance: {
+        attachment: { network: 'verity-proj-p', extraHosts: ['github.com:140.82.121.3'] },
         fallback: {
           imageId: 'sha256:current',
           runtime: 'runsc-project',
@@ -558,7 +559,9 @@ it('keeps maintenance writes and fetch networking opt-in, including a retired te
     readOnlyRootfs: true,
     runtime: 'runsc-project',
   });
-  expect(spec.network).toBeUndefined();
+  // Undefined would mean Docker's default bridge, which the local network guard does not cover.
+  expect(spec.network).toBe('verity-proj-p');
+  expect(spec.extraHosts).toEqual(['github.com:140.82.121.3']);
   expect(exec.mock.calls[0]![1]).toContain('core.hooksPath=/dev/null');
   expect(docker.removeContainer).toHaveBeenCalledOnce();
 });

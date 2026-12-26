@@ -305,6 +305,18 @@ describe('local network guard', () => {
     expect(existing.guard.changedExistingProjects()).toBe(true);
   });
 
+  it('leaves room for a new device while old ones keep retrying', async () => {
+    let attempts = [1, 2, 3, 4, 5].map((port) => attempt('192.168.1.40', port));
+    const { guard, requestFromSandbox, advance } = setup(() => attempts);
+    await guard.refresh();
+    advance(61_000);
+    attempts = [...attempts, attempt('100.101.20.7')];
+    await guard.refresh();
+    expect(requestFromSandbox.mock.calls.map(([, target]) => target.host)).toContain(
+      '100.101.20.7',
+    );
+  });
+
   it('enforces the rules before a sandbox starts', async () => {
     const order: string[] = [];
     const docker = guardSandboxStarts(
