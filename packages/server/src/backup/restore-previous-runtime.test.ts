@@ -170,3 +170,56 @@ it('starts the updater after the Server so immediate replacement cannot invalida
   await runtime.resume(previous);
   expect(started).toEqual([server, updater]);
 });
+
+// The Server recreates its guard within seconds, so a guard archived before the Server stops
+// would come back under its old name and block a rollback.
+it('removes the local network guard after the Server stopped, and never archives it', async () => {
+  const guard = {
+    id: 'd'.repeat(64),
+    names: ['verity-local-network-guard'],
+    labels: { 'verity.component': 'local-network-guard', 'verity.data-volume': 'verity-data' },
+  };
+  const server = {
+    id: 'e'.repeat(64),
+    names: ['verity-server'],
+    labels: { 'com.docker.compose.project': 'verity' },
+  };
+  const running = new Set([guard.id, server.id]);
+  let containers = [guard, server];
+  const events: string[] = [];
+  const docker = {
+    listContainers: async () => containers,
+    listVolumes: async () => [],
+    inspectContainer: async (id: string) => ({
+      id,
+      running: running.has(id),
+      restartPolicy: 'unless-stopped',
+      restartMaximumRetryCount: 0,
+      mounts: [{ type: 'volume', name: 'verity-data' }],
+    }),
+    setContainerRestartPolicy: async () => undefined,
+    renameContainer: async (id: string, name: string) => {
+      containers.find((container) => container.id === id)!.names = [name];
+    },
+    stopContainer: async (id: string) => {
+      running.delete(id);
+      events.push(id === server.id ? 'stop server' : 'stop guard');
+    },
+    removeContainer: async (id: string) => {
+      containers = containers.filter((container) => container.id !== id);
+      events.push('remove guard');
+    },
+  } as unknown as DockerClient;
+  const previous = new RestorePreviousRuntime({
+    docker,
+    job: { id: randomUUID() },
+    composeProject: 'verity',
+    databaseVolume: 'verity_verity-db',
+  });
+  const installation = await previous.inspect(false);
+  expect(installation.containers.map(({ name }) => name)).toEqual(['verity-server']);
+  await previous.stop(installation);
+  expect(events).toEqual(['stop server', 'stop guard', 'remove guard']);
+  await previous.stop(installation);
+  expect(events).toHaveLength(3);
+});

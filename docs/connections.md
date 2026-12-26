@@ -269,8 +269,9 @@ are known host services inside the allowed ranges (Tailscale's `100.100.100.100`
 and the cloud metadata addresses `100.100.100.200` and `fd00:ec2::254`). Private
 ranges can still contain the Docker gateway or the host's own LAN address; HTTPS
 with certificate verification is what keeps unrelated services there out of
-reach. Sandbox network access does not follow this rule and still refuses
-private and tailnet addresses.
+reach. Sandbox network access does not follow this rule: a sandbox needs an
+[approval](adr/0043-local-network-approvals.md) for every private or tailnet
+address.
 
 When the MCP server itself is public, its OAuth metadata, authorization server,
 client registration and token endpoint must be public too, so a public server

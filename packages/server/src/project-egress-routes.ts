@@ -4,6 +4,8 @@ import { ProjectEgressError, type ProjectEgressStore } from '@verity/store';
 import { isPublicEgressTarget } from './project-egress-policy.js';
 import { mandatoryEgressRoute } from './project-egress-classification.js';
 import type { ProjectEgressResume } from './project-egress-resume.js';
+import type { LocalNetworkGuard } from './local-network-guard.js';
+import { isLocalNetworkTarget } from './local-network-target.js';
 
 const params = z.object({ id: z.string().min(1) });
 const target = z
@@ -38,7 +40,8 @@ class BrokerRequiredError extends Error {
     super('broker required');
   }
 }
-const directEligible = (input: z.infer<typeof target>): void => {
+const directEligible = (input: z.infer<typeof target>, local: boolean): void => {
+  if (local && isLocalNetworkTarget(input)) return;
   if (!isPublicEgressTarget(input)) throw new ProjectEgressError('invalid');
   const route = mandatoryEgressRoute(input.host);
   if (route) throw new BrokerRequiredError(route);
@@ -53,7 +56,14 @@ export function registerProjectEgressRoutes(
     sandboxProtection: 'protected' | 'open' | 'stopped' | 'unknown';
   }>,
   resume?: ProjectEgressResume,
+  localNetwork?: Pick<LocalNetworkGuard, 'refresh'> & {
+    /** Undefined for a project whose sandbox the guard does not cover. */
+    status(projectId: string): Promise<ReturnType<LocalNetworkGuard['status']> | undefined>;
+  },
 ): void {
+  const local = localNetwork !== undefined;
+  /** A saved rule is enforced before the answer, so a retry right after it already works. */
+  const enforce = async (): Promise<void> => localNetwork?.refresh();
   const user = (request: FastifyRequest): string => {
     if (!request.localUserId) throw new ProjectEgressError('forbidden');
     return request.localUserId;
@@ -77,12 +87,20 @@ export function registerProjectEgressRoutes(
       const policy = await store.read(id, user(request));
       const includeStatus = z.object({ status: z.literal('1').optional() }).parse(request.query);
       const read = status && includeStatus.status ? { ...policy, ...(await status(id)) } : policy;
+      const covered = await localNetwork?.status(id);
       // Tells newer apps this server accepts "Allow once"; older apps ignore the field.
-      return { enforcement: 'unavailable', policy: { ...read, allowOnce: true } };
+      return {
+        enforcement: 'unavailable',
+        policy: {
+          ...read,
+          allowOnce: true,
+          ...(covered === undefined ? {} : { localNetwork: covered }),
+        },
+      };
     });
     app.post('/projects/:id/egress/requests', async (request) => {
       const input = target.parse(request.body);
-      directEligible(input);
+      directEligible(input, local);
       return {
         enforcement: 'unavailable',
         request: await store.request(params.parse(request.params).id, user(request), input),
@@ -106,7 +124,7 @@ export function registerProjectEgressRoutes(
         const policy = await store.read(params.parse(request.params).id, user(request));
         const pending = Object.values(policy.requests).find((r) => r.id === input.requestId);
         if (!pending) throw new ProjectEgressError('missing');
-        directEligible(pending.target);
+        directEligible(pending.target, local);
       }
       const projectId = params.parse(request.params).id;
       const userId = user(request);
@@ -118,6 +136,7 @@ export function registerProjectEgressRoutes(
         input.allow,
         duration,
       );
+      await enforce();
       // The decision is saved either way; a session that cannot continue is no error.
       const resumed =
         // Only an explicit duration tells the agent truthfully how long the approval lasts.
@@ -136,7 +155,7 @@ export function registerProjectEgressRoutes(
     });
     app.post('/projects/:id/egress/reopen', async (request) => {
       const input = reopen.parse(request.body);
-      directEligible(input.target);
+      directEligible(input.target, local);
       return {
         enforcement: 'unavailable',
         request: await store.reopen(
@@ -163,6 +182,7 @@ export function registerProjectEgressRoutes(
         input.revision,
         input.blocked,
       );
+      await enforce();
       return { enforcement: 'unavailable' };
     });
     app.post('/projects/:id/egress/revoke', async (request) => {
@@ -173,20 +193,20 @@ export function registerProjectEgressRoutes(
         input.grantId,
         input.revision,
       );
+      await enforce();
       return { enforcement: 'unavailable' };
     });
     app.post('/projects/:id/egress/permanent', async (request) => {
       const input = reopen.parse(request.body);
-      directEligible(input.target);
-      return {
-        enforcement: 'unavailable',
-        grant: await store.setPermanent(
-          params.parse(request.params).id,
-          user(request),
-          input.target,
-          input.revision,
-        ),
-      };
+      directEligible(input.target, local);
+      const grant = await store.setPermanent(
+        params.parse(request.params).id,
+        user(request),
+        input.target,
+        input.revision,
+      );
+      await enforce();
+      return { enforcement: 'unavailable', grant };
     });
     app.post('/projects/:id/egress/remove-request', async (request) => {
       const input = z

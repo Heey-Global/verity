@@ -261,6 +261,18 @@ export class ProjectEgressStore {
   read(projectId: string, userId: string): Promise<EgressPolicy> {
     return this.access(projectId, userId, 'read', (state) => state, false);
   }
+  /** Trusted Server path: the current policies of several projects in one read, without
+   * creating or locking rows. A project this Server does not know is absent. */
+  async policies(projectIds: readonly string[]): Promise<ReadonlyMap<string, EgressPolicy>> {
+    if (projectIds.length === 0) return new Map();
+    const rows = await this.db
+      .selectFrom('projects as p')
+      .leftJoin('project_egress_policy as e', 'e.project_id', 'p.id')
+      .select(['p.id', 'e.state'])
+      .where('p.id', 'in', [...projectIds])
+      .execute();
+    return new Map(rows.map((row) => [row.id, row.state ?? emptyPolicy()]));
+  }
   /** Trusted host admission path; never exposed to a user route. Call again
    * immediately before admission; this read never renews grants.
    */
@@ -542,6 +554,28 @@ export class ProjectEgressStore {
     return this.access(projectId, userId, 'manage', (state, now) => {
       if (state.blockedHosts?.[target.host]) throw new ProjectEgressError('forbidden');
       if (state.revision !== revision) throw new ProjectEgressError('stale');
+      const key = egressTargetKey(target);
+      // Setting a rule answers the card that asks for the same target.
+      const request = state.requests[key];
+      const answered = request?.status === 'pending';
+      if (answered) {
+        request.status = 'allowed';
+        request.decidedBy = userId;
+        request.decidedAt = now;
+      }
+      // A second rule for one target would keep it open after the first is removed.
+      const existing = state.grants.find(
+        (grant) =>
+          grant.revokedAt === undefined &&
+          grant.expiredAt === undefined &&
+          grant.lifetime === undefined &&
+          grant.expiresAt === null &&
+          egressTargetKey(grant.target) === key,
+      );
+      if (existing) {
+        if (answered) state.revision++;
+        return existing;
+      }
       if (state.grants.length >= 1000) throw new ProjectEgressError('capacity');
       const grant: EgressGrant = {
         id: randomUUID(),

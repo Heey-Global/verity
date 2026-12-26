@@ -1,4 +1,5 @@
 import { measureDockerExec } from './docker-exec-diagnostics.js';
+import type { MaintenanceNetwork } from './maintenance-network.js';
 import { normalizeSecurityOptions } from './docker-security-options.js';
 import { randomUUID } from 'node:crypto';
 import { relative, isAbsolute } from 'node:path';
@@ -251,6 +252,8 @@ interface SleepingSessionGitOptions {
   admitImage?: ((ref: string) => Promise<string>) | undefined;
   /** Storage maintenance holds the project lifecycle barrier and needs Git writes/fetches. */
   maintenance?: {
+    /** Where fetches may go. Without it the helper has no network at all. */
+    attachment?: MaintenanceNetwork;
     fallback?: SleepingGitFallback;
   };
   /** Current sandbox policy when GC has retired the template container. */
@@ -315,7 +318,10 @@ export async function withSleepingSessionGit<T>(
     user: parent.user || '1000:1000',
     entrypoint: ['sleep'],
     command: [opts.maintenance ? '120' : String(QUERY_LIFETIME_SECONDS)],
-    ...(opts.maintenance ? {} : { network: 'none' }),
+    network: opts.maintenance?.attachment?.network ?? 'none',
+    ...(opts.maintenance?.attachment?.extraHosts.length
+      ? { extraHosts: opts.maintenance.attachment.extraHosts }
+      : {}),
     readOnlyRootfs: true,
     capDrop: ['ALL'],
     ...(parent.ulimits ? { ulimits: parent.ulimits } : {}),

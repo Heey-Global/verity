@@ -579,6 +579,28 @@ pair, and exactly one `verity` service in that Compose project is attached to no
 project network. Any legacy, mismatched, orphaned, or foreign attachment fails
 closed.
 
+## Local network guard
+
+Project sandboxes need an approval before they reach the local network, a VPN or this host
+([ADR 0043](../docs/adr/0043-local-network-approvals.md)). The Server runs the container
+`verity-local-network-guard` for this and keeps it up to date. It needs no setup.
+
+On a host without systemd-resolved, restart that container after replacing
+`/etc/resolv.conf`. Image builds, and with Docker before 26 also sandboxes, otherwise cannot
+reach the new name servers.
+
+After going back to a Server release without this feature, remove what the guard left behind.
+Otherwise its last rules stay in force, and that release cannot change them:
+
+```sh
+docker exec verity-local-network-guard nft delete table inet verity_local_network
+docker rm -f verity-local-network-guard
+rm -f /etc/systemd/system/multi-user.target.wants/verity-local-network.service \
+  /etc/systemd/system/verity-local-network.service
+rm -rf /etc/verity-local-network
+systemctl daemon-reload
+```
+
 ## Resource guardrails
 
 The reference Compose file sets conservative memory, CPU, and PID defaults for

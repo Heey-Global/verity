@@ -123,6 +123,7 @@ function NoticeSheet({ entry, onClose }: { entry: SandboxCardNotice; onClose: ()
 export function SandboxCard({
   status,
   needsRepair,
+  localNetworkOpen = false,
   notices,
   update,
   actions,
@@ -133,6 +134,8 @@ export function SandboxCard({
   status: { intent: StatusIntent; label: string };
   /** The sandbox failed to start: the badge then no longer reads as protected. */
   needsRepair: boolean;
+  /** The server could not close the local network, so the badge must not promise it. */
+  localNetworkOpen?: boolean;
   notices: SandboxCardNotice[];
   update?: SandboxCardUpdate | undefined;
   actions: SandboxCardAction[];
@@ -157,9 +160,13 @@ export function SandboxCard({
       key="hero"
       testID="sandbox-hero"
       icon="lock"
-      tone={needsRepair || unverified ? 'neutral' : 'ready'}
-      title="Protected"
-      detail="Agents work in here. They cannot reach your server or other projects."
+      tone={needsRepair || unverified || localNetworkOpen ? 'neutral' : 'ready'}
+      title={localNetworkOpen ? 'Local network is open' : 'Protected'}
+      detail={
+        localNetworkOpen
+          ? 'Agents work in here. They cannot reach other projects, but they can reach devices on your local network without asking.'
+          : 'Agents work in here. They cannot reach your server or other projects.'
+      }
       status={<StatusTag intent={status.intent} label={status.label} tag />}
     />,
     ...notices.map(({ notice }) => (

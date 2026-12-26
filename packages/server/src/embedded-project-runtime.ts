@@ -3,6 +3,7 @@ import type { EmbeddedServerConfig } from './embedded-types.js';
 import type { ServerDeps } from './server-deps.js';
 import { DockerError, type DockerClient } from './docker.js';
 import { projectClonePath, type DevcontainerFeatureSource } from './provisioner.js';
+import type { LocalNetworkGuard } from './local-network-guard.js';
 import { DockerExecBackend } from './project-backend.js';
 import { createSandboxGit } from './sandbox-git.js';
 import { projectSettingsEnv } from './project-settings-env.js';
@@ -24,6 +25,7 @@ export function createEmbeddedProjectRuntimeBindings(ctx: {
   >;
   projectDocker: DockerClient | undefined;
   projectEgress: ProjectEgressLifecycle | undefined;
+  localNetwork: LocalNetworkGuard | undefined;
   defaultProjectImage: Parameters<typeof createSandboxUpdateChecker>[0]['defaultProjectImage'];
   devcontainerFeature: Extract<DevcontainerFeatureSource, () => unknown> | undefined;
   provisioner: ServerDeps['provisioner'];
@@ -33,6 +35,8 @@ export function createEmbeddedProjectRuntimeBindings(ctx: {
   ServerDeps,
   | 'projectSandboxProtection'
   | 'projectEgressGeneration'
+  | 'projectEgressResolve'
+  | 'localNetwork'
   | 'sandboxUpdates'
   | 'workspaceDir'
   | 'provisioner'
@@ -53,6 +57,10 @@ export function createEmbeddedProjectRuntimeBindings(ctx: {
     resolvePreviewUser,
   } = ctx;
   return {
+    ...(ctx.localNetwork ? { localNetwork: ctx.localNetwork } : {}),
+    ...(ctx.projectEgress
+      ? { projectEgressResolve: ctx.projectEgress.resolveDirect.bind(ctx.projectEgress) }
+      : {}),
     projectEgressGeneration: async (projectId) =>
       (await ctx.projectEgress?.current(projectId))?.generation,
     ...(projectDocker !== undefined

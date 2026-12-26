@@ -4,10 +4,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
-import { portLabel } from '../../lib/networkEgressTarget';
-import { ApprovalCard, Button, Row, StatusDot, Text, useConfirm } from '../ui';
+import { localNetworkLabel, portLabel } from '../../lib/networkEgressTarget';
+import { ApprovalCard, Button, Row, Text, useConfirm } from '../ui';
 import { firewallLeading } from '../network/firewallLeading';
 import { ProjectNetworkActivity } from './ProjectNetworkActivity';
+import { AllowLocalDevice } from './AllowLocalDevice';
+import { NetworkProtectionStatus } from './NetworkProtectionStatus';
 import { SettingsGroup, SettingsListPanel } from './SettingsChrome';
 
 /** Destination rules are project settings; saving one never activates the host fence.
@@ -179,53 +181,7 @@ export function ProjectDestinations({
   const blocked = Object.keys(policy?.blockedHosts ?? {}).sort();
   return (
     <>
-      {policy?.protection || policy?.sandboxProtection ? (
-        <SettingsGroup title="Protection">
-          <SettingsListPanel>
-            {policy.protection ? (
-              <Row
-                title="Server protection"
-                subtitle="Applies to the next sandbox generation"
-                leading={{ icon: 'server' }}
-                trailing={
-                  <StatusDot
-                    intent={
-                      policy.protection === 'on'
-                        ? 'ready'
-                        : policy.protection === 'off'
-                          ? 'optional'
-                          : 'needsSetup'
-                    }
-                    label={{ on: 'On', off: 'Off', unavailable: 'Unavailable' }[policy.protection]}
-                  />
-                }
-              />
-            ) : null}
-            {policy.sandboxProtection ? (
-              <Row
-                title="Running sandbox"
-                leading={{ icon: 'box' }}
-                trailing={
-                  <StatusDot
-                    intent={policy.sandboxProtection === 'protected' ? 'ready' : 'optional'}
-                    label={
-                      {
-                        protected: 'Protected',
-                        open: 'Open network',
-                        stopped: 'Stopped',
-                        unknown: 'Unknown',
-                      }[policy.sandboxProtection]
-                    }
-                  />
-                }
-              />
-            ) : null}
-          </SettingsListPanel>
-          <Text variant="subtitle" tone="muted">
-            Sessions in this project reach only the hosts and ports allowed here.
-          </Text>
-        </SettingsGroup>
-      ) : null}
+      {policy ? <NetworkProtectionStatus policy={policy} /> : null}
       {error ? (
         <>
           <Text tone="attention" accessibilityRole="alert">
@@ -341,13 +297,16 @@ export function ProjectDestinations({
                 key={grant.id}
                 title={portLabel(grant.target)}
                 leading={firewallLeading(grant.lifetime ? 'allowed_for_now' : 'allowed')}
-                subtitle={
+                subtitle={[
+                  localNetworkLabel(host),
                   grant.lifetime
                     ? 'Whole project, until its session ends'
                     : grant.expiresAt === null
                       ? 'Always allowed'
-                      : `Expires ${new Date(grant.expiresAt).toLocaleString()}`
-                }
+                      : `Expires ${new Date(grant.expiresAt).toLocaleString()}`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
                 trailing={
                   canDecide && policy ? (
                     <Button
@@ -372,6 +331,16 @@ export function ProjectDestinations({
           </SettingsListPanel>
         </SettingsGroup>
       ))}
+      {policy?.localNetwork !== undefined && policy.protection !== 'on' && canDecide ? (
+        <AllowLocalDevice
+          disabled={disabled}
+          onAllow={(target) =>
+            change(() =>
+              client.allowProjectEgress(projectId, { target, revision: policy.revision }),
+            )
+          }
+        />
+      ) : null}
       {policy && previous.length ? (
         <SettingsGroup
           title={

@@ -12,6 +12,8 @@ import {
   reclaimSleepingRunnerCaches,
   cacheMaintenanceFailure,
 } from './runner-cache-maintenance.js';
+import type { LocalNetworkGuard } from './local-network-guard.js';
+import { createMaintenanceNetwork } from './maintenance-network.js';
 import { MaintenanceImageError } from './maintenance-image.js';
 import { projectClonePath, type ProvisionerImpl } from './provisioner.js';
 import { PROJECT_RUNSC_RUNTIME } from './gvisor-runtime-config.js';
@@ -36,6 +38,7 @@ export function createEmbeddedSessionStorage(ctx: {
   >;
   eventStore: EventStore;
   projectDocker: Access['docker'] | undefined;
+  localNetwork: LocalNetworkGuard | undefined;
   provisioner: ProvisionerImpl | undefined;
   withStorageProjectMutation: Access['withStorageProjectMutation'];
   devServers: Access['devServers'];
@@ -96,6 +99,10 @@ export function createEmbeddedSessionStorage(ctx: {
             admitImage: config.admitProjectImageOverride,
             maintenanceImages,
             projectTokenMint: cachedProjectTokenMint,
+            maintenanceNetwork: createMaintenanceNetwork({
+              docker: projectDocker,
+              localNetwork: ctx.localNetwork,
+            }),
             hostCloneRoot: config.hostCloneRoot,
             dockerBaseUrl: config.dockerBaseUrl!,
             dataVolume: config.dataVolume,

@@ -170,6 +170,8 @@ export interface ServerDeps {
         project: import('@verity/store').ProjectRecord,
       ) => Promise<'protected' | 'open' | 'stopped' | 'unknown'>)
     | undefined;
+  /** Keeps project sandboxes out of the operator's local network until a person allows it. */
+  localNetwork?: import('./local-network-guard.js').LocalNetworkGuard | undefined;
   /** The sandbox generation the host egress service currently fences for a project. */
   projectEgressGeneration?: ((projectId: string) => Promise<string | undefined>) | undefined;
   projectEgressStatus?:

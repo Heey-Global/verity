@@ -48,9 +48,12 @@ network. `runsc-netns.sh` records the interface's IPv4 address and default
 route before each `run` and restores them after runsc exits, so the reused
 namespace stays usable. Reuse does not add NAT or forwarding rules.
 
-Steps reach the same destinations a project sandbox on its Docker network
-reaches: the internet, and through NAT whatever the host can route to. They do
-not share a network with project sandboxes. They do share the `verity-bk0`
+Steps reach the internet and the host's configured name servers. The Server's
+local network guard refuses other private addresses and the host itself, as it
+does for project sandboxes, but steps cannot ask for an approval
+([ADR 0043](../../docs/adr/0043-local-network-approvals.md)). After replacing
+`/etc/resolv.conf` on a host without systemd-resolved, restart the container
+`verity-local-network-guard` so steps can reach the new name servers. They do not share a network with project sandboxes. They do share the `verity-bk0`
 bridge and its subnet with each other: a namespace per step separates their
 interfaces, not their network, and nothing filters traffic between addresses
 on the bridge. The worker runs one step at a time, which limits but does not

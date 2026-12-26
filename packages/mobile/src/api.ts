@@ -120,7 +120,7 @@ import { createSecretApprovalsClient, pendingPermissionRequestSchema } from './s
 import { createSessionCollaborationClient } from './sessionCollaboration.js';
 import { serverMonitoringClient } from './server-monitoring-api.js';
 export type { PendingPermissionRequest } from './secretApprovals.js';
-import { createProjectEgressClient } from './projectEgress.js';
+import { createProjectEgressClient, networkSettingsShape } from './projectEgress.js';
 import { storageReclamationActionSchema, type StorageReclamationAction } from '@verity/events';
 import { buildDiagnosticResponseSchema, systemLogResponseSchema } from './logs.js';
 import {
@@ -996,10 +996,7 @@ export const veritySettingsSchema = z.object({
   uplinkSubscriptionKeyConfigured: z.boolean(),
   premiumSharingEnabled: z.boolean().optional(),
   premiumRemoteAccessEnabled: z.boolean().optional(),
-  /** System-wide network protection, and whether this host's egress service answers. */
-  projectEgressEnabled: z.boolean().optional(),
-  projectEgressAvailable: z.boolean().optional(),
-  projectEgressStatus: z.object({ available: z.boolean(), reason: z.string().max(64) }).optional(),
+  ...networkSettingsShape,
   uplinkInstallationId: z.string().nullable(),
   transcribeBaseUrl: z.string().nullable(),
   transcribeModel: z.string().nullable(),
@@ -2334,6 +2331,7 @@ export class VerityClient {
   readonly reopenProjectEgress = this.network.reopenProjectEgress;
   readonly setProjectEgressHostBlocked = this.network.setProjectEgressHostBlocked;
   readonly revokeProjectEgress = this.network.revokeProjectEgress;
+  readonly allowProjectEgress = this.network.allowProjectEgress;
   readonly projectQA = projectQAClient((path, init) => this.request(path, init));
   readonly projectMcp = projectMcpClient(this.send);
   readonly doppler = dopplerClient((path, init) => this.request(path, init));
