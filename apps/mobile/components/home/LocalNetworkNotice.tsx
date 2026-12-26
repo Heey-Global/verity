@@ -4,9 +4,13 @@ import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
+import { getVerityBaseUrl } from '../../lib/client';
+import { getServerProfile } from '../../lib/serverProfile';
 import { Button, Card, CardHead, StatusTag, Text } from '../ui';
 
-const STORAGE_KEY = 'verity.localNetworkNotice.v1.dismissed';
+/** Per server, by its identity: a paired server keeps it when its address changes. */
+const storageKey = (): string =>
+  `verity.localNetworkNotice.v1.dismissed:${getServerProfile()?.serverId ?? getVerityBaseUrl() ?? ''}`;
 
 /**
  * Said once after the update that closed the local network to existing projects. Only people
@@ -18,7 +22,7 @@ export function LocalNetworkNotice({ client }: { client: VerityClient }) {
     let active = true;
     void Promise.resolve()
       .then(async () => {
-        if ((await AsyncStorage.getItem(STORAGE_KEY)) !== null) return false;
+        if ((await AsyncStorage.getItem(storageKey())) !== null) return false;
         return (await client.getVeritySettings())?.localNetworkChanged === true;
       })
       .then((show) => {
@@ -35,7 +39,7 @@ export function LocalNetworkNotice({ client }: { client: VerityClient }) {
     <Card stacked>
       <CardHead
         title="Local network now needs approval"
-        subtitle="Changed with the last server update"
+        subtitle="Changed with a recent server update"
         trailing={<StatusTag intent="optional" label="New" />}
       />
       <Text variant="bodySmall" tone="muted">
@@ -50,7 +54,7 @@ export function LocalNetworkNotice({ client }: { client: VerityClient }) {
           label="Got it"
           onPress={() => {
             setVisible(false);
-            void AsyncStorage.setItem(STORAGE_KEY, '1').catch(() => undefined);
+            void AsyncStorage.setItem(storageKey(), '1').catch(() => undefined);
           }}
         />
       </View>

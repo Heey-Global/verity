@@ -303,6 +303,12 @@ describe('local network guard', () => {
     const existing = setup();
     await existing.guard.refresh();
     expect(existing.guard.changedExistingProjects()).toBe(true);
+    // A phone added months later must not present it as news.
+    existing.advance(Date.now() + 31 * 24 * 60 * 60_000);
+    expect(existing.guard.changedExistingProjects()).toBe(false);
+    // Settings reads ask this every time, so a missing marker must not make them fail.
+    for (const each of roots) rmSync(join(each, 'local-network', 'introduced'), { force: true });
+    expect(existing.guard.changedExistingProjects()).toBe(false);
   });
 
   it('leaves room for a new device while old ones keep retrying', async () => {
