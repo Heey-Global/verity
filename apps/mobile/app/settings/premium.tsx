@@ -183,6 +183,7 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
       if (result === 'saved' && mounted.current) {
         setMode('default');
         setStatus(null);
+        setRemoteBackup(undefined);
         setMessage(null);
         setKey('');
       }
@@ -195,7 +196,7 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
   };
   const manage = configured && mode === 'default';
   const features = premiumFeatures.filter(
-    (feature) => feature.id !== 'backup' || remoteBackup !== undefined,
+    (feature) => feature.id !== 'backup' || (configured && remoteBackup !== undefined),
   );
   if (settings === null && (loading || failed))
     return (
