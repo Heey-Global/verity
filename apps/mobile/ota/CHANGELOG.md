@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.103.8](https://github.com/Heey-Global/verity/compare/mobile-v1.103.7...mobile-v1.103.8) (2026-12-26)
+
+
+### Bug Fixes
+
+* **sandbox:** recover protected cold wakes after direct refresh failures ([#3768](https://github.com/Heey-Global/verity/issues/3768)) ([8fba89f](https://github.com/Heey-Global/verity/commit/8fba89fcaf29018a799ff1bec2fedab5c446b7e7))
+* **server:** load the local network block next to newer firewall tables ([#3770](https://github.com/Heey-Global/verity/issues/3770)) ([1031c36](https://github.com/Heey-Global/verity/commit/1031c36666d1925a2b4c3654f78af89cd8e63b0a))
+
 ## [1.103.7](https://github.com/Heey-Global/verity/compare/mobile-v1.103.6...mobile-v1.103.7) (2026-12-26)
 
 
