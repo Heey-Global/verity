@@ -24,6 +24,7 @@ export function portLabel(target: { protocol: 'tcp' | 'udp'; port: number }): st
 export function localNetworkLabel(host: string): string | undefined {
   const v4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/u.exec(host);
   if (v4) {
+    if (host.split('.').some((part) => Number(part) > 255)) return undefined;
     const [first, second] = [Number(v4[1]), Number(v4[2])];
     if (first === 100 && second >= 64 && second <= 127) return 'Local network (VPN)';
     if (

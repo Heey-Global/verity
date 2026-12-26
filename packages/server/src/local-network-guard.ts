@@ -26,7 +26,7 @@ const SYNC_MS = 5_000;
 /** One project may open this many new requests per minute; a port scan must not flood it. */
 const REQUESTS_PER_MINUTE = 5;
 
-export type LocalNetworkProtection = 'enforced' | 'open';
+type LocalNetworkProtection = 'enforced' | 'open';
 
 export interface LocalNetworkGuard {
   /** Enforce the current networks and approvals now: before a sandbox starts, and after a
@@ -111,7 +111,7 @@ export function localNetworkState(
   };
 }
 
-export function syncOverSocket(
+function syncOverSocket(
   socketPath: string,
   state: GuardRequest,
   timeoutMs = 15_000,

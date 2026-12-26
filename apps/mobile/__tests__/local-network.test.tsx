@@ -41,7 +41,14 @@ it('labels private and VPN addresses, and nothing on the internet', () => {
   expect(localNetworkLabel('192.168.1.40')).toBe('Local network');
   expect(localNetworkLabel('100.101.20.7')).toBe('Local network (VPN)');
   expect(localNetworkLabel('fd7a:115c:a1e0::1')).toBe('Local network');
-  for (const host of ['100.128.0.1', '172.32.0.1', '8.8.8.8', 'fd.example.com', '10.example.com'])
+  for (const host of [
+    '192.168.1.400',
+    '100.128.0.1',
+    '172.32.0.1',
+    '8.8.8.8',
+    'fd.example.com',
+    '10.example.com',
+  ])
     expect(localNetworkLabel(host)).toBeUndefined();
   expect(portLabel(nas)).toBe('Port 445 (SMB) · TCP');
 });

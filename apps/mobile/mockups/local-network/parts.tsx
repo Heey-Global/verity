@@ -12,7 +12,7 @@ import {
 import { Button, Row, StatusDot, Text } from '../../components/ui';
 
 export const ignore = () => undefined;
-export const projectId = 'shop-app';
+const projectId = 'shop-app';
 
 /** A NAS in the operator's tailnet: the sandbox sees addresses, not device names. */
 export const NAS = '100.101.20.7';
