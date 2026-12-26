@@ -60,7 +60,7 @@ export function LocalNetworkNotice({ client }: { client: VerityClient }) {
             size="small"
             variant="secondary"
             label="Open server logs"
-            onPress={() => router.push('/settings/audit-logs' as Href)}
+            onPress={() => router.push('/settings/audit-logs?category=system' as Href)}
           />
         </View>
       </Card>

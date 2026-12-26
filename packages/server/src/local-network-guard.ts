@@ -328,8 +328,11 @@ export function createLocalNetworkGuard(options: {
   /** Sandboxes under full network protection run on its own networks, not on these. */
   const runningUnfenced = async (): Promise<boolean> => {
     const networks = (await options.docker.listNetworks?.()) ?? [];
+    const own = await options.policies.policies([...new Set(sandboxBridges(networks).values())]);
     const names = new Set(
-      networks.filter((network) => sandboxBridges([network]).size > 0).map(({ Name }) => Name),
+      networks
+        .filter((network) => [...sandboxBridges([network]).values()].some((id) => own.has(id)))
+        .map(({ Name }) => Name),
     );
     const containers = (await options.docker.listContainers?.()) ?? [];
     return containers.some(

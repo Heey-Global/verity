@@ -258,13 +258,20 @@ describe('local network guard', () => {
   // With full network protection on, only a sandbox still on an open network is a warning.
   it('knows whether a running sandbox is without the block', async () => {
     const containers = [{ id: 'c1', imageId: 'i', state: 'running', networkNames: ['one'] }];
-    const { guard, sync } = setup(undefined, undefined, undefined, containers);
+    const networks = [
+      network('one', 'a', project),
+      network('foreign', 'b', { ...project, 'verity.project-id': 'elsewhere' }),
+    ];
+    const { guard, sync } = setup(undefined, undefined, networks, containers);
     sync.mockRejectedValue(new Error('nft failed'));
     await guard.refresh();
     expect(guard.exposed()).toBe(true);
-    containers[0]!.networkNames = ['verity-egress-x'];
-    await guard.refresh();
-    expect(guard.exposed()).toBe(false);
+    // Another installation's sandbox is not this one's to warn about.
+    for (const name of ['verity-egress-x', 'foreign']) {
+      containers[0]!.networkNames = [name];
+      await guard.refresh();
+      expect(guard.exposed()).toBe(false);
+    }
   });
 
   it('reports a failing block once, not on every run', async () => {
