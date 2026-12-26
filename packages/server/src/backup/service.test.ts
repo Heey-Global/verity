@@ -351,6 +351,22 @@ it('commits only after identity confirmation, skips abandoned repositories and s
     ).rejects.toThrow('temporary publication failure');
     await expect(readFile(evidence)).rejects.toThrow('ENOENT');
     await writeFile(evidence, sealedEvidence);
+    // Also when the service is busy and refuses the retry itself.
+    let release!: () => void;
+    helper.mockImplementationOnce(
+      () => new Promise((_, reject) => (release = () => reject(new Error('stopped')))),
+    );
+    const busy = expect(
+      service!.confirmKeyReplacement(replacement.id, { proof: 'unused' }),
+    ).rejects.toThrow('stopped');
+    await vi.waitFor(() => expect(release).toBeDefined());
+    await expect(
+      service!.confirmKeyReplacement(replacement.id, replacement.recoveryKey),
+    ).rejects.toThrow('already in progress');
+    await expect(readFile(evidence)).rejects.toThrow('ENOENT');
+    release();
+    await busy;
+    await writeFile(evidence, sealedEvidence);
     await service!.setPolicy({ paused: true, intervalMs: 7200000 });
     await service!.close();
     expect(unsubscribe).toHaveBeenCalledOnce();

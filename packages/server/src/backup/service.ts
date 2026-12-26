@@ -364,7 +364,7 @@ export class BackupService {
           await this.repository(current).initialize();
           await registerBackupGeneration(this.state.root, current);
           await this.identity(current, this.shutdown.signal);
-          if (sealed) await this.sealedKey.record(current);
+          await this.sealedKey.settle(current, sealed);
           await this.state.create(current);
           await this.options.store.setBackupJournaling(true);
         });
@@ -410,10 +410,11 @@ export class BackupService {
     });
   }
   async confirmKeyReplacement(id: string, confirmation: BackupKeyConfirmation): Promise<void> {
+    // Outside the lock: a busy service refuses the retry, but the key was sent all the same.
+    if (typeof confirmation === 'string') await this.exposeKey(confirmation);
     return this.run(async () => {
       const pending = await this.replacement.load();
       if (pending?.id === id) {
-        if (typeof confirmation === 'string') await this.exposeKey(confirmation);
         await this.resumeReplacement();
         this.escrowSafeKeyAfterCommit();
         return;
@@ -447,7 +448,7 @@ export class BackupService {
             failures: 0,
           },
         };
-        if (sealed) await this.sealedKey.record(next);
+        await this.sealedKey.settle(next, sealed);
         await this.replacement.save({
           format: 1,
           id,

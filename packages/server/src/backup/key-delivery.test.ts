@@ -36,7 +36,7 @@ describe('sealed key evidence', () => {
     expect(await record.covers(generation(2, 'age1pq1other'))).toBe(false);
     await record.record(generation(3, 'age1pq1next'));
     expect(await record.covers(current)).toBe(true);
-    await record.revoke(current);
+    await record.settle(current, false);
     expect(await record.covers(current)).toBe(false);
     await writeFile(join(root, 'sealed-key-2'), '{');
     expect(await record.covers(current)).toBe(false);

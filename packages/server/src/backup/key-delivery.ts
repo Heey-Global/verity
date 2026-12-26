@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { rm } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { createRecoveryKeyTransportKey, openRecoveryKey } from '@verity/vault';
@@ -61,8 +62,19 @@ export class SealedKeyRecord {
       return false;
     }
   }
+  /** Settles the evidence for a new generation; an earlier attempt may have left some. */
+  async settle(generation: Generation, sealed: boolean): Promise<void> {
+    await (sealed ? this.record(generation) : this.revoke(generation));
+  }
   async revoke(generation: Generation): Promise<void> {
     await rm(this.path(generation), { force: true });
+    // Durable like the record itself, or a power loss could bring the evidence back.
+    const directory = await open(this.root, constants.O_RDONLY | constants.O_DIRECTORY);
+    try {
+      await directory.sync();
+    } finally {
+      await directory.close();
+    }
   }
 }
 
