@@ -1306,8 +1306,10 @@ look complete.
 
 ## Compact storage and rollback
 
-Production capture still uses V1. Compact capture is isolated until installer
-and restore tests validate the full recovery path. It checks free bytes and
+After the server update, every installation uses V2 for manual, scheduled
+and pre-update captures. Configuration, pause state and timing are preserved.
+No existing snapshot is converted. V1 and V2 use a shared sequence counter
+and independent retention windows across generations. Compact capture checks free bytes and
 available inodes for the destination, temporary staging and cache, combining
 demand on shared filesystems. A second copy on the source disk cannot protect
 against disk loss.
@@ -1344,10 +1346,10 @@ problems and retry until a full capture succeeds.
 
 ### Return to V1
 
-Before enabling V2, retain and test a full V1 snapshot with its matching key
+If a V1 baseline exists, retain and test it with its matching key
 and recovery release. Stop compact writes before switching capture back to a
 compatible V1 writer. Check space for a full capture, create a fresh V1 backup
 and test it independently. Keep V2 data and matching tools available. A V1
 reader cannot recover V2 snapshots. If a compatible writer is unavailable,
-recover the verified V1 baseline on an isolated fresh installation and account
+recover an available verified V1 baseline on an isolated fresh installation and account
 for later changes before cutover. Never downgrade a migrated database in place.

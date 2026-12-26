@@ -49,6 +49,7 @@ opt_restore=$VERITY_RESTORE_TEST_SOURCE
 opt_restore_action=trial
 opt_restore_repository=${repository}
 opt_restore_snapshot=7
+opt_restore_format=2
 opt_restore_kind=scheduled
 opt_restore_new_identity=0
 opt_restore_keep_none=0
@@ -93,6 +94,7 @@ verity_restore_install
     assert.deepEqual(job.selection, {
       source,
       repository,
+      format: 2,
       sequence: 7,
       kind: 'scheduled',
       newIdentity: false,

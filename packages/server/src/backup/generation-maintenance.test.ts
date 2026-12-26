@@ -1,3 +1,4 @@
+import { CompactStore } from './compact-store.js';
 import { randomUUID } from 'node:crypto';
 import {
   mkdtemp,
@@ -124,7 +125,33 @@ it('keeps live generations, expires only globally unretained history and retries
     const foreign = `${randomUUID()}-r1`;
     await mkdir(destination.pinnedPath('repositories', foreign));
     await writeFile(destination.pinnedPath('repositories', foreign, 'untouched'), 'foreign');
+    const store = new CompactStore(target, local, first.name, old.host);
+    const records = async function* () {
+      yield { type: 'directory' as const, path: 'example', mode: 0o700 };
+    };
+    for (const sequence of [2, 3])
+      await store.write(
+        { sequence, capturedAt: new Date(now).toISOString(), kind: 'manual' },
+        records(),
+      );
     await maintainBackupGenerations(local, destination, b, later);
+    expect((await store.catalog()).map((entry) => entry.sequence)).toEqual([3]);
+    expect(await readFile(ca, 'utf8')).toBe('encrypted CA');
+    expect(
+      (await readRevocations(target, old.recoveryKey)).revokedIds.has('revoked-old-device'),
+    ).toBe(true);
+    const next = new CompactStore(target, local, second.name, current.host);
+    for (let day = 0; day < 8; day++)
+      await next.write(
+        {
+          sequence: await second.reserveSequence(),
+          capturedAt: new Date(later - day * 31 * 86400000).toISOString(),
+          kind: 'scheduled',
+        },
+        records(),
+      );
+    await maintainBackupGenerations(local, destination, b, later);
+    expect(await store.catalog()).toEqual([]);
     expect(await readdir(join(first.root, 'snapshots'))).toEqual([]);
     await expect(readFile(ca)).rejects.toThrow();
     let revoked = await readRevocations(target, old.recoveryKey);

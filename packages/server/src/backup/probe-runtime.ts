@@ -15,8 +15,8 @@ export interface ProbeRuntimeOptions {
   docker: DockerClient;
   network: string;
   tufCachePath: string;
-  // Only wired by acceptance tests until activation. Pin the current key generation.
-  compactGeneration?: () => Promise<number>;
+  // Use legacy probes until the first complete compact snapshot.
+  compactGeneration?: () => Promise<number | undefined>;
 }
 export function probeResourcePrefix(job: Pick<ProbeJob, 'installationId' | 'id'>): string {
   z.string().uuid().parse(job.installationId);
@@ -117,14 +117,16 @@ export function createProbeExecution(
     execute: async (job, recoveryKey, signal, phase, selected) => {
       signal.throwIfAborted();
       const root = await backupRoot();
-      const target = options.compactGeneration
-        ? await newestCompactSnapshot(
-            root,
-            job.installationId + '-r' + String(await options.compactGeneration()),
-            recoveryKey,
-            signal,
-          )
-        : await newestProbeSnapshot(root, job.installationId, signal);
+      const generation = await options.compactGeneration?.();
+      const target =
+        generation !== undefined
+          ? await newestCompactSnapshot(
+              root,
+              job.installationId + '-r' + String(generation),
+              recoveryKey,
+              signal,
+            )
+          : await newestProbeSnapshot(root, job.installationId, signal);
       if ('format' in target && target.format === 2)
         await selected(target.repository, target.sequence, target.format);
       else await selected(target.repository, target.sequence);

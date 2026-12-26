@@ -34,8 +34,12 @@ export async function readRecovery(selection: Selection, key: string, signal?: A
       total,
       database,
       hash: hash(root),
-      stage: async (destination: string, liveRoot?: string) => {
-        const tree = await stageInspectedCompact({ ...input, destination }, plan, liveRoot);
+      stage: async (destination: string, liveRoot?: string, onGit?: () => Promise<void>) => {
+        const tree = await stageInspectedCompact(
+          { ...input, destination, ...(onGit ? { onGit } : {}) },
+          plan,
+          liveRoot,
+        );
         return { tree: tree.root, dispose: tree.dispose };
       },
     };

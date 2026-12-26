@@ -10,7 +10,8 @@ import { validateReadableIdentity } from './restore-identity.js';
 import { lstat, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
-import { captureInstallation } from './capture.js';
+import { CompactStore } from './compact-store.js';
+import { captureCompactInstallation } from './capture.js';
 import type { BackupKind } from './format.js';
 import { manualCapacity, sharesServerDisk } from './manual-capacity.js';
 import { BackupDestination, BackupSpaceError } from './destination.js';
@@ -228,7 +229,16 @@ export class BackupService {
             installationId: state.installationId,
             exclusive: (action) => service.run(action),
             ...createProbeExecution(
-              probe,
+              {
+                ...probe,
+                compactGeneration: async () => {
+                  const current = await service.configured();
+                  const store = service.compactStore(current);
+                  return (await store.catalog()).some((item) => item.complete)
+                    ? current.repositoryNumber
+                    : undefined;
+                },
+              },
               state.root,
               async () => {
                 await service.configured();
@@ -261,6 +271,16 @@ export class BackupService {
     if (!current) throw new Error('Backups are not configured');
     if (current.targetId !== this.destination.targetId) throw new Error('Backup target mismatch');
     return current;
+  }
+  private compactStore(current: BackupState) {
+    if (current.keyGeneration !== current.repositoryNumber)
+      throw new Error('Invalid compact generation');
+    return new CompactStore(
+      this.destination.pinnedPath() + '/.',
+      this.state.root,
+      this.repository(current).name,
+      current.host,
+    );
   }
   private repository(current: BackupState): BackupRepository {
     return new BackupRepository(
@@ -475,36 +495,40 @@ export class BackupService {
     onStage('identity');
     const caCiphertext = await this.identity(current, combined);
     onStage('staging');
-    await captureInstallation({
-      deadline,
-      onStage,
-      onCompact: (progress) => {
-        this.compact = { generation: current.keyGeneration, progress };
+    const repository = this.repository(current);
+    await captureCompactInstallation(
+      {
+        deadline,
+        onStage,
+        onCompact: (progress) => {
+          this.compact = { generation: current.keyGeneration, progress };
+        },
+        root: this.options.root,
+        identityRoot: this.options.identityRoot,
+        caCiphertext,
+        installationId: current.installationId,
+        keyGeneration: current.keyGeneration,
+        image: this.options.image,
+        release: this.options.release,
+        schema: this.options.schema,
+        architecture: this.options.architecture,
+        kind,
+        onEstimate: (bytes) => this.alerts.estimate(bytes),
+        connect: this.options.connect,
+        repository,
+        lifecycle: backupLifecycle,
+        destination: this.destination,
+        inventory: (client, compact) =>
+          readCaptureInventory(client, this.options.root, this.options.schema, compact),
+        repoKey: (projectId, path) =>
+          this.options.store.backupGitRepositoryKey(
+            projectId === UNASSIGNED_BACKUP_SCOPE ? null : projectId,
+            path,
+          ),
+        signal: combined,
       },
-      root: this.options.root,
-      identityRoot: this.options.identityRoot,
-      caCiphertext,
-      installationId: current.installationId,
-      keyGeneration: current.keyGeneration,
-      image: this.options.image,
-      release: this.options.release,
-      schema: this.options.schema,
-      architecture: this.options.architecture,
-      kind,
-      onEstimate: (bytes) => this.alerts.estimate(bytes),
-      connect: this.options.connect,
-      repository: this.repository(current),
-      lifecycle: backupLifecycle,
-      destination: this.destination,
-      inventory: (client, compact) =>
-        readCaptureInventory(client, this.options.root, this.options.schema, compact),
-      repoKey: (projectId, path) =>
-        this.options.store.backupGitRepositoryKey(
-          projectId === UNASSIGNED_BACKUP_SCOPE ? null : projectId,
-          path,
-        ),
-      signal: combined,
-    });
+      { store: this.compactStore(current), sequence: await repository.reserveSequence() },
+    );
   }
   /** Whether an update would be preceded by a snapshot: backups are set up and running. */
   async takesPreUpdateSnapshots(): Promise<boolean> {

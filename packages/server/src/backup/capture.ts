@@ -95,7 +95,6 @@ export async function captureInstallation(
   );
 }
 
-// Deliberately separate from scheduled and pre-update capture until activation.
 export function captureCompactInstallation(options: CompleteCaptureOptions, output: CompactOutput) {
   delete output.metrics;
   delete output.progress;

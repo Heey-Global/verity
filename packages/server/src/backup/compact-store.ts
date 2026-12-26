@@ -239,6 +239,43 @@ export class CompactStore {
       }),
     );
   }
+  async catalog() {
+    let entered = false;
+    try {
+      return await location(this.base, this.name, false, async (root) => {
+        entered = true;
+        const entries = [];
+        for await (const entry of await opendir(root + '/.')) {
+          if (!entry.name.startsWith('snapshot-')) continue;
+          if (
+            !entry.isFile() ||
+            !/^snapshot-[1-9][0-9]{0,15}$/.test(entry.name) ||
+            entries.length >= 50000
+          )
+            throw new Error('Invalid V2 catalog');
+          const bytes = await readBounded(join(root, entry.name), pageBytes);
+          const { sequence, capturedAt, kind, complete } = readRoot(
+            this.host.verificationKey,
+            bytes,
+            this.name,
+            Number(entry.name.slice(9)),
+          );
+          entries.push({
+            sequence,
+            capturedAt,
+            preUpdate: kind === 'pre-update',
+            complete,
+            hash: digest(bytes),
+          });
+        }
+        return entries;
+      });
+    } catch (error) {
+      if (!entered && (error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+  }
+
   // Only signed incomplete roots participate in this independent window.
   // Never rely on file times, names alone, or the disposable host cache.
   private async partialRoots(root: string, signal?: AbortSignal) {
@@ -360,7 +397,14 @@ export class CompactStore {
   }
 
   // Only collect unreferenced objects. Retention of published roots is separate.
-  async collect(signal?: AbortSignal) {
+  async collect(
+    signal?: AbortSignal,
+    policy?: {
+      roots: Map<number, string>;
+      remove: Set<number>;
+      allowed: () => Promise<boolean>;
+    },
+  ) {
     return this.locked(async (root, db) => {
       db.exec(
         'PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-4096; CREATE TEMP TABLE live(id TEXT PRIMARY KEY) WITHOUT ROWID; BEGIN',
@@ -368,6 +412,7 @@ export class CompactStore {
       const mark = db.prepare('INSERT OR IGNORE INTO live VALUES(?)');
       const has = db.prepare('SELECT 1 FROM live WHERE id=?');
       const shards: string[] = [];
+      const seen = new Set<number>();
       for await (const entry of await opendir(root + '/.')) {
         signal?.throwIfAborted();
         if (/^[a-f0-9]{2}$/.test(entry.name)) {
@@ -376,12 +421,19 @@ export class CompactStore {
         }
         if (/^\.pending-[0-9a-f]{32}$/.test(entry.name)) continue;
         if (!/^snapshot-[1-9][0-9]{0,15}$/.test(entry.name)) throw new Error('Unknown V2 entry');
+        const bytes = await readBounded(join(root, entry.name), pageBytes);
         const manifest = readRoot(
           this.host.verificationKey,
-          await readBounded(join(root, entry.name), pageBytes),
+          bytes,
           this.name,
           Number(entry.name.slice(9)),
         );
+        if (policy) {
+          if (policy.roots.get(manifest.sequence) !== digest(bytes))
+            throw new Error('Changed V2 catalog');
+          seen.add(manifest.sequence);
+          if (policy.remove.has(manifest.sequence)) continue;
+        }
         for (const id of manifest.blocks) mark.run(id);
         for await (const id of references(manifest, (id) => object(root, id))) {
           signal?.throwIfAborted();
@@ -389,6 +441,22 @@ export class CompactStore {
         }
       }
       db.exec('COMMIT');
+      if (policy) {
+        if (seen.size !== policy.roots.size) throw new Error('Missing V2 root');
+        const handle = await openBackupDirectory(root + '/.');
+        try {
+          for (const sequence of policy.remove) {
+            if (!(await policy.allowed())) return 0;
+            const path = join(root, 'snapshot-' + sequence);
+            if (digest(await readBounded(path, pageBytes)) !== policy.roots.get(sequence))
+              throw new Error('Changed V2 root');
+            await unlink(path);
+          }
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+      }
       let removed = 0;
       const cutoff = Date.now() - GC_GRACE_MS;
       for (const shard of shards)
@@ -404,6 +472,7 @@ export class CompactStore {
             const file = join(path, entry.name);
             const stat = await lstat(file);
             if (stat.isFile() && stat.mtimeMs < cutoff) {
+              if (policy && !(await policy.allowed())) return;
               await unlink(file);
               removed++;
             }

@@ -1,3 +1,5 @@
+import { CompactStore } from './compact-store.js';
+import { openBackupDirectory } from './directory.js';
 import { constants } from 'node:fs';
 import { mkdir, opendir, rm, lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -81,6 +83,45 @@ export async function maintainBackupGenerations(
     if (entry.name.startsWith(current.installationId + '-r') && !known.has(entry.name))
       throw new Error('Missing backup generation catalog; maintenance refused');
   }
+  const compactRoot = await openBackupDirectory(destination.pinnedPath('compact-v2')).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return undefined;
+    },
+  );
+  const present = new Set<string>();
+  if (compactRoot) {
+    try {
+      for await (const entry of await opendir('/proc/self/fd/' + compactRoot.fd)) {
+        if (++count > 100000) throw new Error('Installation repository budget exceeded');
+        if (!entry.name.startsWith(current.installationId + '-r')) continue;
+        if (!known.has(entry.name) || !entry.isDirectory())
+          throw new Error('Missing compact generation catalog');
+        present.add(entry.name);
+      }
+    } finally {
+      await compactRoot.close();
+    }
+  }
+  const compact = [];
+  const stores = [];
+  for (const { state, repository } of records) {
+    if (!present.has(repository.name)) continue;
+    const store = new CompactStore(
+      destination.pinnedPath() + '/.',
+      root,
+      repository.name,
+      state.host,
+    );
+    const entries = await store.catalog();
+    if (compact.length + entries.length > 50000) throw new Error('Compact catalog budget exceeded');
+    const snapshots = entries.map((entry) => ({
+      ...entry,
+      repositoryNumber: state.repositoryNumber,
+    }));
+    compact.push(...snapshots);
+    stores.push({ store, snapshots, state });
+  }
   const catalog = [];
   for (const record of records) {
     const snapshots = await record.repository.retentionCatalog();
@@ -92,6 +133,28 @@ export async function maintainBackupGenerations(
   const catalogued = new Set(
     catalog.map((snapshot) => `${snapshot.repositoryNumber}/${snapshot.sequence}`),
   );
+  const keep = retainedSnapshots(
+    compact.filter((entry) => entry.complete),
+    now,
+  );
+  const liveKeys = new Set<number>();
+  for (const { store, snapshots, state } of stores) {
+    if (!(await shouldPrune())) return;
+    const remove = new Set(
+      snapshots
+        .filter((item) => item.complete && !keep.has(state.repositoryNumber + '/' + item.sequence))
+        .map((item) => item.sequence),
+    );
+    await store.collect(undefined, {
+      roots: new Map(snapshots.map((item) => [item.sequence, item.hash])),
+      remove,
+      allowed: async () => {
+        await destination.assertPresent();
+        return shouldPrune();
+      },
+    });
+    if ((await store.catalog()).length) liveKeys.add(state.keyGeneration);
+  }
   for (const { state, repository } of records) {
     if (!(await shouldPrune())) return;
     await repository.maintain({
@@ -103,7 +166,8 @@ export async function maintainBackupGenerations(
       emptyRetired: state.keyGeneration !== current.keyGeneration,
       shouldPrune,
     });
-    if (state.keyGeneration === current.keyGeneration) continue;
+    if (state.keyGeneration === current.keyGeneration || liveKeys.has(state.keyGeneration))
+      continue;
     // A generation may own several repositories. Keep all identity material while any snapshot survives.
     const generation = records.filter((item) => item.state.keyGeneration === state.keyGeneration);
     let live = false;
