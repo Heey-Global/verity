@@ -25,7 +25,9 @@ node --input-type=module -e "
   const { guardContainerSpec } = await import('file://$work/spec.mjs');
   console.log(JSON.stringify(guardContainerSpec({ image: 'guard:local', dataVolume: 'verity-data', gid: 1000 })));
 " >"$work/spec.json"
+# Packages are not compiled here, so @verity/store comes from its source.
 npx esbuild scripts/probes/local-network/fence-rules.ts --bundle --platform=node --format=esm \
+  --alias:@verity/store=./packages/store/src/project-egress.ts \
   --banner:js='import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' \
   --outfile="$work/fence-rules.mjs"
 node "$work/fence-rules.mjs" >"$work/fence.nft"
