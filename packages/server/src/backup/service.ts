@@ -365,8 +365,10 @@ export class BackupService {
           await this.repository(current).initialize();
           await registerBackupGeneration(this.state.root, current);
           await this.identity(current, this.shutdown.signal);
-          await this.sealedKey.settle(current, sealed);
+          await this.sealedKey.settle(current, sealed());
           await this.state.create(current);
+          // From here on exposeKey finds the state; this covers the time before.
+          if (!sealed()) await this.sealedKey.revoke(current);
           await this.options.store.setBackupJournaling(true);
         });
         this.escrowSafeKeyAfterCommit();
@@ -448,7 +450,7 @@ export class BackupService {
             failures: 0,
           },
         };
-        await this.sealedKey.settle(next, sealed);
+        await this.sealedKey.settle(next, sealed());
         await this.replacement.save({
           format: 1,
           id,
@@ -457,6 +459,7 @@ export class BackupService {
           next,
           complete: false,
         });
+        if (!sealed()) await this.sealedKey.revoke(next);
         await this.resumeReplacement();
       });
       this.escrowSafeKeyAfterCommit();

@@ -74,7 +74,8 @@ export class BackupSetup {
   async confirm(
     id: string,
     confirmation: BackupKeyConfirmation,
-    commit: (host: BackupHostKeys, sealed: boolean) => Promise<void>,
+    /** `sealed` is live: the key can still arrive in the clear while this runs. */
+    commit: (host: BackupHostKeys, sealed: () => boolean) => Promise<void>,
   ): Promise<void> {
     if (this.busy) throw new Error('Backup setup is already in progress');
     this.busy = true;
@@ -99,7 +100,7 @@ export class BackupSetup {
         )
       )
         throw new Error('Recovery key does not match setup');
-      await commit(candidate.host, candidate.sealed);
+      await commit(candidate.host, () => candidate.sealed);
       this.pending = undefined;
     } finally {
       this.busy = false;

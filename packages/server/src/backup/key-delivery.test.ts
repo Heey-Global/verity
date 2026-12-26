@@ -54,8 +54,8 @@ describe('setup offers', () => {
     const recoveryKey = openRecoveryKey(app, 'offer', offer.id, offer.sealedRecoveryKey!);
     expect(JSON.stringify(offer)).not.toContain(recoveryKey);
     const commits: boolean[] = [];
-    const commit = (_host: unknown, sealed: boolean) => {
-      commits.push(sealed);
+    const commit = (_host: unknown, sealed: () => boolean) => {
+      commits.push(sealed());
       return Promise.resolve();
     };
     for (const proof of [recoveryKeyProof(randomUUID(), recoveryKey), '', 'ab'])
@@ -67,8 +67,8 @@ describe('setup offers', () => {
   // An older app, or a key sent back in the clear, must never pass for a sealed transfer.
   it('does not count a key that travelled in the clear as sealed', async () => {
     const commits: boolean[] = [];
-    const commit = (_host: unknown, sealed: boolean) => {
-      commits.push(sealed);
+    const commit = (_host: unknown, sealed: () => boolean) => {
+      commits.push(sealed());
       return Promise.resolve();
     };
     const plain = setup();
@@ -97,7 +97,19 @@ describe('setup offers', () => {
     refused.expose('another key');
     refused.expose(sent);
     await refused.confirm(third.id, { proof: recoveryKeyProof(third.id, sent) }, commit);
-    expect(commits).toEqual([false, false, false, false]);
+    const during = setup();
+    const fourth = await during.begin(app.publicKey);
+    const late = openRecoveryKey(app, 'offer', fourth.id, fourth.sealedRecoveryKey!);
+    await during.confirm(
+      fourth.id,
+      { proof: recoveryKeyProof(fourth.id, late) },
+      (_host, sealed) => {
+        expect(sealed()).toBe(true);
+        during.expose(late);
+        return commit(_host, sealed);
+      },
+    );
+    expect(commits).toEqual([false, false, false, false, false]);
   });
 });
 
