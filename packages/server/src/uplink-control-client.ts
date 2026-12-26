@@ -11,6 +11,7 @@ import { BACKUP_CAPABILITY, BACKUP_FEATURE, parseBackupGrant } from './uplink-ba
 import {
   closeReason,
   helloFrame,
+  LATE_ANSWER,
   optionalString,
   rawDataText,
   refusalReason,
@@ -189,7 +190,6 @@ export class UplinkControlClient implements PreviewEdgeControl {
   private leaseTimer: NodeJS.Timeout | undefined;
   private renewalTimer: NodeJS.Timeout | undefined;
   private webhookNegotiated = false;
-  /** Kept while idle: like `grants`, it is the last answer rather than a live state. */
   private backupSupported = false;
   private backupOperations = 0;
   private features = new Set<string>();
@@ -414,8 +414,9 @@ export class UplinkControlClient implements PreviewEdgeControl {
     if (!this.isAvailable()) throw new Error('Sharing is not granted by Uplink');
   }
 
-  /** Whether Uplink stores backups for this subscription; undefined until it answered. */
+  /** Undefined until Uplink answered whether it stores backups. */
   backupGranted(): boolean | undefined {
+    if (this.keyMissing) return false;
     return this.grants && this.grants.has(BACKUP_FEATURE) && this.backupSupported;
   }
 
@@ -1301,10 +1302,8 @@ export class UplinkControlClient implements PreviewEdgeControl {
         return;
       }
     }
-    // A timed-out diagnostic operation may finish after local rollback. It must
-    // not tear down the shared control channel or restart a recording.
-    if (requestId && /^diagnostics\.(started|status|stopped|exported|error)$/u.test(frameType))
-      return;
+    // It must not tear down the shared control channel or restart a recording.
+    if (requestId && LATE_ANSWER.test(frameType)) return;
     if (frame.type === 'welcome') {
       const welcomeSocket = this.socket;
       const welcomeGeneration = this.generation;

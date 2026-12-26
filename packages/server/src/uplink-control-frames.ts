@@ -37,6 +37,9 @@ export interface TeamJoinPending {
 // Frames of the Uplink control connection: their exact shapes, checked before
 // the client acts on them, and the reasons it sends back.
 
+/** Answers that are harmless once nobody waits for them any more. */
+export const LATE_ANSWER =
+  /^(?:diagnostics\.(?:started|status|stopped|exported|error)|backup\.(?:issued|error))$/u;
 export const REMOTE_CHANNEL = 'remote';
 export const REMOTE_CAPABILITY = 'remote-control-v1';
 export const TEAM_BOOTSTRAP_CAPABILITY = 'team-bootstrap-v1';

@@ -62,14 +62,19 @@ afterEach(async () => {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 /** Connects on demand and answers each hello with these features and capabilities. */
-function service(features: string[], capabilities: string[]) {
+function service(
+  features: string[],
+  capabilities: string[],
+  subscriptionKey: string | null = 'fixture',
+) {
   const sockets: FakeSocket[] = [];
+  const disabled = vi.fn(() => Promise.resolve());
   const client = new UplinkControlClient({
     url: UPLINK_CONTROL_URL,
     store: {
       getVeritySettings: () =>
         Promise.resolve({
-          uplinkSubscriptionKey: 'fixture',
+          uplinkSubscriptionKey: subscriptionKey,
           uplinkInstallationId: 'installation-1',
           premiumRemoteAccessEnabled: false,
         }),
@@ -77,7 +82,7 @@ function service(features: string[], capabilities: string[]) {
       listPendingUplinkShareRemovals: () => Promise.resolve([]),
     } as unknown as EventStore,
     serverVersion: 'test',
-    onFeaturesDisabled: () => Promise.resolve(),
+    onFeaturesDisabled: disabled,
     webSocketFactory: () => {
       const socket = new FakeSocket();
       sockets.push(socket);
@@ -98,7 +103,7 @@ function service(features: string[], capabilities: string[]) {
   });
   clients.push(client);
   client.start();
-  return { client, sockets };
+  return { client, sockets, disabled };
 }
 
 it('connects for a token, asks for the repository and disconnects again', async () => {
@@ -147,4 +152,31 @@ it.each([
   expect(client.backupGranted()).toBe(false);
   for (const socket of sockets)
     expect(socket.sent.map(({ type }) => type)).not.toContain('backup.token');
+});
+
+// A torn-down connection would also revoke public links that have nothing to do with it.
+it('ignores an answer nobody waits for any more', async () => {
+  const { client, sockets, disabled } = service(['backup-storage'], ['backup-storage-v1']);
+  const pending = client.backupToken(repositoryId);
+  await vi.waitFor(() =>
+    expect(sockets.at(-1)?.sent.map(({ type }) => type)).toContain('backup.token'),
+  );
+  const socket = sockets.at(-1)!;
+  disabled.mockClear();
+  for (const type of ['backup.issued', 'backup.error'])
+    socket.emit('message', Buffer.from(JSON.stringify({ type, requestId: 'timed-out' })));
+  await flush();
+  expect(socket.close).not.toHaveBeenCalled();
+  expect(disabled).not.toHaveBeenCalled();
+  const { requestId } = socket.sent.find(({ type }) => type === 'backup.token')!;
+  const refusal = { type: 'backup.error', requestId, code: 'unavailable' };
+  socket.emit('message', Buffer.from(JSON.stringify(refusal)));
+  await expect(pending).resolves.toBe('unavailable');
+});
+
+it('takes a missing subscription key for a definite answer', async () => {
+  const { client } = service([], [], null);
+  // The remote copies ask for this while the answer is unknown.
+  await client.checkEntitlements().catch(() => undefined);
+  expect(client.backupGranted()).toBe(false);
 });

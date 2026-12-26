@@ -239,3 +239,13 @@ it('keeps neither a token nor a key in its state', async () => {
   for (const secret of ['token-', f.recoveryKey, f.host.signingKey])
     expect(saved).not.toContain(secret);
 });
+
+it('does not wait for an unanswered token request when switched off', async () => {
+  const f = await setup();
+  await f.capture(1, 'one');
+  f.world.token = () => new Promise(() => undefined);
+  await f.copies.setEnabled(true);
+  await vi.waitFor(() => expect(f.token).toHaveBeenCalled());
+  await f.copies.setEnabled(false);
+  expect(await f.copies.status()).toMatchObject({ enabled: false, failure: null });
+});

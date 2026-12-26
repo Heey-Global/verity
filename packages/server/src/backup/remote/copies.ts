@@ -265,10 +265,13 @@ export class RemoteCopies {
     const client = new RemoteBackupClient({
       repositoryId,
       ...(this.options.uplink.ca === undefined ? {} : { ca: this.options.uplink.ca }),
-      grant: async () => {
-        const answer = await this.options.uplink.token(repositoryId).catch((error: unknown) => {
-          throw new RemoteBackupError('unreachable', { cause: error });
-        });
+      grant: async (aborted) => {
+        // The control connection has no way to cancel; switching off must not wait for it.
+        const answer = await untilAborted(this.options.uplink.token(repositoryId), aborted).catch(
+          (error: unknown) => {
+            throw new RemoteBackupError('unreachable', { cause: error });
+          },
+        );
         if (typeof answer !== 'string') return answer;
         throw new RemoteBackupError(answer);
       },
@@ -330,6 +333,15 @@ export class RemoteCopies {
     this.tail = work.catch(() => undefined);
     return work;
   }
+}
+
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new Error('Remote backup aborted'));
+    if (signal.aborted) return abort();
+    signal.addEventListener('abort', abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
 }
 
 class Failure extends Error {
