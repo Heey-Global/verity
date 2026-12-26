@@ -18,7 +18,7 @@ import {
   signal,
 } from './fixture.testing.js';
 import { SnapshotGoneError } from './source.js';
-import { uploadFiles, uploadSnapshot } from './upload.js';
+import { uploadFiles, uploadSnapshot, type UploadProgress } from './upload.js';
 
 describe('remote backup transfer', () => {
   it('restores from the service alone and never shows it anything readable', async () => {
@@ -95,6 +95,32 @@ describe('remote backup transfer', () => {
       await f.upload();
       expect((await f.client.repository(signal)).entries).toHaveLength(1);
     }
+  });
+
+  it('reports an exact total at the end and sends nothing after a failure', async () => {
+    const f = await fixture();
+    await f.capture(1, 'content');
+    const seen: UploadProgress[] = [];
+    const options = {
+      ...{ client: f.client, source: f.source, host: f.host, signal },
+      onProgress: (progress: UploadProgress) => seen.push(progress),
+    };
+    const snapshot = (await f.source.newest(signal))!;
+    // The block goes first, then the pages.
+    let objects = 0;
+    f.server.intercept((line) =>
+      line.includes('PUT ') && line.includes('/objects/') && ++objects === 2
+        ? 'drop-before'
+        : undefined,
+    );
+    await expect(uploadSnapshot(snapshot, options)).rejects.toMatchObject({ code: 'unreachable' });
+    const after = [f.server.requests.length, seen.length];
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect([f.server.requests.length, seen.length]).toEqual(after);
+    f.server.intercept(undefined);
+    await uploadSnapshot(snapshot, options);
+    const last = seen.at(-1)!;
+    expect(last.uploadedBytes).toBe(last.totalBytes);
   });
 
   it('repeats a commit whose answer was lost without a second entry', async () => {

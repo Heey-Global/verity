@@ -74,31 +74,34 @@ export async function uploadSnapshot(
   if (!snapshot.root.complete) throw new Error('Only complete snapshots are uploaded');
   const references = new ReferenceSet();
   const uploader = new Uploader(options);
-  const pages = new ReferenceSet();
-  // Sealed again for each upload: the local blocks are plain lists of object IDs.
-  const blocks: string[] = [];
-  for await (const block of source.blocks(snapshot.root)) {
-    signal.throwIfAborted();
-    pages.add(block);
-    const sealed = await sealMetadata(host, block);
-    blocks.push(await uploader.put(sealed));
-    references.add(Buffer.from(blocks.at(-1)!, 'hex'));
-  }
-  const unique = pages.sorted();
-  references.add(unique);
-  await uploader.stored(unique, (id) => source.object(id));
-  const files = await source.files();
-  return finish('snapshot', files, uploader, references, options, {
-    sequence: snapshot.root.sequence,
-    root: snapshot.envelope.toString('base64'),
-    blocks,
+  return uploader.drained(async () => {
+    const pages = new ReferenceSet();
+    // Sealed again for each upload: the local blocks are plain lists of object IDs.
+    const blocks: string[] = [];
+    for await (const block of source.blocks(snapshot.root)) {
+      signal.throwIfAborted();
+      pages.add(block);
+      const sealed = await sealMetadata(host, block);
+      blocks.push(await uploader.put(sealed));
+      references.add(Buffer.from(blocks.at(-1)!, 'hex'));
+    }
+    const unique = pages.sorted();
+    references.add(unique);
+    await uploader.stored(unique, (id) => source.object(id));
+    const files = await source.files();
+    return finish('snapshot', files, uploader, references, options, {
+      sequence: snapshot.root.sequence,
+      root: snapshot.envelope.toString('base64'),
+      blocks,
+    });
   });
 }
 
 /** Device revocations reach the remote copy without waiting for the next snapshot. */
 export async function uploadFiles(options: UploadOptions): Promise<UploadResult> {
   const files = await options.source.files();
-  return finish('update', files, new Uploader(options), new ReferenceSet(), options);
+  const uploader = new Uploader(options);
+  return uploader.drained(() => finish('update', files, uploader, new ReferenceSet(), options));
 }
 
 async function finish(
@@ -176,17 +179,26 @@ class Uploader {
       for (const id of await client.missing(batch, signal)) missing.push(id);
     }
     const start = this.uploadedBytes;
-    for (const [index, id] of missing.entries())
+    let completed = 0;
+    for (const id of missing)
       await this.schedule(async () => {
         await this.transfer(id, await read(id));
         const sent = this.uploadedBytes - start;
         // Page sizes vary, so the total is the average so far; it is exact at the end.
         this.options.onProgress?.({
           uploadedBytes: this.uploadedBytes,
-          totalBytes: start + Math.round((sent / (index + 1)) * missing.length),
+          totalBytes: start + Math.round((sent / ++completed) * missing.length),
         });
       });
     await this.idle();
+  }
+  /** Runs an upload and leaves nothing behind that still sends once it is over. */
+  async drained<T>(upload: () => Promise<T>): Promise<T> {
+    try {
+      return await upload();
+    } finally {
+      await Promise.all(this.running);
+    }
   }
   async idle(): Promise<void> {
     await Promise.all(this.running);

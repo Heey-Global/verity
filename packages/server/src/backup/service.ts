@@ -488,7 +488,7 @@ export class BackupService {
     });
   }
   private async resumeReplacement(): Promise<void> {
-    await this.replacement.resume({
+    const replaced = await this.replacement.resume({
       retire: (journal) =>
         retireBackupIdentity({
           requestRoot: this.options.identityRequests,
@@ -505,6 +505,8 @@ export class BackupService {
         await this.identity(next, this.shutdown.signal);
       },
     });
+    // A remote copy waiting for this key must not sit out the delay of its last failure.
+    if (replaced) this.remote?.retry();
   }
   private async identity(current: BackupState, signal: AbortSignal): Promise<string> {
     return requestBackupIdentity({

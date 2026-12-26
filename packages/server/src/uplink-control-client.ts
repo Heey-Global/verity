@@ -7,7 +7,7 @@ import {
   parseRecordingResponse,
   verifiedEvidence,
 } from './uplink-recording.js';
-import { BACKUP_CAPABILITY, BACKUP_FEATURE, parseBackupGrant } from './uplink-backup-token.js';
+import { BACKUP_CAPABILITY, backupGrant, parseBackupGrant } from './uplink-backup-token.js';
 import {
   closeReason,
   helloFrame,
@@ -416,8 +416,8 @@ export class UplinkControlClient implements PreviewEdgeControl {
 
   /** Undefined until Uplink answered whether it stores backups. */
   backupGranted(): boolean | undefined {
-    if (this.keyMissing) return false;
-    return this.grants && this.grants.has(BACKUP_FEATURE) && this.backupSupported;
+    const { keyMissing, grants, grantExpiresAt, backupSupported } = this;
+    return backupGrant(keyMissing, grantExpiresAt, grants, backupSupported);
   }
 
   /** A short-lived token for one repository of the storage API (uplink-backup-v1.md). */

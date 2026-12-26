@@ -147,3 +147,30 @@ it('refuses remote copies for a key that an older app set up', async () => {
   await service.capturePreUpdate();
   expect(server.received).toEqual([]);
 });
+
+it('copies the first backup of a new key without waiting out the old failure', async () => {
+  const { service, server } = await open();
+  const app = createRecoveryKeyTransportKey();
+  const confirmation = (offer: Awaited<ReturnType<typeof service.beginSetup>>) => {
+    const recoveryKey = openRecoveryKey(app, 'offer', offer.id, offer.sealedRecoveryKey!);
+    return { recoveryKey, proof: { proof: recoveryKeyProof(offer.id, recoveryKey) } };
+  };
+  const offer = await service.beginSetup(app.publicKey);
+  const first = confirmation(offer);
+  await service.confirmSetup(offer.id, first.proof);
+  await service.setRemoteEnabled(true);
+  // Exposes the key; the probe itself is not available here.
+  await service.confirmSetup(offer.id, first.recoveryKey).catch(() => undefined);
+  await service.capturePreUpdate();
+  await vi.waitFor(async () =>
+    expect((await service.status()).remote!.failure?.code).toBe('new-key-required'),
+  );
+  expect(server.received).toEqual([]);
+  const next = await service.beginKeyReplacement('lost', app.publicKey);
+  await service.confirmKeyReplacement(next.id, confirmation(next).proof);
+  await vi.waitFor(async () =>
+    expect((await service.status()).remote).toMatchObject({ blocked: null, failure: null }),
+  );
+  await service.capturePreUpdate();
+  await vi.waitFor(async () => expect((await service.status()).remote!.lastCopy).not.toBeNull());
+});

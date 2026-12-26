@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** The lease feature and the wire capability of docs/protocols/uplink-backup-v1.md. */
-export const BACKUP_FEATURE = 'backup-storage';
+const BACKUP_FEATURE = 'backup-storage';
 export const BACKUP_CAPABILITY = 'backup-storage-v1';
 const MAX_LIFETIME_MS = 60 * 60 * 1000;
 /** Clocks differ; a token must still be usable for a moment by this one. */
@@ -24,6 +24,19 @@ export interface BackupTokenGrant {
   origin: string;
   token: string;
   expiresAt: number;
+}
+
+/** Whether Uplink stores backups for this subscription; undefined while it is unknown. */
+export function backupGrant(
+  keyMissing: boolean,
+  leaseUntil: number,
+  features: ReadonlySet<string> | undefined,
+  supported: boolean,
+): boolean | undefined {
+  if (keyMissing) return false;
+  // An expired lease empties the features although nobody withdrew them.
+  if (features === undefined || leaseUntil <= Date.now()) return undefined;
+  return features.has(BACKUP_FEATURE) && supported;
 }
 
 /** The grant for exactly this repository, or why there is none. */

@@ -180,3 +180,12 @@ it('takes a missing subscription key for a definite answer', async () => {
   await client.checkEntitlements().catch(() => undefined);
   expect(client.backupGranted()).toBe(false);
 });
+
+it('does not take an expired lease for a refusal', async () => {
+  const { client } = service(['backup-storage'], ['backup-storage-v1']);
+  await client.checkEntitlements();
+  expect(client.backupGranted()).toBe(true);
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_000);
+  expect(client.backupGranted()).toBeUndefined();
+  clock.mockRestore();
+});
