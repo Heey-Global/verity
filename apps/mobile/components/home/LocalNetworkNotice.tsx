@@ -5,11 +5,12 @@ import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { getVerityBaseUrl } from '../../lib/client';
+import { getServerProfile } from '../../lib/serverProfile';
 import { Button, Card, CardHead, StatusTag, Text } from '../ui';
 
-/** Per server: putting it away for one says nothing about another's projects. */
+/** Per server, by its identity: a paired server keeps it when its address changes. */
 const storageKey = (): string =>
-  `verity.localNetworkNotice.v1.dismissed:${getVerityBaseUrl() ?? ''}`;
+  `verity.localNetworkNotice.v1.dismissed:${getServerProfile()?.serverId ?? getVerityBaseUrl() ?? ''}`;
 
 /**
  * Said once after the update that closed the local network to existing projects. Only people

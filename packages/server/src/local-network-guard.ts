@@ -320,7 +320,8 @@ export function createLocalNetworkGuard(options: {
     refresh: () => enqueue(worked ? 4 : lastProblem !== undefined ? 1 : 20),
     status: () => status,
     changedExistingProjects: () =>
-      readIntroduction() === true && now() - statSync(introduction).mtimeMs < ANNOUNCE_MS,
+      readIntroduction() === true &&
+      now() - (statSync(introduction, { throwIfNoEntry: false })?.mtimeMs ?? 0) < ANNOUNCE_MS,
     start: () => {
       void enqueue(20).finally(tick);
     },

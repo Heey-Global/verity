@@ -7,7 +7,11 @@ jest.mock('expo-router', () => ({
   useFocusEffect: jest.fn(),
 }));
 
-const mockServer = { url: 'https://one.example' };
+const mockServer = { url: 'https://one.example', id: undefined as string | undefined };
+jest.mock('../lib/serverProfile', () => ({
+  ...jest.requireActual('../lib/serverProfile'),
+  getServerProfile: () => (mockServer.id ? { serverId: mockServer.id } : null),
+}));
 jest.mock('../lib/client', () => ({
   ...jest.requireActual('../lib/client'),
   getVerityBaseUrl: () => mockServer.url,
@@ -164,7 +168,14 @@ it('announces the change once, and only where it changed something', async () =>
   await waitFor(() => expect(screen.queryByText('Got it')).toBeNull());
   expect(later.getVeritySettings).not.toHaveBeenCalled();
   await screen.unmount();
-  mockServer.url = 'https://two.example';
+  // Another server announces its own change, and keeps the answer under a new address.
+  mockServer.id = 'server-two';
   await render(<LocalNetworkNotice client={settings(true)} />);
-  expect(await screen.findByText('Got it')).toBeTruthy();
+  await fireEvent.press(await screen.findByText('Got it'));
+  await screen.unmount();
+  mockServer.url = 'https://moved.example';
+  const moved = settings(true);
+  await render(<LocalNetworkNotice client={moved} />);
+  await waitFor(() => expect(screen.queryByText('Got it')).toBeNull());
+  expect(moved.getVeritySettings).not.toHaveBeenCalled();
 });
