@@ -112,6 +112,9 @@ deletion request; ending the service is an account operation.
 When the subscription ends, the service refuses writes at once with `not_entitled`. It
 keeps the entries readable for 30 days and then removes them, no earlier than their
 retention allows. A subscription renewed in that time continues with the same repository.
+Reading needs a token like every request. An installation gets none on the control
+connection without a valid subscription, so in version 1 this period serves tokens issued
+before the end, a renewal, and the account-based restore once it exists.
 
 ## Errors
 

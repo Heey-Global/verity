@@ -15,7 +15,7 @@ const MAX_RETRY_MS = 60 * 60_000;
 /** How often an unknown or refused entitlement is asked for again. */
 const RECHECK_MS = 10 * 60_000;
 const MAX_RESTARTS = 3;
-/** How long a status waits for the first answer about the subscription. */
+/** How long a status waits for an answer about the subscription, once per recheck. */
 const FIRST_ANSWER_MS = 3000;
 
 /** What the app may show; never a message of the service or an exception text. */
@@ -125,7 +125,6 @@ export class RemoteCopies {
   private failures = 0;
   private nextAttempt = 0;
   private checkedAt: number | undefined;
-  private checking: Promise<unknown> | undefined;
   private closed = false;
   private tail: Promise<unknown> = Promise.resolve();
 
@@ -148,13 +147,14 @@ export class RemoteCopies {
 
   /** Undefined hides the location: the subscription does not include it, and never did. */
   async status(): Promise<RemoteStatus | undefined> {
+    const before = this.checkedAt;
     let granted = this.granted();
-    if (!granted && !this.state.enabled && this.checking) {
-      // The setup screen asks only once: without the answer it would not offer the location.
-      await Promise.race([
-        this.checking,
-        new Promise((resolve) => setTimeout(resolve, FIRST_ANSWER_MS).unref()),
-      ]);
+    // The setup screen asks only once: without the answer it would not offer the location.
+    // It may come from the check just started or from a connection already being made.
+    if (!granted && !this.state.enabled && this.checkedAt !== before) {
+      const deadline = performance.now() + FIRST_ANSWER_MS;
+      while (this.options.uplink.granted() === undefined && performance.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 50));
       granted = this.granted();
     }
     if (!granted && !this.state.enabled) return undefined;
@@ -276,13 +276,7 @@ export class RemoteCopies {
       (this.checkedAt === undefined || this.now() - this.checkedAt >= RECHECK_MS)
     ) {
       this.checkedAt = this.now();
-      const checking = this.options.uplink
-        .check(false)
-        .catch(() => undefined)
-        .finally(() => {
-          if (this.checking === checking) this.checking = undefined;
-        });
-      this.checking = checking;
+      void this.options.uplink.check(false).catch(() => undefined);
     }
     return answer ?? this.state.granted;
   }

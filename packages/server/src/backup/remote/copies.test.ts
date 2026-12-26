@@ -387,23 +387,18 @@ it('asks Uplink again before a retry that someone requested', async () => {
 
 it('waits a moment for the first answer about the subscription, but not forever', async () => {
   const f = await setup();
+  // While Uplink is still connecting, the check does nothing and the answer comes by itself.
   f.world.granted = undefined;
-  f.check.mockImplementationOnce(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    f.world.granted = true;
-  });
+  setTimeout(() => (f.world.granted = true), 100);
   expect(await f.copies.status()).toMatchObject({ enabled: false });
-  await f.copies.close();
 
-  const g = await setup();
-  g.world.granted = undefined;
-  g.check.mockReturnValue(new Promise(() => undefined));
-  vi.useFakeTimers({ toFake: ['setTimeout'] });
-  try {
-    const status = g.copies.status();
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(await status).toBeUndefined();
-  } finally {
-    vi.useRealTimers();
-  }
+  const offline = await setup();
+  offline.world.granted = undefined;
+  const started = performance.now();
+  expect(await offline.copies.status()).toBeUndefined();
+  expect(performance.now() - started).toBeLessThan(6000);
+  // Later polls answer at once instead of waiting each time.
+  const again = performance.now();
+  expect(await offline.copies.status()).toBeUndefined();
+  expect(performance.now() - again).toBeLessThan(1000);
 });
