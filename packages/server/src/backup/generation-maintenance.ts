@@ -106,14 +106,24 @@ export async function maintainBackupGenerations(
   const compact = [];
   const stores = [];
   for (const { state, repository } of records) {
-    if (!present.has(repository.name)) continue;
     const store = new CompactStore(
       destination.pinnedPath() + '/.',
       root,
       repository.name,
       state.host,
     );
+    const complete = await store.expected(true);
+    const partial = await store.expected(false);
+    if (!present.has(repository.name)) {
+      if (complete || partial) throw new Error('Missing compact generation catalog');
+      continue;
+    }
     const entries = await store.catalog();
+    if (
+      (complete && !entries.some((item) => item.complete && item.sequence === complete)) ||
+      (partial && !entries.some((item) => !item.complete && item.sequence === partial))
+    )
+      throw new Error('Missing expected V2 snapshot');
     if (compact.length + entries.length > 50000) throw new Error('Compact catalog budget exceeded');
     const snapshots = entries.map((entry) => ({
       ...entry,
@@ -153,7 +163,10 @@ export async function maintainBackupGenerations(
         return shouldPrune();
       },
     });
-    if ((await store.catalog()).length) liveKeys.add(state.keyGeneration);
+    const remaining = await store.catalog();
+    if (remaining.length < snapshots.length - remove.size)
+      throw new Error('Missing retained V2 snapshot');
+    if (remaining.length) liveKeys.add(state.keyGeneration);
   }
   for (const { state, repository } of records) {
     if (!(await shouldPrune())) return;

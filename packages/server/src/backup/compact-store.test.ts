@@ -262,11 +262,15 @@ it('selects only the newest complete signed root in the pinned generation', asyn
   await expect(select()).rejects.toThrow();
 });
 
-it('allows a legacy probe but refuses maintenance when a compact directory disappears', async () => {
+it('refuses stale legacy probes and maintenance when compact data disappears', async () => {
   const f = await fixture();
+  const signal = new AbortController().signal;
+  expect(await f.store.hasComplete(signal)).toBe(false);
   await f.store.write(info, sample());
+  await rm(join(f.repo, 'snapshot-1'));
+  await expect(f.store.hasComplete(signal)).rejects.toThrow('Missing latest');
   await rm(f.repo, { recursive: true });
-  expect(await f.store.hasComplete(new AbortController().signal)).toBe(false);
+  await expect(f.store.hasComplete(signal)).rejects.toThrow();
   await expect(f.store.catalog()).rejects.toMatchObject({ code: 'ENOENT' });
   await expect(
     f.store.collect(undefined, { roots: new Map(), remove: new Set(), allowed: async () => true }),

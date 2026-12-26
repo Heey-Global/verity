@@ -249,15 +249,41 @@ export class CompactStore {
       }),
     );
   }
+  // Host state, separate from the disposable page index. Record intent before
+  // publication so a crash cannot turn a missing V2 root into a successful V1 probe.
+  private checkpointPath(complete: boolean) {
+    return join(this.state, (complete ? 'complete-' : 'partial-') + this.name);
+  }
+
+  async expected(complete: boolean) {
+    try {
+      const value = (await readBounded(this.checkpointPath(complete), 32)).toString();
+      if (!/^(0|[1-9][0-9]*)$/.test(value) || !Number.isSafeInteger(Number(value)))
+        throw new Error('Invalid V2 checkpoint');
+      return Number(value);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+      throw error;
+    }
+  }
+
+  private checkpoint(complete: boolean, sequence: number) {
+    return writeDurable(this.checkpointPath(complete), Buffer.from(String(sequence)), false);
+  }
+
   async hasComplete(signal: AbortSignal) {
+    const expected = await this.expected(true);
     let entered = false;
     try {
       return await location(this.base, this.name, false, async (root) => {
         entered = true;
-        return !!(await findComplete(root, this.name, this.host.verificationKey, signal));
+        const selected = await findComplete(root, this.name, this.host.verificationKey, signal);
+        if ((selected?.sequence ?? 0) < expected)
+          throw new Error('Missing latest complete V2 snapshot');
+        return !!selected;
       });
     } catch (error) {
-      if (!entered && (error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      if (!expected && !entered && (error as NodeJS.ErrnoException).code === 'ENOENT') return false;
       throw error;
     }
   }
@@ -393,7 +419,20 @@ export class CompactStore {
       signal?.throwIfAborted();
       await space?.check(root);
       signal?.throwIfAborted();
-      await writeDurable(join(root, 'snapshot-' + manifest.sequence), envelope, true);
+      const prior = await this.expected(complete);
+      if (manifest.sequence < prior) throw new Error('V2 sequence regression');
+      const publication = join(root, 'snapshot-' + manifest.sequence);
+      await this.checkpoint(complete, manifest.sequence);
+      try {
+        await writeDurable(publication, envelope, true);
+      } catch (error) {
+        // A directory sync can fail after publication. Only undo a reservation
+        // when this pinned directory proves the root was never linked.
+        await lstat(publication).catch(async (failure: NodeJS.ErrnoException) => {
+          if (failure.code === 'ENOENT') await this.checkpoint(complete, prior);
+        });
+        throw error;
+      }
       if (space) space.added += BigInt(envelope.length);
       // The scheduler skips normal maintenance on failure. Keep the latest
       // three rescue roots here. Shared pages remain subject to normal GC.
@@ -429,6 +468,7 @@ export class CompactStore {
       const has = db.prepare('SELECT 1 FROM live WHERE id=?');
       const shards: string[] = [];
       const seen = new Set<number>();
+      let newestRetained = 0;
       for await (const entry of await opendir(root + '/.')) {
         signal?.throwIfAborted();
         if (/^[a-f0-9]{2}$/.test(entry.name)) {
@@ -449,6 +489,7 @@ export class CompactStore {
             throw new Error('Changed V2 catalog');
           seen.add(manifest.sequence);
           if (policy.remove.has(manifest.sequence)) continue;
+          if (manifest.complete) newestRetained = Math.max(newestRetained, manifest.sequence);
         }
         for (const id of manifest.blocks) mark.run(id);
         for await (const id of references(manifest, (id) => object(root, id))) {
@@ -466,6 +507,9 @@ export class CompactStore {
             const path = join(root, 'snapshot-' + sequence);
             if (digest(await readBounded(path, pageBytes)) !== policy.roots.get(sequence))
               throw new Error('Changed V2 root');
+            // Retention is the only operation allowed to retire a complete checkpoint.
+            if (sequence === (await this.expected(true)))
+              await this.checkpoint(true, newestRetained);
             await unlink(path);
           }
           await handle.sync();

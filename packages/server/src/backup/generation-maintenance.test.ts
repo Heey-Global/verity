@@ -135,6 +135,13 @@ it('keeps live generations, expires only globally unretained history and retries
         records(),
       );
     await maintainBackupGenerations(local, destination, b, later);
+    const directory = join(target, 'compact-v2', first.name);
+    await rename(directory, join(root, 'offline'));
+    await expect(maintainBackupGenerations(local, destination, b, later)).rejects.toThrow(
+      'Missing compact',
+    );
+    expect(await readFile(ca, 'utf8')).toBe('encrypted CA');
+    await rename(join(root, 'offline'), directory);
     expect((await store.catalog()).map((entry) => entry.sequence)).toEqual([3]);
     expect(await readFile(ca, 'utf8')).toBe('encrypted CA');
     expect(
