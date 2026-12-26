@@ -42,6 +42,7 @@ The Server uploads finished backups to the hosted service as described in
 - **The host always keeps the newest backup.** An administrator can give up the local
   history while remote copies are on. Maintenance then removes complete snapshots older
   than the last one uploaded, so an outage removes nothing that no newer copy replaces.
+  Older restore points were not necessarily uploaded; the app says they are gone for good.
   The two newest pre-update snapshots stay as well: only they can undo a server update.
 - **The service decides about deletion.** It guarantees a minimum retention that
   no request can shorten, so a compromised host cannot destroy its remote copy.

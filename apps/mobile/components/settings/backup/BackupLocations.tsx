@@ -127,7 +127,7 @@ export function BackupLocations({
         title={asking === 'local' ? 'Turn off This server?' : 'Turn off Verity Backup?'}
         message={
           asking === 'local'
-            ? 'Backups that Verity Backup already replaces are deleted here. The newest one and those from before the last two server updates stay, so an update can be undone.'
+            ? 'Older restore points on this server are deleted for good, also those that were never uploaded. The newest backup and those from before the last two server updates stay.'
             : 'New backups stay on this server only, which keeps its history again. Copies already uploaded are kept until their retention ends.'
         }
         confirmLabel="Turn off"

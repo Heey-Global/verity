@@ -28,7 +28,7 @@ async function setup(options: { hybrid?: boolean } = {}) {
     host: f.host,
   } as BackupState;
   const errors: unknown[] = [];
-  const check = vi.fn(() => Promise.resolve());
+  const check = vi.fn<(asked: boolean) => Promise<void>>().mockResolvedValue();
   const token = vi.fn(() => world.token());
   const remote: RemoteCopiesOptions = {
     stateRoot: join(f.root, 'state'),
@@ -365,4 +365,22 @@ it('names what a remote copy replaces only while both switches say so', async ()
   await f.copies.setEnabled(false);
   expect(f.copies.replacedBelow(1)).toBeUndefined();
   expect((await f.copies.status())!.localHistory).toBe(true);
+});
+
+it('asks Uplink again before a retry that someone requested', async () => {
+  const f = await setup();
+  await f.capture(1, 'one');
+  const online = f.world.token;
+  f.world.token = () => Promise.resolve('not_entitled');
+  await f.copies.setEnabled(true);
+  await f.copies.settled();
+  expect((await f.copies.status())!.failure!.code).toBe('not-entitled');
+  f.check.mockImplementationOnce(() => {
+    f.world.token = online;
+    return Promise.resolve();
+  });
+  await f.copies.retryNow();
+  await f.copies.settled();
+  expect(f.check).toHaveBeenLastCalledWith(true);
+  expect(await f.copies.status()).toMatchObject({ failure: null });
 });

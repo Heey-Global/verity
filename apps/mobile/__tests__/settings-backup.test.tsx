@@ -904,7 +904,7 @@ describe('Verity Backup', () => {
     await render(<BackupScreen />);
     await fireEvent.press(await screen.findByRole('switch', { name: 'This server' }));
     expect(
-      await screen.findByText(/those from before the last two server updates stay/),
+      await screen.findByText(/deleted for good, also those that were never uploaded/),
     ).toBeOnTheScreen();
     expect(client.backupRemote.setLocalHistory).not.toHaveBeenCalled();
     client.getBackupStatus.mockResolvedValue(

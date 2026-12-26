@@ -54,12 +54,19 @@ describe('embedded backup bootstrap', () => {
     const { uplink } = vi.mocked(openBackupRuntime).mock.calls[0]![0];
     for (const control of ['connecting', 'reconnecting', 'connected', 'rejected', 'disabled']) {
       diagnostics.mockReturnValue({ control });
-      await uplink!.check();
+      await uplink!.check(false);
     }
     expect(checkEntitlements).not.toHaveBeenCalled();
     diagnostics.mockReturnValue({ control: 'idle' });
-    await uplink!.check();
+    await uplink!.check(false);
     expect(checkEntitlements).toHaveBeenCalledOnce();
+    // A renewed subscription keeps its key, so only asking again can find out.
+    diagnostics.mockReturnValue({ control: 'rejected' });
+    await uplink!.check(true);
+    expect(checkEntitlements).toHaveBeenCalledTimes(2);
+    diagnostics.mockReturnValue({ control: 'reconnecting' });
+    await uplink!.check(true);
+    expect(checkEntitlements).toHaveBeenCalledTimes(2);
   });
   it.each([
     ['x64', 'amd64'],

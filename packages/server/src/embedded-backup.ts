@@ -54,11 +54,13 @@ export async function createEmbeddedBackup(ctx: {
         uplink: uplinkControl && {
           granted: () => uplinkControl.backupGranted(),
           // As for team sharing: a check while reconnecting would replace the reconnect
-          // loop, and one after a refused key would dial it again.
-          check: () =>
-            uplinkControl.diagnostics().control === 'idle'
+          // loop, and one after a refused key would dial it again unasked.
+          check: (asked) => {
+            const { control } = uplinkControl.diagnostics();
+            return control === 'idle' || (asked && control === 'rejected')
               ? uplinkControl.checkEntitlements()
-              : Promise.resolve(),
+              : Promise.resolve();
+          },
           token: (repositoryId) => uplinkControl.backupToken(repositoryId),
         },
         onError: (error) => {

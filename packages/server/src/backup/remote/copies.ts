@@ -70,7 +70,8 @@ const initial: State = {
 
 export interface RemoteBackupUplink {
   granted: () => boolean | undefined;
-  check: () => Promise<unknown>;
+  /** `asked`: a person wants it now, so also a subscription key Uplink refused before. */
+  check: (asked: boolean) => Promise<unknown>;
   token: (repositoryId: string) => Promise<BackupTokenGrant | BackupTokenRefusal>;
   /** A private CA, for tests. */
   ca?: string | Buffer;
@@ -208,6 +209,12 @@ export class RemoteCopies {
     this.trigger();
   }
 
+  /** Someone asked: the subscription may have been renewed since Uplink refused it. */
+  async retryNow(): Promise<void> {
+    await this.options.uplink.check(true).catch(() => undefined);
+    this.retry();
+  }
+
   /** The key arrived in the clear: a running upload must not finish with it. */
   keyExposed(): void {
     if (!this.active) return;
@@ -258,7 +265,7 @@ export class RemoteCopies {
       (this.checkedAt === undefined || this.now() - this.checkedAt >= RECHECK_MS)
     ) {
       this.checkedAt = this.now();
-      void this.options.uplink.check().catch(() => undefined);
+      void this.options.uplink.check(false).catch(() => undefined);
     }
     return answer ?? this.state.granted;
   }

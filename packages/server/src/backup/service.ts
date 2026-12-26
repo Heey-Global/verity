@@ -863,7 +863,7 @@ export class BackupService {
     await this.remote.setEnabled(enabled);
   }
   retryRemote(): void {
-    this.remote?.retry();
+    void this.remote?.retryNow().catch(this.options.onError);
   }
   setAlertNotifier(notify: BackupAlertNotifier): void {
     this.alerts.setNotifier(notify);
