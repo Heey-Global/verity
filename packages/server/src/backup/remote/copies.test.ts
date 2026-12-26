@@ -384,3 +384,26 @@ it('asks Uplink again before a retry that someone requested', async () => {
   expect(f.check).toHaveBeenLastCalledWith(true);
   expect(await f.copies.status()).toMatchObject({ failure: null });
 });
+
+it('waits a moment for the first answer about the subscription, but not forever', async () => {
+  const f = await setup();
+  f.world.granted = undefined;
+  f.check.mockImplementationOnce(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    f.world.granted = true;
+  });
+  expect(await f.copies.status()).toMatchObject({ enabled: false });
+  await f.copies.close();
+
+  const g = await setup();
+  g.world.granted = undefined;
+  g.check.mockReturnValue(new Promise(() => undefined));
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  try {
+    const status = g.copies.status();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await status).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});

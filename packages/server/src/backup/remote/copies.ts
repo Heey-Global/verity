@@ -15,6 +15,8 @@ const MAX_RETRY_MS = 60 * 60_000;
 /** How often an unknown or refused entitlement is asked for again. */
 const RECHECK_MS = 10 * 60_000;
 const MAX_RESTARTS = 3;
+/** How long a status waits for the first answer about the subscription. */
+const FIRST_ANSWER_MS = 3000;
 
 /** What the app may show; never a message of the service or an exception text. */
 const failureCodes = [
@@ -123,6 +125,7 @@ export class RemoteCopies {
   private failures = 0;
   private nextAttempt = 0;
   private checkedAt: number | undefined;
+  private checking: Promise<unknown> | undefined;
   private closed = false;
   private tail: Promise<unknown> = Promise.resolve();
 
@@ -145,7 +148,15 @@ export class RemoteCopies {
 
   /** Undefined hides the location: the subscription does not include it, and never did. */
   async status(): Promise<RemoteStatus | undefined> {
-    const granted = this.granted();
+    let granted = this.granted();
+    if (!granted && !this.state.enabled && this.checking) {
+      // The setup screen asks only once: without the answer it would not offer the location.
+      await Promise.race([
+        this.checking,
+        new Promise((resolve) => setTimeout(resolve, FIRST_ANSWER_MS).unref()),
+      ]);
+      granted = this.granted();
+    }
     if (!granted && !this.state.enabled) return undefined;
     const { enabled, localHistory, last, failure } = this.state;
     return {
@@ -265,7 +276,13 @@ export class RemoteCopies {
       (this.checkedAt === undefined || this.now() - this.checkedAt >= RECHECK_MS)
     ) {
       this.checkedAt = this.now();
-      void this.options.uplink.check(false).catch(() => undefined);
+      const checking = this.options.uplink
+        .check(false)
+        .catch(() => undefined)
+        .finally(() => {
+          if (this.checking === checking) this.checking = undefined;
+        });
+      this.checking = checking;
     }
     return answer ?? this.state.granted;
   }

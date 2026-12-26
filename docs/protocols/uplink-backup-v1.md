@@ -109,6 +109,10 @@ references earlier, whoever asks and whatever token they present. The service
 chooses the minimum and applies its own retention after it. Version 1 has no
 deletion request; ending the service is an account operation.
 
+When the subscription ends, the service refuses writes at once with `not_entitled`. It
+keeps the entries readable for 30 days and then removes them, no earlier than their
+retention allows. A subscription renewed in that time continues with the same repository.
+
 ## Errors
 
 Every request can be repeated safely. The installation repeats one up to twice after a lost
@@ -128,6 +132,10 @@ Errors are `{ code }` with a matching HTTP status. Unknown members are ignored.
 | `not_found`             | 404    | Reports it                                    |
 | `rate_limited`          | 429    | Tries again later                             |
 | `unavailable`           | 503    | Tries again later                             |
+
+A subscription key that Uplink refused on the control connection is the exception to the
+hourly attempt: the installation does not dial again with it until its credentials change,
+it restarts, or someone asks for a new attempt.
 
 ## What the service learns
 
