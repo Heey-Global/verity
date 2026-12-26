@@ -106,7 +106,9 @@ export function localNetworkState(
     builds: [BUILD_BRIDGE],
     // The setting also takes a zone (`fe80::1%eth0`) and any number of servers; the guard
     // refuses a whole state over either, and packets carry no zone anyway.
-    sandboxResolvers: sandboxResolvers.map((server) => server.replace(/%.*$/u, '')).slice(0, 16),
+    sandboxResolvers: sandboxResolvers
+      .map((server) => server.split('%', 1)[0] ?? server)
+      .slice(0, 16),
     allowed: allowed.sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)),
   };
 }
