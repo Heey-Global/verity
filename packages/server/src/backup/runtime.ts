@@ -20,6 +20,7 @@ export interface BackupRuntimeOptions {
   store: BackupServiceOptions['store'];
   onError: (error: unknown) => void;
   safeKeyEscrow?: BackupServiceOptions['safeKeyEscrow'];
+  uplink?: BackupServiceOptions['uplink'];
   paths?: { pairing: string; destination: string; identityRequests: string };
 }
 
@@ -68,6 +69,7 @@ export async function openBackupRuntime(options: BackupRuntimeOptions): Promise<
       store: options.store,
       onError: options.onError,
       safeKeyEscrow: options.safeKeyEscrow,
+      uplink: options.uplink,
     });
     if (!service) {
       await pool.end();

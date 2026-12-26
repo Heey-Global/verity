@@ -40,7 +40,8 @@ from the phone. A marker file with a random target id is checked before every
 write, so an unmounted disk under the same path fails the run instead of filling
 the host disk, and every run checks free space first.
 
-Premium Uplink is the second destination, in a later step. Google Drive, a
+Premium Uplink is the second destination, in a later step
+([ADR 0042](0042-remote-backup-through-uplink.md)). Google Drive, a
 user-controlled object store, a NAS or SMB adapter and app download of a
 portable export are out of scope; the concept names them as possible later
 destinations.

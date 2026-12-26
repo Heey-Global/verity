@@ -59,6 +59,17 @@ const manualBackupSchema = z.object({
   sameDisk: z.boolean().nullable(),
 });
 
+/** `blocked` and `code` stay plain strings: a newer server may know more of them. */
+const remoteCopySchema = z.object({
+  enabled: z.boolean(),
+  /** False: this server keeps only the newest and the pre-update backups. */
+  localHistory: z.boolean(),
+  blocked: z.string().nullable(),
+  lastCopy: z.object({ at: timestamp, usedBytes: count.nullable() }).nullable(),
+  uploading: z.object({ uploadedBytes: count, totalBytes: count.nullable() }).nullable(),
+  failure: z.object({ code: z.string(), since: timestamp }).nullable(),
+});
+
 /** `GET /api/backups/status` (docs/BACKUP_API.md). `reason` stays a plain string:
  *  older servers report reasons this app does not know. */
 export const backupStatusSchema = z.discriminatedUnion('available', [
@@ -95,6 +106,8 @@ export const backupStatusSchema = z.discriminatedUnion('available', [
       })
       .optional()
       .catch(undefined),
+    /** Verity Backup; absent while the subscription does not include it. */
+    remote: remoteCopySchema.optional().catch(undefined),
     alerts: z.array(z.string()),
   }),
 ]);
@@ -148,6 +161,12 @@ export async function requestBackupKeyOffer(
   }
 }
 
+/** Always the "lost" replacement: older snapshots stay readable with the old key. */
+export function requestLostKeyReplacement(post: BackupPost, randomBytes: RandomBytes) {
+  const body = { reason: 'lost' };
+  return requestBackupKeyOffer(post, '/api/backups/key-replacement', body, randomBytes);
+}
+
 /** Proves receipt of a sealed key; Verity keeps no copy of the key either way. */
 export function backupKeyConfirmation(offer: BackupKeyOffer): object {
   return offer.sealed
@@ -174,6 +193,29 @@ export async function requestBackupProbe(
 }
 
 type BackupRequest = (path: string, init: RequestInit) => Promise<Response>;
+
+/** The switch for Verity Backup, bound to the client's `send`. */
+export function backupRemoteClient(send: BackupRequest) {
+  const json = (method: string, body: object): RequestInit => ({
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return {
+    /** Switching on fails with 409 and the reason as its code while something blocks it. */
+    setEnabled: async (remote: boolean): Promise<void> => {
+      await send('/api/backups/locations', json('PATCH', { remote }));
+    },
+    /** Whether this server keeps its backup history; the newest backup always stays. */
+    setLocalHistory: async (localHistory: boolean): Promise<void> => {
+      await send('/api/backups/locations', json('PATCH', { localHistory }));
+    },
+    /** Skips the waiting time after a failure. */
+    retry: async (): Promise<void> => {
+      await send('/api/backups/remote/retry', json('POST', {}));
+    },
+  };
+}
 
 // Bound the response body too. A transport that ignores abort must not stop
 // the status polling loop or cause an automatic retry of the start request.

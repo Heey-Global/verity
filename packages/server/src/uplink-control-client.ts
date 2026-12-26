@@ -5,9 +5,13 @@ import {
   DIAGNOSTICS_V3_CAPABILITY,
   DIAGNOSTICS_TIMEOUT_MS,
   parseRecordingResponse,
+  verifiedEvidence,
 } from './uplink-recording.js';
+import { BACKUP_CAPABILITY, backupGrant, requestBackupGrant } from './uplink-backup-token.js';
 import {
   closeReason,
+  helloFrame,
+  LATE_ANSWER,
   optionalString,
   rawDataText,
   refusalReason,
@@ -22,6 +26,7 @@ import {
   validUplinkShareId,
   validatedBindingUrl,
   REMOTE_CAPABILITY,
+  REMOTE_CHANNEL,
   TEAM_BOOTSTRAP_CAPABILITY,
   type RemoteConnectorReservation,
   type RemoteConnectorRequest,
@@ -45,13 +50,7 @@ export type {
 } from './uplink-feature-state.js';
 export { premiumFeatureSwitches } from './uplink-feature-state.js';
 import { createHash, randomUUID } from 'node:crypto';
-import {
-  selectedEvidenceExportSchema,
-  selectedEvidenceHashInput,
-  selectedEvidenceMetadataSchema,
-  socketEvidenceExportSchema,
-  socketEvidenceHashInput,
-} from '@verity/events';
+import { selectedEvidenceMetadataSchema } from '@verity/events';
 import type { VeritySettingsPatch, VeritySettingsRecord, EventStore } from '@verity/store';
 import WebSocket from 'ws';
 import type {
@@ -88,7 +87,6 @@ const MAX_CONTROL_FRAME_BYTES = 64 * 1024;
 export const MAX_CONTROL_PENDING_MESSAGES = 128;
 export const MAX_CONTROL_PENDING_BYTES = 1024 * 1024;
 const MAX_REMOTE_SESSION_FRAME_BYTES = 16 * 1024;
-const REMOTE_CHANNEL = 'remote';
 const MAX_REMOTE_RESERVATIONS = 4;
 export const UPLINK_CONTROL_URL = 'wss://uplink.verity.build/control';
 /** Identity refusals remain terminal until an explicit retry. Capacity and
@@ -192,6 +190,8 @@ export class UplinkControlClient implements PreviewEdgeControl {
   private leaseTimer: NodeJS.Timeout | undefined;
   private renewalTimer: NodeJS.Timeout | undefined;
   private webhookNegotiated = false;
+  private backupSupported = false;
+  private backupOperations = 0;
   private features = new Set<string>();
   // Last switches read from the settings row (connect) or pushed by a settings
   // write (applyFeatureSwitches). Default on: a server that has never seen the
@@ -306,6 +306,7 @@ export class UplinkControlClient implements PreviewEdgeControl {
       this.probing ||
       this.remoteDemand() ||
       this.teamDemand() ||
+      this.backupOperations > 0 ||
       (this.switches.sharing &&
         (this.grants === undefined || this.grants.has('sharing')) &&
         (this.activeShares.size > 0 || this.shareOperations > 0))
@@ -411,6 +412,32 @@ export class UplinkControlClient implements PreviewEdgeControl {
     }
     await ready;
     if (!this.isAvailable()) throw new Error('Sharing is not granted by Uplink');
+  }
+
+  backupGranted(): boolean | undefined {
+    const { keyMissing, grants, grantExpiresAt, backupSupported } = this;
+    return backupGrant(keyMissing, grantExpiresAt, grants, backupSupported);
+  }
+
+  /** A short-lived token for one repository of the storage API (uplink-backup-v1.md). */
+  async backupToken(repositoryId: string) {
+    this.backupOperations += 1;
+    try {
+      await this.initialized;
+      return await requestBackupGrant(repositoryId, {
+        refused: () => this.keyMissing || IDENTITY_REJECTS.has(this.lastReject?.reason ?? ''),
+        ready: async () => {
+          if (this.welcomed && this.socket?.readyState === WebSocket.OPEN) return;
+          this.idle = false;
+          await this.waitForReady();
+        },
+        granted: () => this.backupGranted(),
+        request: (type, fields, answers) => this.request(type, fields, answers),
+      });
+    } finally {
+      this.backupOperations -= 1;
+      this.settleDemand();
+    }
   }
 
   private waitForReady(): Promise<void> {
@@ -558,6 +585,7 @@ export class UplinkControlClient implements PreviewEdgeControl {
           enabled: this.switches.remoteAccess,
           effective: this.remoteControlDescriptor().enabled,
         },
+        backup: { granted: this.backupGranted() === true },
       },
       ...(reason === 'unknown_key' || reason === 'revoked' || reason === 'expired'
         ? { reason }
@@ -876,20 +904,7 @@ export class UplinkControlClient implements PreviewEdgeControl {
       if (nextCursor === null) {
         if (records.length !== result.recordCount) throw new Error('incomplete_diagnostics_export');
         if ('version' in result) {
-          const evidence =
-            result.version === 3
-              ? selectedEvidenceExportSchema.parse({ ...metadata, records })
-              : socketEvidenceExportSchema.parse({ ...metadata, records });
-          const input =
-            evidence.version === 3
-              ? selectedEvidenceHashInput(evidence)
-              : socketEvidenceHashInput(evidence);
-          if (
-            Buffer.byteLength(JSON.stringify(evidence)) > 262144 ||
-            createHash('sha256').update(input, 'utf8').digest('hex') !== evidence.exportHash
-          )
-            throw new Error('invalid_diagnostics_hash');
-          return evidence;
+          return verifiedEvidence(result.version, { ...metadata, records });
         }
         return { version: 1, ...metadata, records };
       }
@@ -1139,29 +1154,13 @@ export class UplinkControlClient implements PreviewEdgeControl {
         'Uplink control handshake started',
       );
       socket.send(
-        JSON.stringify({
-          type: 'hello',
+        helloFrame({
           protocolVersion: PROTOCOL_VERSION,
           subscriptionKey: key,
-          ...(settings?.uplinkInstallationId
-            ? {
-                installationId: settings.uplinkInstallationId,
-              }
-            : {}),
+          installationId: settings?.uplinkInstallationId,
           serverVersion: this.options.serverVersion,
-          ...(this.options.offerTeam === true ? { teamVersions: [1] } : {}),
-          ...(this.options.offerRemoteControl === true && this.switches.remoteAccess
-            ? {
-                capabilities: [
-                  REMOTE_CAPABILITY,
-                  DIAGNOSTICS_CAPABILITY,
-                  DIAGNOSTICS_V2_CAPABILITY,
-                  DIAGNOSTICS_V3_CAPABILITY,
-                  'webhook-v1',
-                ],
-                channels: ['http', 'ws', REMOTE_CHANNEL],
-              }
-            : { capabilities: ['webhook-v1'], channels: ['http', 'ws'] }),
+          team: this.options.offerTeam === true,
+          remoteControl: this.options.offerRemoteControl === true && this.switches.remoteAccess,
         }),
       );
     });
@@ -1302,10 +1301,8 @@ export class UplinkControlClient implements PreviewEdgeControl {
         return;
       }
     }
-    // A timed-out diagnostic operation may finish after local rollback. It must
-    // not tear down the shared control channel or restart a recording.
-    if (requestId && /^diagnostics\.(started|status|stopped|exported|error)$/u.test(frameType))
-      return;
+    // It must not tear down the shared control channel or restart a recording.
+    if (requestId && LATE_ANSWER.test(frameType)) return;
     if (frame.type === 'welcome') {
       const welcomeSocket = this.socket;
       const welcomeGeneration = this.generation;
@@ -1371,6 +1368,7 @@ export class UplinkControlClient implements PreviewEdgeControl {
         if (!currentWelcome()) return;
         this.applyLease(frame);
         this.webhookNegotiated = negotiation.capabilities.has('webhook-v1');
+        this.backupSupported = negotiation.capabilities.has(BACKUP_CAPABILITY);
         this.remoteNegotiated =
           this.options.offerRemoteControl === true &&
           negotiation.capabilities.has(REMOTE_CAPABILITY) &&

@@ -71,10 +71,18 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
       generation.current += 1;
     };
   }, []);
+  // Undefined unless the subscription includes it. The Backup status knows that also while
+  // Uplink is idle; the switch is in the Backup settings.
+  const [remoteBackup, setRemoteBackup] = useState<'on' | 'off' | undefined>(undefined);
   const refresh = useCallback(async () => {
     try {
       const next = await client.getUplinkDiagnostics();
       if (mounted.current) setStatus(next);
+      if (next.features?.backup !== undefined) {
+        const backup = await client.getBackupStatus().catch(() => undefined);
+        if (mounted.current && backup?.available)
+          setRemoteBackup(backup.remote && (backup.remote.enabled ? 'on' : 'off'));
+      }
     } catch {
       if (mounted.current) setStatus(null);
     }
@@ -93,6 +101,7 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
       .checkUplinkEntitlements()
       .then((next) => {
         if (mounted.current) setStatus(next);
+        return refresh();
       })
       .catch(() => {
         if (mounted.current) setRightsFailed(true);
@@ -137,6 +146,7 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
         ) {
           setKey('');
           setMode('activated');
+          void refresh();
           if (Platform.OS !== 'web')
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
               () => undefined,
@@ -173,6 +183,7 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
       if (result === 'saved' && mounted.current) {
         setMode('default');
         setStatus(null);
+        setRemoteBackup(undefined);
         setMessage(null);
         setKey('');
       }
@@ -184,6 +195,9 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
     if (mounted.current) setConfirming(null);
   };
   const manage = configured && mode === 'default';
+  const features = premiumFeatures.filter(
+    (feature) => feature.id !== 'backup' || (configured && remoteBackup !== undefined),
+  );
   if (settings === null && (loading || failed))
     return (
       <SettingsMessage
@@ -194,6 +208,19 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
     );
   const busy = saving > 0 || !writable;
   const featureCard = (feature: (typeof premiumFeatures)[number], activated: boolean) => {
+    if (feature.id === 'backup') {
+      return (
+        <PremiumCard
+          key={feature.id}
+          accessibilityLabel={`${feature.name}, ${feature.description}. Open Backup`}
+          onPress={() => router.push('/settings/backup')}
+        >
+          <CardText title={feature.name} subtitle={feature.description} />
+          <TrailingValue>{remoteBackup === 'on' ? 'On' : 'Set up'}</TrailingValue>
+          <Icon name="chevron-right" size={18} color={theme.colors.textMuted} />
+        </PremiumCard>
+      );
+    }
     if (feature.settingsKey === null) {
       return (
         <PremiumCard key={feature.id} soft>
@@ -341,7 +368,7 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
           />
           <View style={styles.stack}>
             <Eyebrow>What you get</Eyebrow>
-            {premiumFeatures.map((feature) => featureCard(feature, false))}
+            {features.map((feature) => featureCard(feature, false))}
           </View>
         </>
       ) : (
@@ -395,7 +422,7 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
           </View>
           <View style={styles.stack}>
             <Eyebrow>Features</Eyebrow>
-            {premiumFeatures.map((feature) => featureCard(feature, false))}
+            {features.map((feature) => featureCard(feature, false))}
           </View>
           <View style={styles.stack}>
             <Eyebrow>Connection</Eyebrow>
@@ -456,7 +483,9 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
         }
         message={
           asking === 'remove'
-            ? 'Online sharing and Remote access will stop. Active public links will be revoked.'
+            ? `Online sharing and Remote access will stop. Active public links will be revoked.${
+                remoteBackup === 'on' ? ' New backups will stay on this server only.' : ''
+              }`
             : asking === 'premiumSharingEnabled'
               ? 'Active public links will be revoked.'
               : 'Open remote connections will end. Reconnect through your local network or VPN to manage this server.'

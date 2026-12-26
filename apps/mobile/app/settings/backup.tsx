@@ -15,6 +15,12 @@ import { ActivityIndicator, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { formatBytes } from '../../lib/auditLabels';
+import {
+  BackupLocations,
+  LocationSwitches,
+  RemoteCopyRow,
+  RemoteProblemCard,
+} from '../../components/settings/backup/BackupLocations';
 import { ManualBackupCard } from '../../components/settings/backup/ManualBackupCard';
 import { diagnosticText } from '../../components/settings/backup/diagnosticText';
 import { Confetti } from '../../components/premium/Confetti';
@@ -80,6 +86,8 @@ function BackupView({ client }: { client: VerityClient }) {
     setWatching(step.kind === 'success' && !firstDone);
   }, [step.kind, firstDone]);
   const [busy, setBusy] = useState(false);
+  // Offered on the first setup only; afterwards the status page has the switch.
+  const [remoteWanted, setRemoteWanted] = useState(true);
   const [error, setError] = useState<string | undefined>(undefined);
   // An offered key that was never confirmed is discarded on the server when the
   // operator leaves, so the next attempt starts over with a new key.
@@ -111,6 +119,9 @@ function BackupView({ client }: { client: VerityClient }) {
       .catch(() => setError('Could not start the setup. Try again.'))
       .finally(() => setBusy(false));
   };
+  const offered =
+    state.kind === 'ready' && state.status.available ? state.status.remote : undefined;
+  const canOffer = offered !== undefined && offered.blocked === null;
   const confirm = (offer: BackupKeyOffer): void => {
     setBusy(true);
     setError(undefined);
@@ -118,8 +129,13 @@ function BackupView({ client }: { client: VerityClient }) {
     pending.current = null;
     void client
       .confirmBackupSetup(offer)
-      .then(() => {
+      .then(async () => {
         setStep({ kind: 'success' });
+        if (canOffer && remoteWanted)
+          // The backup itself is on; the switch on the status page shows this one is not.
+          await client.backupRemote
+            .setEnabled(true)
+            .catch(() => setError('Verity Backup could not be turned on. Try again in Backup.'));
         void reload();
       })
       .catch(async (failure: unknown) => {
@@ -221,6 +237,16 @@ function BackupView({ client }: { client: VerityClient }) {
         }
       >
         <SetupIntro />
+        <LocationSwitches
+          remote={canOffer ? { value: remoteWanted, disabled: busy } : undefined}
+          onRemoteChange={setRemoteWanted}
+        />
+        {canOffer && remoteWanted ? (
+          <Text variant="footnote" tone="faint">
+            Verity Backup cannot read your data. Uplink sees only the size, number and time of
+            uploads, your subscription and your server address.
+          </Text>
+        ) : null}
       </SettingsScaffold>
     );
 
@@ -235,7 +261,7 @@ function BackupView({ client }: { client: VerityClient }) {
       {status.manual ? (
         <ManualBackupCard status={status} manual={status.manual} client={client} reload={reload} />
       ) : null}
-      <BackupStatusView status={status} />
+      <BackupStatusView status={status} client={client} reload={reload} />
     </SettingsScaffold>
   );
 }
@@ -285,13 +311,6 @@ function SetupIntro() {
             leading={{ icon: 'lock', signature: true }}
             title="Encrypted"
             subtitle="Only your recovery key opens it"
-          />
-        </Card>
-        <Card flush>
-          <Row
-            leading={{ icon: 'hard-drive' }}
-            title="Stored on this server"
-            subtitle="Copy the backup folder elsewhere to survive a broken disk"
           />
         </Card>
       </View>
@@ -398,8 +417,17 @@ function CompactDetails({
   );
 }
 
-function BackupStatusView({ status }: { status: Available }) {
-  const rows = backupStatusRows(status);
+function BackupStatusView({
+  status,
+  client,
+  reload,
+}: {
+  status: Available;
+  client: VerityClient;
+  reload: () => Promise<void>;
+}) {
+  const [last, ...rows] = backupStatusRows(status);
+  const remote = status.remote;
   const replaced = secretsKeyReplacedNotice(status);
   // The manual action card already shows the attempt and any space warning.
   const alerts =
@@ -440,6 +468,19 @@ function BackupStatusView({ status }: { status: Available }) {
         </Card>
       ) : null}
       {replaced ? <HintBox title={replaced.title} message={replaced.message} /> : null}
+      {remote?.enabled && remote.failure ? (
+        <RemoteProblemCard failure={remote.failure} client={client} reload={reload} />
+      ) : null}
+      <BackupLocations remote={remote} client={client} reload={reload} />
+      <SettingsGroup title="Last full backup">
+        <Group>
+          <Row
+            title="This server"
+            trailing={<StatusDot intent={last!.intent} label={last!.value} />}
+          />
+          {remote?.enabled ? <RemoteCopyRow remote={remote} /> : null}
+        </Group>
+      </SettingsGroup>
       {status.compact ? (
         <CompactDetails data={status.compact} running={!!status.capturing} />
       ) : null}
@@ -460,15 +501,9 @@ function BackupStatusView({ status }: { status: Available }) {
           {rows.map((row) => (
             <Row
               key={row.title}
-              title={
-                row.title === 'Last backup' && status.compact
-                  ? 'Last full backup'
-                  : row.title === 'Last backup' && (status.attempt || status.manual)
-                    ? 'Last successful backup'
-                    : row.title
-              }
+              title={row.title}
               trailing={
-                row.title === 'Next backup' || (status.manual && row.title === 'Last backup') ? (
+                row.title === 'Next backup' ? (
                   <Text variant="body" tone="muted">
                     {row.value}
                   </Text>

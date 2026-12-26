@@ -1,4 +1,10 @@
 import type WebSocket from 'ws';
+import { BACKUP_CAPABILITY } from './uplink-backup-token.js';
+import {
+  DIAGNOSTICS_CAPABILITY,
+  DIAGNOSTICS_V2_CAPABILITY,
+  DIAGNOSTICS_V3_CAPABILITY,
+} from './uplink-recording.js';
 
 export interface RemoteConnectorReservation {
   readonly diagnosticId?: string;
@@ -31,11 +37,47 @@ export interface TeamJoinPending {
 // Frames of the Uplink control connection: their exact shapes, checked before
 // the client acts on them, and the reasons it sends back.
 
+/** Answers that are harmless once nobody waits for them any more. */
+export const LATE_ANSWER =
+  /^(?:diagnostics\.(?:started|status|stopped|exported|error)|backup\.(?:issued|error))$/u;
+export const REMOTE_CHANNEL = 'remote';
 export const REMOTE_CAPABILITY = 'remote-control-v1';
 export const TEAM_BOOTSTRAP_CAPABILITY = 'team-bootstrap-v1';
 const MAX_REFUSAL_REASON_CHARS = 200;
 /** Hard WebSocket limit on a close reason; `ws` throws above it. */
 const MAX_CLOSE_REASON_BYTES = 123;
+
+/** What this installation says first, and which capabilities it offers. */
+export function helloFrame(hello: {
+  protocolVersion: number;
+  subscriptionKey: string;
+  installationId: string | null | undefined;
+  serverVersion: string;
+  team: boolean;
+  remoteControl: boolean;
+}): string {
+  return JSON.stringify({
+    type: 'hello',
+    protocolVersion: hello.protocolVersion,
+    subscriptionKey: hello.subscriptionKey,
+    ...(hello.installationId ? { installationId: hello.installationId } : {}),
+    serverVersion: hello.serverVersion,
+    ...(hello.team ? { teamVersions: [1] } : {}),
+    ...(hello.remoteControl
+      ? {
+          capabilities: [
+            REMOTE_CAPABILITY,
+            DIAGNOSTICS_CAPABILITY,
+            DIAGNOSTICS_V2_CAPABILITY,
+            DIAGNOSTICS_V3_CAPABILITY,
+            'webhook-v1',
+            BACKUP_CAPABILITY,
+          ],
+          channels: ['http', 'ws', REMOTE_CHANNEL],
+        }
+      : { capabilities: ['webhook-v1', BACKUP_CAPABILITY], channels: ['http', 'ws'] }),
+  });
+}
 
 export function validInstallationHandle(value: unknown): value is string {
   return (

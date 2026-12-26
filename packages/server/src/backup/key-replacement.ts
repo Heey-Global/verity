@@ -55,16 +55,18 @@ export class BackupKeyReplacement {
       false,
     );
   }
+  /** Whether this call completed a pending replacement. */
   async resume(actions: {
     retire: (journal: ReplacementJournal) => Promise<void>;
     publish: (state: BackupState) => Promise<void>;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const journal = await this.load();
-    if (!journal || journal.complete) return;
+    if (!journal || journal.complete) return false;
     // Exposure retirement precedes every publication attempt, including after restart.
     if (journal.reason === 'exposed') await actions.retire(journal);
     await actions.publish(journal.next);
     await this.state.replace(journal.previous, journal.next);
     await this.save({ ...journal, complete: true });
+    return true;
   }
 }

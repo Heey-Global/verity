@@ -66,7 +66,9 @@ export function useBackupStatus(
     poll ||
     (state.kind === 'ready' &&
       state.status.available &&
-      (state.status.capturing === true || probeRunning(state.status.probe)));
+      (state.status.capturing === true ||
+        probeRunning(state.status.probe) ||
+        state.status.remote?.uploading != null));
   const watch =
     watchManual &&
     state.kind === 'ready' &&

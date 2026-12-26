@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { registerBackupRoutes, type BackupRouteDependencies } from './routes.js';
 import { BackupSetupExpiredError } from './setup.js';
+import { RemoteSwitchError } from './remote/copies.js';
 
 it('checks current administrator authority on every registered backup route', async () => {
   const app = Fastify();
@@ -35,6 +36,9 @@ it('checks current administrator authority on every registered backup route', as
     startSealedProbe: vi.fn(async () => {
       throw new Error('unused');
     }),
+    setRemoteEnabled: vi.fn(async () => undefined),
+    setLocalHistory: vi.fn(async () => undefined),
+    retryRemote: vi.fn(),
     startProbe: vi.fn(async () => {
       throw new Error('not configured');
     }),
@@ -216,6 +220,9 @@ it('requires installer resources, validates input and never echoes recovery mate
     startSealedProbe: vi.fn(async () => {
       throw new Error('unused');
     }),
+    setRemoteEnabled: vi.fn(async () => undefined),
+    setLocalHistory: vi.fn(async () => undefined),
+    retryRemote: vi.fn(),
     startProbe: vi.fn(async () => {
       throw new Error('not configured');
     }),
@@ -314,6 +321,9 @@ it('starts, polls and cancels probe jobs with current admin checks and safe fail
     startSealedProbe: vi.fn(async () => {
       throw new Error('unused');
     }),
+    setRemoteEnabled: vi.fn(async () => undefined),
+    setLocalHistory: vi.fn(async () => undefined),
+    retryRemote: vi.fn(),
     startProbe: vi.fn(async () => job),
     probeStatus: vi.fn((requested) => (requested === id ? job : null)),
     cancelProbe: vi.fn(async () => ({ ...job, status: 'cancelling' as const })),
@@ -451,6 +461,38 @@ it('passes sealed transfers through without a recovery key', async () => {
       ['/probes', { keyId: id, sealed: { ...sealed, enc: 'AAAA' } }],
     ] as const)
       expect((await post(path, payload)).statusCode).toBe(400);
+  } finally {
+    await app.close();
+  }
+});
+
+it('switches remote copies and names what blocks them', async () => {
+  const app = Fastify();
+  const service = {
+    setRemoteEnabled: vi.fn<(enabled: boolean) => Promise<void>>().mockResolvedValue(),
+    setLocalHistory: vi.fn(() => Promise.reject(new RemoteSwitchError('last-location'))),
+    retryRemote: vi.fn(),
+  };
+  registerBackupRoutes(app, {
+    userId: () => 'admin',
+    isAdministrator: () => Promise.resolve(true),
+    service: service as never,
+  });
+  const patch = (payload: object) =>
+    app.inject({ method: 'PATCH', url: '/api/backups/locations', payload });
+  try {
+    expect((await patch({ remote: true })).json()).toEqual({ ok: true });
+    expect(service.setRemoteEnabled).toHaveBeenCalledWith(true);
+    service.setRemoteEnabled.mockRejectedValueOnce(new RemoteSwitchError('new-key-required'));
+    const blocked = await patch({ remote: true });
+    expect([blocked.statusCode, blocked.json()]).toEqual([409, { error: 'new-key-required' }]);
+    service.setRemoteEnabled.mockRejectedValueOnce(new Error('private detail'));
+    expect((await patch({ remote: true })).json()).toEqual({ error: 'local-error' });
+    expect((await patch({ remote: 'yes' })).statusCode).toBe(400);
+    expect((await patch({ localHistory: false })).json()).toEqual({ error: 'last-location' });
+    expect((await patch({ remote: true, localHistory: false })).statusCode).toBe(400);
+    await app.inject({ method: 'POST', url: '/api/backups/remote/retry', payload: {} });
+    expect(service.retryRemote).toHaveBeenCalledOnce();
   } finally {
     await app.close();
   }

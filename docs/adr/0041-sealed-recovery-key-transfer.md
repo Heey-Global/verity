@@ -69,5 +69,8 @@ falls back to the unsealed exchange with a server that predates this decision.
   sealed transfer.
 - Test vectors in `packages/secret-contracts/test-vectors` tie the app's and the
   Server's implementations together.
+- A server from before this decision does not withdraw a record. After a downgrade, a
+  restore test sends the key in the clear, and the record is still there after the next
+  upgrade. Create a new recovery key after such a downgrade.
 - A user who types the key into the installer uses no network transfer; that path
   is unchanged.

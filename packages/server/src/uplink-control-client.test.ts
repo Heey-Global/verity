@@ -420,7 +420,7 @@ describe('UplinkControlClient', () => {
     await flush();
     defaultFixture.socket.open();
     const defaultHello = JSON.parse(defaultFixture.socket.sent[0]!) as Record<string, unknown>;
-    expect(defaultHello.capabilities).toEqual(['webhook-v1']);
+    expect(defaultHello.capabilities).toEqual(['webhook-v1', 'backup-storage-v1']);
     expect(defaultHello.channels).toEqual(['http', 'ws']);
     await defaultFixture.client.stop();
 
@@ -431,10 +431,9 @@ describe('UplinkControlClient', () => {
     const hello = JSON.parse(probe.socket.sent[0]!) as Record<string, unknown>;
     expect(hello.capabilities).toEqual([
       'remote-control-v1',
-      'remote-diagnostics-v1',
-      'remote-diagnostics-v2',
-      'remote-diagnostics-v3',
+      ...['remote-diagnostics-v1', 'remote-diagnostics-v2', 'remote-diagnostics-v3'],
       'webhook-v1',
+      'backup-storage-v1',
     ]);
     expect(hello.channels).toEqual(['http', 'ws', 'remote']);
     await probe.client.stop();

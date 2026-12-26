@@ -95,6 +95,8 @@ import {
   backupKeyConfirmation,
   requestBackupKeyOffer,
   requestBackupProbe,
+  requestLostKeyReplacement,
+  backupRemoteClient,
   type RandomBytes,
   type BackupKeyOffer,
   type BackupProbeJob,
@@ -1588,6 +1590,7 @@ export const uplinkDiagnosticsSchema = z.object({
     .object({
       sharing: premiumFeatureStateSchema,
       remoteAccess: premiumFeatureStateSchema,
+      backup: z.object({ granted: z.boolean() }).optional(),
     })
     .optional(),
   control: z.enum(['idle', 'connected', 'connecting', 'reconnecting', 'rejected', 'disabled']),
@@ -2335,6 +2338,7 @@ export class VerityClient {
   readonly projectMcp = projectMcpClient(this.send);
   readonly doppler = dopplerClient((path, init) => this.request(path, init));
   readonly safeSecrets = safeSecretsClient(this.send);
+  readonly backupRemote = backupRemoteClient(this.send);
   readonly networkShares = networkSharesClient(this.send, this.uploadSend, () => this.baseUrl);
   readonly providerAccounts = providerAccountsClient(this.send);
   readonly getHostResources = hostResourcesClient((path, init) => this.request(path, init));
@@ -3983,15 +3987,8 @@ export class VerityClient {
   async cancelBackupSetup(): Promise<void> {
     await this.backupCommand('/api/backups/setup/cancel');
   }
-  /** Always the "lost" replacement: older snapshots stay readable with the old key. */
   async beginBackupKeyReplacement(randomBytes: RandomBytes): Promise<BackupKeyOffer> {
-    const lost = { reason: 'lost' };
-    return requestBackupKeyOffer(
-      this.backupPosts,
-      '/api/backups/key-replacement',
-      lost,
-      randomBytes,
-    );
+    return requestLostKeyReplacement(this.backupPosts, randomBytes);
   }
   async confirmBackupKeyReplacement(offer: BackupKeyOffer): Promise<void> {
     await this.backupCommand('/api/backups/key-replacement/confirm', backupKeyConfirmation(offer));

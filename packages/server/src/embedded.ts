@@ -1052,7 +1052,7 @@ export async function buildEmbeddedServer(
 
   const matrix = createEmbeddedMatrix({ integrations: eventStore.integrations });
 
-  const backup = await createEmbeddedBackup({ config, projectDocker, eventStore });
+  const backup = await createEmbeddedBackup({ config, projectDocker, eventStore, uplinkControl });
   let lastDockerGcReport: DockerGcReport | undefined;
   const { sessionStorage, runnerCacheStorage } = createEmbeddedSessionStorage({
     log: () => app.log,
