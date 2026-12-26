@@ -204,6 +204,16 @@ describe('local network guard', () => {
     expect(sync).toHaveBeenCalledWith(expect.objectContaining({ sandboxes: ['br-aaaaaaaaaaaa'] }));
   });
 
+  // Without the retry, a sandbox on a new network would start before any rule names it.
+  it('survives a single failed call once it has worked', async () => {
+    const { guard, sync } = setup();
+    await guard.refresh();
+    sync.mockRejectedValueOnce(new Error('socket closed'));
+    await guard.refresh();
+    expect(guard.status()).toBe('enforced');
+    expect(sync).toHaveBeenCalledTimes(3);
+  });
+
   it('reports a failing block once, not on every run', async () => {
     const { guard, sync, warn } = setup();
     sync.mockRejectedValue(new Error('nft failed'));

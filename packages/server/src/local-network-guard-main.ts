@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import {
   LOCAL_NETWORK_TABLE,
+  daemonNameServers,
   localNetworkRules,
   nameServers,
   parseLocalNetworkState,
@@ -109,6 +110,14 @@ async function buildResolvers(): Promise<string[]> {
   return [];
 }
 
+async function daemonResolvers(): Promise<string[]> {
+  const host = process.env.VERITY_LOCAL_NETWORK_HOST_ROOT;
+  if (host === undefined) return [];
+  return readFile(join(host, 'etc/docker/daemon.json'), 'utf8')
+    .then(daemonNameServers)
+    .catch(() => []);
+}
+
 let applied: string | undefined;
 
 /** Returns the attempts refused so far: replacing the table would otherwise forget them. */
@@ -162,9 +171,11 @@ const server = createServer((request, response) => {
   });
   request.on('end', () => {
     const run = queue.then(async () => {
+      const sent = parseLocalNetworkState(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       const state = {
-        ...parseLocalNetworkState(JSON.parse(Buffer.concat(chunks).toString('utf8'))),
+        ...sent,
         buildResolvers: await buildResolvers(),
+        sandboxResolvers: [...sent.sandboxResolvers, ...(await daemonResolvers())],
       };
       const attempts = await apply(state);
       // A host that cannot take the boot unit is still guarded now; the Server reports the gap.

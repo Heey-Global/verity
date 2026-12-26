@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  daemonNameServers,
   localNetworkRules,
   nameServers,
   parseLocalNetworkState,
@@ -114,6 +115,11 @@ describe('local network rules', () => {
     ).toEqual([
       { bridge: 'br-aaaaaaaaaaaa', address: '192.168.1.40', protocol: 'tcp', port: 5432 },
     ]);
+  });
+
+  it('reads the name servers Docker itself is configured with', () => {
+    expect(daemonNameServers('{"dns":["100.100.100.100","bad",7]}')).toEqual(['100.100.100.100']);
+    expect(daemonNameServers('{"runtimes":{}}')).toEqual([]);
   });
 
   it('leaves the loopback stub out of the name servers for builds', () => {

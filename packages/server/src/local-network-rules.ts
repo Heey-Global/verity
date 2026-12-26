@@ -87,6 +87,14 @@ export function nameServers(resolvConf: string): string[] {
     .slice(0, 16);
 }
 
+/** The `dns` setting of Docker's daemon.json. Docker queries these servers from the container's
+ * own network, unlike the ones it takes from the host. */
+export function daemonNameServers(daemonJson: string): string[] {
+  const parsed: unknown = JSON.parse(daemonJson);
+  const servers = isRecord(parsed) && Array.isArray(parsed.dns) ? (parsed.dns as unknown[]) : [];
+  return servers.filter(isAddress).slice(0, 16);
+}
+
 /** Every value ends up in an nft script, so nothing unchecked may pass. */
 export function parseLocalNetworkState(value: unknown): LocalNetworkState {
   if (!isRecord(value)) throw new Error('Invalid local network state');
@@ -94,7 +102,7 @@ export function parseLocalNetworkState(value: unknown): LocalNetworkState {
     sandboxes: listOf(value.sandboxes, isBridge, MAX_NETWORKS),
     builds: listOf(value.builds, isBridge, MAX_NETWORKS),
     buildResolvers: listOf(value.buildResolvers ?? [], isAddress, 16),
-    sandboxResolvers: listOf(value.sandboxResolvers ?? [], isAddress, 16),
+    sandboxResolvers: listOf(value.sandboxResolvers ?? [], isAddress, 32),
     allowed: listOf(value.allowed, isAllowance, MAX_ALLOWED),
   };
 }

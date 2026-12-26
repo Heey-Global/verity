@@ -19,7 +19,7 @@ SPEC = json.loads((HERE / 'spec.json').read_text())
 GVISOR = os.environ.get('PROBE_RUNSC')
 TABLE = 'verity_local_network'
 LAN, TEN, SEVENTEEN, VPN = '192.168.77.10', '10.55.0.10', '172.31.9.10', '100.99.0.10'
-METADATA, HOST_LAN = '169.254.169.254', '192.168.77.1'
+METADATA, HOST_LAN, DAEMON_DNS = '169.254.169.254', '192.168.77.1', '192.168.77.11'
 PUBLIC, PUBLIC6, ULA = '203.0.113.10', '2001:db8:9::10', 'fd77::10'
 FAILED = []
 
@@ -31,13 +31,13 @@ while True:
     c, _ = s.accept(); c.sendall(b"OK"); c.close()
 '''
 DNS = f'''
-import socket, threading
+import socket, sys, threading
 def tcp():
-    s = socket.socket(); s.setsockopt(1, 2, 1); s.bind(("{LAN}", 53)); s.listen(5)
+    s = socket.socket(); s.setsockopt(1, 2, 1); s.bind((sys.argv[1], 53)); s.listen(5)
     while True:
         c, _ = s.accept(); c.sendall(b"OK"); c.close()
 threading.Thread(target=tcp, daemon=True).start()
-s = socket.socket(2, 2); s.bind(("{LAN}", 53))
+s = socket.socket(2, 2); s.bind((sys.argv[1], 53))
 while True:
     q, peer = s.recvfrom(2000); end = q.index(0, 12) + 5; a = q[end - 4:end - 2] == b"\\0\\1"
     answer = b"\\xc0\\x0c\\0\\1\\0\\1\\0\\0\\0\\5\\0\\4" + socket.inet_aton("{LAN}") if a else b""
@@ -141,7 +141,9 @@ def topology():
     Path('/etc/resolv.conf').write_text(f'nameserver {LAN}\n')
     lan = ['ip', 'netns', 'exec', 'lan', 'python3', '-c']
     background([*lan, RECEIVER, '9000'])
-    background([*lan, DNS])
+    run(f'ip netns exec lan ip addr add {DAEMON_DNS}/24 dev p0')
+    background([*lan, DNS, LAN])
+    background([*lan, DNS, DAEMON_DNS])
     background([*lan, ECHO])
     background(['python3', '-c', RECEIVER, '9100'])
 
@@ -171,8 +173,10 @@ def network(name, ipv6=False):
     return 'br-' + inspected['Id'][:12], gateways
 
 
-def container(name, attached, runtime, published=None):
+def container(name, attached, runtime, published=None, dns=None):
     host = {'NetworkMode': attached, 'Runtime': runtime, 'CapDrop': ['ALL'], 'SecurityOpt': ['no-new-privileges=true']}
+    if dns:
+        host['Dns'] = [dns]
     if published:
         host['PortBindings'] = {'8000/tcp': [{'HostPort': published}]}
     body = {'Image': 'probe:local', 'User': '1000:1000', 'Cmd': IDLE, 'ExposedPorts': {'8000/tcp': {}}, 'HostConfig': host}
@@ -277,6 +281,8 @@ def main():
         v4.append(f'v4-{runtime}')
         v6.append(f'v6-{runtime}')
     container('build-step', 'build', 'runc')
+    # What `dns` in daemon.json gives every container.
+    container('daemon-dns', 'project', 'runc', dns=DAEMON_DNS)
     time.sleep(6)
     # A bridge has this address only once a container is attached.
     link_local = run(f'ip -6 -o addr show dev {bridge6} scope link').split()[3].split('/')[0]
@@ -305,6 +311,14 @@ def main():
 
     resolved = run(['docker', 'exec', v4[0], 'python3', '-c', 'import socket; print(socket.gethostbyname("nas.example"))'], check=False)
     check('Docker DNS works with a name server on the local network', resolved == LAN)
+    lookup = ['docker', 'exec', 'daemon-dns', 'python3', '-c', 'import socket; print(socket.gethostbyname("nas.example"))']
+    check('an unknown name server is refused', run(lookup, check=False) != LAN)
+    settings = Path('/etc/docker/daemon.json')
+    settings.parent.mkdir(exist_ok=True)
+    original = json.loads(settings.read_text()) if settings.exists() else {}
+    settings.write_text(json.dumps({**original, 'dns': [DAEMON_DNS]}))
+    guard.sync()
+    check('the name server from daemon.json is reachable', run(lookup, check=False) == LAN)
     same = run(['docker', 'exec', sandbox, 'python3', '-c', f'import socket; socket.create_connection(("{peer}", 8000), 3); print("ok")'], check=False)
     check('containers of one project network reach each other', same == 'ok')
     for index in range(len(runtimes)):

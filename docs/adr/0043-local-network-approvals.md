@@ -27,15 +27,17 @@ approval: private IPv4 and IPv6 addresses, `100.64.0.0/10`, and the Docker host 
 - **A guard container enforces it.** The Server starts `verity-local-network-guard` from its
   own image, in the host's network namespace with `NET_ADMIN` as its only capability. It owns
   one nftables table, `verity_local_network`, and no other rules. Rules match the bridge of
-  each project network, so labels or addresses a sandbox chooses do not matter. Because the
-  guard ships in the Server image, every update brings it along without the installer.
+  each project network, so labels or addresses a sandbox chooses do not matter. The
+  guard is a trusted host component like the Server: it can write systemd units, which
+  equals root on the host. It reads no project data, has no Docker socket and accepts only
+  the Server's requests. Because the guard ships in the Server image, every update brings it along without the installer.
 - **Rules before sandboxes.** The Server confirms the rules before it starts a sandbox. Docker
   restarts sandboxes by itself after a host reboot, so the guard also stores its rules in
   `/etc/verity-local-network` with a systemd unit that loads them before Docker.
 - **Removing a rule ends its connections.** A sandbox's outgoing packets are always checked;
   only replies to connections opened from outside pass without a rule.
 - **Configured name servers stay reachable.** Sandboxes may query the servers in
-  `VERITY_SANDBOX_DNS_SERVERS`, and image build steps the host's own, on port 53 only.
+  `VERITY_SANDBOX_DNS_SERVERS` and in `dns` of `/etc/docker/daemon.json`, and image build steps the host's own, on port 53 only.
 - **Image build steps are covered too**, without the option to ask for an approval.
 - **A missing block is visible, not fatal.** If the guard cannot run, sandboxes still start.
   The Sandbox and Network pages then say that the local network is open, and the Server logs
@@ -51,5 +53,9 @@ approval: private IPv4 and IPv6 addresses, `100.64.0.0/10`, and the Docker host 
   guard runs. The Server logs a warning when the unit cannot be stored.
 - Devices that use public IPv6 addresses cannot be told apart from the internet. Project
   networks have no IPv6 unless the Docker daemon enables it by default.
+- Name servers passed to `dockerd` as `--dns` are not detected; set them in `daemon.json` or
+  `VERITY_SANDBOX_DNS_SERVERS`.
+- A Server release from before this decision neither runs the guard nor offers approvals.
+  After going back to one, [remove the guard](../../deploy/README.md#local-network-guard).
 - One guard runs per Docker host. A second Verity installation on the same host keeps its
   sandboxes without the block and reports that.

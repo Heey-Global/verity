@@ -38,6 +38,7 @@ export function guardContainerSpec(options: {
       `/etc/verity-local-network:${GUARD_HOST_ROOT}/etc/verity-local-network`,
       `/run/systemd:${GUARD_HOST_ROOT}/run/systemd:ro`,
       '/etc/resolv.conf:/host/etc/resolv.conf:ro',
+      `/etc/docker:${GUARD_HOST_ROOT}/etc/docker:ro`,
     ],
     env: [
       `VERITY_LOCAL_NETWORK_DIR=${GUARD_MOUNT}`,

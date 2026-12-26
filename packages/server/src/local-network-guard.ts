@@ -168,6 +168,7 @@ export function createLocalNetworkGuard(options: {
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let ready = false;
+  let worked = false;
   let queue: Promise<void> = Promise.resolve();
   const recent = new Map<string, number[]>();
   const asked = new Map<string, number>();
@@ -259,6 +260,7 @@ export function createLocalNetworkGuard(options: {
     }
     recordIntroduction(bridges.size > 0);
     status = 'enforced';
+    worked = true;
     lastProblem = undefined;
     await report(bridges, reply.refused);
   };
@@ -295,14 +297,16 @@ export function createLocalNetworkGuard(options: {
   const tick = (): void => {
     if (closed) return;
     timer = setTimeout(() => {
-      void enqueue(1).finally(tick);
+      void enqueue(worked ? 4 : 1).finally(tick);
     }, SYNC_MS);
     timer.unref?.();
   };
 
   return {
-    // Only the first start may wait for the guard; a host that cannot run it stays usable.
-    refresh: () => enqueue(ready || lastProblem !== undefined ? 1 : 20),
+    // The first start waits for the guard to come up. A guard that worked before gets a moment
+    // to recover, or one failed call would let a new network start unguarded. A host that
+    // never ran it stays usable without waiting every time.
+    refresh: () => enqueue(worked ? 4 : lastProblem !== undefined ? 1 : 20),
     status: () => status,
     changedExistingProjects: () => readIntroduction() === true,
     start: () => {

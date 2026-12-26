@@ -51,7 +51,9 @@ namespace stays usable. Reuse does not add NAT or forwarding rules.
 Steps reach the internet and the host's configured name servers. The Server's
 local network guard refuses other private addresses and the host itself, as it
 does for project sandboxes, but steps cannot ask for an approval
-([ADR 0043](../../docs/adr/0043-local-network-approvals.md)). They do not share a network with project sandboxes. They do share the `verity-bk0`
+([ADR 0043](../../docs/adr/0043-local-network-approvals.md)). After replacing
+`/etc/resolv.conf` on a host without systemd-resolved, restart the container
+`verity-local-network-guard` so steps can reach the new name servers. They do not share a network with project sandboxes. They do share the `verity-bk0`
 bridge and its subnet with each other: a namespace per step separates their
 interfaces, not their network, and nothing filters traffic between addresses
 on the bridge. The worker runs one step at a time, which limits but does not
