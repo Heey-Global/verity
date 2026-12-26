@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.103.7](https://github.com/Heey-Global/verity/compare/mobile-v1.103.6...mobile-v1.103.7) (2026-12-26)
+
+
+### Features
+
+* **backup:** keep encrypted remote copies in Verity Backup ([#3760](https://github.com/Heey-Global/verity/issues/3760)) ([77c952e](https://github.com/Heey-Global/verity/commit/77c952eca7a334dcb25764304c8f25a0b336146e))
+* **backup:** seal the recovery key between app and server ([#3757](https://github.com/Heey-Global/verity/issues/3757)) ([ce9f520](https://github.com/Heey-Global/verity/commit/ce9f52021eedfdde1f3c88bff509d887785dfe39))
+* **backup:** show compact capture progress and incomplete projects in settings ([#3743](https://github.com/Heey-Global/verity/issues/3743)) ([e22e168](https://github.com/Heey-Global/verity/commit/e22e1681da442f2b3e0cac408e4f333855cd778d))
+* **server:** require approval for local network access from sandboxes ([d1553d7](https://github.com/Heey-Global/verity/commit/d1553d7edc074d9004c64456a865e2d634ff4a47))
+* **storage:** free regenerable folders when retiring approved checkouts ([#3745](https://github.com/Heey-Global/verity/issues/3745)) ([972d073](https://github.com/Heey-Global/verity/commit/972d073ddb4e1eb3a643e2780062ce18c92e2d8e))
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#3749](https://github.com/Heey-Global/verity/issues/3749)) ([02547f1](https://github.com/Heey-Global/verity/commit/02547f1f7dacc49edce2e5b7e45ee8c2fff206fd))
+* **deps:** update dependency @agentclientprotocol/sdk to v2.16.0 ([#3753](https://github.com/Heey-Global/verity/issues/3753)) ([77e1c8e](https://github.com/Heey-Global/verity/commit/77e1c8ed08680108addf0d89a59d241ff9adf717))
+* **deps:** update dependency @noble/curves to v2.5.2 ([#3750](https://github.com/Heey-Global/verity/issues/3750)) ([a0159b3](https://github.com/Heey-Global/verity/commit/a0159b30b6720b97df2bce224f1e16ef1fce401f))
+* **deps:** update dependency @noble/post-quantum to v0.8.1 ([#3751](https://github.com/Heey-Global/verity/issues/3751)) ([0ff9e73](https://github.com/Heey-Global/verity/commit/0ff9e73e52d14b9b11e9357ec1988963b2290287))
+* **deps:** update dependency minimatch to v11.0.22 ([#3752](https://github.com/Heey-Global/verity/issues/3752)) ([39d7858](https://github.com/Heey-Global/verity/commit/39d7858e1fd4469ca95ea1516de9553b086265e0))
+* **mobile:** dismiss the local network notice per server ([#3764](https://github.com/Heey-Global/verity/issues/3764)) ([1f4b699](https://github.com/Heey-Global/verity/commit/1f4b699a95703d36db3d18e6e8322c7a0ed12e52))
+* **storage:** protect checkout ownership and require explicit approval for verified retirement ([#3735](https://github.com/Heey-Global/verity/issues/3735)) ([014e3ff](https://github.com/Heey-Global/verity/commit/014e3ffd704bd24f797f899926042df7d424f875))
+
 ## [1.103.6](https://github.com/Heey-Global/verity/compare/mobile-v1.103.5...mobile-v1.103.6) (2026-12-25)
 
 
