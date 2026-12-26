@@ -217,6 +217,12 @@ Claude sessions are reviewed by Claude, Codex sessions by Codex, on the account
 the session runs on. OpenCode has no gateway of its own: its sessions are
 reviewed through Codex, or through Claude when the person has no Codex account.
 
+The Server reviews the session worktree, so the project's own repository only.
+In a checkout of another repository opened in the session, the CLI does not ask
+the Server and reviews in the sandbox; the review lock does not cover those
+repositories either. The CLI tells them apart by their Git directory, compared
+with that of `VERITY_SESSION_WORKTREE`.
+
 The CLI keeps the review in the sandbox where the Server offers none: a server
 or relay image without the route (`404`), and a Server that answers `503` with
 `fallback` — a project without a code host, no data volume or Docker, no gateway of the requesting sandbox
