@@ -672,9 +672,12 @@ local-work and remote-commit checks.
 
 Retirement moves the checkout to `.verity-sessions/.retired-*/checkout` in the
 project clone, with its Git registration beside it in `admin` and its former
-`.git` file in `git-pointer`. The branch stays. These copies free no disk space
-and are not purged automatically. If the server stops in the middle of a
-retirement, its next start puts the checkout back.
+`.git` file in `git-pointer`. The branch stays. Ignored files below regenerable
+folders (the list above) do not block retirement: the approval names them, and
+they are deleted from the copy in the background to free their space. Any other
+ignored file, such as an `.env`, still blocks it. The remaining copy is not
+purged automatically. If the server stops in the middle of a retirement, its next
+start puts the checkout back; an interrupted deletion is resumed.
 
 ## Containers and release images
 

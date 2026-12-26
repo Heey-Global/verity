@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, basename, dirname, relative } from 'node:path';
 import { createHash } from 'node:crypto';
 import { openBackupPath } from './backup/git.js';
-import { sampleUsage } from './session-storage-usage.js';
+import { regenerableOutput, sampleUsage } from './session-storage-usage.js';
 import type { SessionStorageReport } from './session-storage.js';
 
 export type Candidate = { root: string; path: string; project: string; id: string };
@@ -154,7 +154,8 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
       '--porcelain=v1',
       '--no-renames',
       '--untracked-files=all',
-      '--ignored',
+      // Name an ignored folder instead of listing every file in it.
+      '--ignored=matching',
       '-z',
     );
     const metadata = '.verity-worktree.json';
@@ -175,13 +176,18 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
       )
         sidecar = text;
     }
+    const regenerable = new Set<string>();
     const status = changes(
-      sidecar === undefined
-        ? raw
-        : raw
-            .split('\0')
-            .filter((v) => v !== '?? ' + metadata && v !== '!! ' + metadata)
-            .join('\0'),
+      raw
+        .split('\0')
+        .filter((v) => {
+          if (sidecar !== undefined && (v === '?? ' + metadata || v === '!! ' + metadata))
+            return false;
+          if (!v.startsWith('!! ') || !regenerableOutput(v.slice(3))) return true;
+          regenerable.add(v.slice(3));
+          return false;
+        })
+        .join('\0'),
     );
 
     const outside = Number((await git('rev-list', '--count', 'HEAD', '--not', '--remotes')).trim());
@@ -228,7 +234,7 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
     };
     const tree = confirmed ? await git('ls-tree', '-rz', sha) : '';
     if (confirmed) {
-      await verifiedFiles(path, tree, admin, signal, sidecar);
+      await verifiedFiles(path, tree, admin, signal, sidecar, regenerable);
       await verifyMetadata();
       if (
         (await git('rev-parse', '--verify', 'HEAD^{commit}')).trim() !== sha ||
@@ -250,6 +256,7 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
         ]),
       )
       .update(sidecar ?? '')
+      .update(JSON.stringify([...regenerable].sort()))
       .update(index)
       .digest('hex');
     return {
@@ -266,9 +273,11 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
             signal.throwIfAborted();
           },
           sidecar,
+          regenerable,
           signal,
         ),
       fingerprint,
+      regenerable: regenerable.size,
       status,
       outside,
       group: dirty ? 'local' : confirmed ? 'pushed' : 'uncheckable',
@@ -279,16 +288,19 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
   }
 }
 export async function reviewItem(c: Candidate, remote: RemoteHead, signal: AbortSignal) {
-  const usage = { blockers: [] } as unknown as SessionStorageReport;
-  await sampleUsage([c.path], usage, 10000, signal);
-  const sample = usage.samples?.get(c.path);
   const result = await inspectCandidate(c, remote, signal).catch(() => undefined);
+  // Size is information, not evidence: walking a large `node_modules` must not
+  // use up the time the checks need.
+  const usage = { blockers: [] } as unknown as SessionStorageReport;
+  await sampleUsage([c.path], usage, 10000, AbortSignal.any([signal, AbortSignal.timeout(750)]));
+  const sample = usage.samples?.get(c.path);
   return {
     id: c.id,
     bytes: sample?.complete ? sample.bytes : null,
     group: result?.group ?? 'uncheckable',
     reason: result?.reason ?? ('inspection_failed' as string),
     status: result?.status ?? null,
+    regenerable: result?.regenerable ?? null,
     outsideKnownRemotes: result?.outside ?? null,
     fingerprint: result?.fingerprint ?? null,
   };

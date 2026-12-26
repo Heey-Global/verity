@@ -1,5 +1,6 @@
+import { backupLifecycle } from './backup/lifecycle.js';
 import { allocation } from './checkout-allocation.js';
-import { chmodSync, readdirSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, renameSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -120,6 +121,7 @@ it('rejects local work, substituted items, replay and expired selections', async
   const receipt = store.issue('project', [evidence, { ...evidence, id: 'b', group: 'local' }])!;
   const request = {
     action: 'remove_verified_checkouts' as const,
+    deleteRegenerable: true as const,
     projectId: 'project',
     review: receipt.review,
     items: ['a'],
@@ -163,7 +165,7 @@ it('rechecks ownership and local changes after review before any Git removal', a
     execFileSync('git', ['init', '-q', root]);
     const git = (...args: string[]) =>
       execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
-    writeFileSync(join(root, '.gitignore'), 'ignored\n');
+    writeFileSync(join(root, '.gitignore'), 'ignored\nnode_modules/\n');
     git('add', '.gitignore');
     git(
       '-c',
@@ -187,6 +189,7 @@ it('rechecks ownership and local changes after review before any Git removal', a
         review: report.approval!.review,
         items: report.approval!.eligible,
         action: 'remove_verified_checkouts' as const,
+        deleteRegenerable: true as const,
       };
     };
     await ctx.store.upsertProject({
@@ -246,11 +249,26 @@ it('rechecks ownership and local changes after review before any Git removal', a
     expect((await review('p', 0)).total).toBe(0);
     const clean = join(root, '.verity-sessions', 'agent-87654321');
     git('worktree', 'add', '-q', '-b', 'clean', clean);
+    mkdirSync(join(clean, 'node_modules', 'dep'), { recursive: true });
+    writeFileSync(join(clean, 'node_modules', 'dep', 'index.js'), 'installed');
+    const during = await request();
+    const capture = await backupLifecycle.beginCapture(() =>
+      Promise.resolve({ projectIds: ['p'], value: undefined }),
+    );
+    expect((await review.remove(during, authorize)).results[0]?.outcome).toBe(
+      'skipped_backup_running',
+    );
+    capture.release();
     const approved = await request();
     expect((await review.remove(approved, authorize)).results[0]?.outcome).toBe(
       'retired_with_recovery',
     );
     expect(git('rev-parse', 'clean')).toBe(sha);
+    await review.purged();
+    const [copy] = readdirSync(join(root, '.verity-sessions')).filter((name) =>
+      name.startsWith('.retired-'),
+    );
+    expect(readdirSync(join(root, '.verity-sessions', copy!, 'checkout'))).toEqual(['.gitignore']);
     expect((await review('p', 0)).total).toBe(0);
   } finally {
     await ctx.close();

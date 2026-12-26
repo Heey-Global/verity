@@ -1,6 +1,7 @@
-import { lstatSync, readdirSync, readFileSync, renameSync, rmdirSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { RETIRED_NAME } from './checkout-inventory.js';
+import { PURGE_LIST } from './checkout-purge.js';
 import { matchesPointer } from './checkout-retirement.js';
 
 const entry = (path: string) => lstatSync(path, { throwIfNoEntry: false });
@@ -15,8 +16,8 @@ function control(path: string): string | undefined {
  * retirement leaves a registration or a `.git` file naming a path that is gone,
  * and restore refuses every backup taken in that state.
  *
- * Startup only: at any other time the retirement may still be running. Nothing
- * but an empty directory is ever deleted.
+ * Startup only: at any other time the retirement may still be running. No
+ * checkout content is ever deleted here.
  */
 export function restoreInterruptedRetirements(root: string): void {
   const sessions = join(root, '.verity-sessions');
@@ -35,7 +36,11 @@ function restore(root: string, sessions: string, recovery: string): void {
   // The registration moves last, so its presence means the retirement finished.
   if (!entry(recovery)?.isDirectory() || entry(join(recovery, 'admin'))) return;
   const checkout = join(recovery, 'checkout');
-  if (!entry(checkout)) return rmdirSync(recovery);
+  const discard = () => {
+    rmSync(join(recovery, PURGE_LIST), { force: true });
+    rmdirSync(recovery);
+  };
+  if (!entry(checkout)) return discard();
   const live = join(checkout, '.git');
   const parked = join(recovery, 'git-pointer');
   const detached = !!entry(parked);
@@ -52,7 +57,7 @@ function restore(root: string, sessions: string, recovery: string): void {
   ) {
     if (detached) renameSync(parked, live);
     renameSync(checkout, original);
-    rmdirSync(recovery);
+    discard();
   } else if (!detached && entry(live)) {
     // Its registration or its place is taken. Keep the files, drop the claim.
     renameSync(live, parked);

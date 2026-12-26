@@ -17,6 +17,8 @@ import { sql, type Kysely } from 'kysely';
 import { z } from 'zod';
 import { reason } from './deletion-diagnostics.js';
 import { inspectClone } from './checkout-inventory.js';
+import { backupLifecycle } from './backup/lifecycle.js';
+import { purgeRetired } from './checkout-purge.js';
 import { legacySessionCodePath } from './project-code.js';
 import type { SessionStorageReport } from './session-storage.js';
 
@@ -72,6 +74,9 @@ type Report = z.infer<typeof checkoutDiagnosticsSchema>;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16);
 const hash = (...keys: string[]) => digest(JSON.stringify(keys));
 const limit = 5000;
+function cloneName(p: { id: string; owner: string; repo: string; clone_dir: string | null }) {
+  return p.id === CONTROL_PLANE_PROJECT_ID ? p.id : (p.clone_dir ?? p.owner + '-' + p.repo);
+}
 async function snapshot(db: Kysely<Database>) {
   return db.transaction().setIsolationLevel('repeatable read').execute(readClaims);
 }
@@ -260,7 +265,7 @@ export async function buildCheckoutReport(
       item.outsideCloneInventory = true;
       continue;
     }
-    const name = p.id === CONTROL_PLANE_PROJECT_ID ? p.id : (p.clone_dir ?? p.owner + '-' + p.repo);
+    const name = cloneName(p);
     if (
       !root ||
       !name ||
@@ -491,6 +496,28 @@ export function createCheckoutReview(
   remote: RemoteHead,
 ) {
   let running = false;
+  // Large folders outlast a request. Whatever a restart interrupts is resumed here.
+  // `null` while a pass is outstanding.
+  let unfinishedPurges: number | null = null;
+  let purging = Promise.resolve();
+  const purge = () => {
+    if (root)
+      purging = purging.then(async () => {
+        unfinishedPurges = null;
+        unfinishedPurges = await db
+          .selectFrom('projects')
+          .select(['id', 'owner', 'repo', 'clone_dir'])
+          .execute()
+          .then((projects) => {
+            const clones = new Map<string, string[]>();
+            for (const p of projects)
+              clones.set(cloneName(p), [...(clones.get(cloneName(p)) ?? []), p.id]);
+            return purgeRetired(root, clones);
+          })
+          .catch(() => null);
+      });
+  };
+  purge();
   const receipts = reviewReceipts();
   const review = async (project: string, offset: number) => {
     if (running) throw new Error('Review busy');
@@ -522,6 +549,7 @@ export function createCheckoutReview(
           group: 'uncheckable' as const,
           reason: 'ownership_incomplete' as const,
           status: null,
+          regenerable: null,
           outsideKnownRemotes: null,
           fingerprint: null,
         };
@@ -582,6 +610,8 @@ export function createCheckoutReview(
         nextOffset: offset + items.length < unknown.length ? offset + items.length : null,
         items,
         pageGroups: groups,
+        // Recovery copies whose regenerable folders could not be deleted yet.
+        unfinishedPurges,
         approval: receipts.issue(project, items),
       };
     } finally {
@@ -594,64 +624,66 @@ export function createCheckoutReview(
     const selection = receipts.take(request);
     const results = [];
     for (const item of selection.entries) {
-      const signal = AbortSignal.timeout(8000);
-      const removed = await db
-        .transaction()
-        .execute(async (tx) => {
-          const lookup = async () => {
-            const paths: Candidate[] = [];
-            const report = await buildCheckoutReport(
-              root,
-              await readClaims(tx),
-              undefined,
-              Date.now(),
-              null,
-              paths,
-              request.projectId,
+      const retire = (signal = AbortSignal.timeout(8000)) =>
+        db
+          .transaction()
+          .execute(async (tx) => {
+            const lookup = async () => {
+              const paths: Candidate[] = [];
+              const report = await buildCheckoutReport(
+                root,
+                await readClaims(tx),
+                undefined,
+                Date.now(),
+                null,
+                paths,
+                request.projectId,
+              );
+              const matches = paths.filter(
+                (c) => c.id === item.id && c.project === request.projectId,
+              );
+              return !report.incomplete && matches.length === 1 ? matches[0] : undefined;
+            };
+            const c = await lookup();
+            if (!c || signal.aborted) return false;
+            const locked = await sql<{
+              locked: boolean;
+            }>`select pg_try_advisory_xact_lock(hashtext(${'session-worktree:' + c.path})) as locked`.execute(
+              tx,
             );
-            const matches = paths.filter(
-              (c) => c.id === item.id && c.project === request.projectId,
-            );
-            return !report.incomplete && matches.length === 1 ? matches[0] : undefined;
-          };
-          const c = await lookup();
-          if (!c || signal.aborted) return false;
-          const locked = await sql<{
-            locked: boolean;
-          }>`select pg_try_advisory_xact_lock(hashtext(${'session-worktree:' + c.path})) as locked`.execute(
-            tx,
-          );
-          if (!locked.rows[0]?.locked || (await lookup())?.path !== c.path) return false;
-          const fresh = await reviewItem(c, remote, signal);
-          if (
-            fresh.group !== 'pushed' ||
-            fresh.fingerprint !== item.fingerprint ||
-            fresh.bytes !== item.bytes
-          )
-            return false;
-          await authorize();
-          if (signal.aborted || Date.now() >= selection.expires) return false;
-          const final = await inspectCandidate(c, remote, signal);
-          if (
-            final.group !== 'pushed' ||
-            final.fingerprint !== item.fingerprint ||
-            signal.aborted ||
-            Date.now() >= selection.expires
-          )
-            return false;
-          await final.retire(async () => {
+            if (!locked.rows[0]?.locked || (await lookup())?.path !== c.path) return false;
+            const fresh = await inspectCandidate(c, remote, signal);
+            if (fresh.group !== 'pushed' || fresh.fingerprint !== item.fingerprint) return false;
             await authorize();
-            if (Date.now() >= selection.expires) throw new Error('Approval expired');
-          });
-          return true;
-        })
-        .catch(() => false);
+            if (signal.aborted || Date.now() >= selection.expires) return false;
+            const final = await inspectCandidate(c, remote, signal);
+            if (
+              final.group !== 'pushed' ||
+              final.fingerprint !== item.fingerprint ||
+              signal.aborted ||
+              Date.now() >= selection.expires
+            )
+              return false;
+            await final.retire(async () => {
+              await authorize();
+              if (Date.now() >= selection.expires) throw new Error('Approval expired');
+            });
+            return true;
+          })
+          .catch(() => false);
+      // Moving a checkout away under a running capture spoils that backup.
+      const removed = await backupLifecycle.tryMutate([request.projectId], () => retire());
       results.push({
         id: item.id,
-        outcome: removed ? 'retired_with_recovery' : 'skipped_or_unconfirmed',
+        outcome: !removed
+          ? 'skipped_backup_running'
+          : removed.value
+            ? 'retired_with_recovery'
+            : 'skipped_or_unconfirmed',
       });
     }
+    purge();
     return { results };
   }
-  return Object.assign(review, { remove });
+  return Object.assign(review, { remove, purged: () => purging });
 }

@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdtemp, opendir, readlink, realpath, rename, rmdir } from 'node:fs/promises';
+import { lstat, mkdtemp, opendir, readlink, realpath, rename, rm, rmdir } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { openBackupPath } from './backup/git.js';
 import { RETIRED_PREFIX } from './checkout-inventory.js';
 import { checkRemovalLock, assertRegistrationAbsent } from './worktree-removal.js';
+import { PURGE_LIST, writePurgeList } from './checkout-purge.js';
 import type { Candidate } from './checkout-review.js';
 
 export function matchesPointer(text: string, original: string, admin: string) {
@@ -16,6 +17,7 @@ export async function verifiedFiles(
   admin: string,
   signal: AbortSignal,
   sidecar: string | undefined,
+  regenerable: ReadonlySet<string>,
   original = root,
 ) {
   const files = new Map<string, { mode: string; hash: string }>();
@@ -33,6 +35,8 @@ export async function verifiedFiles(
     for await (const entry of await opendir(dir)) {
       signal.throwIfAborted();
       const path = join(dir, entry.name);
+      // A tracked file below a skipped folder stays in `files` and fails below.
+      if (regenerable.has(relative(root, path) + (entry.isDirectory() ? '/' : ''))) continue;
       if (entry.isDirectory()) {
         await visit(path);
         continue;
@@ -105,13 +109,14 @@ export async function retireVerified(
   identity: string,
   verifyMetadata: () => Promise<void>,
   sidecar: string | undefined,
+  regenerable: ReadonlySet<string>,
   signal: AbortSignal,
 ) {
   const name = basename(c.path);
   const admin = checkRemovalLock(c.root, name);
   if ((await realpath(admin)) !== admin || (await realpath(c.path)) !== c.path)
     throw new Error('Invalid path');
-  await verifiedFiles(c.path, tree, admin, signal, sidecar);
+  await verifiedFiles(c.path, tree, admin, signal, sidecar, regenerable);
   const current = await lstat(c.path, { bigint: true });
   if ([current.dev, current.ino, current.ctimeNs].join('/') !== identity)
     throw new Error('Checkout changed');
@@ -120,13 +125,18 @@ export async function retireVerified(
   // such copy would make every later backup unrestorable.
   const recovery = await mkdtemp(join(dirname(c.path), RETIRED_PREFIX));
   const path = join(recovery, 'checkout');
+  const discard = async () => {
+    await rm(join(recovery, PURGE_LIST), { force: true });
+    // Fails harmlessly while a checkout is still in there.
+    await rmdir(recovery);
+  };
   try {
     signal.throwIfAborted();
+    await writePurgeList(recovery, [...regenerable]);
     await verifyMetadata();
     await rename(c.path, path);
   } catch (error) {
-    // Only discard an empty recovery directory, never a moved checkout.
-    await rmdir(recovery).catch(() => undefined);
+    await discard().catch(() => undefined);
     throw error;
   }
 
@@ -137,7 +147,7 @@ export async function retireVerified(
     const moved = await lstat(path, { bigint: true });
     if (moved.dev !== current.dev || moved.ino !== current.ino)
       throw new Error('Checkout replaced');
-    await verifiedFiles(path, tree, admin, signal, sidecar, c.path);
+    await verifiedFiles(path, tree, admin, signal, sidecar, regenerable, c.path);
     await verifyMetadata();
     checkRemovalLock(c.root, name);
     // Restore follows every `.git` file it finds, so this one must stop being
@@ -154,12 +164,11 @@ export async function retireVerified(
       )
     )
       await rename(path, c.path);
-    // Fails harmlessly while anything is still in there.
-    await rmdir(recovery).catch(() => undefined);
+    await discard().catch(() => undefined);
     throw error;
   }
   // Rename preserves even late writes through descriptors opened before
-  // retirement. No automatic purge and no claim of reclaimed bytes.
+  // retirement. Only what the purge list names is deleted, and only from here on.
   await assertRegistrationAbsent(c.root, c.path, signal);
   if (
     await lstat(c.path).then(

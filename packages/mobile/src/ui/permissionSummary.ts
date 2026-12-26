@@ -127,6 +127,7 @@ export function permissionSummary(
 const checkoutRetirement = z.strictObject({
   projectId: z.string().min(1).max(128),
   action: z.literal('remove_verified_checkouts'),
+  deleteRegenerable: z.literal(true),
   review: z.string().uuid(),
   items: z
     .array(z.string().regex(/^[0-9a-f]{16}$/))
@@ -241,7 +242,11 @@ function summarize(
         { kind: 'text', text: `Project: ${projectId}` },
         {
           kind: 'text',
-          text: 'Moves the selected checkouts out of active use after a fresh check. Recovery copies remain on disk. No disk space is freed.',
+          text: 'Moves the selected checkouts out of active use after a fresh check. Tracked files and Git data stay on disk as recovery copies.',
+        },
+        {
+          kind: 'text',
+          text: 'Permanently deletes ignored files in node_modules, dist, build, coverage, .turbo, .next, .nuxt, .vite, .cache and .expo folders, and *.tsbuildinfo files, including any manual changes there.',
         },
         ...items.map((text) => ({ kind: 'code' as const, text })),
         { kind: 'text', text: `Review: ${review}` },

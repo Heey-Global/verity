@@ -52,6 +52,7 @@ async function crashAfter(renames: number) {
     execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
   git(root, 'init', '-q');
   writeFileSync(join(root, 'file'), 'content');
+  writeFileSync(join(root, '.gitignore'), 'node_modules/\n');
   git(root, 'add', '.');
   git(root, '-c', 'user.name=T', '-c', 'user.email=test@example.com', 'commit', '-qm', 'initial');
   const sha = git(root, 'rev-parse', 'HEAD');
@@ -60,6 +61,8 @@ async function crashAfter(renames: number) {
   git(root, 'worktree', 'add', '-q', '-b', 'test', path);
   // Production links are relative, which is what stops resolving once moved.
   writeFileSync(join(path, '.git'), 'gitdir: ../../.git/worktrees/agent-12345678\n');
+  mkdirSync(join(path, 'node_modules'));
+  writeFileSync(join(path, 'node_modules', 'dep'), 'installed');
   const candidate = await inspectCandidate(
     { root, path, id: 'item', project: 'p' },
     () => Promise.resolve(sha),
@@ -91,6 +94,8 @@ it.each([0, 1, 2])(
     expect(f.retired()).toEqual([]);
     expect(f.git(f.path, 'status', '--porcelain')).toBe('');
     expect(f.git(f.path, 'branch', '--show-current')).toBe('test');
+    // Its approval is spent, so nothing may be deleted from it any more.
+    expect(existsSync(join(f.path, 'node_modules', 'dep'))).toBe(true);
     expect(await f.backup()).toBe('validated');
   },
 );
@@ -104,6 +109,7 @@ it('leaves a finished retirement alone', async () => {
     'admin',
     'checkout',
     'git-pointer',
+    'regenerable.json',
   ]);
 });
 
