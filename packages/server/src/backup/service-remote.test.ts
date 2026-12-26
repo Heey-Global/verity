@@ -213,7 +213,7 @@ it('completes no upload with a key reported as exposed', async () => {
   expect(committed).toEqual([]);
 });
 
-it('keeps the newest backup and whatever has no newer remote copy', async () => {
+it('keeps the newest backup, those that undo an update and whatever has no newer remote copy', async () => {
   const { service, world, destination } = await open();
   const app = createRecoveryKeyTransportKey();
   const offer = await service.beginSetup(app.publicKey);
@@ -229,22 +229,28 @@ it('keeps the newest backup and whatever has no newer remote copy', async () => 
     const at = (await service.status()).remote!.lastCopy?.at;
     return at ?? 0;
   };
+  const capture = async () => {
+    await vi.waitFor(async () => expect(await service.startManual()).toBeTypeOf('number'));
+    await vi.waitFor(async () => expect((await service.status()).capturing).toBe(false));
+  };
+  await capture();
   await service.capturePreUpdate();
-  await service.capturePreUpdate();
+  await capture();
   await service.setRemoteEnabled(true);
   await service.setLocalHistory(false);
   await vi.waitFor(async () => expect(await uploaded()).toBeGreaterThan(0));
   // Offline: nothing without a newer remote copy may go.
   world.online = false;
-  await service.capturePreUpdate();
-  await service.capturePreUpdate();
-  expect(await local()).toEqual([2, 3, 4]);
+  await capture();
+  await capture();
+  await vi.waitFor(async () => expect(await local()).toEqual([2, 3, 4, 5]));
   world.online = true;
   const before = await uploaded();
   service.retryRemote();
   await vi.waitFor(async () => expect(await uploaded()).toBeGreaterThan(before));
-  await service.capturePreUpdate();
-  expect(await local()).toEqual([4, 5]);
+  await capture();
+  // The second one was taken before a server update, which only it can undo.
+  await vi.waitFor(async () => expect(await local()).toEqual([2, 5, 6]));
   // What is left still restores.
-  expect((await contents(destination, name!, 5, recoveryKey)).length).toBeGreaterThan(0);
+  expect((await contents(destination, name!, 2, recoveryKey)).length).toBeGreaterThan(0);
 });

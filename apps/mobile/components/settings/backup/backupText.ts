@@ -132,7 +132,7 @@ export function remoteFailureText(failure: { code: string; since: number }): {
       return {
         title: 'No secure connection',
         message:
-          'The connection to Uplink was not quantum-safe, so nothing was sent. A proxy or firewall in between can cause this.',
+          'The connection to Uplink could not be verified as authentic and quantum-safe, so nothing was sent. A proxy or firewall in between can cause this.',
         action: 'retry',
       };
     case 'not-entitled':

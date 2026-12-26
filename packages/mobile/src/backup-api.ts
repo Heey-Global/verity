@@ -62,7 +62,7 @@ const manualBackupSchema = z.object({
 /** `blocked` and `code` stay plain strings: a newer server may know more of them. */
 const remoteCopySchema = z.object({
   enabled: z.boolean(),
-  /** False: this server keeps only the newest backup. */
+  /** False: this server keeps only the newest and the pre-update backups. */
   localHistory: z.boolean(),
   blocked: z.string().nullable(),
   lastCopy: z.object({ at: timestamp, usedBytes: count.nullable() }).nullable(),

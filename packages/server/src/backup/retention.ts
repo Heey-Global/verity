@@ -54,7 +54,17 @@ export function retainedSnapshots(
       kept.add(key(snapshot));
     }
   }
-  for (const snapshot of ordered.filter((s) => s.preUpdate).slice(0, 2)) kept.add(key(snapshot));
+  for (const id of undoSnapshots(ordered)) kept.add(id);
   return kept;
+}
+/** The two newest pre-update snapshots: only they can undo a server update. */
+export function undoSnapshots(snapshots: readonly RetentionSnapshot[]): Set<string> {
+  return new Set(
+    snapshots
+      .filter((snapshot) => snapshot.preUpdate)
+      .sort((a, b) => b.repositoryNumber - a.repositoryNumber || b.sequence - a.sequence)
+      .slice(0, 2)
+      .map(key),
+  );
 }
 export const GC_GRACE_MS = DAY;

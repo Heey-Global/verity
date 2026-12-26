@@ -5,7 +5,7 @@ import { mkdir, opendir, rm, lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BackupRepository, readBounded, writeDurable } from './repository.js';
 import { validateBackupState, type BackupState } from './state.js';
-import { retainedSnapshots } from './retention.js';
+import { retainedSnapshots, undoSnapshots } from './retention.js';
 import type { BackupDestination } from './destination.js';
 import { BackupRevocationJournal } from './revocations.js';
 
@@ -150,6 +150,7 @@ export async function maintainBackupGenerations(
     compact.filter((entry) => entry.complete),
     now,
   );
+  const undo = undoSnapshots(compact.filter((entry) => entry.complete));
   const liveKeys = new Set<number>();
   for (const { store, snapshots, state } of stores) {
     if (!(await shouldPrune())) return;
@@ -161,6 +162,7 @@ export async function maintainBackupGenerations(
             (!keep.has(state.repositoryNumber + '/' + item.sequence) ||
               (replacedBelow !== undefined &&
                 state.repositoryNumber === current.repositoryNumber &&
+                !undo.has(state.repositoryNumber + '/' + item.sequence) &&
                 item.sequence < replacedBelow)),
         )
         .map((item) => item.sequence),

@@ -46,7 +46,7 @@ export function LocationSwitches({
               ? 'Always on · backup folder on its disk'
               : local.value
                 ? 'Backup folder on the server’s disk'
-                : 'Only the newest backup is kept'
+                : 'Keeps newest and pre-update backups'
           }
           value={local?.value ?? true}
           disabled={local === undefined}
@@ -127,7 +127,7 @@ export function BackupLocations({
         title={asking === 'local' ? 'Turn off This server?' : 'Turn off Verity Backup?'}
         message={
           asking === 'local'
-            ? 'Backups that Verity Backup already replaces are deleted here. The newest one always stays, so a server update can be undone.'
+            ? 'Backups that Verity Backup already replaces are deleted here. The newest one and those from before the last two server updates stay, so an update can be undone.'
             : 'New backups stay on this server only, which keeps its history again. Copies already uploaded are kept until their retention ends.'
         }
         confirmLabel="Turn off"

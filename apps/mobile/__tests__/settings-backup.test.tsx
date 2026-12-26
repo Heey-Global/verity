@@ -903,13 +903,15 @@ describe('Verity Backup', () => {
     client.getBackupStatus.mockResolvedValue(configured({ remote: remote({ enabled: true }) }));
     await render(<BackupScreen />);
     await fireEvent.press(await screen.findByRole('switch', { name: 'This server' }));
-    expect(await screen.findByText(/The newest one always stays/)).toBeOnTheScreen();
+    expect(
+      await screen.findByText(/those from before the last two server updates stay/),
+    ).toBeOnTheScreen();
     expect(client.backupRemote.setLocalHistory).not.toHaveBeenCalled();
     client.getBackupStatus.mockResolvedValue(
       configured({ remote: remote({ enabled: true, localHistory: false }) }),
     );
     await fireEvent.press(screen.getByRole('button', { name: 'Turn off' }));
-    expect(await screen.findByText('Only the newest backup is kept')).toBeOnTheScreen();
+    expect(await screen.findByText('Keeps newest and pre-update backups')).toBeOnTheScreen();
     expect(client.backupRemote.setLocalHistory).toHaveBeenLastCalledWith(false);
     // Keeping more needs no question.
     await fireEvent.press(screen.getByRole('switch', { name: 'This server' }));

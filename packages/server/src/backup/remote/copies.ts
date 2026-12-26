@@ -92,7 +92,7 @@ export interface RemoteCopiesOptions {
 export type RemoteBlocker = 'new-key-required' | 'server-update-required';
 export interface RemoteStatus {
   enabled: boolean;
-  /** Whether this server keeps its backup history, not just the newest backup. */
+  /** Whether this server keeps its history, not just the newest and pre-update backups. */
   localHistory: boolean;
   blocked: RemoteBlocker | null;
   lastCopy: { at: number; usedBytes: number | null } | null;

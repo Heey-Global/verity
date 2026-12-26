@@ -294,7 +294,8 @@ show no such location.
 - `enabled` is the switch. Switching it off stops uploads; existing remote copies
   follow the service's retention.
 - `localHistory` is false when this server keeps only what the remote copy does not
-  replace yet: the newest backup, and everything newer than the last remote copy.
+  replace yet: the newest backup, everything newer than the last remote copy, and the two newest
+  pre-update backups.
   Backups from an earlier recovery key are never uploaded and follow the normal
   retention. It needs `enabled`, otherwise the request returns 409 with
   `last-location`; switching the remote copy off restores the history.
