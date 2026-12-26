@@ -27432,7 +27432,6 @@ var AGENT_METHODS = {
   session_list: "session/list",
   session_delete: "session/delete",
   session_fork: "session/fork",
-  session_rewind: "session/rewind",
   session_archive: "session/archive",
   session_unarchive: "session/unarchive",
   session_status: "session/status",
@@ -28364,9 +28363,6 @@ var zForkSessionResponse = z23.object({
   configOptions: defaultOnError(vecSkipError(zSessionConfigOption).nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
-var zRewindSessionResponse = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
-});
 var zArchiveSessionResponse = z23.object({
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
@@ -28413,18 +28409,8 @@ var zStopReason = z23.union([
   z23.literal("refusal"),
   z23.literal("cancelled")
 ]);
-var zUsage = z23.object({
-  totalTokens: wideInt().gte(0),
-  inputTokens: wideInt().gte(0),
-  outputTokens: wideInt().gte(0),
-  thoughtTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
-  cachedReadTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
-  cachedWriteTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
-});
 var zPromptResponse = z23.object({
   stopReason: zStopReason,
-  usage: defaultOnError(zUsage.nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zExtResponse = z23.unknown();
@@ -28467,7 +28453,6 @@ var zAgentResponse = z23.union([
       zListSessionsResponse,
       zDeleteSessionResponse,
       zForkSessionResponse,
-      zRewindSessionResponse,
       zArchiveSessionResponse,
       zUnarchiveSessionResponse,
       zSessionStatusResponse,
@@ -28585,10 +28570,35 @@ var zCost = z23.object({
   currency: z23.string(),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
+var zUsage = z23.object({
+  totalTokens: wideInt().gte(0),
+  inputTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
+  outputTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
+  thoughtTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
+  cachedReadTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
+  cachedWriteTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
+  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+});
+var zModelUsage = z23.object({
+  model: z23.string(),
+  usage: zUsage,
+  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+});
+var zCumulativeUsage = z23.object({
+  totalTokens: wideInt().gte(0),
+  inputTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
+  outputTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
+  thoughtTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
+  cachedReadTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
+  cachedWriteTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
+  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0),
+  models: defaultOnError(z23.array(zModelUsage).nullish(), () => void 0)
+});
 var zUsageUpdate = z23.object({
   used: wideInt().gte(0),
   size: wideInt().gte(0),
   cost: defaultOnError(zCost.nullish(), () => void 0),
+  cumulativeUsage: defaultOnError(zCumulativeUsage.nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zNoticeSeverity = z23.union([
@@ -28635,12 +28645,8 @@ var zCursorId = z23.string();
 var zCursorForkCapabilities = z23.object({
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
-var zCursorRewindCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
-});
 var zCursorCapabilities = z23.object({
   fork: defaultOnError(zCursorForkCapabilities.nullish(), () => void 0),
-  rewind: defaultOnError(zCursorRewindCapabilities.nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zCursorAnchorPosition = z23.union([
@@ -28706,8 +28712,9 @@ var zCursorUpdate = z23.object({
   anchor: zCursorAnchor.nullish(),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
-var zSessionRewound = z23.object({
-  cursorId: zCursorId,
+var zTokenUsage = z23.object({
+  usage: zUsage,
+  model: defaultOnError(z23.string().nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zSessionCancelCapabilities = z23.object({
@@ -28756,7 +28763,6 @@ var zIdleStateUpdate = defaultOnErrorOptionalStringTag(preserveCustomPayload(z23
     stopReason: z23.null().optional()
   })
 ]), z23.object({
-  usage: defaultOnError(zUsage.nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0),
   stopReason: defaultOnError(z23.string().nullish(), () => void 0)
 })), "stopReason", [
@@ -28869,8 +28875,8 @@ var zSessionUpdate = z23.union([
   zCursorUpdate.and(z23.object({
     sessionUpdate: z23.literal("cursor_update")
   })),
-  zSessionRewound.and(z23.object({
-    sessionUpdate: z23.literal("session_rewound")
+  zTokenUsage.and(z23.object({
+    sessionUpdate: z23.literal("token_usage")
   })),
   zSubagentUpdate.and(z23.object({
     sessionUpdate: z23.literal("subagent_update")
@@ -28941,14 +28947,14 @@ var zPromptSuggestionsCapabilities = z23.object({
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zSessionCursorsCapabilities = z23.record(z23.string(), z23.unknown());
-var zSessionRewindCapabilities = z23.record(z23.string(), z23.unknown());
+var zTokenUsageCapabilities = z23.record(z23.string(), z23.unknown());
 var zClientSessionCapabilities = z23.object({
   compaction: defaultOnError(zCompactionCapabilities.nullish(), () => void 0),
   configOptions: defaultOnError(zSessionConfigOptionsCapabilities.nullish(), () => void 0),
   notices: defaultOnError(zNoticeCapabilities.nullish(), () => void 0),
   promptSuggestions: defaultOnError(zPromptSuggestionsCapabilities.nullish(), () => void 0),
   cursors: defaultOnError(zSessionCursorsCapabilities.nullish(), () => void 0),
-  rewind: defaultOnError(zSessionRewindCapabilities.nullish(), () => void 0),
+  tokenUsage: defaultOnError(zTokenUsageCapabilities.nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zSubagentCapabilities = z23.object({
@@ -29129,11 +29135,6 @@ var zForkSessionRequest = z23.object({
   configOptions: defaultOnNull(z23.array(zInitialSessionConfigOption), () => []).optional(),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
-var zRewindSessionRequest = z23.object({
-  sessionId: zSessionId,
-  cursorId: zCursorId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
-});
 var zArchiveSessionRequest = z23.object({
   sessionId: zSessionId,
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
@@ -29210,7 +29211,6 @@ var zClientRequest = z23.object({
     zListSessionsRequest,
     zDeleteSessionRequest,
     zForkSessionRequest,
-    zRewindSessionRequest,
     zArchiveSessionRequest,
     zUnarchiveSessionRequest,
     zSessionStatusRequest,
@@ -29744,38 +29744,30 @@ var AsyncQueue = class {
     });
   }
 };
-function cloneNewSessionRequest(request2) {
-  return {
-    ...request2,
-    additionalDirectories: request2.additionalDirectories ? [...request2.additionalDirectories] : void 0,
-    mcpServers: [...request2.mcpServers]
-  };
-}
 var SessionBuilder = class _SessionBuilder {
   cx;
   request;
   constructor(cx, request2) {
     this.cx = cx;
-    this.request = cloneNewSessionRequest(request2);
+    this.request = structuredClone(request2);
   }
   /** @internal */
   static create(cx, request2) {
     return new _SessionBuilder(cx, request2);
   }
   /**
-   * Returns the `session/new` request that will be sent.
-   *
-   * The returned object is a defensive copy, so mutating it does not change the
-   * builder.
+   * Returns a copy of the `session/new` request. Editing the copy, including
+   * its nested options, leaves the builder unchanged.
    */
   toRequest() {
-    return cloneNewSessionRequest(this.request);
+    return structuredClone(this.request);
   }
   /**
    * Replaces the additional workspace roots for this session.
    *
-   * `additionalDirectories` expand the session's file-system scope without
-   * changing `cwd`. Each path should be absolute.
+   * Use only when the Agent advertises
+   * `agentCapabilities.sessionCapabilities.additionalDirectories`. Pass absolute paths.
+   * The working directory stays the same.
    */
   withAdditionalDirectories(additionalDirectories) {
     this.request = {
@@ -29851,7 +29843,8 @@ var ActiveSession = class _ActiveSession {
     return this.sessionResponse._meta;
   }
   /**
-   * Full response returned by `session/new`.
+   * The original `session/new` response. Its `configOptions` show the values
+   * the Agent applied at startup.
    */
   get newSessionResponse() {
     return this.sessionResponse;
@@ -29959,13 +29952,12 @@ var agentRequestSpecs = {
   newSession: requestSpec(AGENT_METHODS.session_new, zNewSessionRequest),
   loadSession: requestSpec(AGENT_METHODS.session_load, zLoadSessionRequest, emptyObjectResponse),
   unstable_forkSession: requestSpec(AGENT_METHODS.session_fork, zForkSessionRequest),
-  unstable_rewindSession: requestSpec(AGENT_METHODS.session_rewind, zRewindSessionRequest, emptyObjectResponse),
   listSessions: requestSpec(AGENT_METHODS.session_list, zListSessionsRequest),
   deleteSession: requestSpec(AGENT_METHODS.session_delete, zDeleteSessionRequest, emptyObjectResponse),
   unstable_archiveSession: requestSpec(AGENT_METHODS.session_archive, zArchiveSessionRequest, emptyObjectResponse),
   unstable_unarchiveSession: requestSpec(AGENT_METHODS.session_unarchive, zUnarchiveSessionRequest, emptyObjectResponse),
   unstable_sessionStatus: requestSpec(AGENT_METHODS.session_status, zSessionStatusRequest),
-  unstable_sessionOptions: requestSpec(AGENT_METHODS.session_options, zSessionOptionsRequest),
+  sessionOptions: requestSpec(AGENT_METHODS.session_options, zSessionOptionsRequest, (response) => zSessionOptionsResponse.parse(response)),
   setSessionTitle: requestSpec(AGENT_METHODS.session_set_title, zSetSessionTitleRequest),
   resumeSession: requestSpec(AGENT_METHODS.session_resume, zResumeSessionRequest),
   closeSession: requestSpec(AGENT_METHODS.session_close, zCloseSessionRequest, emptyObjectResponse),
@@ -30454,10 +30446,13 @@ var methods = {
       list: AGENT_METHODS.session_list,
       delete: AGENT_METHODS.session_delete,
       fork: AGENT_METHODS.session_fork,
-      rewind: AGENT_METHODS.session_rewind,
       archive: AGENT_METHODS.session_archive,
       unarchive: AGENT_METHODS.session_unarchive,
       status: AGENT_METHODS.session_status,
+      /**
+       * Previews modes and options without opening a session.
+       * Requires `agentCapabilities.sessionCapabilities.options`.
+       */
       options: AGENT_METHODS.session_options,
       setTitle: AGENT_METHODS.session_set_title,
       resume: AGENT_METHODS.session_resume,
@@ -30515,6 +30510,25 @@ function ndJsonStream2(output, input, options) {
 import { createHash as createHash2 } from "node:crypto";
 import { lstat as lstat2, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join, sep as sep2 } from "node:path";
+
+// packages/session/dist/acp-prompt-usage.js
+var ZERO_USAGE = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheCreationTokens: 0
+};
+function promptUsage(result3) {
+  const value = result3.usage;
+  if (value === null || value === void 0)
+    return ZERO_USAGE;
+  return {
+    inputTokens: value.inputTokens ?? 0,
+    outputTokens: value.outputTokens ?? 0,
+    cacheReadTokens: value.cachedReadTokens ?? 0,
+    cacheCreationTokens: value.cachedWriteTokens ?? 0
+  };
+}
 
 // packages/session/dist/acp-adapter.js
 import { randomUUID } from "node:crypto";
@@ -30798,7 +30812,7 @@ var AcpEventAdapter = class {
         return lifecycle;
       case "cursor_update":
         return lifecycle;
-      case "session_rewound":
+      case "token_usage":
         return lifecycle;
       case "notice":
         return lifecycle;
@@ -31625,12 +31639,6 @@ function assertPermissionMode(value, allowedModes) {
 }
 
 // packages/session/dist/acp-backend.js
-var ZERO_USAGE = {
-  inputTokens: 0,
-  outputTokens: 0,
-  cacheReadTokens: 0,
-  cacheCreationTokens: 0
-};
 var AGENT_KILL_ESCALATION_MS = 5e3;
 var COOPERATIVE_CANCEL_TIMEOUT_MS = 5e3;
 var killedAgents = /* @__PURE__ */ new WeakSet();
@@ -31817,16 +31825,6 @@ ${directive}`
 }
 function promptBlocks(opts, profile) {
   return [{ type: "text", text: profile.promptText(opts) }, ...imageBlocks(opts.attachments)];
-}
-function usage(value) {
-  if (value === null || value === void 0)
-    return ZERO_USAGE;
-  return {
-    inputTokens: value.inputTokens,
-    outputTokens: value.outputTokens,
-    cacheReadTokens: value.cachedReadTokens ?? 0,
-    cacheCreationTokens: value.cachedWriteTokens ?? 0
-  };
 }
 function recordInput(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
@@ -32231,7 +32229,7 @@ async function runAcpTurn(opts, profile) {
       loadingSession = false;
       promptDispatched = true;
       let prompt;
-      const promptUsage = { ...ZERO_USAGE };
+      const promptUsage2 = { ...ZERO_USAGE };
       for (let attempt = 0; ; attempt += 1) {
         capacityText = "";
         capacityProse = false;
@@ -32243,11 +32241,11 @@ async function runAcpTurn(opts, profile) {
           // instead of replaying the original request after side effects.
           prompt: attempt === 0 ? promptBlocks(turnOpts, profile) : [{ type: "text", text: "Continue from where you stopped." }]
         });
-        const attemptUsage = usage(prompt.usage);
-        promptUsage.inputTokens += attemptUsage.inputTokens;
-        promptUsage.outputTokens += attemptUsage.outputTokens;
-        promptUsage.cacheReadTokens += attemptUsage.cacheReadTokens;
-        promptUsage.cacheCreationTokens += attemptUsage.cacheCreationTokens;
+        const attemptUsage = promptUsage(prompt);
+        promptUsage2.inputTokens += attemptUsage.inputTokens;
+        promptUsage2.outputTokens += attemptUsage.outputTokens;
+        promptUsage2.cacheReadTokens += attemptUsage.cacheReadTokens;
+        promptUsage2.cacheCreationTokens += attemptUsage.cacheCreationTokens;
         await drainUpdates();
         capacityFailure = capacityText.trim() === capacityMessage;
         if (capacityText !== "" && !capacityFailure) {
@@ -32294,11 +32292,11 @@ async function runAcpTurn(opts, profile) {
               ...imageBlocks(message.attachments)
             ]
           }).then((answer) => {
-            const answerUsage = usage(answer.usage);
-            promptUsage.inputTokens += answerUsage.inputTokens;
-            promptUsage.outputTokens += answerUsage.outputTokens;
-            promptUsage.cacheReadTokens += answerUsage.cacheReadTokens;
-            promptUsage.cacheCreationTokens += answerUsage.cacheCreationTokens;
+            const answerUsage = promptUsage(answer);
+            promptUsage2.inputTokens += answerUsage.inputTokens;
+            promptUsage2.outputTokens += answerUsage.outputTokens;
+            promptUsage2.cacheReadTokens += answerUsage.cacheReadTokens;
+            promptUsage2.cacheCreationTokens += answerUsage.cacheCreationTokens;
           }).catch(() => {
             if (stopped || closedOut || agentExited)
               return;
@@ -32397,7 +32395,7 @@ async function runAcpTurn(opts, profile) {
       }
       await writer.write({
         t: "result",
-        usage: promptUsage,
+        usage: promptUsage2,
         stopReason: prompt.stopReason,
         telemetry: {
           backend: profile.telemetryBackend,

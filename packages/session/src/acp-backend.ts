@@ -11,7 +11,7 @@ import type {
   RequestPermissionResponse,
   SessionUpdate,
 } from '@agentclientprotocol/sdk/unstable';
-import { planningToolName, type AgentEvent, type Usage } from '@verity/events';
+import { planningToolName, type AgentEvent } from '@verity/events';
 import type { PermissionDecision, PermissionRequest } from './index.js';
 import type {
   RunResult,
@@ -20,6 +20,7 @@ import type {
   SteerMessage,
 } from './backend-contract.js';
 import { isExplicitPreExecutionRejection, isUsageLimitError } from './backend-contract.js';
+import { promptUsage as usage, ZERO_USAGE } from './acp-prompt-usage.js';
 import {
   AcpEventAdapter,
   AcpTextStream,
@@ -37,13 +38,6 @@ import {
   type BackgroundHoldOutcome,
 } from './background-work.js';
 import { assertSafeArgs, nodeSpawner } from './runner.js';
-
-const ZERO_USAGE: Usage = {
-  inputTokens: 0,
-  outputTokens: 0,
-  cacheReadTokens: 0,
-  cacheCreationTokens: 0,
-};
 
 /**
  * SIGTERM → SIGKILL grace for the AGENT process. Every kill in this file used to be a
@@ -402,16 +396,6 @@ function withSystemDirective(opts: RunTurnOptions, directive: string): RunTurnOp
 
 function promptBlocks(opts: RunTurnOptions, profile: AcpBackendProfile): ContentBlock[] {
   return [{ type: 'text', text: profile.promptText(opts) }, ...imageBlocks(opts.attachments)];
-}
-
-function usage(value: acp.Usage | null | undefined): Usage {
-  if (value === null || value === undefined) return ZERO_USAGE;
-  return {
-    inputTokens: value.inputTokens,
-    outputTokens: value.outputTokens,
-    cacheReadTokens: value.cachedReadTokens ?? 0,
-    cacheCreationTokens: value.cachedWriteTokens ?? 0,
-  };
 }
 
 function recordInput(value: unknown): Record<string, unknown> {
@@ -1197,7 +1181,7 @@ export async function runAcpTurn(
                   ? promptBlocks(turnOpts, profile)
                   : [{ type: 'text', text: 'Continue from where you stopped.' }],
             });
-            const attemptUsage = usage(prompt.usage);
+            const attemptUsage = usage(prompt);
             promptUsage.inputTokens += attemptUsage.inputTokens;
             promptUsage.outputTokens += attemptUsage.outputTokens;
             promptUsage.cacheReadTokens += attemptUsage.cacheReadTokens;
@@ -1258,7 +1242,7 @@ export async function runAcpTurn(
                   ],
                 })
                 .then((answer) => {
-                  const answerUsage = usage(answer.usage);
+                  const answerUsage = usage(answer);
                   promptUsage.inputTokens += answerUsage.inputTokens;
                   promptUsage.outputTokens += answerUsage.outputTokens;
                   promptUsage.cacheReadTokens += answerUsage.cacheReadTokens;

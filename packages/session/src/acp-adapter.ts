@@ -296,9 +296,9 @@ export class AcpEventAdapter {
       case 'cursor_update':
         // Timeline cursors are navigation state, not transcript content.
         return lifecycle;
-      case 'session_rewound':
-        // Sent only to clients advertising `session.rewind`, which Verity does
-        // not; history removal is not transcript content either.
+      case 'token_usage':
+        // Sent only to clients advertising `session.tokenUsage`, which Verity
+        // does not; turn usage comes from the `session/prompt` result instead.
         return lifecycle;
       case 'notice':
         // ACP notices are live advisories, not session history. The session
