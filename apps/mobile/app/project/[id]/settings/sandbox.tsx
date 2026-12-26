@@ -6,6 +6,7 @@ import {
   VerityApiError,
   PROJECT_IMAGE_REBUILDING_WARNING,
   projectBadge,
+  projectDisplayName,
   REBUILDING_PROJECT_BADGE,
   sandboxNotice,
   sandboxWarningKind,
@@ -216,12 +217,15 @@ function SandboxSection({
     }
   }, [project.provisionWarning, project.state]);
 
-  const running = project.state === 'active';
   const stopped = project.state === 'absent';
   const failed = project.state === 'failed';
   const starting = project.state === 'container_starting';
   const update = project.sandboxUpdate;
   const flow = update?.lifecycle;
+  const wakeFailure =
+    failed || project.lifecycleState === 'sleeping' ? update?.wakeFailure : undefined;
+  const retryWake = !!wakeFailure && project.lifecycleState === 'sleeping';
+  const running = project.state === 'active' && !retryWake;
   const live = flow && ['queued', 'building', 'switching'].includes(flow.phase) ? flow : undefined;
   const interrupt =
     live?.phase === 'switching'
@@ -287,7 +291,11 @@ function SandboxSection({
   // borrows the badge's own rebuild wording rather than keeping a third copy of
   // it — this pill used to say "Rebuilding…" next to an overview row saying
   // "Rebuilding secure workspace…" about the same container.
-  const statusLabel = rebuilding ? REBUILDING_PROJECT_BADGE.label : badge.label;
+  const statusLabel = rebuilding
+    ? REBUILDING_PROJECT_BADGE.label
+    : retryWake
+      ? 'Stopped'
+      : badge.label;
   // `pulsing` is the badge's own "Verity is working on this", and a transient
   // pill is how this screen says it. Without it a running project mid-update read
   // as a settled green "ready" while its label said it was updating.
@@ -296,7 +304,7 @@ function SandboxSection({
       ? 'transient'
       : running
         ? 'ready'
-        : badge.needsRepair
+        : badge.needsRepair || retryWake
           ? 'needsSetup'
           : 'unknown';
 
@@ -306,6 +314,17 @@ function SandboxSection({
     if (working !== undefined) return;
     setWorking('start');
     setError(undefined);
+    if (retryWake) {
+      void client
+        .wakeProject(project.id)
+        .then(onUpdated)
+        .catch(() => {
+          setError('Couldn’t confirm the sandbox started. Check its status before trying again.');
+          onReload();
+        })
+        .finally(() => setWorking(undefined));
+      return;
+    }
     void repairProject({
       client,
       projectId: project.id,
@@ -313,7 +332,7 @@ function SandboxSection({
       onUpdated,
       onError: setError,
     }).finally(() => setWorking(undefined));
-  }, [client, onUpdated, project.id, working]);
+  }, [client, onUpdated, onReload, project.id, retryWake, working]);
 
   // Pause: stop and remove the sandbox but keep the local clone for next start.
   const pause = useCallback(() => {
@@ -629,8 +648,8 @@ function SandboxSection({
             label: 'Start',
             run: start,
             busy: working === 'start',
-            enabled: stopped,
-            allowed: access.manage,
+            enabled: stopped || retryWake,
+            allowed: retryWake ? access.execute : access.manage,
           };
 
   // One line per problem; the server's own message stays behind it. A local
@@ -638,7 +657,22 @@ function SandboxSection({
   const notices: SandboxCardNotice[] = [];
   // A failed sandbox always says so and what answers it, with or without a
   // message from the server.
-  if (failed && !live && flow?.phase !== 'failed')
+  if (wakeFailure && !live) {
+    const reference = wakeFailure.reference;
+    const support = reference
+      ? ` If it still fails, share this reference with support.\n\n${reference}`
+      : '';
+    notices.push({
+      notice: {
+        kind: 'start',
+        title: 'Sandbox couldn’t start',
+        reason: 'Network protection unavailable',
+        summary: `Verity couldn’t apply network protection, so ${projectDisplayName(project)} couldn’t start. Try again in a moment.${support}`,
+        detail: 'Network protection failed during startup.' + (reference ? `\n${reference}` : ''),
+      },
+      retry: primary.allowed && working === undefined ? start : undefined,
+    });
+  } else if (failed && !live && flow?.phase !== 'failed')
     notices.push({
       notice: sandboxNotice(
         'start',

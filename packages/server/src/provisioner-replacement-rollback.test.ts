@@ -7,6 +7,9 @@ import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import type { ContainerCommandRunner } from './devcontainer-lifecycle.js';
 import { DockerError, type ContainerInspect, type ContainerSpec } from './docker.js';
 import { CONTAINER_GENERATION_LABEL, PROJECT_ID_LABEL } from './project-relay-migration.js';
+import { sandboxSleepCompatibilityFingerprint } from './sandbox-wake-contract.js';
+import { ProjectEgressHealthError } from './project-egress-health.js';
+import { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
 import type { DevcontainerBuildSpawner, ProjectRelayControl } from './provisioner.js';
 import { createProvisioner, defaultProjectRelay, fakeDocker } from './provisioner.test-helper.js';
 import { retainedSandboxName } from './sandbox-replacement-rollback.js';
@@ -448,3 +451,185 @@ describe('a replacement that fails after egress protection was turned on', () =>
     expect(docker.containers.has('previous')).toBe(false);
   });
 });
+
+it.each([
+  { transient: true, registered: false },
+  { transient: false, registered: false },
+  { transient: false, registered: true },
+  { transient: false, registered: true, late: true },
+  { transient: false, registered: false, changed: true },
+])(
+  'protects a cold wake (transient refusal: $transient, existing protection: $registered)',
+  async (scenario) => {
+    const { transient, registered } = scenario;
+    const late = 'late' in scenario;
+    const changed = 'changed' in scenario;
+    let inspections = 0;
+    const id = await seedActiveProject();
+    const root = mkdtempSync(join(tmpdir(), 'egress-wake-'));
+    const name = (await ctx.store.getProject(id))!.containerName;
+    const retained = {
+      id: 'previous',
+      running: false,
+      image: late ? 'ghcr.io/heey-global/verity/verity-sandbox:latest' : 'sandbox:test',
+      labels: { [PROJECT_ID_LABEL]: id, [CONTAINER_GENERATION_LABEL]: 'g1' },
+      networks: { [projectNetworkName(id)]: {} },
+    };
+    await ctx.store.updateProjectSleepState(id, 'sleeping', {
+      sleepCompatibilityFingerprint: sandboxSleepCompatibilityFingerprint(retained),
+      sleepingSince: new Date(),
+      wakeStartedAt: null,
+    });
+    let generation = registered ? 'g1' : '';
+    let candidate = '';
+    const preserved: string[] = [];
+    let refreshes = 0;
+    let parked = false;
+    const removeStoppedContainer = vi.fn(async () => {});
+    const { client: docker, calls } = fakeDocker({
+      createdContainerId: 'candidate',
+      removeStoppedContainer,
+      renameContainer: async (container, next) => {
+        expect(container).toBe('previous');
+        parked = next !== name;
+      },
+      inspectContainer: async (ref) => {
+        if (changed && ref === name && ++inspections > 1)
+          return {
+            ...retained,
+            id: 'unrelated',
+            labels: { ...retained.labels, [CONTAINER_GENERATION_LABEL]: 'other' },
+          };
+        if (ref === retained.id || (ref === name && !parked)) return retained;
+        return {
+          id: 'candidate',
+          running: true,
+          labels: { [PROJECT_ID_LABEL]: id, [CONTAINER_GENERATION_LABEL]: candidate },
+          networks: { 'protected-network': { ipAddress: '172.30.0.2' } },
+        };
+      },
+    });
+    const egress = new ProjectEgressLifecycle(async (command) => {
+      switch (command.operation) {
+        case 'current':
+          return {
+            state: 'current',
+            projectId: id,
+            packetEnforcement: !late,
+            binding: generation
+              ? {
+                  projectId: id,
+                  generation,
+                  networkId: 'a'.repeat(64),
+                  networkName: 'protected-network',
+                  bridge: 'vep0123456789ab',
+                }
+              : null,
+          };
+        case 'start':
+          return { state: 'started-denied', generation };
+        case 'connect':
+          return {
+            state: 'connected',
+            generation,
+            relayAddress: '172.30.0.2',
+            directAuthority: true,
+          };
+        case 'refresh-direct':
+          expect(parked).toBe(true);
+          expect(removeStoppedContainer).not.toHaveBeenCalled();
+          if (++refreshes === 1)
+            throw new ProjectEgressHealthError('host_not_ready', {
+              operation: 'refresh-direct',
+              httpStatus: 409,
+              completed: true,
+              hostReason: transient ? 'direct_refresh_transient' : 'direct_refresh_failed',
+              correlationId: '11111111-2222-4333-8444-555555555555',
+            });
+          return { state: 'direct-refreshed', generation };
+        case 'revoke-direct':
+          return { state: 'direct-revoked', generation };
+        case 'retire':
+          if (command.preserveSandbox) preserved.push(generation);
+          generation = '';
+          return { state: 'retired', generation: command.generation };
+        default:
+          throw new Error('unexpected command ' + command.operation);
+      }
+    }, docker);
+    vi.spyOn(egress, 'create').mockImplementation(async (identity) => {
+      generation = identity.containerGeneration;
+      candidate = generation;
+      return (await egress.current(id))!;
+    });
+    const relay = defaultProjectRelay();
+    const reactivate = vi.fn();
+    relay.reactivate = reactivate;
+    const provisioner = createProvisioner({
+      ...(late ? { admitImageOverride: vi.fn() } : {}),
+      store: ctx.store,
+      db: ctx.db,
+      docker,
+      projectEgress: egress,
+      projectRelay: relay,
+      sandboxRuntime: 'runsc-project',
+      verifySandboxRuntime: async () => {},
+      projectTokenMint: async () => undefined,
+      defaultImageRef: 'sandbox:test',
+      hostCloneRoot: root,
+      gitSecretRoot: join(root, 'secrets'),
+    });
+    try {
+      const wake = provisioner.ensureProjectSandboxAwake(id);
+      if (changed) {
+        await expect(wake).rejects.toThrow();
+        expect(
+          calls.filter(
+            (call) => call.method === 'stopContainer' || call.method === 'removeContainer',
+          ),
+        ).toEqual([]);
+        expect(removeStoppedContainer).not.toHaveBeenCalled();
+        expect((await ctx.store.getProject(id))?.state).toBe('failed');
+        return;
+      }
+      if (transient) {
+        expect((await wake).state).toBe('active');
+        expect(removeStoppedContainer).toHaveBeenCalledWith('previous', {
+          removeAnonymousVolumes: true,
+        });
+        expect(refreshes).toBeGreaterThanOrEqual(2);
+      } else {
+        await expect(wake).rejects.toThrow('direct_refresh_failed');
+        expect(await ctx.store.getProject(id)).toMatchObject({
+          state: 'sleeping',
+          sleepCompatibilityFingerprint: 'protected-recreation-required',
+        });
+        expect(provisioner.sandboxUpdateStates().get(id)?.wakeFailure).toEqual({
+          trigger: 'sandbox_wake',
+          reason: 'network_protection',
+          reference: '11111111-2222-4333-8444-555555555555',
+        });
+        expect(provisioner.sandboxUpdateStates().get(id)?.reportedAt).toBe(
+          (await ctx.store.getProject(id))!.stateChangedAt.getTime(),
+        );
+        expect(parked).toBe(false);
+        expect(removeStoppedContainer).not.toHaveBeenCalled();
+        expect(calls.filter((call) => call.method === 'removeContainer')).toEqual([
+          { method: 'removeContainer', payload: 'candidate' },
+        ]);
+        expect(refreshes).toBe(1);
+        expect(preserved).toEqual(registered ? ['g1'] : []);
+        expect((await provisioner.ensureProjectSandboxAwake(id)).state).toBe('active');
+        expect(provisioner.sandboxUpdateStates().get(id)?.wakeFailure).toBeUndefined();
+        expect(removeStoppedContainer).toHaveBeenCalledWith('previous', {
+          removeAnonymousVolumes: true,
+        });
+      }
+      expect(reactivate).not.toHaveBeenCalled();
+      expect(calls.some((call) => call.method === 'startContainer')).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      await egress.close();
+    }
+  },
+);

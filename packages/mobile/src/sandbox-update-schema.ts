@@ -3,6 +3,14 @@ import { z } from 'zod';
 /** A project's sandbox update status as the Server reports it
  *  (`packages/server/src/sandbox-updates.ts`). */
 export const sandboxUpdateSchema = z.object({
+  wakeFailure: z
+    .object({
+      trigger: z.literal('sandbox_wake'),
+      reason: z.literal('network_protection'),
+      reference: z.string().uuid().optional().catch(undefined),
+    })
+    .optional()
+    .catch(undefined),
   lifecycle: z
     .object({
       phase: z.enum([

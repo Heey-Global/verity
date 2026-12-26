@@ -42,11 +42,7 @@ import {
   nightlySandboxUpdate,
   canInterruptSandboxServices,
 } from './sandbox-update-policy.js';
-import {
-  generationNetworkIdentity,
-  removeLegacyProjectNetwork,
-  rollbackProjectNetwork,
-} from './project-network-cleanup.js';
+import { removeLegacyProjectNetwork, rollbackProjectNetwork } from './project-network-cleanup.js';
 import {
   activityObservations,
   activityReasons,
@@ -170,7 +166,22 @@ import {
 import { Buffer } from 'node:buffer';
 import { execFile } from 'node:child_process';
 import { SandboxAttempts } from './sandbox-attempts.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import {
+  type SandboxWakeFallbackReason,
+  isStaleGvisorFilestore,
+  sandboxSleepCompatibilityFingerprint,
+  stopAndRemoveExistingContainer,
+  inspectWakeSource,
+  protectedWake,
+  protectedRecreationRequired,
+  pinProtectedWake,
+  verifyStoppedWakeSource,
+} from './sandbox-wake-contract.js';
+export {
+  sandboxSleepCompatibilityFingerprint,
+  stopAndRemoveExistingContainer,
+} from './sandbox-wake-contract.js';
 import {
   closeSync,
   constants as fsConstants,
@@ -278,7 +289,7 @@ export {
 import type { GitHubInstallationTokenMint, GitHubProjectTokenMint } from './github-app-token.js';
 import type { ProjectRelayActivation, ProjectRelayBinding } from './project-relay-lifecycle.js';
 import { PROJECT_RUNSC_RUNTIME } from './gvisor-runtime-config.js';
-import { carriesCurrentSeccompProfile, sandboxSeccompFor } from './project-sandbox-seccomp.js';
+import { sandboxSeccompFor } from './project-sandbox-seccomp.js';
 import { readSupervisorStackHealth } from './runner-supervisor-probes.js';
 import { sandboxSeccompState } from './sandbox-seccomp-state.js';
 import { requestRunnerSupervisor } from '@verity/session';
@@ -550,6 +561,7 @@ export type DevcontainerBuildSpawner = (args: {
 
 /** Options for explicit replacement and its container phase. */
 export interface RecreateContainerOptions {
+  [protectedWake]?: { id: string; generation: string; candidate: string };
   checkActivity?: () => Promise<boolean>;
   confirmWarnings?: boolean;
   /** Explicit cacheless devcontainer rebuild; inert for base-image projects. */
@@ -867,29 +879,6 @@ interface ProjectImage {
   imageRef: string;
   usesDevcontainerImage: boolean;
   usesConfiguredOverride: boolean;
-}
-
-type SandboxWakeFallbackReason =
-  | 'container_missing'
-  | 'container_running'
-  | 'ownership_mismatch'
-  | 'generation_missing'
-  | 'contract_mismatch'
-  | 'stale_runtime_state'
-  | 'relay_missing';
-
-/**
- * gVisor names the rootfs overlay filestore after the sandbox id, which Docker
- * sets to the container id, creates it with O_EXCL, and removes it only in
- * `runsc delete`. After a teardown that skipped that step the retained
- * container keeps the file in its writable layer, and runsc rejects every later
- * start of that container with this message. Only a new container clears it.
- */
-const STALE_GVISOR_FILESTORE_MESSAGE =
-  'repeated submounts are not supported with overlay optimizations';
-
-function isStaleGvisorFilestore(cause: unknown): boolean {
-  return cause instanceof DockerError && cause.message.includes(STALE_GVISOR_FILESTORE_MESSAGE);
 }
 
 // The function form accepts an optional `forceRefresh`: the provision/recreate
@@ -1865,69 +1854,6 @@ function partitionProjectMounts(
     }
   }
   return { binds: outBinds, volumeMounts };
-}
-
-export async function stopAndRemoveExistingContainer(
-  docker: DockerClient,
-  containerName: string,
-): Promise<void> {
-  for (const operation of [
-    () => docker.stopContainer(containerName),
-    () => docker.removeContainer(containerName),
-  ]) {
-    try {
-      await operation();
-    } catch (error) {
-      if (!(error instanceof DockerError && error.kind === 'container_not_found')) throw error;
-    }
-  }
-}
-
-/** Hash only the immutable Docker contract that must still describe the retained
- * Sandbox when it wakes. Lifecycle fields (running/status/health/restart count)
- * deliberately do not participate. Object keys and set-like arrays are sorted so
- * daemon response ordering cannot manufacture drift. */
-export function sandboxSleepCompatibilityFingerprint(inspect: ContainerInspect): string {
-  const sortedRecord = <T>(value: Record<string, T> | undefined): Record<string, T> | null =>
-    value === undefined
-      ? null
-      : Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
-  const contract = {
-    id: inspect.id,
-    image: inspect.image ?? null,
-    labels: sortedRecord(inspect.labels),
-    // Docker releases endpoint addresses on stop; only network membership is
-    // part of the retained contract. Hashing an address forces every wake cold.
-    networks: inspect.networks === undefined ? null : Object.keys(inspect.networks).sort(),
-    user: inspect.user ?? null,
-    groupAdd: [...(inspect.groupAdd ?? [])].sort(),
-    runtime: inspect.runtime ?? null,
-    networkMode: inspect.networkMode ?? null,
-    readOnlyRootfs: inspect.readOnlyRootfs ?? null,
-    tmpfs: sortedRecord(inspect.tmpfs),
-    capDrop: [...(inspect.capDrop ?? [])].sort(),
-    securityOpt: [...(inspect.securityOpt ?? [])].sort(),
-    pidsLimit: inspect.pidsLimit ?? null,
-    memoryBytes: inspect.memoryBytes ?? null,
-    memorySwapBytes: inspect.memorySwapBytes ?? null,
-    memoryReservationBytes: inspect.memoryReservationBytes ?? null,
-    oomScoreAdj: inspect.oomScoreAdj ?? null,
-    nanoCpus: inspect.nanoCpus ?? null,
-    env: [...(inspect.env ?? [])].sort(),
-    mounts: [...(inspect.mounts ?? [])].sort((a, b) =>
-      `${a.destination ?? ''}\0${a.source ?? ''}`.localeCompare(
-        `${b.destination ?? ''}\0${b.source ?? ''}`,
-      ),
-    ),
-    privileged: inspect.privileged ?? null,
-    capAdd: [...(inspect.capAdd ?? [])].sort(),
-    deviceCount: inspect.deviceCount ?? null,
-    restartPolicy: inspect.restartPolicy ?? null,
-    entrypoint: inspect.entrypoint ?? null,
-    command: inspect.command ?? null,
-    init: inspect.init ?? null,
-  };
-  return createHash('sha256').update(JSON.stringify(contract)).digest('hex');
 }
 
 export class ProvisionerImpl implements Provisioner {
@@ -3056,68 +2982,42 @@ export class ProvisionerImpl implements Provisioner {
           if (this.opts.projectRelay.reactivate === undefined) {
             throw new ProvisioningError('project relay does not support wake');
           }
-          let inspect: ContainerInspect | null;
-          try {
-            inspect = await this.opts.docker.inspectContainer(project.containerName);
-          } catch (error) {
-            if (error instanceof DockerError && error.kind === 'container_not_found') {
-              inspect = null;
-            } else {
-              // An unavailable Docker API says nothing about the retained object.
-              // Keep it and the durable sleeping state intact so a retry can use
-              // the fast path instead of destructively recreating the Sandbox.
-              throw new ProvisioningError(
-                `project wake inspection failed: ${failureMessage(error)}`,
-                error,
-              );
-            }
-          }
-          const generation = inspect === null ? undefined : containerGenerationOf(inspect);
-          const fallbackReason =
-            inspect === null
-              ? 'container_missing'
-              : inspect.running
-                ? 'container_running'
-                : inspect.labels?.[PROJECT_ID_LABEL] !== project.id
-                  ? 'ownership_mismatch'
-                  : generation === undefined
-                    ? 'generation_missing'
-                    : sandboxSleepCompatibilityFingerprint(inspect) !==
-                          project.sleepCompatibilityFingerprint ||
-                        !carriesCurrentSeccompProfile(inspect)
-                      ? 'contract_mismatch'
-                      : undefined;
+          const { inspect, generation, fallbackReason } = await inspectWakeSource(
+            this.opts.docker,
+            project,
+          ).catch((error: unknown) => {
+            throw new ProvisioningError(
+              `project wake inspection failed: ${failureMessage(error)}`,
+              error,
+            );
+          });
           const egress = await this.egressFor();
           const retainedEgress =
             generation === undefined
               ? undefined
               : await this.generationEgress(project.id, generation);
-          if (
-            egress &&
-            !retainedEgress &&
-            generation &&
-            Object.hasOwn(
-              inspect?.networks ?? {},
-              generationNetworkIdentity(project.id, generation).networkName,
-            )
-          )
-            throw new ProvisioningError(
-              'Protected generation is retired; retained Sandbox is preserved',
-            );
           const needsFreshGeneration =
             egress !== undefined && (await egress.requiresFreshWakeGeneration(project.id));
+          // Even a compatible protected wake can fall back after a failed resume.
+          const protectedSource =
+            egress && inspect
+              ? pinProtectedWake(project, inspect, (message) => new ProvisioningError(message))
+              : undefined;
+          const sleepFingerprint = protectedSource
+            ? protectedRecreationRequired
+            : project.sleepCompatibilityFingerprint;
           await this.opts.store.updateProjectSleepState(project.id, 'waking', {
-            sleepCompatibilityFingerprint: project.sleepCompatibilityFingerprint,
+            sleepCompatibilityFingerprint: sleepFingerprint,
             sleepingSince: project.sleepingSince ?? null,
             wakeStartedAt: new Date(),
           });
-          const sleepFingerprint = project.sleepCompatibilityFingerprint;
           const replaceRetained = async (
             reason: SandboxWakeFallbackReason,
           ): Promise<ProjectRecord> => {
             this.observeSandboxWakeFallback(project.id, reason);
             try {
               return await this.recreateContainer(project.id, {
+                ...protectedSource,
                 confirmWarnings: true,
                 initiator: { kind: 'system', trigger: 'sandbox_wake' },
               });
@@ -3128,8 +3028,16 @@ export class ProvisionerImpl implements Provisioner {
               const latest = await this.opts.store.getProject(project.id);
               if (latest?.state === 'waking') {
                 try {
-                  await this.sandboxSleep.quiesceAfterRestart(latest);
-                  await this.sandboxSleep.confirmStopped(latest.containerName);
+                  if (egress)
+                    await verifyStoppedWakeSource(
+                      this.opts.docker,
+                      latest,
+                      protectedSource?.[protectedWake],
+                    );
+                  else {
+                    await this.sandboxSleep.quiesceAfterRestart(latest);
+                    await this.sandboxSleep.confirmStopped(latest.containerName);
+                  }
                   await this.opts.store.updateProjectSleepState(project.id, 'sleeping', {
                     sleepCompatibilityFingerprint: sleepFingerprint,
                     sleepingSince: project.sleepingSince ?? new Date(),
@@ -3667,15 +3575,24 @@ export class ProvisionerImpl implements Provisioner {
     }
   }
 
-  private async retireEgressGeneration(projectId: string): Promise<void> {
+  private async retireEgressGeneration(
+    projectId: string,
+    parkedGeneration?: string,
+  ): Promise<void> {
     const egress = this.opts.projectEgress;
     if (egress === undefined) return;
     try {
       const binding = await egress.current(projectId);
-      if (binding !== undefined)
-        await egress.retire({ projectId, containerGeneration: binding.generation });
+      if (binding !== undefined) {
+        if (parkedGeneration && binding.generation !== parkedGeneration)
+          throw new ProvisioningError('Host generation changed during protected wake');
+        await egress.retire(
+          { projectId, containerGeneration: binding.generation },
+          parkedGeneration !== undefined,
+        );
+      }
     } catch (error) {
-      if (await this.projectEgressEnabled()) throw error;
+      if (parkedGeneration || (await this.projectEgressEnabled())) throw error;
     }
     await this.opts.projectRelay.stop(originalSandbox(projectId));
   }
@@ -4616,7 +4533,11 @@ export class ProvisionerImpl implements Provisioner {
       this.forgetSandboxRepairIntent(projectId);
       await this.sandboxRepairIntentWrites;
     }
-    const sourceStopped = this.sleepingSandboxUpdates.get(projectId)?.sourceStopped === true;
+    const wakeSource = opts[protectedWake];
+    if (wakeSource && project.state !== 'waking')
+      throw new ProvisioningError('Sandbox wake superseded before replacement');
+    const sourceStopped =
+      !!wakeSource || this.sleepingSandboxUpdates.get(projectId)?.sourceStopped === true;
     const sleepingUpdate =
       automaticIntent !== undefined &&
       project.state === 'sleeping' &&
@@ -4832,9 +4753,11 @@ export class ProvisionerImpl implements Provisioner {
         this.replacementRollbackHost(),
         project,
         sourceStopped,
-        sourceStopped ? automaticIntent?.sourceGeneration : undefined,
+        wakeSource ?? (sourceStopped ? automaticIntent?.sourceGeneration : undefined),
       );
       if (parked === undefined) {
+        if (wakeSource)
+          throw new ProvisioningError('Cannot preserve the stopped Sandbox during protected wake');
         if (sourceStopped)
           await removeStoppedSandbox(
             this.opts.docker,
@@ -4874,6 +4797,10 @@ export class ProvisionerImpl implements Provisioner {
           this.opts.now ?? Date.now,
           this.opts.onSandboxUpdateRecovery,
         );
+      await this.sandboxUpdateTracker.clearWakeFailure(
+        (this.opts.store as Partial<EventStore>).sandboxUpdateState,
+        projectId,
+      );
       const sleepAfterUpdate = this.sleepingSandboxUpdates.get(projectId);
       if (automaticIntent?.returnToSleep && sleepAfterUpdate) {
         try {
@@ -4890,7 +4817,18 @@ export class ProvisionerImpl implements Provisioner {
       }
       return updated;
     } catch (cause) {
-      if (recoveryStarted)
+      const wakeFailure =
+        opts.initiator?.kind === 'system' &&
+        opts.initiator.trigger === 'sandbox_wake' &&
+        (await this.sandboxUpdateTracker.recordWakeFailure(
+          (this.opts.store as Partial<EventStore>).sandboxUpdateState,
+          projectId,
+          cause,
+          (
+            await this.opts.store.getProject(projectId).catch(() => undefined)
+          )?.stateChangedAt.getTime() ?? Date.now(),
+        ));
+      if (recoveryStarted && !wakeFailure)
         await this.sandboxUpdateTracker.failRecovery(
           (this.opts.store as Partial<EventStore>).sandboxUpdateState,
           project.id,
@@ -5932,8 +5870,10 @@ export class ProvisionerImpl implements Provisioner {
     );
     const canonicalClaudeGatewayUrl = claudeGateway.href;
     const canonicalCodexGatewayUrl = codexGateway.href;
-    const generation = randomUUID();
+    const generation = opts[protectedWake]?.candidate ?? randomUUID();
     const egress = await this.egressFor();
+    if (opts[protectedWake] && !egress)
+      throw new ProvisioningError('Network protection changed during Sandbox wake');
     const sandboxRuntime =
       this.opts.sandboxRuntime ?? (egress === undefined ? undefined : PROJECT_RUNSC_RUNTIME);
     await this.ensureSandboxRuntime(project, sandboxRuntime);
@@ -5946,7 +5886,8 @@ export class ProvisionerImpl implements Provisioner {
       throw new ProvisioningError(message);
     }
     // A fenced predecessor is retired either way; a switched-off server starts open.
-    if (sandboxId.projectDefault) await this.retireEgressGeneration(project.id);
+    if (sandboxId.projectDefault)
+      await this.retireEgressGeneration(project.id, opts[protectedWake]?.generation);
     if (egress !== undefined) {
       relayAttempt.generation = generation;
       sandboxNetwork = (

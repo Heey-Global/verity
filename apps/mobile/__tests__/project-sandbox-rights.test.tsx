@@ -3,7 +3,7 @@
 // (the creator or an administrator), and Update and Rebuild run through Verity
 // Control (administrators). A button for anything else ends in "forbidden".
 import { PROJECT_IMAGE_REBUILDING_WARNING, type ProjectDetail } from '@verity/mobile';
-import { render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 
 jest.mock('expo-clipboard', () => require('./support/settingsHarness').clipboardMock());
 jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
@@ -193,4 +193,33 @@ it('lets administrators repair a failed base sandbox when the update points to s
   };
   await renderSandbox(detail);
   expect(await screen.findByLabelText(label('Repair project'))).toBeEnabled();
+});
+
+it('retries a protected wake from its notice and clears it after success', async () => {
+  const detail = project('failed', member({ manage: true }));
+  detail.project.state = 'active';
+  detail.project.lifecycleState = 'sleeping';
+  detail.project.sandboxUpdate!.state = 'current';
+  const reference = '11111111-2222-4333-8444-555555555555';
+  detail.project.sandboxUpdate!.wakeFailure = {
+    trigger: 'sandbox_wake',
+    reason: 'network_protection',
+    reference,
+  };
+  const wakeProject = jest.fn().mockResolvedValue({ ...detail.project, lifecycleState: 'active' });
+  mockCreateVerityClient.mockReturnValue(
+    Object.assign(makeClient({ detail, getHealth: healthWithRebuild() }), { wakeProject }),
+  );
+  await render(<ProjectSandboxScreen />);
+  expect(await screen.findByText('Network protection unavailable')).toBeOnTheScreen();
+  expect(
+    screen.queryByText(/Update recovery failed|Update failed|A service did not restart/),
+  ).toBeNull();
+  expect(screen.getByLabelText(label('Start project'))).toBeEnabled();
+  await fireEvent.press(screen.getByText('Sandbox couldn’t start'));
+  expect(await screen.findByText(reference, { exact: false })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+  expect(wakeProject).toHaveBeenCalledWith(detail.project.id);
+  expect(await screen.findByLabelText(/^Running(,|$)/)).toBeOnTheScreen();
+  expect(screen.queryByText('Network protection unavailable')).toBeNull();
 });

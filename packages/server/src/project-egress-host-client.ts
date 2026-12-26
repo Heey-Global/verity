@@ -7,6 +7,7 @@ import { request } from 'node:http';
 import {
   ProjectEgressHealthError,
   hostRefusalReason,
+  hostReference,
   type ProjectEgressHealthReason,
   type ProjectEgressOperationContext,
 } from './project-egress-health.js';
@@ -18,13 +19,6 @@ import {
   type ProjectEgressHostResponse,
 } from './project-egress-host.js';
 
-function hostReference(value: unknown): string | undefined {
-  return typeof value === 'string' &&
-    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(value)
-    ? value
-    : undefined;
-}
-
 /** Trusted Server transport only. A timeout has an unknown execution outcome:
  * never replay a command or fall back to direct Docker start after a failure.
  * The key and socket directory must not be exposed to project containers.
@@ -33,7 +27,7 @@ export function createProjectEgressHostClient(options: {
   socketPath: string;
   token: string | (() => string);
   timeoutMs?: number;
-}): (input: ProjectEgressHostRequest) => Promise<ProjectEgressHostResponse> {
+}): (input: ProjectEgressHostRequest, deadline?: number) => Promise<ProjectEgressHostResponse> {
   const defaultTimeoutMs = options.timeoutMs ?? 5000;
   if (
     !isAbsolute(options.socketPath) ||
@@ -43,7 +37,7 @@ export function createProjectEgressHostClient(options: {
     defaultTimeoutMs > 30_000
   )
     throw new ProjectEgressHealthError('invalid_configuration');
-  return async (input) => {
+  return async (input, deadline) => {
     let token: string;
     try {
       token = typeof options.token === 'function' ? options.token() : options.token;
@@ -72,7 +66,15 @@ export function createProjectEgressHostClient(options: {
     return new Promise<ProjectEgressHostResponse>((resolve, reject) => {
       const abort = new AbortController();
       // A total deadline, including response reads, not an inactivity timeout.
-      const timer = setTimeout(() => fail('timeout'), timeoutMs);
+      const remaining =
+        deadline === undefined ? timeoutMs : Math.min(timeoutMs, deadline - performance.now());
+      if (remaining <= 0) {
+        reject(
+          new ProjectEgressHealthError('timeout', { ...context, rejectedBeforeDispatch: true }),
+        );
+        return;
+      }
+      const timer = setTimeout(() => fail('timeout'), remaining);
       const fail = (
         reason: ProjectEgressHealthReason,
         outcome: Omit<ProjectEgressOperationContext, 'operation' | 'projectId'> = {},
@@ -125,7 +127,9 @@ export function createProjectEgressHostClient(options: {
               if (response.statusCode === 409) {
                 const refused: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
                 if (
-                  (command.operation === 'start' || command.operation === 'connect') &&
+                  (command.operation === 'start' ||
+                    command.operation === 'connect' ||
+                    command.operation === 'refresh-direct') &&
                   (typeof refused !== 'object' ||
                     refused === null ||
                     !('error' in refused) ||

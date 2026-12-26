@@ -1,3 +1,4 @@
+import { hostReference, ProjectEgressHealthError } from './project-egress-health.js';
 import type { ProjectActivityReason } from './project-idle-sleep.js';
 
 /** A fixed quiet window avoids another setting; use the server's local clock. */
@@ -19,6 +20,7 @@ export function nightlySandboxUpdate(
 }
 
 export interface SandboxUpdateState {
+  wakeFailure?: { trigger: 'sandbox_wake'; reason: 'network_protection'; reference?: string };
   attempt?: { id: string; target: string; revision: number };
   since: number;
   reasons: string[];
@@ -180,6 +182,48 @@ export class SandboxUpdateTracker {
       /* Telemetry never owns the lifecycle. */
     }
   }
+  /** A protected wake can fail before service recovery, including when a
+   * stopped source has no services to capture. Never publish host error text. */
+  async recordWakeFailure(
+    store: StateStore | undefined,
+    id: string,
+    cause: unknown,
+    changedAt: number,
+  ): Promise<boolean> {
+    const seen = new Set<Error>();
+    while (cause instanceof Error && !seen.has(cause)) {
+      if (
+        cause instanceof ProjectEgressHealthError &&
+        cause.operation === 'refresh-direct' &&
+        (cause.hostReason === 'direct_refresh_failed' ||
+          cause.hostReason === 'direct_refresh_transient')
+      ) {
+        const reference = hostReference(cause.correlationId);
+        const state: SandboxUpdateState = {
+          since: changedAt,
+          reportedAt: changedAt,
+          reasons: [],
+          wakeFailure: {
+            trigger: 'sandbox_wake',
+            reason: 'network_protection',
+            ...(reference ? { reference } : {}),
+          },
+        };
+        await this.restore(store).catch(() => undefined);
+        this.states.set(id, state);
+        await store?.set(id, state).catch(() => undefined);
+        return true;
+      }
+      seen.add(cause);
+      cause = cause.cause;
+    }
+    return false;
+  }
+  async clearWakeFailure(store: StateStore | undefined, id: string): Promise<void> {
+    if (!this.states.get(id)?.wakeFailure) return;
+    this.states.delete(id);
+    await store?.clear(id).catch(() => undefined);
+  }
   async failRecovery(store: StateStore | undefined, id: string, cause: unknown): Promise<void> {
     await this.restore(store);
     const saved = this.states.get(id);
@@ -197,7 +241,8 @@ export class SandboxUpdateTracker {
   }
   async clearWait(store: StateStore | undefined, id: string): Promise<void> {
     await this.restore(store);
-    if (!this.states.has(id) || this.states.get(id)?.recovery) return;
+    const state = this.states.get(id);
+    if (!state || state.recovery || state.wakeFailure) return;
     await store?.clear(id);
     this.states.delete(id);
   }

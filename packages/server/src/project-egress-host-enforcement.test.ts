@@ -1,3 +1,10 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { listenProjectEgressHost } from './project-egress-host-control.js';
+import { createProjectEgressHostClient } from './project-egress-host-client.js';
+import { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
+import { RefreshStepError } from './project-egress-refresh-step.js';
+import { EgressDockerReadTimeoutError } from './project-egress-docker-read.js';
 import {
   createManagedSystemInventory,
   projectEgressSystemInventoryHash,
@@ -94,13 +101,14 @@ function fixture(ready: () => boolean = () => true) {
     void _script;
     events.push('nft');
   });
+  const inspectAttachment = vi.fn(async (b: typeof corridor.binding) => ({ ...b }));
   const enforcement = createProjectEgressHostEnforcement({
     deadline,
     store: { readForAdmission },
     directAuthority: () => true,
     inspect,
     dependencies: {
-      inspect: async (b) => ({ ...b }),
+      inspect: inspectAttachment,
       apply,
       now: () => 1000,
       directTargetAllowed: async () => ready(),
@@ -110,7 +118,7 @@ function fixture(ready: () => boolean = () => true) {
       },
     },
   });
-  return { enforcement, deadline, readForAdmission, inspect, apply, events };
+  return { enforcement, deadline, readForAdmission, inspect, inspectAttachment, apply, events };
 }
 it('requires TC and direct denial before enabling the exact relay pair, without reading grants', async () => {
   const f = fixture();
@@ -465,4 +473,55 @@ it('keeps duplicate DNS refusals waiting until their shared approval record is p
   release();
   await Promise.all(calls);
   expect(completed).toBe(2);
+});
+
+it('recovers the first attachment timeout through a contained HTTP 409 without replaying connect', async () => {
+  const f = fixture();
+  const controller = new ProjectEgressHost(
+    { version: 1, records: [{ binding: network, containers: ids, retired: false }] },
+    {
+      enforcement: f.enforcement,
+      save: async () => undefined,
+      apply: async () => undefined,
+      inspectContainer: async () => undefined,
+      inspectNetwork: async () => undefined,
+      inspectTransport: async () => relay.transport,
+      startContainer: async () => undefined,
+      stopContainer: async () => undefined,
+    },
+  );
+  const directory = await mkdtemp('/tmp/refresh-');
+  const token = 'a'.repeat(64);
+  const server = await listenProjectEgressHost({ directory, token, controller });
+  const send = createProjectEgressHostClient({
+    socketPath: join(directory, 'control.sock'),
+    token,
+  });
+  const operations: string[] = [];
+  const lifecycle = new ProjectEgressLifecycle(async (command, deadline) => {
+    operations.push(command.operation);
+    const result = await send(command, deadline);
+    if (command.operation === 'connect')
+      f.inspectAttachment.mockRejectedValueOnce(
+        new RefreshStepError('docker-attachment-inspection', new EgressDockerReadTimeoutError()),
+      );
+    return result;
+  }, {});
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    await expect(lifecycle.connect({ projectId: 'a', containerGeneration: 'g1' })).resolves.toBe(
+      relay.transport.relay.address,
+    );
+    expect(operations).toEqual(['connect', 'refresh-direct', 'current', 'refresh-direct']);
+    expect(log).toHaveBeenCalledWith(
+      'verity: host control refused',
+      expect.objectContaining({ status: 409, reason: 'direct_refresh_transient' }),
+    );
+    expect(f.deadline.arm).toHaveBeenCalledTimes(1);
+  } finally {
+    log.mockRestore();
+    await lifecycle.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
 });

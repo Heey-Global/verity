@@ -1,3 +1,7 @@
+import { ProjectEgressHealthError } from './project-egress-health.js';
+import { createSandboxUpdateView } from './sandbox-update-view.js';
+import { UNKNOWN_SANDBOX_UPDATE } from './server-support.js';
+import type { ProjectRecord } from '@verity/store';
 import { describe, expect, it, vi } from 'vitest';
 import { nightlySandboxUpdate } from './sandbox-update-policy.js';
 describe('fixed sandbox update window', () => {
@@ -148,4 +152,75 @@ it('serializes concurrent startup restore and manual recovery before any writes'
   ]);
   expect(durable.get('p')?.recovery?.state).toBe('checking');
   expect(tracker.states.get('p')?.recovery?.state).toBe('checking');
+});
+
+it('keeps a protected wake refusal separate from update recovery across restarts', async () => {
+  const durable = new Map<string, SandboxUpdateState>();
+  const store = {
+    list: async () => durable,
+    set: async (id: string, value: SandboxUpdateState) => {
+      durable.set(id, value);
+    },
+    clear: async (id: string) => {
+      durable.delete(id);
+    },
+  };
+  const tracker = new SandboxUpdateTracker();
+  const reference = '11111111-2222-4333-8444-555555555555';
+  const error = new Error('private daemon details', {
+    cause: new ProjectEgressHealthError('host_not_ready', {
+      operation: 'refresh-direct',
+      httpStatus: 409,
+      hostReason: 'direct_refresh_failed',
+      correlationId: reference,
+    }),
+  });
+  await tracker.beginRecovery(store, 'p');
+  expect(await tracker.recordWakeFailure(store, 'p', error, 0)).toBe(true);
+  await tracker.clearWait(store, 'p');
+  const restarted = new SandboxUpdateTracker();
+  await restarted.restore(store);
+  const view = createSandboxUpdateView({
+    provisioner: { provision: vi.fn(), sandboxUpdateStates: () => restarted.states },
+  });
+  const project = { id: 'p', state: 'sleeping', stateChangedAt: new Date(0) } as ProjectRecord;
+  const status = () =>
+    view.withSelfRepair(project, UNKNOWN_SANDBOX_UPDATE, view.sandboxRepairVerdicts());
+  expect(status().wakeFailure).toEqual({
+    trigger: 'sandbox_wake',
+    reason: 'network_protection',
+    reference,
+  });
+  expect(status().lifecycle?.phase).not.toBe('failed');
+  expect(status().recovery).toBeUndefined();
+  expect(JSON.stringify(status())).not.toContain('private daemon details');
+  project.state = 'failed';
+  expect(status().wakeFailure?.reference).toBe(reference);
+  project.stateChangedAt = new Date(1);
+  expect(status().wakeFailure).toBeUndefined();
+  await restarted.clearWakeFailure(store, 'p');
+  expect(status().wakeFailure).toBeUndefined();
+  expect(durable.has('p')).toBe(false);
+});
+
+it('does not parse arbitrary failure text or forward malformed support references', async () => {
+  const tracker = new SandboxUpdateTracker();
+  expect(
+    await tracker.recordWakeFailure(undefined, 'p', new Error('direct_refresh_failed'), 0),
+  ).toBe(false);
+  await tracker.recordWakeFailure(
+    undefined,
+    'p',
+    new ProjectEgressHealthError('host_not_ready', {
+      operation: 'refresh-direct',
+      httpStatus: 409,
+      hostReason: 'direct_refresh_transient',
+      correlationId: 'private daemon details',
+    }),
+    0,
+  );
+  expect(tracker.states.get('p')?.wakeFailure).toEqual({
+    trigger: 'sandbox_wake',
+    reason: 'network_protection',
+  });
 });
