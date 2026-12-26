@@ -507,6 +507,14 @@ export class ProjectEgressFence {
               (!Number.isSafeInteger(resolution.expiresAt) || resolution.expiresAt <= this.now()))
           )
             throw new Error('Nonpublic project fence resolution');
+          // The local network guard lets a person allow this host by its own address. That rule
+          // stays without effect here; failing would close the project's other destinations.
+          if (
+            isIP(target.host) &&
+            !system.has(grant.id) &&
+            !(await this.deps.destinationAllowed(target.host))
+          )
+            continue;
           for (const address of addresses)
             if (!(await this.deps.destinationAllowed(address)))
               throw new Error('Protected project or host destination');
