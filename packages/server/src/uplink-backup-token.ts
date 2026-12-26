@@ -62,3 +62,33 @@ export function parseBackupGrant(
     throw new Error('invalid Uplink backup token');
   return { origin, token, expiresAt };
 }
+
+/** Asks for a token once the connection stands; a refused subscription is an answer too. */
+export async function requestBackupGrant(
+  repositoryId: string,
+  connection: {
+    /** Without a key, or with one Uplink turned down: dialling again changes nothing. */
+    refused: () => boolean;
+    ready: () => Promise<void>;
+    granted: () => boolean | undefined;
+    request: (
+      type: string,
+      fields: Record<string, unknown>,
+      answers: readonly string[],
+    ) => Promise<unknown>;
+  },
+): Promise<BackupTokenGrant | BackupTokenRefusal> {
+  if (connection.refused()) return 'not_entitled';
+  try {
+    await connection.ready();
+  } catch (error) {
+    if (connection.refused()) return 'not_entitled';
+    throw error;
+  }
+  if (connection.granted() !== true) return 'not_entitled';
+  const answers = ['backup.issued', 'backup.error'];
+  return parseBackupGrant(
+    await connection.request('backup.token', { repositoryId }, answers),
+    repositoryId,
+  );
+}

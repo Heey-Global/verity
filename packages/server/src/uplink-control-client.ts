@@ -7,7 +7,7 @@ import {
   parseRecordingResponse,
   verifiedEvidence,
 } from './uplink-recording.js';
-import { BACKUP_CAPABILITY, backupGrant, parseBackupGrant } from './uplink-backup-token.js';
+import { BACKUP_CAPABILITY, backupGrant, requestBackupGrant } from './uplink-backup-token.js';
 import {
   closeReason,
   helloFrame,
@@ -414,7 +414,6 @@ export class UplinkControlClient implements PreviewEdgeControl {
     if (!this.isAvailable()) throw new Error('Sharing is not granted by Uplink');
   }
 
-  /** Undefined until Uplink answered whether it stores backups. */
   backupGranted(): boolean | undefined {
     const { keyMissing, grants, grantExpiresAt, backupSupported } = this;
     return backupGrant(keyMissing, grantExpiresAt, grants, backupSupported);
@@ -425,16 +424,16 @@ export class UplinkControlClient implements PreviewEdgeControl {
     this.backupOperations += 1;
     try {
       await this.initialized;
-      if (!this.welcomed || this.socket?.readyState !== WebSocket.OPEN) {
-        if (this.idle) this.lastReject = undefined;
-        this.idle = false;
-        await this.waitForReady();
-      }
-      if (this.backupGranted() !== true) return 'not_entitled' as const;
-      return parseBackupGrant(
-        await this.request('backup.token', { repositoryId }, ['backup.issued', 'backup.error']),
-        repositoryId,
-      );
+      return await requestBackupGrant(repositoryId, {
+        refused: () => this.keyMissing || IDENTITY_REJECTS.has(this.lastReject?.reason ?? ''),
+        ready: async () => {
+          if (this.welcomed && this.socket?.readyState === WebSocket.OPEN) return;
+          this.idle = false;
+          await this.waitForReady();
+        },
+        granted: () => this.backupGranted(),
+        request: (type, fields, answers) => this.request(type, fields, answers),
+      });
     } finally {
       this.backupOperations -= 1;
       this.settleDemand();

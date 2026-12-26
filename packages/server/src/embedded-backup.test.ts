@@ -36,6 +36,31 @@ describe('embedded backup bootstrap', () => {
     expect(await createEmbeddedBackup(context())).toBeUndefined();
     expect(openBackupRuntime).not.toHaveBeenCalled();
   });
+  // Opening the Backup screen must not disturb a connection that remote access needs.
+  it('checks the entitlement only while the connection is idle', async () => {
+    vi.stubGlobal('process', { ...process, arch: 'x64' });
+    const checkEntitlements = vi.fn();
+    const diagnostics = vi.fn();
+    vi.mocked(openBackupRuntime).mockResolvedValue({ close: async () => undefined });
+    await createEmbeddedBackup({
+      ...context(),
+      uplinkControl: {
+        checkEntitlements,
+        diagnostics,
+        backupGranted: vi.fn(),
+        backupToken: vi.fn(),
+      },
+    });
+    const { uplink } = vi.mocked(openBackupRuntime).mock.calls[0]![0];
+    for (const control of ['connecting', 'reconnecting', 'connected', 'rejected', 'disabled']) {
+      diagnostics.mockReturnValue({ control });
+      await uplink!.check();
+    }
+    expect(checkEntitlements).not.toHaveBeenCalled();
+    diagnostics.mockReturnValue({ control: 'idle' });
+    await uplink!.check();
+    expect(checkEntitlements).toHaveBeenCalledOnce();
+  });
   it.each([
     ['x64', 'amd64'],
     ['arm64', 'arm64'],

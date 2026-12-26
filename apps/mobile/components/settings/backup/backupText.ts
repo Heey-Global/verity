@@ -147,8 +147,14 @@ export function remoteFailureText(failure: { code: string; since: number }): {
         message: 'New backups stay on this server only until space is free again.',
         action: 'retry',
       };
-    case 'new-key-required':
     case 'not-post-quantum':
+      return {
+        title: 'Backup not accepted',
+        message:
+          'It did not pass the check for quantum-safe encryption, so it was not copied. If this stays, create a new recovery key in Options.',
+        action: 'retry',
+      };
+    case 'new-key-required':
       return {
         title: 'New recovery key needed',
         message: 'The current key is not safe enough for a remote copy. Nothing was sent.',

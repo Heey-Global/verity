@@ -33,7 +33,7 @@
   "packages/server/src/server-infrastructure.test.ts": 2069,
   "packages/server/src/server-mcp-routes.ts": 2061,
   "packages/server/src/uplink-control-client.test.ts": 3379,
-  "packages/server/src/uplink-control-client.ts": 2074,
+  "packages/server/src/uplink-control-client.ts": 2073,
   "packages/server/src/worktree.test.ts": 1708,
   "packages/session/src/acp-backend.ts": 1647,
   "packages/session/src/acp-claude-backend.test.ts": 2232,

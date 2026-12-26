@@ -16,7 +16,11 @@ export async function createEmbeddedBackup(ctx: {
   projectDocker: DockerClient | undefined;
   eventStore: BackupRuntimeOptions['store'] & { safeKeyEscrow: SafeKeyEscrowRecords };
   uplinkControl?:
-    Pick<UplinkControlClient, 'backupGranted' | 'backupToken' | 'checkEntitlements'> | undefined;
+    | Pick<
+        UplinkControlClient,
+        'backupGranted' | 'backupToken' | 'checkEntitlements' | 'diagnostics'
+      >
+    | undefined;
 }) {
   const { config, projectDocker, eventStore, uplinkControl } = ctx;
   const safeKeyEscrow =
@@ -48,7 +52,12 @@ export async function createEmbeddedBackup(ctx: {
         safeKeyEscrow,
         uplink: uplinkControl && {
           granted: () => uplinkControl.backupGranted(),
-          check: () => uplinkControl.checkEntitlements(),
+          // As for team sharing: a check while reconnecting would replace the reconnect
+          // loop, and one after a refused key would dial it again.
+          check: () =>
+            uplinkControl.diagnostics().control === 'idle'
+              ? uplinkControl.checkEntitlements()
+              : Promise.resolve(),
           token: (repositoryId) => uplinkControl.backupToken(repositoryId),
         },
         onError: () => {

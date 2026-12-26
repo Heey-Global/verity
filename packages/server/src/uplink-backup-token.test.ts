@@ -66,6 +66,7 @@ function service(
   features: string[],
   capabilities: string[],
   subscriptionKey: string | null = 'fixture',
+  refusal?: string,
 ) {
   const sockets: FakeSocket[] = [];
   const disabled = vi.fn(() => Promise.resolve());
@@ -96,7 +97,10 @@ function service(
           capabilities,
           leaseUntil: new Date(Date.now() + 60_000).toISOString(),
         };
-        socket.emit('message', Buffer.from(JSON.stringify(welcome)));
+        socket.emit(
+          'message',
+          Buffer.from(JSON.stringify(refusal ? { type: 'reject', reason: refusal } : welcome)),
+        );
       });
       return socket as unknown as WebSocket;
     },
@@ -179,6 +183,7 @@ it('takes a missing subscription key for a definite answer', async () => {
   // The remote copies ask for this while the answer is unknown.
   await client.checkEntitlements().catch(() => undefined);
   expect(client.backupGranted()).toBe(false);
+  await expect(client.backupToken(repositoryId)).resolves.toBe('not_entitled');
 });
 
 it('does not take an expired lease for a refusal', async () => {
@@ -188,4 +193,13 @@ it('does not take an expired lease for a refusal', async () => {
   const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_000);
   expect(client.backupGranted()).toBeUndefined();
   clock.mockRestore();
+});
+
+it('does not dial again with a key that Uplink turned down', async () => {
+  const { client, sockets } = service([], [], 'fixture', 'revoked');
+  await expect(client.backupToken(repositoryId)).resolves.toBe('not_entitled');
+  await flush();
+  const dialled = sockets.length;
+  await expect(client.backupToken(repositoryId)).resolves.toBe('not_entitled');
+  expect(sockets).toHaveLength(dialled);
 });
