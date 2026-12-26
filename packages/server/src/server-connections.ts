@@ -60,6 +60,7 @@ export function installConnections(app: FastifyInstance, ctx: ServerContext): vo
     createProjectEgressResume({ store: ctx.deps.eventStore, conductor: ctx.conductor }),
     localNetwork && {
       refresh: () => localNetwork.refresh(),
+      problem: () => localNetwork.problem(),
       // Verity Control runs beside the Server, not on a project network, so no rule covers it.
       status: async (id) =>
         (await ctx.deps.eventStore.getProject(id))?.kind === 'control_plane'

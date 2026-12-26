@@ -138,6 +138,12 @@ export function installSettings(
       ...(deps.localNetwork?.changedExistingProjects() === true
         ? { localNetworkChanged: true }
         : {}),
+      // Full network protection closes the local network by itself, so this only matters
+      // without it or for a sandbox that has not restarted under it yet.
+      ...(deps.localNetwork?.status() === 'open' &&
+      (settings.projectEgressEnabled !== true || deps.localNetwork.exposed())
+        ? { localNetworkProblem: deps.localNetwork.problem() ?? 'internal' }
+        : {}),
       ...(deps.projectEgressStatus
         ? { projectEgressStatus: await deps.projectEgressStatus() }
         : {}),

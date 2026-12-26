@@ -31,6 +31,9 @@ approval: private IPv4 and IPv6 addresses, `100.64.0.0/10`, and the Docker host 
   guard is a trusted host component like the Server: it can write systemd units, which
   equals root on the host. It reads no project data, has no Docker socket and accepts only
   the Server's requests. Because the guard ships in the Server image, every update brings it along without the installer.
+- **Its own current nft.** The guard reads the host's whole ruleset, including tables written
+  by the host's nft. An older nft can crash on those, so the image ships a current one with
+  its libraries instead of the one from its base distribution.
 - **Rules before sandboxes.** The Server confirms the rules before it starts a sandbox. Docker
   restarts sandboxes by itself after a host reboot, so the guard also stores its rules in
   `/etc/verity-local-network` with a systemd unit that loads them before Docker.
@@ -43,8 +46,8 @@ approval: private IPv4 and IPv6 addresses, `100.64.0.0/10`, and the Docker host 
   reads configuration the sandbox can write, so it runs on the project's guarded network.
 - **Image build steps are covered too**, without the option to ask for an approval.
 - **A missing block is visible, not fatal.** If the guard cannot run, sandboxes still start.
-  The Sandbox and Network pages then say that the local network is open, and the Server logs
-  the reason.
+  Home and the Sandbox and Network pages then say that the local network is open, why, and
+  what to do. The Server logs the details.
 
 ## Consequences
 
