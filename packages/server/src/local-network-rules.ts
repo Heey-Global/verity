@@ -43,6 +43,8 @@ export interface LocalNetworkState {
   builds: string[];
   /** Name servers build steps query directly; the guard reads them from its host. */
   buildResolvers: string[];
+  /** Name servers an administrator configured for sandboxes instead of Docker's resolver. */
+  sandboxResolvers: string[];
   allowed: LocalNetworkAllowance[];
 }
 
@@ -92,6 +94,7 @@ export function parseLocalNetworkState(value: unknown): LocalNetworkState {
     sandboxes: listOf(value.sandboxes, isBridge, MAX_NETWORKS),
     builds: listOf(value.builds, isBridge, MAX_NETWORKS),
     buildResolvers: listOf(value.buildResolvers ?? [], isAddress, 16),
+    sandboxResolvers: listOf(value.sandboxResolvers ?? [], isAddress, 16),
     allowed: listOf(value.allowed, isAllowance, MAX_ALLOWED),
   };
 }
@@ -132,7 +135,16 @@ export function localNetworkRules(state: LocalNetworkState, now: number): string
   };
   const quoted = (names: readonly string[]) => names.map((name) => `"${name}"`);
   const resolvers = (version: 4 | 6) =>
-    state.buildResolvers.filter((address) => isIP(address) === version);
+    [
+      ...state.builds.flatMap((bridge) =>
+        state.buildResolvers.map((address) => ({ bridge, address })),
+      ),
+      ...state.sandboxes.flatMap((bridge) =>
+        state.sandboxResolvers.map((address) => ({ bridge, address })),
+      ),
+    ]
+      .filter(({ address }) => isIP(address) === version)
+      .map(({ bridge, address }) => `"${bridge}" . ${address}`);
   const attempt = 'type ifname . ipv4_addr . inet_proto . inet_service;';
   const attempt6 = 'type ifname . ipv6_addr . inet_proto . inet_service;';
   const refused = `flags dynamic,timeout; timeout ${String(REFUSED_SECONDS)}s; size 4096;`;
@@ -141,12 +153,11 @@ delete table inet ${LOCAL_NETWORK_TABLE}
 table inet ${LOCAL_NETWORK_TABLE} {
   set guarded { type ifname;${elements(quoted(guarded))} }
   set sandboxes { type ifname;${elements(quoted(state.sandboxes))} }
-  set builds { type ifname;${elements(quoted(state.builds))} }
   set same_bridge { type ifname . ifname;${elements(guarded.map((name) => `"${name}" . "${name}"`))} }
   set local4 { type ipv4_addr; flags interval;${elements(LOCAL_IPV4)} }
   set local6 { type ipv6_addr; flags interval;${elements(LOCAL_IPV6)} }
-  set resolvers4 { type ipv4_addr;${elements(resolvers(4))} }
-  set resolvers6 { type ipv6_addr;${elements(resolvers(6))} }
+  set resolvers4 { type ifname . ipv4_addr;${elements(resolvers(4))} }
+  set resolvers6 { type ifname . ipv6_addr;${elements(resolvers(6))} }
   set allowed4 { ${attempt} flags timeout;${elements(allowed(4))} }
   set allowed6 { ${attempt6} flags timeout;${elements(allowed(6))} }
   set refused4 { ${attempt} ${refused} }
@@ -162,8 +173,8 @@ table inet ${LOCAL_NETWORK_TABLE} {
     icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept
     meta nfproto ipv4 meta l4proto { tcp, udp } iifname . ct original ip daddr . meta l4proto . ct original proto-dst @allowed4 accept
     meta nfproto ipv6 meta l4proto { tcp, udp } iifname . ct original ip6 daddr . meta l4proto . ct original proto-dst @allowed6 accept
-    iifname @builds meta l4proto { tcp, udp } th dport 53 ip daddr @resolvers4 accept
-    iifname @builds meta l4proto { tcp, udp } th dport 53 ip6 daddr @resolvers6 accept
+    meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 iifname . ip daddr @resolvers4 accept
+    meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 iifname . ip6 daddr @resolvers6 accept
   }
   chain from_sandbox {
     iifname . oifname @same_bridge accept

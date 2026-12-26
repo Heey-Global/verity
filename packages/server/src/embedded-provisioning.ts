@@ -155,6 +155,7 @@ export function createEmbeddedProvisioning({
           dataVolumeRoot: config.dataVolumeRoot,
           image: async () => (await docker.inspectContainer(hostname())).image,
           gid: process.getgid?.() ?? 1000,
+          sandboxResolvers: config.sandboxDnsServers,
           log: {
             warn: (obj, msg) => runtime.log.warn(obj, msg),
             info: (obj, msg) => runtime.log.info(obj, msg),

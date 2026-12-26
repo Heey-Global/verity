@@ -87,6 +87,7 @@ const isCurrent = (grant: EgressGrant, now: number): boolean =>
 export function localNetworkState(
   bridges: ReadonlyMap<string, string>,
   policies: ReadonlyMap<string, EgressPolicy>,
+  sandboxResolvers: readonly string[],
   now: number,
 ): GuardRequest {
   const allowed: LocalNetworkAllowance[] = [];
@@ -100,9 +101,11 @@ export function localNetworkState(
     }
   }
   return {
-    sandboxes: [...bridges.keys()],
+    // Docker and the database promise no order, and a different one is not a change.
+    sandboxes: [...bridges.keys()].sort(),
     builds: [BUILD_BRIDGE],
-    allowed,
+    sandboxResolvers: [...sandboxResolvers],
+    allowed: allowed.sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)),
   };
 }
 
@@ -144,6 +147,8 @@ export function createLocalNetworkGuard(options: {
   /** The running Server's own image reference, which carries the guard and nft. */
   image: () => Promise<string | undefined>;
   gid: number;
+  /** `VERITY_SANDBOX_DNS_SERVERS`: sandboxes query these directly, wherever they are. */
+  sandboxResolvers?: readonly string[] | undefined;
   log: { warn(obj: unknown, msg: string): void; info(obj: unknown, msg: string): void };
   sync?: (state: GuardRequest) => Promise<SyncReply>;
   now?: () => number;
@@ -239,7 +244,9 @@ export function createLocalNetworkGuard(options: {
     const policies = await options.policies.policies([...new Set(bridges.values())]);
     // Another Verity installation on this host has its own projects and its own rules.
     for (const [bridge, projectId] of bridges) if (!policies.has(projectId)) bridges.delete(bridge);
-    const reply = await sync(localNetworkState(bridges, policies, now()));
+    const reply = await sync(
+      localNetworkState(bridges, policies, options.sandboxResolvers ?? [], now()),
+    );
     if (reply.boot !== bootReported) {
       bootReported = reply.boot;
       if (!reply.boot)

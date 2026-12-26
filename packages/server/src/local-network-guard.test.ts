@@ -63,7 +63,7 @@ describe('local network state', () => {
 
   it('allows only current rules for addresses a person may open', () => {
     const allowed = (entry: EgressPolicy) =>
-      localNetworkState(new Map([['br-a', 'p1']]), new Map([['p1', entry]]), 1000).allowed.map(
+      localNetworkState(new Map([['br-a', 'p1']]), new Map([['p1', entry]]), [], 1000).allowed.map(
         ({ address }) => address,
       );
     expect(allowed(policy([grant('100.101.20.7'), grant('192.168.1.40')]))).toEqual([
@@ -93,6 +93,14 @@ describe('local network state', () => {
         }),
       ),
     ).toEqual([]);
+  });
+
+  // A different order would replace the table on every run and forget refused attempts.
+  it('does not depend on the order Docker lists networks in', () => {
+    const rules = new Map([['p1', policy([grant('10.0.0.2'), grant('10.0.0.1')])]]);
+    const state = (names: string[]) =>
+      localNetworkState(new Map(names.map((name) => [name, 'p1'])), rules, [], 0);
+    expect(state(['br-b', 'br-a'])).toEqual(state(['br-a', 'br-b']));
   });
 
   it('gives the guard container one capability and no project data', () => {

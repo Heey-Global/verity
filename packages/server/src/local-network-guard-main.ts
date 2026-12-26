@@ -14,6 +14,7 @@ import {
   nameServers,
   parseLocalNetworkState,
   parseRefusedAttempts,
+  type LocalNetworkAttempt,
   type LocalNetworkState,
 } from './local-network-rules.js';
 
@@ -110,17 +111,20 @@ async function buildResolvers(): Promise<string[]> {
 
 let applied: string | undefined;
 
-async function apply(state: LocalNetworkState): Promise<void> {
+/** Returns the attempts refused so far: replacing the table would otherwise forget them. */
+async function apply(state: LocalNetworkState): Promise<LocalNetworkAttempt[]> {
   const digest = JSON.stringify(state);
   // The table is gone when someone flushed the ruleset, so what was applied is not proof.
   const present = await nft(['list', 'chain', 'inet', LOCAL_NETWORK_TABLE, 'forward']).then(
     () => true,
     () => false,
   );
-  if (present && applied === digest) return;
+  const attempts = present ? await refused() : [];
+  if (present && applied === digest) return attempts;
   await nft(['-f', '-'], localNetworkRules(state, Date.now()));
   applied = digest;
   await replaceFile(statePath, digest, 0o600);
+  return attempts;
 }
 
 async function refused() {
@@ -162,13 +166,13 @@ const server = createServer((request, response) => {
         ...parseLocalNetworkState(JSON.parse(Buffer.concat(chunks).toString('utf8'))),
         buildResolvers: await buildResolvers(),
       };
-      await apply(state);
+      const attempts = await apply(state);
       // A host that cannot take the boot unit is still guarded now; the Server reports the gap.
       const boot = await writeBootRules(state).catch((error: unknown) => {
         console.warn('verity: could not store the local network rules for the next boot', error);
         return false;
       });
-      return { refused: await refused(), boot };
+      return { refused: attempts, boot };
     });
     queue = run.catch(() => undefined);
     run.then(

@@ -11,6 +11,7 @@ const state = (change: Partial<LocalNetworkState> = {}): LocalNetworkState => ({
   sandboxes: ['br-aaaaaaaaaaaa'],
   builds: ['verity-bk0'],
   buildResolvers: [],
+  sandboxResolvers: [],
   allowed: [],
   ...change,
 });
@@ -79,6 +80,17 @@ describe('local network rules', () => {
       0,
     );
     expect(set(rules, 'allowed4')).not.toContain('elements');
+  });
+
+  // Without this, a configured VPN resolver would cost sandboxes all name resolution.
+  it('lets each kind of network reach its own configured name servers', () => {
+    const rules = localNetworkRules(
+      state({ buildResolvers: ['192.168.1.1'], sandboxResolvers: ['100.100.100.100'] }),
+      0,
+    );
+    expect(set(rules, 'resolvers4')).toContain(
+      '{ "verity-bk0" . 192.168.1.1, "br-aaaaaaaaaaaa" . 100.100.100.100 }',
+    );
   });
 
   it('reads refused attempts and skips what it does not know', () => {

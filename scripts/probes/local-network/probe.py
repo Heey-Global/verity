@@ -331,6 +331,14 @@ def main():
     output = hold(sandbox).communicate(timeout=90)[0].split()
     check('a one-time approval ends by itself', output[:1] == ['ok'] and output[-1:] == ['ended'] and time.time() - began < 25, f'{len(output) - 1} messages')
 
+    guard.sync(allowed=[], sandboxResolvers=[LAN])
+    expect(sandbox, 'configured name server', {f'{LAN}@53': True, lan: False})
+    guard.sync(sandboxResolvers=[])
+    expect(sandbox, 'other name server', {f'{LAN}@53': False})
+    # The very change that replaces the rules must still report what they refused.
+    expect(sandbox, 'before a change', {f'{TEN}@9000': False})
+    check('a changed rule does not lose refused attempts', any(
+        x['bridge'] == bridge and x['address'] == TEN for x in guard.sync(allowed=[allow(bridge, VPN, 9000)])))
     guard.sync(allowed=[], builds=[build])
     expect('build-step', 'image build', {f'{LAN}@53': True, lan: False, public: True})
     check('image builds never raise a request', all(x['bridge'] != build for x in guard.sync()))
