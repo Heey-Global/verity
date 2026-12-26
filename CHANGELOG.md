@@ -6,6 +6,16 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.141.1](https://github.com/Heey-Global/verity/compare/v4.141.0...v4.141.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **backup:** keep backing up when a file has an unusual name ([#3771](https://github.com/Heey-Global/verity/issues/3771)) ([349bc5f](https://github.com/Heey-Global/verity/commit/349bc5fb1c6dfbaf138ff94653cc63ded4977764))
+* **sandbox:** recover protected cold wakes after direct refresh failures ([#3768](https://github.com/Heey-Global/verity/issues/3768)) ([8fba89f](https://github.com/Heey-Global/verity/commit/8fba89fcaf29018a799ff1bec2fedab5c446b7e7))
+* **sandbox:** review additional repositories of a session in the sandbox ([#3765](https://github.com/Heey-Global/verity/issues/3765)) ([8c626c4](https://github.com/Heey-Global/verity/commit/8c626c467953ee07a028ecae5239802f7bfee9e3))
+* **server:** load the local network block next to newer firewall tables ([#3770](https://github.com/Heey-Global/verity/issues/3770)) ([1031c36](https://github.com/Heey-Global/verity/commit/1031c36666d1925a2b4c3654f78af89cd8e63b0a))
+
 ## [4.141.0](https://github.com/Heey-Global/verity/compare/v4.140.0...v4.141.0) (2026-12-26)
 
 
