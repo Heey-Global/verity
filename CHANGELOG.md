@@ -6,6 +6,41 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.141.0](https://github.com/Heey-Global/verity/compare/v4.140.0...v4.141.0) (2026-12-26)
+
+
+### Features
+
+* **backup:** activate compact V2 backups across installations ([#3756](https://github.com/Heey-Global/verity/issues/3756)) ([fb44257](https://github.com/Heey-Global/verity/commit/fb442574424122f8ec8d5e7a3492fe7bcd19b156))
+* **backup:** capture compact snapshots against frozen Git indexes ([#3738](https://github.com/Heey-Global/verity/issues/3738)) ([b7513c0](https://github.com/Heey-Global/verity/commit/b7513c04fc34a217831c7848599c760b7d28b0da))
+* **backup:** check compact backup space by filesystem before Git staging ([#3740](https://github.com/Heey-Global/verity/issues/3740)) ([2cebc86](https://github.com/Heey-Global/verity/commit/2cebc86c76089b192b4675210a63b57e17db83a2))
+* **backup:** isolate checkout failures and retain incomplete snapshots for recovery ([#3739](https://github.com/Heey-Global/verity/issues/3739)) ([b5c55da](https://github.com/Heey-Global/verity/commit/b5c55daf365ffedb7880c18d2dcb620251d898cf))
+* **backup:** isolate signed V2 snapshots and stream encrypted pages ([#3736](https://github.com/Heey-Global/verity/issues/3736)) ([6a66706](https://github.com/Heey-Global/verity/commit/6a667060396541e4683f0a872b849449d18a667b))
+* **backup:** keep encrypted remote copies in Verity Backup ([#3760](https://github.com/Heey-Global/verity/issues/3760)) ([77c952e](https://github.com/Heey-Global/verity/commit/77c952eca7a334dcb25764304c8f25a0b336146e))
+* **backup:** prepare versioned compact recovery for installer and disposable probes ([#3746](https://github.com/Heey-Global/verity/issues/3746)) ([b9ee1ab](https://github.com/Heey-Global/verity/commit/b9ee1ab48c11eaacb38ccb205ba8e1f250cd3d4d))
+* **backup:** rebuild compact Git worktrees in restore and probe staging ([#3737](https://github.com/Heey-Global/verity/issues/3737)) ([b095684](https://github.com/Heey-Global/verity/commit/b095684f3d0a3c616277f7a390cb93614d2fb99b))
+* **backup:** seal the recovery key between app and server ([#3757](https://github.com/Heey-Global/verity/issues/3757)) ([ce9f520](https://github.com/Heey-Global/verity/commit/ce9f52021eedfdde1f3c88bff509d887785dfe39))
+* **backup:** show compact capture progress and incomplete projects in settings ([#3743](https://github.com/Heey-Global/verity/issues/3743)) ([e22e168](https://github.com/Heey-Global/verity/commit/e22e1681da442f2b3e0cac408e4f333855cd778d))
+* **server:** require approval for local network access from sandboxes ([d1553d7](https://github.com/Heey-Global/verity/commit/d1553d7edc074d9004c64456a865e2d634ff4a47))
+* **storage:** alert on unowned checkouts and overdue session deletions ([#3742](https://github.com/Heey-Global/verity/issues/3742)) ([8c7114b](https://github.com/Heey-Global/verity/commit/8c7114bbc1e6fa8a43d730175b80759211dc3902))
+* **storage:** free regenerable folders when retiring approved checkouts ([#3745](https://github.com/Heey-Global/verity/issues/3745)) ([972d073](https://github.com/Heey-Global/verity/commit/972d073ddb4e1eb3a643e2780062ce18c92e2d8e))
+
+
+### Bug Fixes
+
+* **backup:** offer Verity Backup during setup while Uplink is still answering ([#3762](https://github.com/Heey-Global/verity/issues/3762)) ([68c472d](https://github.com/Heey-Global/verity/commit/68c472d3adbf78c75ae055fb14dba5d898fe0d4f))
+* **deps:** update agent clis ([#3749](https://github.com/Heey-Global/verity/issues/3749)) ([02547f1](https://github.com/Heey-Global/verity/commit/02547f1f7dacc49edce2e5b7e45ee8c2fff206fd))
+* **deps:** update dependency @agentclientprotocol/sdk to v2.16.0 ([#3753](https://github.com/Heey-Global/verity/issues/3753)) ([77e1c8e](https://github.com/Heey-Global/verity/commit/77e1c8ed08680108addf0d89a59d241ff9adf717))
+* **deps:** update dependency @noble/curves to v2.5.2 ([#3750](https://github.com/Heey-Global/verity/issues/3750)) ([a0159b3](https://github.com/Heey-Global/verity/commit/a0159b30b6720b97df2bce224f1e16ef1fce401f))
+* **deps:** update dependency @noble/post-quantum to v0.8.1 ([#3751](https://github.com/Heey-Global/verity/issues/3751)) ([0ff9e73](https://github.com/Heey-Global/verity/commit/0ff9e73e52d14b9b11e9357ec1988963b2290287))
+* **deps:** update dependency minimatch to v11.0.22 ([#3752](https://github.com/Heey-Global/verity/issues/3752)) ([39d7858](https://github.com/Heey-Global/verity/commit/39d7858e1fd4469ca95ea1516de9553b086265e0))
+* **deps:** update gvisor runtime to v20261223 ([#3754](https://github.com/Heey-Global/verity/issues/3754)) ([14655a5](https://github.com/Heey-Global/verity/commit/14655a5672e0d6fdb9cec19ba9953af963f663df))
+* **mobile:** dismiss the local network notice per server ([#3764](https://github.com/Heey-Global/verity/issues/3764)) ([1f4b699](https://github.com/Heey-Global/verity/commit/1f4b699a95703d36db3d18e6e8322c7a0ed12e52))
+* **server:** clean registered Control worktrees and account for their storage ([#3732](https://github.com/Heey-Global/verity/issues/3732)) ([84677cf](https://github.com/Heey-Global/verity/commit/84677cf4b70798f1828c960de661d60a01062fce))
+* **storage:** protect checkout ownership and require explicit approval for verified retirement ([#3735](https://github.com/Heey-Global/verity/issues/3735)) ([014e3ff](https://github.com/Heey-Global/verity/commit/014e3ffd704bd24f797f899926042df7d424f875))
+* **storage:** refuse oversized purge lists and count unreadable clones ([#3755](https://github.com/Heey-Global/verity/issues/3755)) ([c199d6e](https://github.com/Heey-Global/verity/commit/c199d6ef78553f1556305515058d5ac37c7e6a3d))
+* **storage:** release abandoned checkout reservations and move them on restore ([#3744](https://github.com/Heey-Global/verity/issues/3744)) ([1dbf44e](https://github.com/Heey-Global/verity/commit/1dbf44e37fe304f8403cff7e23c1527ad8028173))
+
 ## [4.140.0](https://github.com/Heey-Global/verity/compare/v4.139.0...v4.140.0) (2026-12-25)
 
 
