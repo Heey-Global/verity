@@ -58,7 +58,14 @@ export function installConnections(app: FastifyInstance, ctx: ServerContext): vo
       return { protection, sandboxProtection };
     },
     createProjectEgressResume({ store: ctx.deps.eventStore, conductor: ctx.conductor }),
-    localNetwork,
+    localNetwork && {
+      refresh: () => localNetwork.refresh(),
+      // Verity Control runs beside the Server, not on a project network, so no rule covers it.
+      status: async (id) =>
+        (await ctx.deps.eventStore.getProject(id))?.kind === 'control_plane'
+          ? undefined
+          : localNetwork.status(),
+    },
   );
   const networkShares = {
     store: ctx.deps.eventStore,

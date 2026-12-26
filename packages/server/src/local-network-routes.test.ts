@@ -10,7 +10,8 @@ let ctx: Awaited<ReturnType<typeof createTestDb>>;
 let store: EventStore['projectEgress'];
 const order: string[] = [];
 const guard = {
-  status: vi.fn(() => 'enforced' as const),
+  // Project b stands for one the guard does not cover, such as Verity Control.
+  status: vi.fn((id: string) => Promise.resolve(id === 'b' ? undefined : ('enforced' as const))),
   refresh: vi.fn(() => Promise.resolve(void order.push('rules'))),
 };
 const resume = vi.fn(() => {
@@ -88,6 +89,19 @@ it('accepts a device in advance and applies removing and blocking at once', asyn
   await post('host-block', { host: nas.host, blocked: true });
 });
 
+// A leftover duplicate would keep the device open after its rule was removed in the app.
+it('keeps one rule per device and answers its waiting card', async () => {
+  const printer = { host: '192.168.1.77', protocol: 'tcp' as const, port: 9100 };
+  await store.requestFromSandbox('b', printer);
+  const set = async () =>
+    store.setPermanent('b', admin, printer, (await store.read('b', admin)).revision);
+  const first = await set();
+  expect((await set()).id).toBe(first.id);
+  const policy = await store.read('b', admin);
+  expect(policy.grants.filter((grant) => grant.revokedAt === undefined)).toHaveLength(1);
+  expect(Object.values(policy.requests).map((request) => request.status)).toEqual(['allowed']);
+});
+
 it('never accepts metadata, loopback or VPN service addresses', async () => {
   for (const host of ['169.254.169.254', '127.0.0.1', '::1', 'fe80::1', '100.100.100.100'])
     expect(
@@ -107,6 +121,9 @@ it('says whether the block is in place, and stays silent on a server without one
       policy: { localNetwork?: string };
     }>().policy.localNetwork;
   expect(await read(app)).toBe('enforced');
+  const uncovered = await app.inject({ method: 'GET', url: '/projects/b/egress' });
+  expect(uncovered.statusCode).toBe(200);
+  expect(uncovered.json().policy).not.toHaveProperty('localNetwork');
   const plain = await build(false);
   expect(await read(plain)).toBeUndefined();
   expect(

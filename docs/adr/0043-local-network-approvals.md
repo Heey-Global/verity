@@ -56,6 +56,9 @@ approval: private IPv4 and IPv6 addresses, `100.64.0.0/10`, and the Docker host 
   guard runs. The Server logs a warning when the unit cannot be stored.
 - Devices that use public IPv6 addresses cannot be told apart from the internet. Project
   networks have no IPv6 unless the Docker daemon enables it by default.
+- Verity Control is not covered. Its Runner is a trusted control-plane component on the
+  Server's own network ([SECURITY.md](../../SECURITY.md)), and its Network page makes no
+  claim about the local network.
 - Name servers passed to `dockerd` as `--dns` are not detected; set them in `daemon.json` or
   `VERITY_SANDBOX_DNS_SERVERS`.
 - A Server release from before this decision neither runs the guard nor offers approvals.

@@ -554,6 +554,28 @@ export class ProjectEgressStore {
     return this.access(projectId, userId, 'manage', (state, now) => {
       if (state.blockedHosts?.[target.host]) throw new ProjectEgressError('forbidden');
       if (state.revision !== revision) throw new ProjectEgressError('stale');
+      const key = egressTargetKey(target);
+      // Setting a rule answers the card that asks for the same target.
+      const request = state.requests[key];
+      const answered = request?.status === 'pending';
+      if (answered) {
+        request.status = 'allowed';
+        request.decidedBy = userId;
+        request.decidedAt = now;
+      }
+      // A second rule for one target would keep it open after the first is removed.
+      const existing = state.grants.find(
+        (grant) =>
+          grant.revokedAt === undefined &&
+          grant.expiredAt === undefined &&
+          grant.lifetime === undefined &&
+          grant.expiresAt === null &&
+          egressTargetKey(grant.target) === key,
+      );
+      if (existing) {
+        if (answered) state.revision++;
+        return existing;
+      }
       if (state.grants.length >= 1000) throw new ProjectEgressError('capacity');
       const grant: EgressGrant = {
         id: randomUUID(),

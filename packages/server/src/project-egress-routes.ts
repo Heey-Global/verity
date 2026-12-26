@@ -56,7 +56,10 @@ export function registerProjectEgressRoutes(
     sandboxProtection: 'protected' | 'open' | 'stopped' | 'unknown';
   }>,
   resume?: ProjectEgressResume,
-  localNetwork?: Pick<LocalNetworkGuard, 'status' | 'refresh'>,
+  localNetwork?: Pick<LocalNetworkGuard, 'refresh'> & {
+    /** Undefined for a project whose sandbox the guard does not cover. */
+    status(projectId: string): Promise<ReturnType<LocalNetworkGuard['status']> | undefined>;
+  },
 ): void {
   const local = localNetwork !== undefined;
   /** A saved rule is enforced before the answer, so a retry right after it already works. */
@@ -84,13 +87,14 @@ export function registerProjectEgressRoutes(
       const policy = await store.read(id, user(request));
       const includeStatus = z.object({ status: z.literal('1').optional() }).parse(request.query);
       const read = status && includeStatus.status ? { ...policy, ...(await status(id)) } : policy;
+      const covered = await localNetwork?.status(id);
       // Tells newer apps this server accepts "Allow once"; older apps ignore the field.
       return {
         enforcement: 'unavailable',
         policy: {
           ...read,
           allowOnce: true,
-          ...(localNetwork ? { localNetwork: localNetwork.status() } : {}),
+          ...(covered === undefined ? {} : { localNetwork: covered }),
         },
       };
     });
