@@ -404,11 +404,27 @@ function promptBlocks(opts: RunTurnOptions, profile: AcpBackendProfile): Content
   return [{ type: 'text', text: profile.promptText(opts) }, ...imageBlocks(opts.attachments)];
 }
 
-function usage(value: acp.Usage | null | undefined): Usage {
+/**
+ * Per-turn token counts an Agent attaches to its `session/prompt` result.
+ *
+ * ACP SDK 2.16 removed this unstable field from `PromptResponse` in favour of `token_usage`
+ * session updates, which an Agent sends only to a Client that advertises
+ * `session.tokenUsage`. The pinned Agents still report usage here, and the SDK does not
+ * validate prompt results, so the field reaches Verity unchanged and is read from the wire.
+ */
+interface PromptResultUsage {
+  readonly inputTokens?: number | null;
+  readonly outputTokens?: number | null;
+  readonly cachedReadTokens?: number | null;
+  readonly cachedWriteTokens?: number | null;
+}
+
+function usage(result: acp.PromptResponse): Usage {
+  const value = (result as { readonly usage?: PromptResultUsage | null }).usage;
   if (value === null || value === undefined) return ZERO_USAGE;
   return {
-    inputTokens: value.inputTokens,
-    outputTokens: value.outputTokens,
+    inputTokens: value.inputTokens ?? 0,
+    outputTokens: value.outputTokens ?? 0,
     cacheReadTokens: value.cachedReadTokens ?? 0,
     cacheCreationTokens: value.cachedWriteTokens ?? 0,
   };
@@ -1197,7 +1213,7 @@ export async function runAcpTurn(
                   ? promptBlocks(turnOpts, profile)
                   : [{ type: 'text', text: 'Continue from where you stopped.' }],
             });
-            const attemptUsage = usage(prompt.usage);
+            const attemptUsage = usage(prompt);
             promptUsage.inputTokens += attemptUsage.inputTokens;
             promptUsage.outputTokens += attemptUsage.outputTokens;
             promptUsage.cacheReadTokens += attemptUsage.cacheReadTokens;
@@ -1258,7 +1274,7 @@ export async function runAcpTurn(
                   ],
                 })
                 .then((answer) => {
-                  const answerUsage = usage(answer.usage);
+                  const answerUsage = usage(answer);
                   promptUsage.inputTokens += answerUsage.inputTokens;
                   promptUsage.outputTokens += answerUsage.outputTokens;
                   promptUsage.cacheReadTokens += answerUsage.cacheReadTokens;
