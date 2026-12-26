@@ -26,12 +26,13 @@ Tokens are requested on the control connection:
 ```
 → backup.token  { requestId, repositoryId }
 ← backup.issued { requestId, repositoryId, origin, token, expiresAt }
-← backup.error  { requestId, code }      not_entitled, quota_exceeded, unavailable
+← backup.error  { requestId, code }      not_entitled, quota_exceeded, foreign_repository, unavailable
 ```
 
 - `repositoryId` is 32 lowercase hex digits, chosen at random by the installation,
   one per recovery key generation. The first token binds it to the subscription;
-  another subscription's request for it must be refused.
+  another subscription's request for it must be refused with `foreign_repository`. The
+  installation then starts a new repository; the copies in the old one keep their retention.
 - `origin` is an HTTPS origin without a path. `token` is at most 2048 characters.
 - `expiresAt` is ISO 8601 and at most one hour ahead. A token is valid for this
   repository only. The subscription key must never reach the storage API.

@@ -274,6 +274,17 @@ export class RemoteCopies {
   }
 
   private async upload(signal: AbortSignal): Promise<void> {
+    try {
+      await this.uploadNewest(signal);
+    } catch (error) {
+      if (!(error instanceof RemoteBackupError) || error.code !== 'foreign_repository') throw error;
+      // The subscription changed. Its predecessor's copies stay with it; start anew once.
+      await this.save({ repositoryId: null, last: null });
+      await this.uploadNewest(signal);
+    }
+  }
+
+  private async uploadNewest(signal: AbortSignal): Promise<void> {
     const current = await this.options.current();
     if (!current) return;
     if (!(await this.keyReady(current))) throw new Failure('new-key-required');

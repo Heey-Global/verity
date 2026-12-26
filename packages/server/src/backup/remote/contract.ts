@@ -70,7 +70,9 @@ export type RemoteBackupErrorCode =
   /** Raised here: no connection, no hybrid key exchange, or an answer outside the contract. */
   | 'unreachable'
   | 'insecure_transport'
-  | 'invalid_answer';
+  | 'invalid_answer'
+  /** The token request: the ID belongs to another subscription, as after a new key. */
+  | 'foreign_repository';
 export function remoteErrorCode(body: unknown, status: number): RemoteBackupErrorCode {
   const code = z.object({ code: z.enum(knownCodes) }).safeParse(body);
   if (code.success) return code.data.code;

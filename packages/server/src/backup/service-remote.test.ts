@@ -174,3 +174,41 @@ it('copies the first backup of a new key without waiting out the old failure', a
   await service.capturePreUpdate();
   await vi.waitFor(async () => expect((await service.status()).remote!.lastCopy).not.toBeNull());
 });
+
+it('completes no upload with a key reported as exposed', async () => {
+  const { service, server } = await open();
+  const app = createRecoveryKeyTransportKey();
+  const proof = (offer: Awaited<ReturnType<typeof service.beginSetup>>) => ({
+    proof: recoveryKeyProof(
+      offer.id,
+      openRecoveryKey(app, 'offer', offer.id, offer.sealedRecoveryKey!),
+    ),
+  });
+  const offer = await service.beginSetup(app.publicKey);
+  await service.confirmSetup(offer.id, proof(offer));
+  await service.setRemoteEnabled(true);
+  const next = await service.beginKeyReplacement('exposed', app.publicKey);
+  // The upload is about to commit while the replacement is confirmed.
+  let replaced: Promise<void> | undefined;
+  let done = false;
+  const retire = vi.spyOn(identityRequest, 'retireBackupIdentity').mockResolvedValue();
+  server.intercept((line) => {
+    if (!line.endsWith('/catalog') || done) return undefined;
+    // The capture may still hold the operation lock for a moment.
+    replaced ??= vi
+      .waitFor(() => service.confirmKeyReplacement(next.id, proof(next)))
+      .then(() => {
+        done = true;
+      });
+    return 'drop-before';
+  });
+  await service.capturePreUpdate();
+  await vi.waitFor(() => expect(replaced).toBeDefined());
+  await replaced;
+  expect(retire).toHaveBeenCalled();
+  await vi.waitFor(async () => expect((await service.status()).remote!.uploading).toBeNull());
+  const committed = [...server.repositories.values()].flatMap(({ entries }) =>
+    [...entries.values()].filter((entry) => entry.committed),
+  );
+  expect(committed).toEqual([]);
+});

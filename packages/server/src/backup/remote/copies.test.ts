@@ -320,3 +320,27 @@ it('ends up off when switched on and off at once', async () => {
   await f.copies.settled();
   expect(entries(f)).toEqual([]);
 });
+
+it('starts a new repository when the subscription behind it changed', async () => {
+  const f = await setup();
+  await f.capture(1, 'one');
+  await f.copies.setEnabled(true);
+  await f.copies.settled();
+  const ids = () => (f.token.mock.calls as unknown[][]).map(([id]) => id as string);
+  const old = ids().at(-1)!;
+  const online = f.world.token;
+  f.world.token = () => (ids().at(-1) === old ? Promise.resolve('foreign_repository') : online());
+  await f.capture(2, 'two');
+  f.copies.trigger();
+  await f.copies.settled();
+  expect(ids().at(-1)).not.toBe(old);
+  expect(await f.copies.status()).toMatchObject({ failure: null });
+  // A service that refuses every ID must not keep this going.
+  const before = ids().length;
+  f.world.token = () => Promise.resolve('foreign_repository');
+  await f.capture(3, 'three');
+  f.copies.trigger();
+  await f.copies.settled();
+  expect(ids()).toHaveLength(before + 2);
+  expect((await f.copies.status())!.failure!.code).toBe('service-error');
+});

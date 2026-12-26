@@ -16,7 +16,9 @@ const issuedSchema = z.object({
 });
 const refusalSchema = z.object({
   type: z.literal('backup.error'),
-  code: z.enum(['not_entitled', 'quota_exceeded', 'unavailable']).catch('unavailable'),
+  code: z
+    .enum(['not_entitled', 'quota_exceeded', 'foreign_repository', 'unavailable'])
+    .catch('unavailable'),
 });
 
 export type BackupTokenRefusal = z.infer<typeof refusalSchema>['code'];

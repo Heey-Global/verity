@@ -146,6 +146,7 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
         ) {
           setKey('');
           setMode('activated');
+          void refresh();
           if (Platform.OS !== 'web')
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
               () => undefined,

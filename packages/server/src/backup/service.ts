@@ -489,8 +489,11 @@ export class BackupService {
   }
   private async resumeReplacement(): Promise<void> {
     const replaced = await this.replacement.resume({
-      retire: (journal) =>
-        retireBackupIdentity({
+      retire: async (journal) => {
+        // Whoever holds the exposed key could read a copy that a running upload completes.
+        await this.sealedKey.revoke(journal.previous);
+        this.remote?.keyExposed();
+        await retireBackupIdentity({
           requestRoot: this.options.identityRequests,
           destination: this.destination,
           installationId: journal.previous.installationId,
@@ -498,7 +501,8 @@ export class BackupService {
           keyGeneration: journal.next.keyGeneration,
           recipient: journal.next.host.recipient,
           signal: this.shutdown.signal,
-        }),
+        });
+      },
       publish: async (next) => {
         await this.repository(next).initialize(true);
         await registerBackupGeneration(this.state.root, next);
