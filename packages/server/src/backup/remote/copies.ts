@@ -110,6 +110,8 @@ export class RemoteCopies {
   private readonly now: () => number;
   private active: { done: Promise<void>; abort: AbortController } | undefined;
   private wanted = false;
+  /** Switching off is under way: nothing may start until it is saved. */
+  private stopping = false;
   private progress: UploadProgress | null = null;
   private failures = 0;
   private nextAttempt = 0;
@@ -128,7 +130,7 @@ export class RemoteCopies {
         JSON.parse((await readBounded(copies.path, 16384)).toString('utf8')),
       );
     } catch (error) {
-      // Unreadable state costs a repeated upload, never a local backup.
+      // Never fail the local backups over this: copying is then off until switched on again.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') options.onError(error);
     }
     return copies;
@@ -156,12 +158,16 @@ export class RemoteCopies {
       if (blocked) throw new RemoteSwitchError(blocked);
     }
     // Stop first: off must mean off even when the change cannot be saved.
-    if (!enabled) {
-      this.wanted = false;
-      this.active?.abort.abort();
-      await this.active?.done;
+    this.stopping = !enabled;
+    try {
+      if (!enabled) {
+        this.active?.abort.abort();
+        await this.active?.done;
+      }
+      await this.save({ enabled, failure: null });
+    } finally {
+      this.stopping = false;
     }
-    await this.save({ enabled, failure: null });
     if (enabled) this.retry();
   }
   retry(): void {
@@ -179,7 +185,7 @@ export class RemoteCopies {
 
   /** After a capture, after a device revocation and from the timer; cheap when up to date. */
   trigger(): void {
-    if (this.closed || !this.state.enabled) return;
+    if (this.closed || this.stopping || !this.state.enabled) return;
     if (this.active) {
       this.wanted = true;
       return;

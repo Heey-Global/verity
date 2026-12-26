@@ -289,3 +289,22 @@ it('changes nothing when the switch cannot be saved, but stops uploading', async
   await f.copies.settled();
   expect((await f.copies.status())!.enabled).toBe(true);
 });
+
+it('starts nothing while switching off is under way', async () => {
+  const f = await setup();
+  await f.capture(1, 'one');
+  const online = f.world.token;
+  f.world.token = () => new Promise(() => undefined);
+  await f.copies.setEnabled(true);
+  await vi.waitFor(() => expect(f.token).toHaveBeenCalled());
+  f.world.token = online;
+  // The timer or a finished capture may ask at any moment in between.
+  const off = f.copies.setEnabled(false);
+  const timer = setInterval(() => f.copies.trigger());
+  f.copies.trigger();
+  await off;
+  clearInterval(timer);
+  await f.copies.settled();
+  expect(f.token).toHaveBeenCalledTimes(1);
+  expect(f.server.received).toEqual([]);
+});
