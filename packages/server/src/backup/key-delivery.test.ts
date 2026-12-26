@@ -34,9 +34,11 @@ describe('sealed key evidence', () => {
     expect(await record.covers(generation(3, 'age1pq1current'))).toBe(false);
     // An abandoned setup may reuse the number, never the recipient.
     expect(await record.covers(generation(2, 'age1pq1other'))).toBe(false);
-    await record.revoke();
+    await record.record(generation(3, 'age1pq1next'));
+    expect(await record.covers(current)).toBe(true);
+    await record.revoke(current);
     expect(await record.covers(current)).toBe(false);
-    await writeFile(join(root, 'sealed-key'), '{');
+    await writeFile(join(root, 'sealed-key-2'), '{');
     expect(await record.covers(current)).toBe(false);
   });
 });
@@ -80,7 +82,15 @@ describe('setup offers', () => {
       openRecoveryKey(app, 'offer', sealed.id, sealed.sealedRecoveryKey!),
       commit,
     );
-    expect(commits).toEqual([false, false]);
+    // The key stays exposed when the attempt that sent it in the clear fails.
+    const retried = setup();
+    const again = await retried.begin(app.publicKey);
+    const key = openRecoveryKey(app, 'offer', again.id, again.sealedRecoveryKey!);
+    await expect(
+      retried.confirm(again.id, key, () => Promise.reject(new Error('disk'))),
+    ).rejects.toThrow('disk');
+    await retried.confirm(again.id, { proof: recoveryKeyProof(again.id, key) }, commit);
+    expect(commits).toEqual([false, false, false]);
   });
 });
 

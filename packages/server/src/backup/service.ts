@@ -413,6 +413,7 @@ export class BackupService {
     return this.run(async () => {
       const pending = await this.replacement.load();
       if (pending?.id === id) {
+        if (typeof confirmation === 'string') await this.exposeKey(confirmation);
         await this.resumeReplacement();
         this.escrowSafeKeyAfterCommit();
         return;
@@ -636,19 +637,26 @@ export class BackupService {
       this.preUpdateStarted = null;
     }
   }
+  /** An app from before ADR 0041 just sent this key in the clear. */
+  private async exposeKey(recoveryKey: string): Promise<void> {
+    const pending = await this.replacement.load();
+    for (const state of [
+      await this.state.load(),
+      pending && !pending.complete ? pending.next : undefined,
+    ])
+      if (
+        state &&
+        (await this.sealedKey.covers(state)) &&
+        (await confirmRecoveryKey(recoveryKey, state.host).then(
+          () => true,
+          () => false,
+        ))
+      )
+        await this.sealedKey.revoke(state);
+  }
   async startProbe(recoveryKey: string): Promise<ProbeJob> {
     if (this.closed || !this.probes) throw new Error('Restore probe unavailable');
-    const current = await this.state.load();
-    // An app from before ADR 0041 just sent the current key in the clear.
-    if (
-      current &&
-      (await this.sealedKey.covers(current)) &&
-      (await confirmRecoveryKey(recoveryKey, current.host).then(
-        () => true,
-        () => false,
-      ))
-    )
-      await this.sealedKey.revoke();
+    await this.exposeKey(recoveryKey);
     return this.probes.start(recoveryKey);
   }
   createProbeKey(): { id: string; publicKey: string; expiresAt: number } {

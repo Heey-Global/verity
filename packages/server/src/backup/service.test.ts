@@ -342,6 +342,15 @@ it('commits only after identity confirmation, skips abandoned repositories and s
       replacement.recoveryKey,
     );
     await expect(service!.cancelKeyReplacement()).rejects.toThrow('cannot be cancelled');
+    const evidence = join(root, 'backup-state/sealed-key-3');
+    const sealedEvidence = await readFile(evidence);
+    // Retrying the pending replacement with the key itself exposes it.
+    helper.mockRejectedValueOnce(new Error('temporary publication failure'));
+    await expect(
+      service!.confirmKeyReplacement(replacement.id, replacement.recoveryKey),
+    ).rejects.toThrow('temporary publication failure');
+    await expect(readFile(evidence)).rejects.toThrow('ENOENT');
+    await writeFile(evidence, sealedEvidence);
     await service!.setPolicy({ paused: true, intervalMs: 7200000 });
     await service!.close();
     expect(unsubscribe).toHaveBeenCalledOnce();

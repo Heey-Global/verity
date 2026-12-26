@@ -46,13 +46,13 @@ recording, not against someone who can already break into the live connection.
 ### Evidence
 
 The Server records that a key generation's recovery key only travelled sealed,
-in `backup-state/sealed-key`. The record names the generation and its recipient
+in `backup-state/sealed-key-<generation>`. The record names the generation and its recipient
 and is written before the generation becomes current. It is separate from the
 backup state because older servers refuse unknown fields there.
 
 A generation has no record when an older app set it up, when the key came back
-in the clear, or when it was created before this decision. A restore test that
-sends the current key in the clear removes the record. The Server cannot find out
+in the clear, or when it was created before this decision. Sending the key in the
+clear later, in a retry or a restore test, removes the record. The Server cannot find out
 later how a key travelled, so nothing restores a record except a new key.
 
 Backup status reports the result as `sealedKey`. Local backups do not depend on

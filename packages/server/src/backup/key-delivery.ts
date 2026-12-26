@@ -7,7 +7,6 @@ import type { SealedRecoveryKey } from '@verity/secret-contracts';
 import { readBounded, writeDurable } from './repository.js';
 import type { BackupState } from './state.js';
 
-const FILE = 'sealed-key';
 const recordSchema = z
   .object({
     format: z.literal(1),
@@ -24,14 +23,18 @@ type Generation = Pick<BackupState, 'installationId' | 'keyGeneration'> & {
 /**
  * Evidence that a generation's recovery key only ever travelled sealed (ADR 0041). It is
  * a file of its own because older servers refuse unknown fields in the backup state, and
- * names the recipient, so evidence left by an unfinished setup covers no other key.
+ * names the recipient, so evidence left by an unfinished setup covers no other key. Each
+ * generation has its own, so an unfinished replacement leaves the current one untouched.
  */
 export class SealedKeyRecord {
   constructor(private readonly root: string) {}
+  private path(generation: Generation): string {
+    return join(this.root, `sealed-key-${String(generation.keyGeneration)}`);
+  }
   /** Written before the generation becomes current: a crash leaves evidence without use. */
   async record(generation: Generation): Promise<void> {
     await writeDurable(
-      join(this.root, FILE),
+      this.path(generation),
       Buffer.from(
         JSON.stringify({
           format: 1,
@@ -47,7 +50,7 @@ export class SealedKeyRecord {
   async covers(generation: Generation): Promise<boolean> {
     try {
       const value = recordSchema.parse(
-        JSON.parse((await readBounded(join(this.root, FILE), 8192)).toString('utf8')),
+        JSON.parse((await readBounded(this.path(generation), 8192)).toString('utf8')),
       );
       return (
         value.installationId === generation.installationId &&
@@ -58,8 +61,8 @@ export class SealedKeyRecord {
       return false;
     }
   }
-  async revoke(): Promise<void> {
-    await rm(join(this.root, FILE), { force: true });
+  async revoke(generation: Generation): Promise<void> {
+    await rm(this.path(generation), { force: true });
   }
 }
 

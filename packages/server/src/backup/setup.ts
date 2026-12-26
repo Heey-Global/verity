@@ -83,8 +83,11 @@ export class BackupSetup {
         throw new Error(
           this.replacement ? 'Backups are not configured' : 'Backups are already configured',
         );
-      if (typeof confirmation === 'string') await confirmRecoveryKey(confirmation, candidate.host);
-      else if (
+      if (typeof confirmation === 'string') {
+        await confirmRecoveryKey(confirmation, candidate.host);
+        // The key came back in the clear, which a later retry with a proof cannot undo.
+        candidate.sealed = false;
+      } else if (
         !/^[0-9a-f]{64}$/.test(confirmation.proof) ||
         !timingSafeEqual(
           Buffer.from(confirmation.proof, 'hex'),
@@ -92,8 +95,7 @@ export class BackupSetup {
         )
       )
         throw new Error('Recovery key does not match setup');
-      // A key sent back in the clear no longer counts as sealed, however it was offered.
-      await commit(candidate.host, candidate.sealed && typeof confirmation !== 'string');
+      await commit(candidate.host, candidate.sealed);
       this.pending = undefined;
     } finally {
       this.busy = false;
