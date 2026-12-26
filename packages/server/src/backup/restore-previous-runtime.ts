@@ -1,7 +1,14 @@
 import type { DockerClient } from '../docker.js';
+import { GUARD_COMPONENT, GUARD_LABEL, GUARD_OWNER_LABEL } from '../local-network-guard-spec.js';
 import type { RestoreJob } from './restore-job.js';
 import type { RestorePreviousInstallation } from './restore-promotion.js';
 import { restoreDatabaseResources } from './restore-database-runtime.js';
+
+const DATA_VOLUME = 'verity-data';
+/** The Server creates this container itself and replaces it at any time, so it is neither
+ * kept nor renamed. The rules it wrote stay on the host while it is gone. */
+const isLocalNetworkGuard = (labels: Record<string, string> | undefined): boolean =>
+  labels?.[GUARD_LABEL] === GUARD_COMPONENT && labels[GUARD_OWNER_LABEL] === DATA_VOLUME;
 
 /** Freeze names, restart policies and running intent before touching any previous container. */
 export class RestorePreviousRuntime {
@@ -23,10 +30,11 @@ export class RestorePreviousRuntime {
     const { docker, job, composeProject } = this.options;
     if (!docker.listContainers || !docker.listVolumes)
       throw new Error('Previous installation inspection unavailable');
-    const VOLUMES = ['verity-data', this.options.databaseVolume, 'verity-managed-deployment'];
+    const VOLUMES = [DATA_VOLUME, this.options.databaseVolume, 'verity-managed-deployment'];
     const containers: RestorePreviousInstallation['containers'] = [];
     for (const candidate of await docker.listContainers()) {
       if (candidate.labels?.['verity.restore-job'] === job.id) continue;
+      if (isLocalNetworkGuard(candidate.labels)) continue;
       const inspected = await docker.inspectContainer(candidate.id);
       if (
         candidate.labels?.['com.docker.compose.project'] !== composeProject &&
@@ -107,6 +115,14 @@ export class RestorePreviousRuntime {
           .names?.includes(this.archive(index))
       )
         await docker.renameContainer!(container.id, this.archive(index));
+    }
+    // Only now: a running Server would create it again and keep the data volume in use.
+    for (const container of await docker.listContainers!()) {
+      if (!isLocalNetworkGuard(container.labels)) continue;
+      signal?.throwIfAborted();
+      if ((await docker.inspectContainer(container.id)).running)
+        await docker.stopContainer(container.id);
+      await docker.removeContainer(container.id);
     }
   }
 

@@ -112,6 +112,17 @@ it('says that the local network is open when the block is missing', async () => 
   expect(screen.queryByText('Protected')).toBeNull();
 });
 
+it('does not call the internet open while the sandbox state is unknown', async () => {
+  await render(
+    <ProjectDestinations
+      client={clientFor(policy({ protection: 'unavailable', sandboxProtection: 'unknown' }))}
+      projectId="p1"
+    />,
+  );
+  expect(await screen.findByText('Unknown')).toBeTruthy();
+  expect(screen.queryByText('Open')).toBeNull();
+});
+
 it('leaves the status of full network protection unchanged', async () => {
   await render(
     <ProjectDestinations

@@ -332,3 +332,26 @@ it('admits nothing for a blocked host, even when a live grant for it survived', 
   await f.admission.refresh();
   expect(f.admission.admitted(host)).toBeUndefined();
 });
+
+// Both kinds of rule share one list. A local one the fence refuses would close every
+// approved internet host of the project, and nothing would name the rule as the reason.
+it('admits internet rules next to rules for local devices', async () => {
+  const f = fixture();
+  const rule = (id: string, host: string) => ({
+    id,
+    target: { host, protocol: 'tcp' as const, port: 445 },
+    approvedBy: 'manager',
+    approvedAt: 0,
+    expiresAt: null,
+  });
+  f.setPolicy({
+    revision: 1,
+    requests: {},
+    grants: [rule('nas', '100.101.20.7'), rule('lan', 'fd77::10'), rule('public', '8.8.4.4')],
+  });
+  await f.admission.prepare();
+  await f.admission.refresh();
+  const script = f.dependencies.apply.mock.calls.map(([text]) => text).join('\n');
+  expect(script).toContain('8.8.4.4');
+  expect(script).not.toContain('100.101.20.7');
+});

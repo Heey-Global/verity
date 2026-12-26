@@ -1,4 +1,6 @@
+import { isIP } from 'node:net';
 import type { EgressGrant, EgressPolicy, EgressTarget, ProjectEgressStore } from '@verity/store';
+import { isPublicEgressTarget } from './project-egress-policy.js';
 import {
   ProjectEgressFence,
   type ProjectFenceBinding,
@@ -41,6 +43,9 @@ export function createProjectEgressAdmission(options: {
     ...grants.flatMap((grant) => {
       if (grant.id.startsWith('system:') || grant.expiredAt !== undefined) return [];
       if (blockedHosts?.[grant.target.host]) return [];
+      // Rules for local devices share this list but belong to the local network guard. The
+      // fence never admits them, and one it refuses would close the whole project.
+      if (isIP(grant.target.host) !== 0 && !isPublicEgressTarget(grant.target)) return [];
       if (grant.lifetime === undefined) return [grant];
       return grant.lifetime.sandboxGeneration === binding.generation
         ? [{ ...grant, expiresAt: null }]

@@ -31,7 +31,19 @@ export function NetworkProtectionStatus({ policy }: { policy: ProjectEgressPolic
           <Row
             title="Internet"
             leading={{ icon: 'globe' }}
-            trailing={<StatusDot intent="optional" label="Open" />}
+            trailing={
+              // Open is a statement about the running sandbox, never a guess about it.
+              <StatusDot
+                intent={policy.sandboxProtection === 'open' ? 'optional' : 'unknown'}
+                label={
+                  policy.sandboxProtection === 'open'
+                    ? 'Open'
+                    : policy.sandboxProtection === 'stopped'
+                      ? 'Stopped'
+                      : 'Unknown'
+                }
+              />
+            }
           />
         </SettingsListPanel>
         <Text variant="subtitle" tone={enforced ? 'muted' : 'attention'}>
