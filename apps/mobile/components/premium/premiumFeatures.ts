@@ -19,6 +19,16 @@ export const premiumFeatures = [
     icon: 'wifi',
   },
   {
+    id: 'backup',
+    name: 'Verity Backup',
+    description: 'Remote copy only you can open',
+    pitch: 'A remote backup only you can open',
+    offSubtitle: null,
+    // Switched on in the Backup settings; hidden until Uplink grants it.
+    settingsKey: null,
+    icon: 'cloud',
+  },
+  {
     id: 'teams',
     name: 'Teams',
     description: 'Shared projects and sessions',

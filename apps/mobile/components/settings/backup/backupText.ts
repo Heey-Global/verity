@@ -114,6 +114,55 @@ export function backupAlertText(code: string): { title: string; message: string 
   }
 }
 
+/** Why copying to Verity Backup fails, and what the operator can do about it. */
+export function remoteFailureText(failure: { code: string; since: number }): {
+  title: string;
+  message: string;
+  action: 'retry' | 'new-key';
+} {
+  const since = formatBackupTime(failure.since, Date.now(), { inline: true });
+  switch (failure.code) {
+    case 'unreachable':
+      return {
+        title: 'Uplink not reachable',
+        message: `No connection since ${since}. The server keeps trying and then uploads the newest backup.`,
+        action: 'retry',
+      };
+    case 'insecure-transport':
+      return {
+        title: 'No secure connection',
+        message:
+          'The connection to Uplink was not quantum-safe, so nothing was sent. A proxy or firewall in between can cause this.',
+        action: 'retry',
+      };
+    case 'not-entitled':
+      return {
+        title: 'Not included in your subscription',
+        message: 'New backups stay on this server only. Check your subscription in Verity Premium.',
+        action: 'retry',
+      };
+    case 'quota-exceeded':
+      return {
+        title: 'Verity Backup is full',
+        message: 'New backups stay on this server only until space is free again.',
+        action: 'retry',
+      };
+    case 'new-key-required':
+    case 'not-post-quantum':
+      return {
+        title: 'New recovery key needed',
+        message: 'The current key is not safe enough for a remote copy. Nothing was sent.',
+        action: 'new-key',
+      };
+    default:
+      return {
+        title: 'Upload failed',
+        message: `Not copied since ${since}. The server keeps trying. If this stays, check the server log.`,
+        action: 'retry',
+      };
+  }
+}
+
 /** The Settings row: one line under the title and a status tag. */
 export function backupRowSummary(
   status: BackupStatus,
@@ -137,7 +186,7 @@ export function backupRowSummary(
         : status.paused || status.attempt?.failure || status.manual
           ? 'No successful backup yet'
           : 'First backup starts shortly';
-  if (status.alerts.length > 0)
+  if (status.alerts.length > 0 || (status.remote?.enabled && status.remote.failure))
     return { subtitle, status: { intent: 'needsSetup', label: 'Needs attention' } };
   if (status.paused === true) return { subtitle, status: { intent: 'optional', label: 'Paused' } };
   return { subtitle, status: { intent: 'ready', label: 'On' } };

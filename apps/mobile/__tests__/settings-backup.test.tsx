@@ -49,6 +49,7 @@ jest.mock('expo-file-system', () => ({
 import BackupScreen from '../app/settings/backup';
 import BackupNewKeyScreen from '../app/settings/backup-new-key';
 import BackupOptionsScreen from '../app/settings/backup-options';
+import BackupRemoteScreen from '../app/settings/backup-remote';
 import BackupTestScreen from '../app/settings/backup-test';
 import {
   backupAlertText,
@@ -98,7 +99,9 @@ function job(overrides: Partial<BackupProbeJob> = {}): BackupProbeJob {
   };
 }
 
-function backupClient(overrides: Partial<Record<keyof VerityClient, jest.Mock>> = {}) {
+function backupClient(
+  overrides: Partial<Record<Exclude<keyof VerityClient, 'backupRemote'>, jest.Mock>> = {},
+) {
   const client = {
     getBackupStatus: jest.fn().mockResolvedValue(configured()),
     beginBackupSetup: jest.fn().mockResolvedValue(OFFER),
@@ -111,6 +114,10 @@ function backupClient(overrides: Partial<Record<keyof VerityClient, jest.Mock>> 
     startBackupProbe: jest.fn().mockResolvedValue(job()),
     getBackupProbe: jest.fn().mockResolvedValue(job()),
     cancelBackupProbe: jest.fn().mockResolvedValue(job({ status: 'cancelling' })),
+    backupRemote: {
+      setEnabled: jest.fn().mockResolvedValue(undefined),
+      retry: jest.fn().mockResolvedValue(undefined),
+    },
     ...overrides,
   };
   mockCreateVerityClient.mockReturnValue(client as unknown as VerityClient);
@@ -135,7 +142,8 @@ describe('backup setup', () => {
         .mockResolvedValue({ available: true, configured: false, alerts: [] }),
     });
     await render(<BackupScreen />);
-    expect(await screen.findByText('Stored on this server')).toBeOnTheScreen();
+    expect(await screen.findByText('This server')).toBeOnTheScreen();
+    expect(screen.queryByText('Verity Backup')).toBeNull();
     await fireEvent.press(screen.getByText('Set up backup'));
     expect(await screen.findByText(KEY)).toBeOnTheScreen();
     expect(screen.queryByText(/QR code/)).toBeNull();
@@ -146,7 +154,7 @@ describe('backup setup', () => {
     expect(await screen.findByText('First backup running')).toBeOnTheScreen();
     expect(screen.queryByText(KEY)).toBeNull();
     await fireEvent.press(screen.getByText('Done'));
-    expect(await screen.findByText('Last backup')).toBeOnTheScreen();
+    expect(await screen.findByText('Last full backup')).toBeOnTheScreen();
     expect(client.cancelBackupSetup).not.toHaveBeenCalled();
   });
 
@@ -796,4 +804,114 @@ it('reports processing without claiming an unpublished backup was saved', async 
   expect(await screen.findByText('Processed for direct storage')).toBeOnTheScreen();
   expect(screen.queryByText(/saved directly/i)).toBeNull();
   expect(screen.queryByText('Added to repository')).toBeNull();
+});
+
+describe('Verity Backup', () => {
+  type Remote = NonNullable<Extract<BackupStatus, { available: true }>['remote']>;
+  const remote = (overrides: Partial<Remote> = {}): Remote => ({
+    enabled: false,
+    blocked: null,
+    lastCopy: null,
+    uploading: null,
+    failure: null,
+    ...overrides,
+  });
+  const withRemote = (overrides: Partial<Remote> = {}) =>
+    backupClient({
+      getBackupStatus: jest.fn().mockResolvedValue(configured({ remote: remote(overrides) })),
+    });
+
+  it('is not mentioned without the entitlement', async () => {
+    backupClient();
+    await render(<BackupScreen />);
+    expect(await screen.findByRole('switch', { name: 'This server' })).toBeDisabled();
+    expect(screen.queryByText('Verity Backup')).toBeNull();
+  });
+
+  it('explains itself before it is switched on', async () => {
+    const client = withRemote();
+    await render(<BackupScreen />);
+    await fireEvent.press(await screen.findByRole('switch', { name: 'Verity Backup' }));
+    expect(mockPush).toHaveBeenCalledWith('/settings/backup-remote');
+    expect(client.backupRemote.setEnabled).not.toHaveBeenCalled();
+  });
+
+  it('turns on and returns when nothing blocks it', async () => {
+    const client = withRemote();
+    await render(<BackupRemoteScreen />);
+    expect(await screen.findByText('Size, number and time of uploads')).toBeOnTheScreen();
+    expect(screen.queryByText('Keep your old key')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Turn on Verity Backup' }));
+    await waitFor(() => expect(mockBack).toHaveBeenCalled());
+    expect(client.backupRemote.setEnabled).toHaveBeenCalledWith(true);
+  });
+
+  // Only people whose key predates sealed transfers may ever see this step.
+  it('asks for a new recovery key only when the server says so', async () => {
+    withRemote({ blocked: 'new-key-required' });
+    await render(<BackupRemoteScreen />);
+    expect(await screen.findByText('Keep your old key')).toBeOnTheScreen();
+    expect(screen.queryByText('Turn on Verity Backup')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Create new recovery key' }));
+    expect(mockPush).toHaveBeenCalledWith('/settings/backup-new-key');
+  });
+
+  it('does not offer a new key where the server could not make a safe one', async () => {
+    withRemote({ blocked: 'server-update-required' });
+    await render(<BackupRemoteScreen />);
+    expect(await screen.findByText('Server preparation needed')).toBeOnTheScreen();
+    expect(screen.queryByText('Create new recovery key')).toBeNull();
+  });
+
+  it('shows the upload, then the copy, and confirms before turning off', async () => {
+    const client = withRemote({
+      enabled: true,
+      uploading: { uploadedBytes: 1_200_000_000, totalBytes: 3_400_000_000 },
+    });
+    const { unmount } = await render(<BackupScreen />);
+    expect(await screen.findByText('Uploading')).toBeOnTheScreen();
+    expect(screen.getByText(/ of /)).toBeOnTheScreen();
+    await unmount();
+    client.getBackupStatus.mockResolvedValue(
+      configured({
+        remote: remote({ enabled: true, lastCopy: { at: Date.now(), usedBytes: 18_600_000_000 } }),
+      }),
+    );
+    await render(<BackupScreen />);
+    expect(await screen.findByText(/ used$/)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('switch', { name: 'Verity Backup' }));
+    expect(client.backupRemote.setEnabled).not.toHaveBeenCalled();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Turn off' }));
+    await waitFor(() => expect(client.backupRemote.setEnabled).toHaveBeenCalledWith(false));
+  });
+
+  it('says that local backups still work when copying fails, and retries on request', async () => {
+    const client = withRemote({
+      enabled: true,
+      failure: { code: 'unreachable', since: Date.now() - HOUR },
+    });
+    await render(<BackupScreen />);
+    expect(await screen.findByText('Backups on this server still work')).toBeOnTheScreen();
+    expect(screen.getByText('Uplink not reachable')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Try now' }));
+    expect(client.backupRemote.retry).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])('is chosen during setup (wanted=%s)', async (wanted) => {
+    const client = backupClient({
+      getBackupStatus: jest.fn().mockResolvedValue({
+        available: true,
+        configured: false,
+        alerts: [],
+        remote: remote(),
+      }),
+    });
+    await render(<BackupScreen />);
+    const toggle = await screen.findByRole('switch', { name: 'Verity Backup' });
+    if (!wanted) await fireEvent.press(toggle);
+    await fireEvent.press(screen.getByText('Set up backup'));
+    await fireEvent.press(await screen.findByText('I saved it, turn on backup'));
+    expect(await screen.findByText('Backup activated')).toBeOnTheScreen();
+    expect(client.backupRemote.setEnabled.mock.calls).toEqual(wanted ? [[true]] : []);
+  });
 });

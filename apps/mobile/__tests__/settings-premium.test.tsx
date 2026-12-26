@@ -11,6 +11,7 @@ import {
   makeClient,
   makeSettings,
   mockCreateVerityClient,
+  mockPush,
   resetSettingsHarness,
 } from './support/settingsHarness';
 
@@ -190,4 +191,28 @@ it('asks Uplink again for the subscription rights from the Uplink card', async (
     await screen.findByLabelText('Check the Uplink connection and subscription rights'),
   );
   await waitFor(() => expect(client.checkUplinkEntitlements).toHaveBeenCalledTimes(1));
+});
+
+it('mentions Verity Backup only once Uplink grants it and links to its switch', async () => {
+  const { client } = clientWithKey(true);
+  const { unmount } = await render(<PremiumScreen />);
+  expect(await screen.findByLabelText(/^Remote access(,|$)/)).toBeOnTheScreen();
+  expect(screen.queryByText('Verity Backup')).toBeNull();
+  await unmount();
+  client.getUplinkDiagnostics = jest.fn().mockResolvedValue({
+    ...diagnostics(),
+    features: { ...diagnostics().features, backup: { granted: true } },
+  });
+  client.getBackupStatus = jest
+    .fn()
+    .mockResolvedValue({
+      available: true,
+      configured: true,
+      alerts: [],
+      remote: { enabled: false },
+    });
+  await render(<PremiumScreen />);
+  expect(await screen.findByText('Set up')).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: /^Verity Backup/ }));
+  expect(mockPush).toHaveBeenCalledWith('/settings/backup');
 });

@@ -374,6 +374,7 @@ function HydratedRoot() {
               <Stack.Screen name="settings/backup" options={{ title: 'Backup' }} />
               <Stack.Screen name="settings/backup-test" options={{ title: 'Test restore' }} />
               <Stack.Screen name="settings/backup-options" options={{ title: 'Options' }} />
+              <Stack.Screen name="settings/backup-remote" options={{ title: 'Verity Backup' }} />
               <Stack.Screen
                 name="settings/backup-new-key"
                 options={{ title: 'New recovery key' }}
