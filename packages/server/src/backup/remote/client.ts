@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Agent, request as httpsRequest } from 'node:https';
+import { setTimeout } from 'node:timers/promises';
 import {
   MAX_REMOTE_CATALOG_BYTES,
   MAX_REMOTE_OBJECT_BYTES,
@@ -17,6 +18,8 @@ import {
 } from './contract.js';
 
 export const UPLOAD_CONCURRENCY = 4;
+/** With waits of 1 and 4 seconds in between. */
+const ATTEMPTS = 3;
 const REQUEST_TIMEOUT_MS = 2 * 60 * 1000;
 const MAX_JSON_BYTES = 4 * 1024 * 1024;
 const TOKEN_MARGIN_MS = 60 * 1000;
@@ -30,8 +33,9 @@ export interface RemoteBackupGrant {
 export interface RemoteBackupClientOptions {
   repositoryId: string;
   grant: (signal: AbortSignal) => Promise<RemoteBackupGrant>;
-  /** A private CA, for tests. */
+  /** A private CA and a shorter wait, for tests. */
   ca?: string | Buffer;
+  retryDelayMs?: number;
 }
 
 interface Answer {
@@ -150,12 +154,30 @@ export class RemoteBackupClient {
     let refused: string | undefined;
     for (let attempt = 0; ; attempt++) {
       const grant = await this.grant(signal, refused);
-      const answer = await this.exchange(grant, method, path, signal, body, limit, type);
+      const answer = await this.persist(signal, () =>
+        this.exchange(grant, method, path, signal, body, limit, type),
+      );
       if (answer.status >= 200 && answer.status < 300) return answer;
       const code = remoteErrorCode(parseJson(answer.body), answer.status);
       // A token can lapse during a long upload; the next one settles whether it is more.
       if (code !== 'unauthorized' || attempt > 0) throw new RemoteBackupError(code);
       refused = grant.token;
+    }
+  }
+
+  /** Every request can be repeated, so one lost connection does not end a long upload. */
+  private async persist(signal: AbortSignal, exchange: () => Promise<Answer>): Promise<Answer> {
+    for (let attempt = 1; ; attempt++) {
+      const answer = await exchange().catch((error: unknown) => {
+        const lost = error instanceof RemoteBackupError && error.code === 'unreachable';
+        if (!lost || attempt >= ATTEMPTS) throw error;
+        return undefined;
+      });
+      if (answer && (![429, 502, 503, 504].includes(answer.status) || attempt >= ATTEMPTS))
+        return answer;
+      await setTimeout((this.options.retryDelayMs ?? 1000) * 4 ** (attempt - 1), undefined, {
+        signal,
+      });
     }
   }
 

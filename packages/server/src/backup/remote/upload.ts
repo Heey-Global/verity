@@ -3,12 +3,7 @@ import { sealMetadata, type BackupHostKeys } from '../crypto.js';
 import { digest } from '../compact-format.js';
 import { sealCatalog, type RemoteCatalog } from './catalog.js';
 import { UPLOAD_CONCURRENCY, type RemoteBackupClient } from './client.js';
-import {
-  MISSING_BATCH,
-  REFERENCES_PER_PART,
-  RemoteBackupError,
-  type CommitAnswer,
-} from './contract.js';
+import { MISSING_BATCH, REFERENCES_PER_PART, type CommitAnswer } from './contract.js';
 import { assertPostQuantumEnvelope } from './envelope.js';
 import type { LocalSnapshot, RemoteSource } from './source.js';
 
@@ -142,14 +137,7 @@ async function finish(
   await client.putCatalog(entry, catalog, signal);
   const request = { type, parts, objects: ids.length / 32, catalogDigest: digest(catalog) };
   signal.throwIfAborted();
-  let answer: CommitAnswer;
-  try {
-    answer = await client.commit(entry, request, signal);
-  } catch (error) {
-    // The commit may have arrived although its answer did not; repeating it is safe.
-    if (!(error instanceof RemoteBackupError) || error.code !== 'unreachable') throw error;
-    answer = await client.commit(entry, request, signal);
-  }
+  const answer = await client.commit(entry, request, signal);
   return { ...answer, entry, filesDigest: filesDigest(files) };
 }
 

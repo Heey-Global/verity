@@ -110,6 +110,9 @@ deletion request; ending the service is an account operation.
 
 ## Errors
 
+Every request can be repeated safely. The installation repeats one up to twice after a lost
+connection or a 429, 502, 503 or 504, before the reaction below applies.
+
 Errors are `{ code }` with a matching HTTP status. Unknown members are ignored.
 
 | Code                    | Status | Installation's reaction                       |

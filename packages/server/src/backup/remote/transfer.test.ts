@@ -97,6 +97,20 @@ describe('remote backup transfer', () => {
     }
   });
 
+  it('survives single lost connections anywhere in an upload', async () => {
+    const f = await fixture();
+    await f.capture(1, 'content');
+    // Every request fails once before it arrives and once after it took effect.
+    const seen = new Map<string, number>();
+    f.server.intercept((line) => {
+      const count = (seen.get(line) ?? 0) + 1;
+      seen.set(line, count);
+      return count === 1 ? 'drop-before' : count === 2 ? 'drop-after' : undefined;
+    });
+    const { entry } = await f.upload();
+    expect((await f.client.repository(signal)).entries.map(({ id }) => id)).toEqual([entry]);
+  });
+
   it('reports an exact total at the end and sends nothing after a failure', async () => {
     const f = await fixture();
     await f.capture(1, 'content');
@@ -109,7 +123,7 @@ describe('remote backup transfer', () => {
     // The block goes first, then the pages.
     let objects = 0;
     f.server.intercept((line) =>
-      line.includes('PUT ') && line.includes('/objects/') && ++objects === 2
+      line.includes('PUT ') && line.includes('/objects/') && ++objects >= 2
         ? 'drop-before'
         : undefined,
     );

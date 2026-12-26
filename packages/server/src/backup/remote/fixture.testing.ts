@@ -81,6 +81,7 @@ export async function fixture(options: { hybrid?: boolean; ecdhCurve?: string } 
   const client = new RemoteBackupClient({
     repositoryId: randomBytes(16).toString('hex'),
     ca: cert,
+    retryDelayMs: 1,
     grant: () =>
       Promise.resolve({
         origin: server.origin,
