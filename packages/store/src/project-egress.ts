@@ -271,9 +271,7 @@ export class ProjectEgressStore {
       .select(['p.id', 'e.state'])
       .where('p.id', 'in', [...projectIds])
       .execute();
-    return new Map(
-      rows.map((row) => [row.id, (row.state as EgressPolicy | null) ?? emptyPolicy()]),
-    );
+    return new Map(rows.map((row) => [row.id, row.state ?? emptyPolicy()]));
   }
   /** Trusted host admission path; never exposed to a user route. Call again
    * immediately before admission; this read never renews grants.

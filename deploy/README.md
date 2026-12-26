@@ -585,6 +585,10 @@ Project sandboxes need an approval before they reach the local network, a VPN or
 ([ADR 0043](../docs/adr/0043-local-network-approvals.md)). The Server runs the container
 `verity-local-network-guard` for this and keeps it up to date. It needs no setup.
 
+On a host without systemd-resolved, restart that container after replacing
+`/etc/resolv.conf`. Image builds, and with Docker before 26 also sandboxes, otherwise cannot
+reach the new name servers.
+
 After going back to a Server release without this feature, remove what the guard left behind.
 Otherwise its last rules stay in force, and that release cannot change them:
 
