@@ -241,6 +241,12 @@ function BackupView({ client }: { client: VerityClient }) {
           remote={canOffer ? { value: remoteWanted, disabled: busy } : undefined}
           onRemoteChange={setRemoteWanted}
         />
+        {canOffer && remoteWanted ? (
+          <Text variant="footnote" tone="faint">
+            Verity Backup cannot read your data. Uplink sees only the size, number and time of
+            uploads, your subscription and your server address.
+          </Text>
+        ) : null}
       </SettingsScaffold>
     );
 

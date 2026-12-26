@@ -909,6 +909,8 @@ describe('Verity Backup', () => {
     await render(<BackupScreen />);
     const toggle = await screen.findByRole('switch', { name: 'Verity Backup' });
     if (!wanted) await fireEvent.press(toggle);
+    // Nobody starts uploading without having been told what the service can see.
+    expect(screen.queryAllByText(/Uplink sees only the size/)).toHaveLength(wanted ? 1 : 0);
     await fireEvent.press(screen.getByText('Set up backup'));
     await fireEvent.press(await screen.findByText('I saved it, turn on backup'));
     expect(await screen.findByText('Backup activated')).toBeOnTheScreen();
