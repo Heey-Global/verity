@@ -268,7 +268,7 @@ def main():
     topology()
     print('docker', start_docker(), flush=True)
     run(f"docker import {HERE / 'probe.tar'} probe:local")
-    run(f"docker import -c 'ENV PATH=/usr/sbin:/usr/bin:/sbin:/bin' {HERE / 'guard.tar'} {SPEC['image']}")
+    run(f"docker import -c 'ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' {HERE / 'guard.tar'} {SPEC['image']}")
     bridge, (gateway, *_) = network('project')
     bridge6, gateways6 = network('project-v6', ipv6=True)
     build, _ = network('build')

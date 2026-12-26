@@ -83,6 +83,18 @@ describe('local network rules', () => {
     expect(set(rules, 'allowed4')).not.toContain('elements');
   });
 
+  // The Server image has no /etc/protocols. Reading only names there would block devices
+  // without ever showing the card that allows them.
+  it('reads protocols that nft lists by number', () => {
+    const listed = (protocol: unknown) =>
+      parseRefusedAttempts({
+        nftables: [
+          { set: { elem: [{ elem: { val: { concat: ['br-a', '10.0.0.1', protocol, 53] } } }] } },
+        ],
+      }).map((entry) => entry.protocol);
+    expect([listed(6), listed(17), listed(1)]).toEqual([['tcp'], ['udp'], []]);
+  });
+
   // Without this, a configured VPN resolver would cost sandboxes all name resolution.
   it('lets each kind of network reach its own configured name servers', () => {
     const rules = localNetworkRules(

@@ -206,6 +206,14 @@ table inet ${LOCAL_NETWORK_TABLE} {
 `;
 }
 
+/** nft names protocols from /etc/protocols, which a slim image lacks; it then prints numbers. */
+const PROTOCOLS = new Map<unknown, 'tcp' | 'udp'>([
+  ['tcp', 'tcp'],
+  ['udp', 'udp'],
+  [6, 'tcp'],
+  [17, 'udp'],
+]);
+
 /** Read `nft -j list set` output. Unknown shapes are skipped: a report is never authority. */
 export function parseRefusedAttempts(output: unknown): LocalNetworkAttempt[] {
   if (!isRecord(output) || !Array.isArray(output.nftables)) return [];
@@ -217,13 +225,9 @@ export function parseRefusedAttempts(output: unknown): LocalNetworkAttempt[] {
       const wrapped = isRecord(item) && isRecord(item.elem) ? item.elem.val : item;
       const parts = isRecord(wrapped) ? wrapped.concat : undefined;
       if (!Array.isArray(parts)) continue;
-      const [bridge, address, protocol, port] = parts as unknown[];
-      if (
-        isBridge(bridge) &&
-        isAddress(address) &&
-        (protocol === 'tcp' || protocol === 'udp') &&
-        isPort(port)
-      )
+      const [bridge, address, listed, port] = parts as unknown[];
+      const protocol = PROTOCOLS.get(listed);
+      if (isBridge(bridge) && isAddress(address) && protocol !== undefined && isPort(port))
         attempts.push({ bridge, address, protocol, port });
     }
   }
