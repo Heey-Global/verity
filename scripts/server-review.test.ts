@@ -2,7 +2,7 @@
 // fake Verity server, for both the repository seed and the toolkit copy.
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer, type ServerResponse } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -78,7 +78,7 @@ async function fixture(handler: Handler) {
   });
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('missing address');
-  const run = (script: string, args: string[]) =>
+  const run = (script: string, args: string[], env: Record<string, string> = {}) =>
     new Promise<{ code: number | null; stdout: string; stderr: string }>((done, reject) => {
       const child = spawn('bash', [resolve(REPO, script), ...args], {
         cwd: root,
@@ -92,6 +92,7 @@ async function fixture(handler: Handler) {
           VERITY_GH_BROKER_CAPABILITY_FILE: capability,
           VERITY_SESSION_ID: 's1',
           VERITY_SERVER_REVIEW_POLL_SECONDS: '0',
+          ...env,
         },
       });
       let stdout = '';
@@ -102,7 +103,7 @@ async function fixture(handler: Handler) {
       child.on('close', (code) => done({ code, stdout, stderr }));
       child.stdin.end();
     });
-  return { root, head, calls, run };
+  return { root, head, calls, git, run };
 }
 
 const review = (head: string, state: string, findings: unknown[] = []) => ({
@@ -241,6 +242,39 @@ describe.each(ROOTS)('server review (%s)', (bin) => {
     expect(result.code).toBe(1);
     expect(result.stderr).toContain('reviewing in this sandbox instead');
     expect(result.stderr).toContain('cannot resolve comparison with origin/main');
+  });
+
+  // The Server would pin the session's own branch and answer for the wrong repository.
+  it('reviews another repository of the session in this sandbox without asking the server', async () => {
+    const session = await fixture(json(500, {}));
+    const other = await fixture(json(409, { error: 'The branch has no change.' }));
+    const env = { VERITY_SESSION_WORKTREE: session.root };
+    const run = await other.run(`${bin}/verity-code-review`, ['run'], env);
+    expect(run.stderr).toContain("only the project's own repository");
+    // No origin/main here: proof that the sandbox's own review took over.
+    expect(run.stderr).toContain('cannot resolve comparison with origin/main');
+    // A record of an earlier server review must not send the mark to the server.
+    mkdirSync(join(other.root, '.agents'), { recursive: true });
+    writeFileSync(join(other.root, '.agents/.last-server-review'), `r1 ${other.head}\n`);
+    const mark = await other.run(`${bin}/verity-code-review`, ['mark'], env);
+    expect(mark.stderr).toContain('no completed review in this checkout');
+    expect(other.calls).toEqual([]);
+  });
+
+  // The review lock holds this clone's pushes: only the Server's receipt clears them.
+  it('keeps the session repository with the server, from any of its worktrees', async () => {
+    const f = await fixture(json(409, { error: 'The branch has no change to review.' }));
+    const linked = join(f.root, 'linked');
+    f.git('worktree', 'add', '-q', '-b', 'feat/y', linked);
+    for (const worktree of [f.root, linked, join(f.root, 'missing')]) {
+      const result = await f.run(`${bin}/verity-code-review`, ['run'], {
+        VERITY_SESSION_WORKTREE: worktree,
+      });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain('no change to review');
+      expect(result.stderr).not.toContain('reviewing in this sandbox instead');
+    }
+    expect(f.calls).toHaveLength(3);
   });
 
   it('rejects a mistyped option or an unquoted reason instead of sending no triage', async () => {

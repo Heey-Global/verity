@@ -6,8 +6,8 @@
 #
 # The Server pins the branch, runs the review in containers of its own and keeps
 # the receipt; this only starts it, waits for it and reports the triage.
-# Exits 3 when this server offers no review, so `verity-code-review` falls back
-# to the review in this sandbox.
+# Exits 3 when this server offers no review, or none for this repository, so
+# `verity-code-review` falls back to the review in this sandbox.
 
 set -euo pipefail
 
@@ -30,6 +30,17 @@ unavailable() {
   [ "$COMMAND" != run ] || rm -f "$RECORD"
   exit 3
 }
+
+# The Server reviews the session worktree, so the project's own repository only.
+# Any other repository opened in the session is a clone of its own: asked about it,
+# the Server would answer for the wrong branch. The review lock does not cover
+# those repositories either. Another worktree of the session's clone stays with
+# the Server, and so does a checkout whose session worktree cannot be read.
+git_common_dir() { git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null; }
+if session_git=$(git_common_dir "${VERITY_SESSION_WORKTREE:-$REPO_ROOT}") &&
+  checkout_git=$(git_common_dir "$REPO_ROOT") && [ "$session_git" != "$checkout_git" ]; then
+  unavailable "the server reviews only the project's own repository"
+fi
 
 url="${VERITY_PROJECT_REVIEW_URL:-}"
 session_id="${VERITY_SESSION_ID:-}"
