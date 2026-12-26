@@ -355,6 +355,18 @@ Keep signing jobs in `.github/workflows/release.yml`: installed Servers trust
 that workflow's Fulcio certificate identity. Moving it requires a separate trust
 migration, not just a workflow rename.
 
+## Release titles and "Latest"
+
+Every GitHub release is titled exactly like its tag, for example
+`mobile-v1.103.0`. Release Please names component releases `mobile: v1.103.0`,
+so the publishing step sets the title.
+
+Only a Server release approved for production is marked "Latest". The last step
+of the Server promotion sets the badge together with the stable status, after
+the promotion has refused versions older than the current stable channel. Every
+other publication passes `--latest=false`: without it, GitHub would move the
+badge to any new stable mobile or website release.
+
 ## Website delivery
 
 A website release publishes `verity-website:vX.Y.Z` after its smoke test. Deployment
