@@ -1,4 +1,8 @@
-import { refreshStep } from './project-egress-refresh-step.js';
+import {
+  EgressDockerReadError,
+  EgressDockerReadTimeoutError,
+} from './project-egress-docker-read.js';
+import { RefreshStepError, refreshStep } from './project-egress-refresh-step.js';
 import { ProjectEgressHealthError, ProjectEgressHostRefusal } from './project-egress-health.js';
 import { ProjectEgressInventoryError } from './project-egress-inventory-error.js';
 import {
@@ -9,6 +13,17 @@ import {
 } from './project-egress-transport.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
+
+// Only a read failure before a confirmed revocation can be replayed. Never
+// unwrap aggregates: they can include a failed containment operation.
+function temporaryAttachmentFailure(error: unknown): boolean {
+  if (!(error instanceof RefreshStepError) || error.step !== 'docker-attachment-inspection')
+    return false;
+  return (
+    error.cause instanceof EgressDockerReadTimeoutError ||
+    (error.cause instanceof EgressDockerReadError && [502, 503, 504].includes(error.cause.status))
+  );
+}
 
 const identity = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/u);
 const objectId = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -853,7 +868,9 @@ export class ProjectEgressHost {
               }
               directContained = true;
               throw new ProjectEgressHostRefusal(
-                'direct_refresh_failed',
+                temporaryAttachmentFailure(error)
+                  ? 'direct_refresh_transient'
+                  : 'direct_refresh_failed',
                 'Direct refresh failed',
                 error,
               );

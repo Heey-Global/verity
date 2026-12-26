@@ -34,11 +34,13 @@ export class ProjectEgressLifecycle {
       identity: { ...identity },
     };
     this.renewals.set(identity.projectId, state);
-    const tick = async () => {
+    const active = () => this.renewals.get(identity.projectId) === state && !this.closed;
+    const tick = async (initial = false) => {
       if (this.renewals.get(identity.projectId) !== state || this.closed) return;
       const started = performance.now();
       try {
-        await this.refreshDirect(identity);
+        if (initial) await this.initialRefresh(identity, active);
+        else await this.refreshDirect(identity);
       } catch (error) {
         if (this.renewals.get(identity.projectId) === state) {
           this.stopRenewal(identity);
@@ -55,7 +57,45 @@ export class ProjectEgressLifecycle {
       );
       state.timer.unref();
     };
-    await tick();
+    await tick(true);
+  }
+  private async initialRefresh(
+    identity: SandboxGenerationRef,
+    active: () => boolean,
+  ): Promise<void> {
+    // Limit extra startup time, including the serialized binding read and
+    // refresh itself. Normal lease renewals must still fail closed immediately.
+    let deadline: number | undefined;
+    for (const delay of [100, 300, 0]) {
+      try {
+        await this.refreshDirect(identity, deadline);
+        if (!active()) throw new Error('Direct admission superseded');
+        return;
+      } catch (error) {
+        if (
+          !delay ||
+          !active() ||
+          !(error instanceof ProjectEgressHealthError) ||
+          error.operation !== 'refresh-direct' ||
+          error.httpStatus !== 409 ||
+          error.hostReason !== 'direct_refresh_transient' ||
+          error.outcomeUnknown ||
+          error.rejectedBeforeDispatch
+        )
+          throw error;
+        deadline ??= performance.now() + 5000;
+        if (performance.now() + delay >= deadline) throw error;
+        await new Promise<void>((resolve) => setTimeout(resolve, delay));
+        if (!active() || performance.now() >= deadline) throw error;
+        const binding = await this.current(identity.projectId, deadline);
+        if (
+          !active() ||
+          binding?.generation !== identity.containerGeneration ||
+          performance.now() >= deadline
+        )
+          throw error;
+      }
+    }
   }
   /** Authenticated read-only readiness; never registers a project or renews authority. */
   async available(): Promise<boolean> {
@@ -100,14 +140,18 @@ export class ProjectEgressLifecycle {
   constructor(
     private readonly command: (
       input: ProjectEgressHostRequest,
+      deadline?: number,
     ) => Promise<ProjectEgressHostResponse>,
     // Kept for callers shared with unfenced provisioning; protected creation is host-owned.
     _docker: Pick<DockerClient, 'createEgressNetwork'>,
     private readonly renewDirect = true,
     private readonly onRetired?: (identity: SandboxGenerationRef) => Promise<void>,
   ) {}
-  async current(projectId: string): Promise<ProjectEgressNetworkBinding | undefined> {
-    const result = await this.command({ operation: 'current', projectId });
+  async current(
+    projectId: string,
+    deadline?: number,
+  ): Promise<ProjectEgressNetworkBinding | undefined> {
+    const result = await this.command({ operation: 'current', projectId }, deadline);
     if (
       result.state !== 'current' ||
       result.projectId !== projectId ||
@@ -203,8 +247,11 @@ export class ProjectEgressLifecycle {
       return observed.relayAddress;
     }
   }
-  async refreshDirect(identity: SandboxGenerationRef): Promise<void> {
-    const reply = await this.command({ operation: 'refresh-direct', ...this.reference(identity) });
+  async refreshDirect(identity: SandboxGenerationRef, deadline?: number): Promise<void> {
+    const reply = await this.command(
+      { operation: 'refresh-direct', ...this.reference(identity) },
+      deadline,
+    );
     if (reply.state !== 'direct-refreshed' || reply.generation !== identity.containerGeneration)
       throw new Error('Direct admission was not acknowledged');
   }

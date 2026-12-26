@@ -75,6 +75,12 @@ export function createSandboxUpdateView(deps: Pick<ServerDeps, 'provisioner'>) {
         : deps.provisioner?.sandboxUpdateProgress?.().get(project.id);
     status = {
       ...status,
+      ...(durable?.wakeFailure &&
+      (sleeping || project.state === 'failed') &&
+      // Match the exact failed transition, even after a later sleep or repair.
+      project.stateChangedAt.getTime() === durable.reportedAt
+        ? { wakeFailure: durable.wakeFailure }
+        : {}),
       ...(progress
         ? {
             progress: {

@@ -364,3 +364,71 @@ it('records generation expiry only after the host acknowledges retirement', asyn
   await client.retire(identity);
   expect(expire).toHaveBeenCalledExactlyOnceWith(identity);
 });
+
+it.each(['recover', 'persistent', 'unknown', 'stale', 'retire', 'deadline'] as const)(
+  'reconciles only a contained transient startup refusal (%s)',
+  async (scenario) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const commands: string[] = [];
+    const binding = {
+      projectId: 'p1',
+      generation: scenario === 'stale' ? 'g2' : 'g1',
+      networkId: 'a'.repeat(64),
+      networkName: 'p1-g1',
+      bridge: 'vep0123456789ab',
+    };
+    let attempts = 0;
+    const lifecycle = new ProjectEgressLifecycle(async (input, deadline) => {
+      commands.push(input.operation);
+      if (input.operation === 'start') return { state: 'started-denied', generation: 'g1' };
+      if (input.operation === 'connect')
+        return {
+          state: 'connected',
+          generation: 'g1',
+          relayAddress: '172.30.1.3',
+          directAuthority: true,
+        };
+      if (input.operation === 'current') {
+        expect(deadline).toBe(5000);
+        if (scenario === 'deadline')
+          await new Promise<void>((resolve) => setTimeout(resolve, 5000));
+        return { state: 'current', projectId: 'p1', binding };
+      }
+      if (input.operation === 'retire') return { state: 'retired', generation: 'g1' };
+      if (input.operation === 'refresh-direct') {
+        attempts++;
+        if (scenario === 'recover' && attempts >= 2)
+          return { state: 'direct-refreshed', generation: 'g1' };
+        throw new ProjectEgressHealthError('host_not_ready', {
+          operation: input.operation,
+          httpStatus: 409,
+          hostReason: 'direct_refresh_transient',
+          completed: scenario !== 'unknown',
+        });
+      }
+      return { state: 'direct-revoked', generation: 'g1' };
+    }, {});
+    try {
+      const started = lifecycle.startSandbox(identity, 'b'.repeat(64));
+      const checked =
+        scenario === 'recover'
+          ? expect(started).resolves.toBe('172.30.1.3')
+          : expect(started).rejects.toMatchObject({ httpStatus: 409 });
+      await vi.advanceTimersByTimeAsync(99);
+      expect(attempts).toBe(1);
+      if (scenario === 'retire') await lifecycle.retire(identity);
+      await vi.advanceTimersByTimeAsync(scenario === 'deadline' ? 5200 : 401);
+      await checked;
+      expect(commands.filter((c) => c === 'start')).toHaveLength(1);
+      expect(commands.filter((c) => c === 'connect')).toHaveLength(1);
+      expect(attempts).toBe(scenario === 'recover' ? 4 : scenario === 'persistent' ? 3 : 1);
+      if (scenario === 'retire' || scenario === 'unknown')
+        expect(commands).not.toContain('current');
+      if (scenario !== 'recover' && scenario !== 'retire')
+        expect(commands.at(-1)).toBe('revoke-direct');
+    } finally {
+      await lifecycle.close();
+      vi.useRealTimers();
+    }
+  },
+);

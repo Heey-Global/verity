@@ -43,6 +43,7 @@ const hostRefusalReasons = [
   'direct_transport_inspection_failed',
   'direct_transport_changed',
   'direct_refresh_failed',
+  'direct_refresh_transient',
   'direct_revocation_failed',
   'direct_containment_failed',
 ] as const;
@@ -107,7 +108,7 @@ export class ProjectEgressHealthError extends Error {
     super(
       context.operation === undefined
         ? 'Host control operation failed; execution outcome may be unknown'
-        : `Host control ${context.operation} failed (${context.hostReason ?? reason}${context.httpStatus === undefined ? '' : `, HTTP ${context.httpStatus}`}${context.correlationId === undefined ? '' : `, reference ${context.correlationId}`}); execution outcome may be unknown`,
+        : `Host control ${context.operation} failed (${context.hostReason ?? reason}${context.httpStatus === undefined ? '' : `, HTTP ${context.httpStatus}`}${context.correlationId === undefined ? '' : `, reference ${context.correlationId}`})${context.completed || context.rejectedBeforeDispatch ? '' : '; execution outcome may be unknown'}`,
     );
     this.#completed = context.completed === true;
     this.#rejectedBeforeDispatch = context.rejectedBeforeDispatch === true;
@@ -187,4 +188,11 @@ export function projectEgressAvailability(
     cached = { value, at: Date.now() };
     return value;
   };
+}
+
+export function hostReference(value: unknown): string | undefined {
+  return typeof value === 'string' &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(value)
+    ? value
+    : undefined;
 }

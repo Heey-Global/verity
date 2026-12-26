@@ -154,6 +154,11 @@ export async function listenProjectEgressHost(options: {
             JSON.stringify({
               error: 'host operation refused',
               ...(operation === 'start' || operation === 'connect' ? { outcomeUnknown } : {}),
+              ...(operation === 'refresh-direct' &&
+              error instanceof ProjectEgressHostRefusal &&
+              (reason === 'direct_refresh_transient' || reason === 'direct_refresh_failed')
+                ? { outcomeUnknown: false }
+                : {}),
               ...buildFailure,
               reason,
               correlationId,

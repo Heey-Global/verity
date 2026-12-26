@@ -22,10 +22,9 @@ import { RetainedResumeError } from './sandbox-retained-resume.js';
  * and resumed through the same path as a wake. If it succeeds, the parked one is
  * removed.
  *
- * Parking needs what a wake needs, and nothing a protected generation would:
- * with project egress protection on, the host admits a single generation per
- * project and a wake always demands a fresh one, so those recreates keep the
- * remove-first behaviour.
+ * A registered protected generation must retire before another can start.
+ * Protected cold wakes keep the previous Sandbox stopped. Rollback must
+ * never resume it or restore its old network authority.
  */
 
 /** The parked name records whether recovery must leave the container stopped. */
@@ -41,6 +40,8 @@ export function retainedSandboxName(
 
 /** A Sandbox container stopped and renamed aside while its replacement starts. */
 export interface ParkedSandbox {
+  /** During a switch to protection, only this candidate may be removed on rollback. */
+  candidate?: string;
   containerId: string;
   generation: string;
   name: string;
@@ -101,16 +102,20 @@ export async function removeStoppedSandbox(
   }
 }
 
+type ExpectedSource = string | null | { id: string; generation: string; candidate: string };
+
 /** Whether this recreate can keep the previous Sandbox, without touching anything. */
 async function parkable(
   host: ReplacementRollbackHost,
   project: ProjectRecord,
   retainSleeping: boolean,
-  expectedGeneration?: string | null,
+  expectedSource?: ExpectedSource,
 ): Promise<{ inspect: ContainerInspect; generation: string } | undefined> {
+  const wakeSource =
+    expectedSource && typeof expectedSource === 'object' ? expectedSource : undefined;
   if (
-    host.projectRelay.sleep === undefined ||
-    host.projectRelay.reactivate === undefined ||
+    (!wakeSource &&
+      (host.projectRelay.sleep === undefined || host.projectRelay.reactivate === undefined)) ||
     host.docker.renameContainer === undefined
   )
     return undefined;
@@ -124,16 +129,21 @@ async function parkable(
   if (retainSleeping && inspect.running)
     throw new SleepingSandboxChanged('The sleeping Sandbox started before parking');
   const generation = containerGenerationOf(inspect);
+  const expectedGeneration = wakeSource?.generation ?? expectedSource;
+  if (wakeSource && (!retainSleeping || inspect.id !== wakeSource.id || project.state !== 'waking'))
+    throw new SleepingSandboxChanged('The Sandbox changed during protected wake');
   if (expectedGeneration !== undefined && (generation ?? null) !== expectedGeneration)
     throw new SleepingSandboxChanged('The sleeping Sandbox generation changed before parking');
   if (
     (!inspect.running &&
-      (!retainSleeping || project.state !== 'sleeping' || host.restoreSleeping === undefined)) ||
+      (!retainSleeping ||
+        (!wakeSource && project.state !== 'sleeping') ||
+        host.restoreSleeping === undefined)) ||
     inspect.labels?.[PROJECT_ID_LABEL] !== project.id ||
     !generation
   )
     return undefined;
-  if (!(await host.egressIdle(project.id).catch(() => false))) return undefined;
+  if (!wakeSource && !(await host.egressIdle(project.id).catch(() => false))) return undefined;
   return { inspect, generation };
 }
 
@@ -145,9 +155,9 @@ export async function parkSandboxForReplacement(
   host: ReplacementRollbackHost,
   project: ProjectRecord,
   retainSleeping = false,
-  expectedGeneration?: string | null,
+  expectedSource?: ExpectedSource,
 ): Promise<ParkedSandbox | undefined> {
-  const candidate = await parkable(host, project, retainSleeping, expectedGeneration);
+  const candidate = await parkable(host, project, retainSleeping, expectedSource);
   if (candidate === undefined) return undefined;
   const { inspect, generation } = candidate;
   const fingerprint = host.fingerprint(inspect);
@@ -157,6 +167,7 @@ export async function parkSandboxForReplacement(
   try {
     await host.docker.renameContainer!(inspect.id, name);
   } catch (error) {
+    if (sleeping) throw error;
     // The caller removes the old container next; release its slept relay too.
     await host.projectRelay
       .discardGeneration?.({
@@ -189,6 +200,9 @@ export async function parkSandboxForReplacement(
     name,
     fingerprint,
     ...(sleeping ? { sleeping: true } : {}),
+    ...(expectedSource && typeof expectedSource === 'object'
+      ? { candidate: expectedSource.candidate }
+      : {}),
   };
 }
 
@@ -198,12 +212,16 @@ export async function parkForReplacement(
   host: ReplacementRollbackHost,
   project: ProjectRecord,
   retainSleeping = false,
-  expectedGeneration?: string | null,
+  expectedSource?: ExpectedSource,
 ): Promise<ParkedSandbox | undefined> {
   try {
-    return await parkSandboxForReplacement(host, project, retainSleeping, expectedGeneration);
+    return await parkSandboxForReplacement(host, project, retainSleeping, expectedSource);
   } catch (error) {
-    if (error instanceof SleepingSandboxChanged) throw error;
+    if (
+      error instanceof SleepingSandboxChanged ||
+      (expectedSource && typeof expectedSource === 'object')
+    )
+      throw error;
     console.warn(
       `Could not keep the Sandbox of ${project.id} during its replacement; replacing it without a fallback: ${host.describe(error)}`,
     );
@@ -263,6 +281,8 @@ export async function restoreParkedSandbox(
     if (!(error instanceof DockerError && error.kind === 'container_not_found')) throw error;
   }
   if (current !== undefined && current.id !== parked.containerId) {
+    if (parked.candidate && containerGenerationOf(current) !== parked.candidate)
+      throw new SleepingSandboxChanged('An unexpected generation holds the Sandbox name');
     if (current.labels?.[PROJECT_ID_LABEL] !== project.id)
       throw new UnrestorableParkedSandbox('a foreign container holds the Sandbox name');
     await host.docker.removeContainer(current.id);
@@ -298,8 +318,8 @@ type ReplacementOutcome =
 
 /**
  * Run the replacement with the previous Sandbox parked. On success the parked one
- * is discarded; on failure it is restored, and if that fails too it is discarded
- * so nothing is left half-alive.
+ * is discarded. On failure restore it, keeping a stopped source available for
+ * the inventory sweep when the name cannot be restored safely.
  */
 async function replaceWithParkedSandbox(
   host: ReplacementRollbackHost,
@@ -322,7 +342,7 @@ async function replaceWithParkedSandbox(
     } catch (restoreError) {
       // A stopped source can still be recovered by the inventory sweep.
       const leftovers =
-        parked.sleeping && !unrestorable(restoreError)
+        parked.sleeping && (parked.candidate || !unrestorable(restoreError))
           ? []
           : await discardParkedSandbox(host, project.id, parked);
       return { outcome: 'lost', cause, restoreError, leftovers };
@@ -356,7 +376,12 @@ export async function replaceKeepingParked(
       );
     return result.project;
   }
-  if (result.outcome === 'restored') throw host.failure(warning(result.cause), result.cause);
+  if (result.outcome === 'restored') {
+    const message = parked.candidate
+      ? `Protected Sandbox start failed: ${host.describe(result.cause)}. The previous Sandbox remains stopped.`
+      : warning(result.cause);
+    throw host.failure(message, result.cause);
+  }
   const message = `${host.describe(result.cause)}; restoring the previous Sandbox failed: ${host.describe(result.restoreError)}`;
   await host.store.updateProjectState(project.id, 'failed', message);
   throw host.failure(

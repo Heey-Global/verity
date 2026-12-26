@@ -131,6 +131,7 @@ export function lifecycleFor(
     required,
     reason,
     schedule,
+    status.wakeFailure,
     recovery?.at,
     status.lastRepairFailure?.at,
   ]);

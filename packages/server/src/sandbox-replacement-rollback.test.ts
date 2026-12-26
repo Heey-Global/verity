@@ -61,6 +61,33 @@ describe('parkSandboxForReplacement', () => {
     expect(h.renameContainer).toHaveBeenCalledWith('previous', 'dev-p--retained-g1');
   });
 
+  it('keeps the stopped source and an unrelated generation when the candidate name changes', async () => {
+    const h = host(
+      { restoreSleeping: vi.fn(), egressIdle: async () => false },
+      { ...running, running: false },
+    );
+    const waking = { ...project, state: 'waking' } as const;
+    const parked = await parkForReplacement(h.value, waking, true, {
+      id: 'previous',
+      generation: 'g1',
+      candidate: 'g2',
+    });
+    expect(parked?.sleeping).toBe(true);
+    h.inspectContainer.mockResolvedValueOnce({
+      ...running,
+      id: 'other',
+      labels: { ...running.labels, [CONTAINER_GENERATION_LABEL]: 'g3' },
+    });
+    await expect(
+      replaceKeepingParked(h.value, waking, parked!, async () => {
+        throw new Error('wake failed');
+      }),
+    ).rejects.toThrow('unexpected generation');
+    expect(h.removeContainer).not.toHaveBeenCalled();
+    expect(h.resume).not.toHaveBeenCalled();
+    expect(h.renameContainer).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses to park or remove a sleeping source that has started', async () => {
     const h = host();
     const sleeping = { ...project, state: 'sleeping' } as const;
