@@ -456,16 +456,22 @@ it.each([
   { transient: true, registered: false },
   { transient: false, registered: false },
   { transient: false, registered: true },
+  { transient: false, registered: true, late: true },
+  { transient: false, registered: false, changed: true },
 ])(
   'protects a cold wake (transient refusal: $transient, existing protection: $registered)',
-  async ({ transient, registered }) => {
+  async (scenario) => {
+    const { transient, registered } = scenario;
+    const late = 'late' in scenario;
+    const changed = 'changed' in scenario;
+    let inspections = 0;
     const id = await seedActiveProject();
     const root = mkdtempSync(join(tmpdir(), 'egress-wake-'));
     const name = (await ctx.store.getProject(id))!.containerName;
     const retained = {
       id: 'previous',
       running: false,
-      image: 'sandbox:test',
+      image: late ? 'ghcr.io/heey-global/verity/verity-sandbox:latest' : 'sandbox:test',
       labels: { [PROJECT_ID_LABEL]: id, [CONTAINER_GENERATION_LABEL]: 'g1' },
       networks: { [projectNetworkName(id)]: {} },
     };
@@ -488,6 +494,12 @@ it.each([
         parked = next !== name;
       },
       inspectContainer: async (ref) => {
+        if (changed && ref === name && ++inspections > 1)
+          return {
+            ...retained,
+            id: 'unrelated',
+            labels: { ...retained.labels, [CONTAINER_GENERATION_LABEL]: 'other' },
+          };
         if (ref === retained.id || (ref === name && !parked)) return retained;
         return {
           id: 'candidate',
@@ -503,7 +515,7 @@ it.each([
           return {
             state: 'current',
             projectId: id,
-            packetEnforcement: true,
+            packetEnforcement: !late,
             binding: generation
               ? {
                   projectId: id,
@@ -554,6 +566,7 @@ it.each([
     const reactivate = vi.fn();
     relay.reactivate = reactivate;
     const provisioner = createProvisioner({
+      ...(late ? { admitImageOverride: vi.fn() } : {}),
       store: ctx.store,
       db: ctx.db,
       docker,
@@ -568,6 +581,17 @@ it.each([
     });
     try {
       const wake = provisioner.ensureProjectSandboxAwake(id);
+      if (changed) {
+        await expect(wake).rejects.toThrow();
+        expect(
+          calls.filter(
+            (call) => call.method === 'stopContainer' || call.method === 'removeContainer',
+          ),
+        ).toEqual([]);
+        expect(removeStoppedContainer).not.toHaveBeenCalled();
+        expect((await ctx.store.getProject(id))?.state).toBe('failed');
+        return;
+      }
       if (transient) {
         expect((await wake).state).toBe('active');
         expect(removeStoppedContainer).toHaveBeenCalledWith('previous', {

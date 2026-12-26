@@ -136,3 +136,22 @@ export function pinProtectedWake(
     throw failure('Cannot verify stopped Sandbox before enabling network protection');
   return { [protectedWake]: { id: inspect.id, generation, candidate: randomUUID() } };
 }
+
+// A parked wake source was already stopped. Never adopt or stop another
+// generation that took its name while the replacement was being prepared.
+export async function verifyStoppedWakeSource(
+  docker: DockerClient,
+  project: ProjectRecord,
+  expected: { id: string; generation: string } | undefined,
+): Promise<void> {
+  const { inspect, generation } = await inspectWakeSource(docker, project);
+  if (
+    !expected ||
+    !inspect ||
+    inspect.running ||
+    inspect.id !== expected.id ||
+    generation !== expected.generation ||
+    inspect.labels?.[PROJECT_ID_LABEL] !== project.id
+  )
+    throw new Error('Cannot confirm the original stopped Sandbox after protected wake');
+}

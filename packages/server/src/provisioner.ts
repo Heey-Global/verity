@@ -176,6 +176,7 @@ import {
   protectedWake,
   protectedRecreationRequired,
   pinProtectedWake,
+  verifyStoppedWakeSource,
 } from './sandbox-wake-contract.js';
 export {
   sandboxSleepCompatibilityFingerprint,
@@ -2997,12 +2998,9 @@ export class ProvisionerImpl implements Provisioner {
               : await this.generationEgress(project.id, generation);
           const needsFreshGeneration =
             egress !== undefined && (await egress.requiresFreshWakeGeneration(project.id));
-          // Pin the stopped object before taking ownership of a wake. A foreign
-          // object must never enter the rollback that quiesces by name.
+          // Even a compatible protected wake can fall back after a failed resume.
           const protectedSource =
-            egress &&
-            inspect &&
-            (!retainedEgress || needsFreshGeneration || fallbackReason === 'contract_mismatch')
+            egress && inspect
               ? pinProtectedWake(project, inspect, (message) => new ProvisioningError(message))
               : undefined;
           const sleepFingerprint = protectedSource
@@ -3030,8 +3028,16 @@ export class ProvisionerImpl implements Provisioner {
               const latest = await this.opts.store.getProject(project.id);
               if (latest?.state === 'waking') {
                 try {
-                  await this.sandboxSleep.quiesceAfterRestart(latest);
-                  await this.sandboxSleep.confirmStopped(latest.containerName);
+                  if (egress)
+                    await verifyStoppedWakeSource(
+                      this.opts.docker,
+                      latest,
+                      protectedSource?.[protectedWake],
+                    );
+                  else {
+                    await this.sandboxSleep.quiesceAfterRestart(latest);
+                    await this.sandboxSleep.confirmStopped(latest.containerName);
+                  }
                   await this.opts.store.updateProjectSleepState(project.id, 'sleeping', {
                     sleepCompatibilityFingerprint: sleepFingerprint,
                     sleepingSince: project.sleepingSince ?? new Date(),
