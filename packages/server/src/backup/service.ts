@@ -149,13 +149,19 @@ export class BackupService {
   private async maintain(): Promise<void> {
     const current = await this.configured();
     try {
+      const replacedBelow = this.remote?.replacedBelow(current.keyGeneration);
+      // Asked again before every deletion: turning a switch back stops the run at once.
+      const mayPrune = async () =>
+        !(await this.configured()).schedule.paused &&
+        (replacedBelow === undefined ||
+          (this.remote?.replacedBelow(current.keyGeneration) ?? 0) >= replacedBelow);
       await maintainBackupGenerations(
         this.state.root,
         this.destination,
         current,
         Date.now(),
-        async () => !(await this.configured()).schedule.paused,
-        this.remote?.replacedBelow(current.keyGeneration),
+        mayPrune,
+        replacedBelow,
       );
       await this.alerts.maintenanceFailed(false);
     } catch (error) {

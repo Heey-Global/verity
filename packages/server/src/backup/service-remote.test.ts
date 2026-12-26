@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createRecoveryKeyTransportKey, openRecoveryKey, recoveryKeyProof } from '@verity/vault';
 import { expect, it, vi } from 'vitest';
 import * as capture from './capture.js';
+import { CompactStore } from './compact-store.js';
 import { generateBackupKeys } from './crypto.js';
 import { sealCaIdentityReceipt } from './identity-receipt.js';
 import * as identityRequest from './identity-request.js';
@@ -27,6 +28,9 @@ vi.mock('./capture.js', async (originalImport) => ({
   ...(await originalImport<typeof import('./capture.js')>()),
   captureCompactInstallation: vi.fn(),
 }));
+
+/** Real files and TLS: the default second is too short on a busy machine. */
+const eventually = <T>(check: () => T | Promise<T>) => vi.waitFor(check, { timeout: 15_000 });
 
 /** A real service and store; only the collection of files and the host helper are stubbed. */
 async function open() {
@@ -110,13 +114,13 @@ it('copies each backup from sealed setup to a restorable remote entry', async ()
   // An update must not wait for Uplink or fail with it.
   world.online = false;
   await service.capturePreUpdate();
-  await vi.waitFor(async () =>
+  await eventually(async () =>
     expect((await service.status()).remote!.failure?.code).toBe('unreachable'),
   );
   expect((await service.status()).attempt!.failure).toBeNull();
   world.online = true;
   service.retryRemote();
-  await vi.waitFor(async () => expect((await service.status()).remote!.lastCopy).not.toBeNull());
+  await eventually(async () => expect((await service.status()).remote!.lastCopy).not.toBeNull());
 
   const [repositoryId, repository] = [...server.repositories][0]!;
   const entry = [...repository.entries.keys()][0]!;
@@ -162,17 +166,17 @@ it('copies the first backup of a new key without waiting out the old failure', a
   // The restore test is not available here, but the key was sent all the same.
   await expect(service.startProbe(first.recoveryKey)).rejects.toThrow('unavailable');
   await service.capturePreUpdate();
-  await vi.waitFor(async () =>
+  await eventually(async () =>
     expect((await service.status()).remote!.failure?.code).toBe('new-key-required'),
   );
   expect(server.received).toEqual([]);
   const next = await service.beginKeyReplacement('lost', app.publicKey);
   await service.confirmKeyReplacement(next.id, confirmation(next).proof);
-  await vi.waitFor(async () =>
+  await eventually(async () =>
     expect((await service.status()).remote).toMatchObject({ blocked: null, failure: null }),
   );
   await service.capturePreUpdate();
-  await vi.waitFor(async () => expect((await service.status()).remote!.lastCopy).not.toBeNull());
+  await eventually(async () => expect((await service.status()).remote!.lastCopy).not.toBeNull());
 });
 
 it('completes no upload with a key reported as exposed', async () => {
@@ -195,18 +199,16 @@ it('completes no upload with a key reported as exposed', async () => {
   server.intercept((line) => {
     if (!line.endsWith('/catalog') || done) return undefined;
     // The capture may still hold the operation lock for a moment.
-    replaced ??= vi
-      .waitFor(() => service.confirmKeyReplacement(next.id, proof(next)))
-      .then(() => {
-        done = true;
-      });
+    replaced ??= eventually(() => service.confirmKeyReplacement(next.id, proof(next))).then(() => {
+      done = true;
+    });
     return 'drop-before';
   });
   await service.capturePreUpdate();
-  await vi.waitFor(() => expect(replaced).toBeDefined());
+  await eventually(() => expect(replaced).toBeDefined());
   await replaced;
   expect(retire).toHaveBeenCalled();
-  await vi.waitFor(async () => expect((await service.status()).remote!.uploading).toBeNull());
+  await eventually(async () => expect((await service.status()).remote!.uploading).toBeNull());
   const committed = [...server.repositories.values()].flatMap(({ entries }) =>
     [...entries.values()].filter((entry) => entry.committed),
   );
@@ -230,27 +232,64 @@ it('keeps the newest backup, those that undo an update and whatever has no newer
     return at ?? 0;
   };
   const capture = async () => {
-    await vi.waitFor(async () => expect(await service.startManual()).toBeTypeOf('number'));
-    await vi.waitFor(async () => expect((await service.status()).capturing).toBe(false));
+    await eventually(async () => expect(await service.startManual()).toBeTypeOf('number'));
+    await eventually(async () => expect((await service.status()).capturing).toBe(false));
   };
   await capture();
   await service.capturePreUpdate();
   await capture();
   await service.setRemoteEnabled(true);
   await service.setLocalHistory(false);
-  await vi.waitFor(async () => expect(await uploaded()).toBeGreaterThan(0));
+  await eventually(async () => expect(await uploaded()).toBeGreaterThan(0));
   // Offline: nothing without a newer remote copy may go.
   world.online = false;
   await capture();
   await capture();
-  await vi.waitFor(async () => expect(await local()).toEqual([2, 3, 4, 5]));
+  await eventually(async () => expect(await local()).toEqual([2, 3, 4, 5]));
   world.online = true;
   const before = await uploaded();
   service.retryRemote();
-  await vi.waitFor(async () => expect(await uploaded()).toBeGreaterThan(before));
+  await eventually(async () => expect(await uploaded()).toBeGreaterThan(before));
   await capture();
   // The second one was taken before a server update, which only it can undo.
-  await vi.waitFor(async () => expect(await local()).toEqual([2, 5, 6]));
+  await eventually(async () => expect(await local()).toEqual([2, 5, 6]));
   // What is left still restores.
   expect((await contents(destination, name!, 2, recoveryKey)).length).toBeGreaterThan(0);
+});
+
+it('deletes nothing more once the history is wanted again', async () => {
+  const { service, destination } = await open();
+  const app = createRecoveryKeyTransportKey();
+  const offer = await service.beginSetup(app.publicKey);
+  const recoveryKey = openRecoveryKey(app, 'offer', offer.id, offer.sealedRecoveryKey!);
+  await service.confirmSetup(offer.id, { proof: recoveryKeyProof(offer.id, recoveryKey) });
+  const [name] = await readdir(join(destination, 'repositories'));
+  const capture = async () => {
+    await eventually(async () => expect(await service.startManual()).toBeTypeOf('number'));
+    await eventually(async () => expect((await service.status()).capturing).toBe(false));
+  };
+  await capture();
+  await capture();
+  await service.setRemoteEnabled(true);
+  await service.setLocalHistory(false);
+  await eventually(async () => expect((await service.status()).remote!.lastCopy).not.toBeNull());
+  // The switch goes back while maintenance is about to delete.
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- applied to its own instance below
+  const collect = CompactStore.prototype.collect;
+  let maintained = false;
+  vi.spyOn(CompactStore.prototype, 'collect').mockImplementationOnce(async function (
+    this: CompactStore,
+    ...args
+  ) {
+    expect(args[1]!.remove.size).toBeGreaterThan(0);
+    await service.setLocalHistory(true);
+    const result = await collect.apply(this, args);
+    maintained = true;
+    return result;
+  });
+  await capture();
+  await eventually(() => expect(maintained).toBe(true));
+  expect(await readdir(join(destination, 'compact-v2', name!))).toEqual(
+    expect.arrayContaining(['snapshot-1', 'snapshot-2', 'snapshot-3']),
+  );
 });
