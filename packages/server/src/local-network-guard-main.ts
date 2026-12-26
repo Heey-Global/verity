@@ -34,6 +34,9 @@ const socketPath = join(directory, 'control.sock');
 const statePath = join(directory, 'state.json');
 const MAX_BODY = 8 * 1024 * 1024;
 
+/** Tells the Server that the host's firewall refused, not this process. */
+class FirewallError extends Error {}
+
 function nft(args: string[], input?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn('nft', args, { timeout: 10_000, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -48,7 +51,7 @@ function nft(args: string[], input?: string): Promise<string> {
       code === 0
         ? resolve(output)
         : reject(
-            new Error(
+            new FirewallError(
               problem.slice(0, 500) || `nft ended with ${signal ?? `code ${String(code)}`}`,
             ),
           ),
@@ -210,7 +213,11 @@ const server = createServer((request, response) => {
     queue = run.catch(() => undefined);
     run.then(
       (result) => answer(200, result),
-      (error: unknown) => answer(500, { error: error instanceof Error ? error.message : 'failed' }),
+      (error: unknown) =>
+        answer(500, {
+          error: error instanceof Error ? error.message : 'failed',
+          firewall: error instanceof FirewallError,
+        }),
     );
   });
 });

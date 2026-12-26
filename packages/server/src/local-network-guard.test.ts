@@ -146,6 +146,7 @@ describe('local network guard', () => {
     attempts: () => LocalNetworkAttempt[] = () => [],
     root = dataRoot(),
     networks = [network('one', 'a', project)],
+    containers: unknown[] = [],
   ) => {
     const sync = vi.fn<
       (state: unknown) => Promise<{ refused: LocalNetworkAttempt[]; boot: boolean }>
@@ -158,6 +159,7 @@ describe('local network guard', () => {
     const guard = createLocalNetworkGuard({
       docker: {
         listNetworks: () => Promise.resolve(networks),
+        listContainers: () => Promise.resolve(containers),
       } as never,
       policies: {
         policies: () => Promise.resolve(new Map([['p1', policy([grant('100.101.20.7')])]])),
@@ -251,6 +253,18 @@ describe('local network guard', () => {
     expect(guard.status()).toBe('open');
     expect(guard.problem()).toBe('guard_unreachable');
     expect(startContainer.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  // With full network protection on, only a sandbox still on an open network is a warning.
+  it('knows whether a running sandbox is without the block', async () => {
+    const containers = [{ id: 'c1', imageId: 'i', state: 'running', networkNames: ['one'] }];
+    const { guard, sync } = setup(undefined, undefined, undefined, containers);
+    sync.mockRejectedValue(new Error('nft failed'));
+    await guard.refresh();
+    expect(guard.exposed()).toBe(true);
+    containers[0]!.networkNames = ['verity-egress-x'];
+    await guard.refresh();
+    expect(guard.exposed()).toBe(false);
   });
 
   it('reports a failing block once, not on every run', async () => {

@@ -63,6 +63,8 @@ export interface LocalNetworkGuard {
   status(): LocalNetworkProtection | undefined;
   /** The reason while the status is open. */
   problem(): LocalNetworkProblem | undefined;
+  /** While the status is open: whether a running sandbox is on a network without the block. */
+  exposed(): boolean;
   /** Whether the block recently closed the local network to projects that existed before it. */
   changedExistingProjects(): boolean;
   start(): void;
@@ -157,10 +159,13 @@ function syncOverSocket(
         response.on('error', reject);
         response.on('end', () => {
           try {
-            const reply = JSON.parse(text) as Partial<SyncReply> & { error?: string };
+            const reply = JSON.parse(text) as Partial<SyncReply> & {
+              error?: string;
+              firewall?: boolean;
+            };
             if (response.statusCode !== 200 || !Array.isArray(reply.refused))
               throw new LocalNetworkError(
-                'firewall_rules',
+                reply.firewall === true ? 'firewall_rules' : 'internal',
                 reply.error ?? 'The local network guard refused the rules',
               );
             resolve({ refused: reply.refused, boot: reply.boot === true });
@@ -199,6 +204,7 @@ export function createLocalNetworkGuard(options: {
     ((state: GuardRequest) => syncOverSocket(join(directory, 'control.sock'), state));
   let status: LocalNetworkProtection | undefined;
   let currentProblem: LocalNetworkProblem | undefined;
+  let exposed = false;
   let lastProblem: string | undefined;
   let bootReported: boolean | undefined;
   let closed = false;
@@ -241,7 +247,10 @@ export function createLocalNetworkGuard(options: {
     );
     if (existing !== undefined) {
       if (existing.labels?.[GUARD_LABEL] !== GUARD_COMPONENT)
-        throw new Error(`A container named ${GUARD_NAME} does not belong to Verity`);
+        throw new LocalNetworkError(
+          'internal',
+          `A container named ${GUARD_NAME} does not belong to Verity`,
+        );
       if (existing.labels[GUARD_OWNER_LABEL] !== options.dataVolume)
         throw new LocalNetworkError(
           'other_installation',
@@ -310,9 +319,23 @@ export function createLocalNetworkGuard(options: {
     recordIntroduction(bridges.size > 0);
     status = 'enforced';
     currentProblem = undefined;
+    exposed = false;
     worked = true;
     lastProblem = undefined;
     await report(bridges, reply.refused);
+  };
+
+  /** Sandboxes under full network protection run on its own networks, not on these. */
+  const runningUnfenced = async (): Promise<boolean> => {
+    const networks = (await options.docker.listNetworks?.()) ?? [];
+    const names = new Set(
+      networks.filter((network) => sandboxBridges([network]).size > 0).map(({ Name }) => Name),
+    );
+    const containers = (await options.docker.listContainers?.()) ?? [];
+    return containers.some(
+      ({ state, networkNames }) =>
+        state === 'running' && networkNames?.some((name) => names.has(name)) === true,
+    );
   };
 
   const attempt = async (tries: number): Promise<void> => {
@@ -331,6 +354,8 @@ export function createLocalNetworkGuard(options: {
         }
         status = 'open';
         currentProblem = error instanceof LocalNetworkError ? error.problem : 'internal';
+        // Not knowing is no reason to stay silent.
+        exposed = await runningUnfenced().catch(() => true);
         if (problem !== lastProblem)
           options.log.warn(
             { err: error },
@@ -361,6 +386,7 @@ export function createLocalNetworkGuard(options: {
     refresh: () => enqueue(worked ? 4 : lastProblem !== undefined ? 1 : 20),
     status: () => status,
     problem: () => currentProblem,
+    exposed: () => exposed,
     changedExistingProjects: () =>
       readIntroduction() === true &&
       now() - (statSync(introduction, { throwIfNoEntry: false })?.mtimeMs ?? 0) < ANNOUNCE_MS,
