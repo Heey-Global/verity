@@ -54,7 +54,18 @@ async function crashAfter(renames: number) {
   writeFileSync(join(root, 'file'), 'content');
   writeFileSync(join(root, '.gitignore'), 'node_modules/\n');
   git(root, 'add', '.');
-  git(root, '-c', 'user.name=T', '-c', 'user.email=test@example.com', 'commit', '-qm', 'initial');
+  git(
+    root,
+    '-c',
+    'user.name=T',
+    '-c',
+    'user.email=test@example.com',
+    '-c',
+    'commit.gpgsign=false',
+    'commit',
+    '-qm',
+    'initial',
+  );
   const sha = git(root, 'rev-parse', 'HEAD');
   const sessions = join(root, '.verity-sessions');
   const path = join(sessions, 'agent-12345678');

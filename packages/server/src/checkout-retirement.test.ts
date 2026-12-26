@@ -35,7 +35,17 @@ it('keeps the installation restorable after a checkout was retired', async () =>
     writeFileSync(join(root, 'config'), 'not a git config');
     symlinkSync('config', join(root, 'link'));
     git('add', '.');
-    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'initial');
+    git(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-qm',
+      'initial',
+    );
     const sha = git('rev-parse', 'HEAD');
     const path = join(root, '.verity-sessions', 'agent-12345678');
     git('worktree', 'add', '-q', '-b', 'test', path);

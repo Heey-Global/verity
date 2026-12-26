@@ -14,10 +14,16 @@ const PURGE_SLICE_MS = 500;
 const maximumList = 1024 * 1024;
 const purgeList = z.array(z.string().min(1)).max(5000);
 
-export async function writePurgeList(recovery: string, paths: readonly string[]): Promise<void> {
-  if (!paths.length) return;
+/** Throws for a list no retirement could store, so that a review can refuse it first. */
+export function serializePurgeList(paths: readonly string[]): string {
   const content = JSON.stringify(purgeList.parse(paths));
   if (Buffer.byteLength(content) > maximumList) throw new Error('Purge list too large');
+  return content;
+}
+
+export async function writePurgeList(recovery: string, paths: readonly string[]): Promise<void> {
+  if (!paths.length) return;
+  const content = serializePurgeList(paths);
   await writeFile(join(recovery, PURGE_LIST), content, { flag: 'wx', mode: 0o600 });
 }
 
@@ -124,7 +130,12 @@ export async function purgeRetired(
   let unfinished = 0;
   for (const [clone, projectIds] of clones) {
     const sessions = `${clone}/.verity-sessions`;
-    for (const name of await readdir(join(cloneRoot, sessions)).catch(() => [])) {
+    // Unreadable is not empty: it may hide a copy that still waits.
+    const names = await readdir(join(cloneRoot, sessions)).catch((error: unknown) => {
+      if (!missing(error)) unfinished++;
+      return [];
+    });
+    for (const name of names) {
       if (!RETIRED_NAME.test(name)) continue;
       try {
         const recovery = await openBackupPath(cloneRoot, `${sessions}/${name}`, true);

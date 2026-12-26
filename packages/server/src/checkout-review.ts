@@ -1,4 +1,5 @@
 import { checkRemovalLock } from './worktree-removal.js';
+import { serializePurgeList } from './checkout-purge.js';
 import { matchesPointer, retireVerified, verifiedFiles } from './checkout-retirement.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -234,6 +235,8 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
     };
     const tree = confirmed ? await git('ls-tree', '-rz', sha) : '';
     if (confirmed) {
+      // Only what could be retired; local work is reported whatever lies next to it.
+      serializePurgeList([...regenerable]);
       await verifiedFiles(path, tree, admin, signal, sidecar, regenerable);
       await verifyMetadata();
       if (
