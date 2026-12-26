@@ -104,7 +104,9 @@ export function localNetworkState(
     // Docker and the database promise no order, and a different one is not a change.
     sandboxes: [...bridges.keys()].sort(),
     builds: [BUILD_BRIDGE],
-    sandboxResolvers: [...sandboxResolvers],
+    // The setting also takes a zone (`fe80::1%eth0`) and any number of servers; the guard
+    // refuses a whole state over either, and packets carry no zone anyway.
+    sandboxResolvers: sandboxResolvers.map((server) => server.replace(/%.*$/u, '')).slice(0, 16),
     allowed: allowed.sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)),
   };
 }

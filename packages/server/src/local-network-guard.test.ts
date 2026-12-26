@@ -10,7 +10,7 @@ import {
   sandboxBridges,
 } from './local-network-guard.js';
 import { guardContainerSpec } from './local-network-guard-spec.js';
-import type { LocalNetworkAttempt } from './local-network-rules.js';
+import { parseLocalNetworkState, type LocalNetworkAttempt } from './local-network-rules.js';
 
 const network = (
   name: string,
@@ -101,6 +101,15 @@ describe('local network state', () => {
     const state = (names: string[]) =>
       localNetworkState(new Map(names.map((name) => [name, 'p1'])), rules, [], 0);
     expect(state(['br-b', 'br-a'])).toEqual(state(['br-a', 'br-b']));
+  });
+
+  it('never sends name servers the guard would refuse the whole state for', () => {
+    const servers = [
+      'fe80::1%eth0',
+      ...Array.from({ length: 20 }, (_, i) => `10.0.0.${String(i)}`),
+    ];
+    const state = localNetworkState(new Map([['br-a', 'p1']]), new Map(), servers, 0);
+    expect(parseLocalNetworkState(state).sandboxResolvers).toContain('fe80::1');
   });
 
   it('gives the guard container one capability and no project data', () => {
