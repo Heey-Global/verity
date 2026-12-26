@@ -848,6 +848,14 @@ describe('Verity Backup', () => {
     expect(client.backupRemote.setEnabled).toHaveBeenCalledWith(true);
   });
 
+  it('does not ask to turn on what is on already', async () => {
+    withRemote({ enabled: true });
+    await render(<BackupRemoteScreen />);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Done' }));
+    expect(mockBack).toHaveBeenCalled();
+    expect(screen.queryByText('Turn on Verity Backup')).toBeNull();
+  });
+
   // Only people whose key predates sealed transfers may ever see this step.
   it('asks for a new recovery key only when the server says so', async () => {
     withRemote({ blocked: 'new-key-required' });

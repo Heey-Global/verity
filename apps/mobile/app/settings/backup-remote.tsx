@@ -136,7 +136,14 @@ function BackupRemoteView({ client }: { client: VerityClient }) {
       detail
       state={banner}
       onRetry={retry}
-      footer={<Button label="Turn on Verity Backup" loading={busy} fullWidth onPress={turnOn} />}
+      footer={
+        // Already on after a new key made for a failed copy: uploads go on by themselves.
+        remote.enabled ? (
+          <Button label="Done" fullWidth onPress={() => router.back()} />
+        ) : (
+          <Button label="Turn on Verity Backup" loading={busy} fullWidth onPress={turnOn} />
+        )
+      }
     >
       <StepIntro
         headline="A second copy,"
