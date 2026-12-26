@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRecoveryKeyTransportKey, openRecoveryKey, recoveryKeyProof } from '@verity/vault';
@@ -211,4 +211,40 @@ it('completes no upload with a key reported as exposed', async () => {
     [...entries.values()].filter((entry) => entry.committed),
   );
   expect(committed).toEqual([]);
+});
+
+it('keeps the newest backup and whatever has no newer remote copy', async () => {
+  const { service, world, destination } = await open();
+  const app = createRecoveryKeyTransportKey();
+  const offer = await service.beginSetup(app.publicKey);
+  const recoveryKey = openRecoveryKey(app, 'offer', offer.id, offer.sealedRecoveryKey!);
+  await service.confirmSetup(offer.id, { proof: recoveryKeyProof(offer.id, recoveryKey) });
+  const [name] = await readdir(join(destination, 'repositories'));
+  const local = async () =>
+    (await readdir(join(destination, 'compact-v2', name!)))
+      .filter((entry) => entry.startsWith('snapshot-'))
+      .map((entry) => Number(entry.slice(9)))
+      .sort((a, b) => a - b);
+  const uploaded = async () => {
+    const at = (await service.status()).remote!.lastCopy?.at;
+    return at ?? 0;
+  };
+  await service.capturePreUpdate();
+  await service.capturePreUpdate();
+  await service.setRemoteEnabled(true);
+  await service.setLocalHistory(false);
+  await vi.waitFor(async () => expect(await uploaded()).toBeGreaterThan(0));
+  // Offline: nothing without a newer remote copy may go.
+  world.online = false;
+  await service.capturePreUpdate();
+  await service.capturePreUpdate();
+  expect(await local()).toEqual([2, 3, 4]);
+  world.online = true;
+  const before = await uploaded();
+  service.retryRemote();
+  await vi.waitFor(async () => expect(await uploaded()).toBeGreaterThan(before));
+  await service.capturePreUpdate();
+  expect(await local()).toEqual([4, 5]);
+  // What is left still restores.
+  expect((await contents(destination, name!, 5, recoveryKey)).length).toBeGreaterThan(0);
 });

@@ -25,6 +25,7 @@ type BackupApi = Pick<
   | 'createProbeKey'
   | 'startSealedProbe'
   | 'setRemoteEnabled'
+  | 'setLocalHistory'
   | 'retryRemote'
   | 'probeStatus'
   | 'cancelProbe'
@@ -54,6 +55,10 @@ const policy = z
 const probeRequest = z.union([
   z.object({ recoveryKey: z.string().min(1).max(4096) }).strict(),
   z.object({ keyId: z.string().uuid(), sealed: sealedRecoveryKeySchema }).strict(),
+]);
+const location = z.union([
+  z.object({ remote: z.boolean() }).strict(),
+  z.object({ localHistory: z.boolean() }).strict(),
 ]);
 const probeId = z.object({ id: z.string().uuid() }).strict();
 
@@ -170,10 +175,11 @@ export function registerBackupRoutes(app: FastifyInstance, deps: BackupRouteDepe
       });
     });
     app.patch('/api/backups/locations', { bodyLimit: 1024 }, async (request, reply) => {
-      const body = z.object({ remote: z.boolean() }).strict().safeParse(request.body);
+      const body = location.safeParse(request.body);
       if (!body.success) return reply.code(400).send({ error: 'invalid backup location' });
       try {
-        await deps.service!.setRemoteEnabled(body.data.remote);
+        if ('remote' in body.data) await deps.service!.setRemoteEnabled(body.data.remote);
+        else await deps.service!.setLocalHistory(body.data.localHistory);
         return { ok: true };
       } catch (error) {
         return reply

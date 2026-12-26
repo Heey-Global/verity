@@ -62,6 +62,8 @@ const manualBackupSchema = z.object({
 /** `blocked` and `code` stay plain strings: a newer server may know more of them. */
 const remoteCopySchema = z.object({
   enabled: z.boolean(),
+  /** False: this server keeps only the newest backup. */
+  localHistory: z.boolean(),
   blocked: z.string().nullable(),
   lastCopy: z.object({ at: timestamp, usedBytes: count.nullable() }).nullable(),
   uploading: z.object({ uploadedBytes: count, totalBytes: count.nullable() }).nullable(),
@@ -203,6 +205,10 @@ export function backupRemoteClient(send: BackupRequest) {
     /** Switching on fails with 409 and the reason as its code while something blocks it. */
     setEnabled: async (remote: boolean): Promise<void> => {
       await send('/api/backups/locations', json('PATCH', { remote }));
+    },
+    /** Whether this server keeps its backup history; the newest backup always stays. */
+    setLocalHistory: async (localHistory: boolean): Promise<void> => {
+      await send('/api/backups/locations', json('PATCH', { localHistory }));
     },
     /** Skips the waiting time after a failure. */
     retry: async (): Promise<void> => {

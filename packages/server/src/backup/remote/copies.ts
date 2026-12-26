@@ -34,6 +34,8 @@ const stateSchema = z
   .object({
     format: z.literal(1),
     enabled: z.boolean(),
+    /** False keeps only what the remote copy does not replace yet. */
+    localHistory: z.boolean(),
     /** The last answer about the subscription, for a start while Uplink is offline. */
     granted: z.boolean(),
     generation: z.number().int().positive().nullable(),
@@ -58,6 +60,7 @@ type State = z.infer<typeof stateSchema>;
 const initial: State = {
   format: 1,
   enabled: false,
+  localHistory: true,
   granted: false,
   generation: null,
   repositoryId: null,
@@ -89,14 +92,16 @@ export interface RemoteCopiesOptions {
 export type RemoteBlocker = 'new-key-required' | 'server-update-required';
 export interface RemoteStatus {
   enabled: boolean;
+  /** Whether this server keeps its backup history, not just the newest backup. */
+  localHistory: boolean;
   blocked: RemoteBlocker | null;
   lastCopy: { at: number; usedBytes: number | null } | null;
   uploading: UploadProgress | null;
   failure: { code: RemoteFailureCode; since: number } | null;
 }
 export class RemoteSwitchError extends Error {
-  constructor(readonly code: RemoteBlocker | 'not-entitled') {
-    super(`Verity Backup cannot be switched on: ${code}`);
+  constructor(readonly code: RemoteBlocker | 'not-entitled' | 'last-location') {
+    super(`Backup location cannot be changed: ${code}`);
   }
 }
 
@@ -141,9 +146,10 @@ export class RemoteCopies {
   async status(): Promise<RemoteStatus | undefined> {
     const granted = this.granted();
     if (!granted && !this.state.enabled) return undefined;
-    const { enabled, last, failure } = this.state;
+    const { enabled, localHistory, last, failure } = this.state;
     return {
       enabled,
+      localHistory,
       blocked: await this.blocker(),
       lastCopy: last && { at: last.committedAt, usedBytes: last.usedBytes },
       uploading: this.progress && { ...this.progress },
@@ -153,8 +159,27 @@ export class RemoteCopies {
 
   /** Switching off stops uploads; the service keeps what it promised to keep. */
   setEnabled(enabled: boolean): Promise<void> {
-    // One change at a time: the last one asked for is the one that applies.
-    const change = this.switching.then(() => this.applySwitch(enabled));
+    return this.change(() => this.applySwitch(enabled));
+  }
+  /** Without the remote copy this server is the only location, so it keeps its history. */
+  setLocalHistory(localHistory: boolean): Promise<void> {
+    return this.change(async () => {
+      if (!localHistory && !this.state.enabled) throw new RemoteSwitchError('last-location');
+      await this.save({ localHistory });
+    });
+  }
+  /**
+   * Local snapshots of this generation below this sequence are not needed: a newer one is
+   * in the remote copy. Undefined keeps everything the normal retention keeps.
+   */
+  replacedBelow(keyGeneration: number): number | undefined {
+    const { enabled, localHistory, generation, last } = this.state;
+    if (localHistory || !enabled || !last || generation !== keyGeneration) return undefined;
+    return last.sequence;
+  }
+  /** One change at a time: the last one asked for is the one that applies. */
+  private change(apply: () => Promise<void>): Promise<void> {
+    const change = this.switching.then(apply);
     this.switching = change.catch(() => undefined);
     return change;
   }
@@ -171,7 +196,7 @@ export class RemoteCopies {
         this.active?.abort.abort();
         await this.active?.done;
       }
-      await this.save({ enabled, failure: null });
+      await this.save({ enabled, failure: null, ...(enabled ? {} : { localHistory: true }) });
     } finally {
       this.stopping = false;
     }

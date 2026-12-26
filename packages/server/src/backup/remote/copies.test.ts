@@ -67,6 +67,7 @@ it('stays hidden without the entitlement and asks for it at most every ten minut
   f.world.granted = true;
   expect(await f.copies.status()).toEqual({
     enabled: false,
+    localHistory: true,
     blocked: null,
     lastCopy: null,
     uploading: null,
@@ -343,4 +344,25 @@ it('starts a new repository when the subscription behind it changed', async () =
   await f.copies.settled();
   expect(ids()).toHaveLength(before + 2);
   expect((await f.copies.status())!.failure!.code).toBe('service-error');
+});
+
+it('names what a remote copy replaces only while both switches say so', async () => {
+  const f = await setup();
+  await f.capture(4, 'four');
+  await expect(f.copies.setLocalHistory(false)).rejects.toMatchObject({ code: 'last-location' });
+  await f.copies.setEnabled(true);
+  await f.copies.setLocalHistory(false);
+  await f.copies.settled();
+  expect(f.copies.replacedBelow(1)).toBe(4);
+  // Not for another key: its backups were never uploaded.
+  expect(f.copies.replacedBelow(2)).toBeUndefined();
+  // A failing upload must not move the limit.
+  f.world.token = () => Promise.resolve('unavailable');
+  await f.capture(5, 'five');
+  f.copies.trigger();
+  await f.copies.settled();
+  expect(f.copies.replacedBelow(1)).toBe(4);
+  await f.copies.setEnabled(false);
+  expect(f.copies.replacedBelow(1)).toBeUndefined();
+  expect((await f.copies.status())!.localHistory).toBe(true);
 });

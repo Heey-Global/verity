@@ -37,6 +37,7 @@ it('checks current administrator authority on every registered backup route', as
       throw new Error('unused');
     }),
     setRemoteEnabled: vi.fn(async () => undefined),
+    setLocalHistory: vi.fn(async () => undefined),
     retryRemote: vi.fn(),
     startProbe: vi.fn(async () => {
       throw new Error('not configured');
@@ -220,6 +221,7 @@ it('requires installer resources, validates input and never echoes recovery mate
       throw new Error('unused');
     }),
     setRemoteEnabled: vi.fn(async () => undefined),
+    setLocalHistory: vi.fn(async () => undefined),
     retryRemote: vi.fn(),
     startProbe: vi.fn(async () => {
       throw new Error('not configured');
@@ -320,6 +322,7 @@ it('starts, polls and cancels probe jobs with current admin checks and safe fail
       throw new Error('unused');
     }),
     setRemoteEnabled: vi.fn(async () => undefined),
+    setLocalHistory: vi.fn(async () => undefined),
     retryRemote: vi.fn(),
     startProbe: vi.fn(async () => job),
     probeStatus: vi.fn((requested) => (requested === id ? job : null)),
@@ -467,6 +470,7 @@ it('switches remote copies and names what blocks them', async () => {
   const app = Fastify();
   const service = {
     setRemoteEnabled: vi.fn<(enabled: boolean) => Promise<void>>().mockResolvedValue(),
+    setLocalHistory: vi.fn(() => Promise.reject(new RemoteSwitchError('last-location'))),
     retryRemote: vi.fn(),
   };
   registerBackupRoutes(app, {
@@ -485,6 +489,8 @@ it('switches remote copies and names what blocks them', async () => {
     service.setRemoteEnabled.mockRejectedValueOnce(new Error('private detail'));
     expect((await patch({ remote: true })).json()).toEqual({ error: 'local-error' });
     expect((await patch({ remote: 'yes' })).statusCode).toBe(400);
+    expect((await patch({ localHistory: false })).json()).toEqual({ error: 'last-location' });
+    expect((await patch({ remote: true, localHistory: false })).statusCode).toBe(400);
     await app.inject({ method: 'POST', url: '/api/backups/remote/retry', payload: {} });
     expect(service.retryRemote).toHaveBeenCalledOnce();
   } finally {

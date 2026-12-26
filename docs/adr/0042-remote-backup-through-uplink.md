@@ -39,6 +39,10 @@ The Server uploads finished backups to the hosted service as described in
   48 hours and the newest one always. If a snapshot disappears anyway, the upload
   starts over with a newer one. A failed upload fails neither a capture nor an
   update.
+- **The host always keeps the newest backup.** An administrator can give up the local
+  history while remote copies are on. Maintenance then removes complete snapshots older
+  than the last one uploaded, so an outage never removes a backup without a copy. The
+  upload and the undo of a server update both need the newest one.
 - **The service decides about deletion.** It guarantees a minimum retention that
   no request can shorten, so a compromised host cannot destroy its remote copy.
 

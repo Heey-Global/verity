@@ -20,7 +20,11 @@ export type RemoteState = 'no-premium' | 'off' | 'uploading' | 'current' | 'prob
 /** The app's own switches; Verity Backup appears only with Premium. */
 export function Locations({ premium, remote }: { premium: boolean; remote: boolean }) {
   return (
-    <LocationSwitches remote={premium ? { value: remote } : undefined} onRemoteChange={ignore} />
+    <LocationSwitches
+      local={premium && remote ? { value: true, onChange: ignore } : undefined}
+      remote={premium ? { value: remote } : undefined}
+      onRemoteChange={ignore}
+    />
   );
 }
 

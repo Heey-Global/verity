@@ -62,6 +62,8 @@ export async function maintainBackupGenerations(
   current: BackupState,
   now: number,
   shouldPrune: () => Promise<boolean> = () => Promise.resolve(true),
+  /** Complete snapshots of the current generation below this are in a newer remote copy. */
+  replacedBelow?: number,
 ): Promise<void> {
   if (current.schedule.paused) return;
   await registerBackupGeneration(root, current);
@@ -153,7 +155,14 @@ export async function maintainBackupGenerations(
     if (!(await shouldPrune())) return;
     const remove = new Set(
       snapshots
-        .filter((item) => item.complete && !keep.has(state.repositoryNumber + '/' + item.sequence))
+        .filter(
+          (item) =>
+            item.complete &&
+            (!keep.has(state.repositoryNumber + '/' + item.sequence) ||
+              (replacedBelow !== undefined &&
+                state.repositoryNumber === current.repositoryNumber &&
+                item.sequence < replacedBelow)),
+        )
         .map((item) => item.sequence),
     );
     await store.collect(undefined, {

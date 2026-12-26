@@ -155,6 +155,7 @@ export class BackupService {
         current,
         Date.now(),
         async () => !(await this.configured()).schedule.paused,
+        this.remote?.replacedBelow(current.keyGeneration),
       );
       await this.alerts.maintenanceFailed(false);
     } catch (error) {
@@ -853,6 +854,10 @@ export class BackupService {
       : { configured: false, ...(remote === undefined ? {} : { remote }), alerts: [] };
   }
 
+  async setLocalHistory(localHistory: boolean): Promise<void> {
+    if (this.closed || !this.remote) throw new RemoteSwitchError('last-location');
+    await this.remote.setLocalHistory(localHistory);
+  }
   async setRemoteEnabled(enabled: boolean): Promise<void> {
     if (this.closed || !this.remote) throw new RemoteSwitchError('not-entitled');
     await this.remote.setEnabled(enabled);

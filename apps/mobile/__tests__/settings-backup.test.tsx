@@ -116,6 +116,7 @@ function backupClient(
     cancelBackupProbe: jest.fn().mockResolvedValue(job({ status: 'cancelling' })),
     backupRemote: {
       setEnabled: jest.fn().mockResolvedValue(undefined),
+      setLocalHistory: jest.fn().mockResolvedValue(undefined),
       retry: jest.fn().mockResolvedValue(undefined),
     },
     ...overrides,
@@ -810,6 +811,7 @@ describe('Verity Backup', () => {
   type Remote = NonNullable<Extract<BackupStatus, { available: true }>['remote']>;
   const remote = (overrides: Partial<Remote> = {}): Remote => ({
     enabled: false,
+    localHistory: true,
     blocked: null,
     lastCopy: null,
     uploading: null,
@@ -883,6 +885,27 @@ describe('Verity Backup', () => {
     expect(client.backupRemote.setEnabled).not.toHaveBeenCalled();
     await fireEvent.press(await screen.findByRole('button', { name: 'Turn off' }));
     await waitFor(() => expect(client.backupRemote.setEnabled).toHaveBeenCalledWith(false));
+  });
+
+  it('gives up the local history only with a second location and after a question', async () => {
+    const client = withRemote();
+    const { unmount } = await render(<BackupScreen />);
+    expect(await screen.findByRole('switch', { name: 'This server' })).toBeDisabled();
+    await unmount();
+    client.getBackupStatus.mockResolvedValue(configured({ remote: remote({ enabled: true }) }));
+    await render(<BackupScreen />);
+    await fireEvent.press(await screen.findByRole('switch', { name: 'This server' }));
+    expect(await screen.findByText(/The newest one always stays/)).toBeOnTheScreen();
+    expect(client.backupRemote.setLocalHistory).not.toHaveBeenCalled();
+    client.getBackupStatus.mockResolvedValue(
+      configured({ remote: remote({ enabled: true, localHistory: false }) }),
+    );
+    await fireEvent.press(screen.getByRole('button', { name: 'Turn off' }));
+    expect(await screen.findByText('Only the newest backup is kept')).toBeOnTheScreen();
+    expect(client.backupRemote.setLocalHistory).toHaveBeenLastCalledWith(false);
+    // Keeping more needs no question.
+    await fireEvent.press(screen.getByRole('switch', { name: 'This server' }));
+    await waitFor(() => expect(client.backupRemote.setLocalHistory).toHaveBeenLastCalledWith(true));
   });
 
   it('says that local backups still work when copying fails, and retries on request', async () => {

@@ -26,23 +26,31 @@ export type RemoteCopy = NonNullable<Available['remote']>;
 
 /** `remote` undefined hides Verity Backup: the subscription does not include it. */
 export function LocationSwitches({
+  local,
   remote,
   onRemoteChange,
 }: {
+  /** Only with a second location switched on; otherwise this one has to stay. */
+  local?: { value: boolean; onChange: (value: boolean) => void } | undefined;
   remote: { value: boolean; disabled?: boolean } | undefined;
   onRemoteChange?: (value: boolean) => void;
 }) {
   return (
     <SettingsGroup title="Locations">
       <Group>
-        {/* Every copy starts here, and an update can only be undone from here. */}
         <ToggleRow
           leading={{ icon: 'hard-drive' }}
           title="This server"
-          subtitle="Always on · backup folder on its disk"
-          value
-          disabled
-          onValueChange={() => undefined}
+          subtitle={
+            local === undefined
+              ? 'Always on · backup folder on its disk'
+              : local.value
+                ? 'Backup folder on the server’s disk'
+                : 'Only the newest backup is kept'
+          }
+          value={local?.value ?? true}
+          disabled={local === undefined}
+          onValueChange={(value) => local?.onChange(value)}
         />
         {remote !== undefined && onRemoteChange !== undefined ? (
           <ToggleRow
@@ -69,42 +77,69 @@ export function BackupLocations({
   client: VerityClient;
   reload: () => Promise<void>;
 }) {
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<'local' | 'remote' | null>(null);
+  // The sheet fades out after it closes; its wording stays until it is gone.
+  const [asking, setAsking] = useState<'local' | 'remote'>('remote');
   const [failed, setFailed] = useState(false);
-  const turnOff = async (): Promise<void> => {
+  const ask = (location: 'local' | 'remote'): void => {
+    setAsking(location);
+    setConfirming(location);
+  };
+  const save = async (change: () => Promise<void>): Promise<void> => {
     setFailed(false);
     try {
-      await client.backupRemote.setEnabled(false);
+      await change();
       await reload();
     } catch {
       setFailed(true);
     } finally {
-      setConfirming(false);
+      setConfirming(null);
     }
   };
   return (
     <>
       <LocationSwitches
+        local={
+          remote?.enabled
+            ? {
+                value: remote.localHistory,
+                onChange: (value) => {
+                  if (value) void save(() => client.backupRemote.setLocalHistory(true));
+                  else ask('local');
+                },
+              }
+            : undefined
+        }
         remote={remote && { value: remote.enabled }}
         onRemoteChange={(value) => {
           if (value) router.push('/settings/backup-remote' as Href);
-          else setConfirming(true);
+          else ask('remote');
         }}
       />
       {failed ? (
         <HintBox
-          title="Verity Backup is still on"
+          title="Nothing was changed"
           message="Could not save the change. Check your connection and try again."
         />
       ) : null}
       <ConfirmSheet
-        visible={confirming}
-        title="Turn off Verity Backup?"
-        message="New backups stay on this server only. Copies already uploaded are kept until their retention ends."
+        visible={confirming !== null}
+        title={asking === 'local' ? 'Turn off This server?' : 'Turn off Verity Backup?'}
+        message={
+          asking === 'local'
+            ? 'Backups that Verity Backup already replaces are deleted here. The newest one always stays, so a server update can be undone.'
+            : 'New backups stay on this server only, which keeps its history again. Copies already uploaded are kept until their retention ends.'
+        }
         confirmLabel="Turn off"
         destructive
-        onConfirm={turnOff}
-        onCancel={() => setConfirming(false)}
+        onConfirm={() =>
+          save(() =>
+            asking === 'local'
+              ? client.backupRemote.setLocalHistory(false)
+              : client.backupRemote.setEnabled(false),
+          )
+        }
+        onCancel={() => setConfirming(null)}
       />
     </>
   );

@@ -177,6 +177,7 @@ it('drops unsafe compact details without losing the last complete success', () =
 it('switches remote copies and reads their status, or none it does not understand', async () => {
   const { fetch, client: api } = client({ ok: true });
   await api.backupRemote.setEnabled(true);
+  await api.backupRemote.setLocalHistory(false);
   await api.backupRemote.retry();
   expect(
     fetch.mock.calls.map(([url, init]) => [
@@ -186,11 +187,13 @@ it('switches remote copies and reads their status, or none it does not understan
     ]),
   ).toEqual([
     ['/backups/locations', 'PATCH', '{"remote":true}'],
+    ['/backups/locations', 'PATCH', '{"localHistory":false}'],
     ['/backups/remote/retry', 'POST', '{}'],
   ]);
   const status = { available: true, configured: true, alerts: [] };
   const remote = {
     enabled: true,
+    localHistory: true,
     blocked: 'a-newer-reason',
     lastCopy: { at: 5, usedBytes: null },
     uploading: { uploadedBytes: 1, totalBytes: null },
