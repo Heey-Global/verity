@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
@@ -23,6 +23,8 @@ import type {
 /** The bridge of the image build service (deploy/buildkit/network.sh). */
 const BUILD_BRIDGE = 'verity-bk0';
 const SYNC_MS = 5_000;
+/** How long Home announces the change. Later it is no news, also not on a new phone. */
+const ANNOUNCE_MS = 30 * 24 * 60 * 60_000;
 /** One project may open this many new requests per minute; a port scan must not flood it. */
 const REQUESTS_PER_MINUTE = 5;
 
@@ -33,7 +35,7 @@ export interface LocalNetworkGuard {
    *  rule changed. Never throws; {@link status} says whether the block is in place. */
   refresh(): Promise<void>;
   status(): LocalNetworkProtection;
-  /** Whether projects existed before the block did, so people need to hear about the change. */
+  /** Whether the block recently closed the local network to projects that existed before it. */
   changedExistingProjects(): boolean;
   start(): void;
   close(): Promise<void>;
@@ -317,7 +319,8 @@ export function createLocalNetworkGuard(options: {
     // never ran it stays usable without waiting every time.
     refresh: () => enqueue(worked ? 4 : lastProblem !== undefined ? 1 : 20),
     status: () => status,
-    changedExistingProjects: () => readIntroduction() === true,
+    changedExistingProjects: () =>
+      readIntroduction() === true && now() - statSync(introduction).mtimeMs < ANNOUNCE_MS,
     start: () => {
       void enqueue(20).finally(tick);
     },

@@ -23,7 +23,7 @@ export default function AfterUpdate() {
         <Card stacked>
           <CardHead
             title="Local network now needs approval"
-            subtitle="Changed with the last server update"
+            subtitle="Changed with a recent server update"
             trailing={<StatusTag intent="optional" label="New" />}
           />
           <Text variant="bodySmall" tone="muted">

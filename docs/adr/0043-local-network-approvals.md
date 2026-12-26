@@ -48,7 +48,8 @@ approval: private IPv4 and IPv6 addresses, `100.64.0.0/10`, and the Docker host 
 
 ## Consequences
 
-- Existing projects lose unapproved access to local devices with the update. Home says so once.
+- Existing projects lose unapproved access to local devices with the update. Home says so for
+  30 days, until it is dismissed.
 - Connections the Server makes itself are unaffected: network shares, MCP servers, Forgejo.
 - The first connection to a new device fails and has to be repeated after the approval.
 - Rules hold addresses, not names. A device whose address changes needs a new approval.
