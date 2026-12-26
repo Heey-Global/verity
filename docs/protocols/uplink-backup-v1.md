@@ -99,7 +99,7 @@ commit with the same content returns the original answer; different content is a
 Opaque to the service. Decrypted with the recovery key it holds the repository
 name, the V2 root envelope, the object IDs of the sealed reference blocks, and the
 names of the sealed files a restore needs: repository header, key bundle and the
-revocation journal. Reference blocks are sealed again for every upload.
+revocation journal with its counter. Reference blocks are sealed again for every upload.
 
 ## Retention and deletion
 
@@ -115,9 +115,9 @@ Errors are `{ code }` with a matching HTTP status. Unknown members are ignored.
 | Code                    | Status | Installation's reaction                       |
 | ----------------------- | ------ | --------------------------------------------- |
 | `unauthorized`          | 401    | One new token, then failure                   |
-| `not_entitled`          | 403    | Stops until the lease changes                 |
-| `quota_exceeded`        | 413    | Reports it; tries again with the next backup  |
-| `post_quantum_required` | 422    | Stops and reports it                          |
+| `not_entitled` | 403 | Reports it; tries again after an hour |
+| `quota_exceeded` | 413 | Reports it; tries again after an hour |
+| `post_quantum_required` | 422 | Reports it; tries again after an hour |
 | `missing_objects`       | 409    | Starts the upload again                       |
 | `conflict`              | 409    | Starts the upload again                       |
 | `invalid_request`       | 400    | Reports it                                    |

@@ -168,6 +168,13 @@ export class RemoteCopies {
     this.trigger();
   }
 
+  /** The key arrived in the clear: a running upload must not finish with it. */
+  keyExposed(): void {
+    if (!this.active) return;
+    this.wanted = true;
+    this.active.abort.abort();
+  }
+
   /** After a capture, after a device revocation and from the timer; cheap when up to date. */
   trigger(): void {
     if (this.closed || !this.state.enabled) return;
@@ -235,9 +242,14 @@ export class RemoteCopies {
     } catch (error) {
       if (signal.aborted) return;
       this.failures++;
-      this.nextAttempt =
-        this.now() + Math.min(FIRST_RETRY_MS * 2 ** Math.min(this.failures - 1, 10), MAX_RETRY_MS);
       const code = failureCode(error);
+      // Nothing changes these within minutes, and each attempt sends sealed blocks anew.
+      const settled = ['quota-exceeded', 'not-entitled', 'not-post-quantum'].includes(code);
+      this.nextAttempt =
+        this.now() +
+        (settled
+          ? MAX_RETRY_MS
+          : Math.min(FIRST_RETRY_MS * 2 ** Math.min(this.failures - 1, 10), MAX_RETRY_MS));
       if (code === 'local-error') this.options.onError(error);
       const previous = this.state.failure;
       if (previous?.code !== code)

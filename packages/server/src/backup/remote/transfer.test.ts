@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { readFile, rm } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { generateBackupKeys, type BackupHostKeys } from '../crypto.js';
+import { BackupDestination } from '../destination.js';
+import { BackupRevocationJournal, readRevocations } from '../revocations.js';
 import { RemoteBackupClient } from './client.js';
 import { downloadSnapshot } from './download.js';
 import { UnsealedUploadError } from './envelope.js';
@@ -138,6 +140,28 @@ describe('remote backup transfer', () => {
     await expect(
       readFile(join(destination, `revocations/${f.installation}-k1/1`)),
     ).resolves.toBeDefined();
+  });
+
+  it('restores a revocation journal without a false warning', async () => {
+    const f = await fixture();
+    await f.capture(1, 'content');
+    const target = '6a5c3a52-36f1-4c39-9c51-2a1e2b0d6b7e';
+    await writeFile(join(f.root, '.verity-backup-target'), target);
+    const destination = await BackupDestination.open(f.root, target);
+    cleanup.push(() => destination.close());
+    const state = join(f.root, 'state', 'key-1');
+    const journal = new BackupRevocationJournal(destination, state, f.installation, 1, f.host);
+    expect(await journal.queue('removed-phone')).toBe(true);
+    const { entry } = await f.upload();
+    const restored = await restoreDirectory();
+    await downloadSnapshot({
+      ...{ client: f.client, entry, recoveryKey: f.recoveryKey },
+      ...{ destination: restored, signal },
+    });
+    expect(await readRevocations(restored, f.recoveryKey)).toEqual({
+      revokedIds: new Set(['removed-phone']),
+      findings: [],
+    });
   });
 
   it('refuses an altered object and an unusable recovery key on download', async () => {

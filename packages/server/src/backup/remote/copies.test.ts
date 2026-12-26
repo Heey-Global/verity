@@ -249,3 +249,19 @@ it('does not wait for an unanswered token request when switched off', async () =
   await f.copies.setEnabled(false);
   expect(await f.copies.status()).toMatchObject({ enabled: false, failure: null });
 });
+
+it('does not finish an upload with a key exposed meanwhile', async () => {
+  const f = await setup();
+  await f.capture(1, 'one');
+  // The key arrives in the clear just before the commit would make the copy visible.
+  f.server.intercept((line) => {
+    if (!line.endsWith('/catalog')) return undefined;
+    f.world.sealed = false;
+    f.copies.keyExposed();
+    return 'drop-before';
+  });
+  await f.copies.setEnabled(true);
+  await f.copies.settled();
+  expect(entries(f)).toEqual([]);
+  expect((await f.copies.status())!.failure!.code).toBe('new-key-required');
+});

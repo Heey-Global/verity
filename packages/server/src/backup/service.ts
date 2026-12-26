@@ -683,8 +683,10 @@ export class BackupService {
           () => true,
           () => false,
         ))
-      )
+      ) {
         await this.sealedKey.revoke(state);
+        this.remote?.keyExposed();
+      }
   }
   async startProbe(recoveryKey: string): Promise<ProbeJob> {
     if (this.closed || !this.probes) throw new Error('Restore probe unavailable');

@@ -116,12 +116,14 @@ async function finish(
     listed.push({ path, object });
   }
   await uploader.idle();
+  const revocations = await source.revocationCounter();
   const catalog = await sealCatalog(host, {
     kind: 'remote-entry',
     format: 1,
     repository: source.name,
     ...(snapshot === undefined ? {} : { snapshot }),
     files: listed,
+    ...(revocations === undefined ? {} : { revocations }),
   });
   assertPostQuantumEnvelope(host, catalog);
   const entry = randomBytes(16).toString('hex');

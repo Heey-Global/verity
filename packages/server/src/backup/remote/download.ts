@@ -40,6 +40,12 @@ export async function downloadSnapshot(options: {
       verifyMetadata(verificationKey, bytes);
       await write(path, bytes);
     }
+    if (catalog.revocations !== undefined) {
+      const at = catalog.repository.lastIndexOf('-r');
+      const journal = `${catalog.repository.slice(0, at)}-k${catalog.repository.slice(at + 2)}`;
+      const counter = Buffer.from(String(catalog.revocations));
+      await write(`revocations/${journal}/sequence`, counter);
+    }
   };
 
   const catalog = await open(options.entry);

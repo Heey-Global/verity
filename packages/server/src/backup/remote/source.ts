@@ -123,6 +123,21 @@ export class RemoteSource {
     return files.sort((a, b) => (a.path < b.path ? -1 : 1));
   }
 
+  /** The highest reserved revocation number; a restore warns when entries are missing. */
+  async revocationCounter(): Promise<number | undefined> {
+    const journal = `${this.name.slice(0, 36)}-k${this.name.slice(this.name.lastIndexOf('-r') + 2)}`;
+    try {
+      const value = await within(join(this.base, 'revocations'), (parent) =>
+        within(join(parent, journal), (root) => readBounded(join(root, 'sequence'), 32)),
+      );
+      const text = value.toString();
+      return /^(0|[1-9][0-9]{0,15})$/.test(text) ? Number(text) : undefined;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    }
+  }
+
   private async repository<T>(action: (root: string) => Promise<T>): Promise<T> {
     try {
       return await within(join(this.base, 'compact-v2'), (parent) =>

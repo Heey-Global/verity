@@ -29,6 +29,8 @@ const catalogSchema = z
     files: z
       .array(z.object({ path: z.string().regex(FILE), object: objectIdSchema }).strict())
       .max(20000),
+    /** The revocation journal's counter: unsigned locally, so it travels in here. */
+    revocations: z.number().int().nonnegative().safe().optional(),
   })
   .strict();
 export type RemoteCatalog = z.infer<typeof catalogSchema>;
