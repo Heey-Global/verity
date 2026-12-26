@@ -1,3 +1,4 @@
+import { BackupPathError } from './capture-errors.js';
 import { posix } from 'node:path';
 import { captureMetadataSchema, type CaptureMetadata } from './capture-metadata.js';
 
@@ -37,11 +38,11 @@ export function validateRepositoryName(value: string): void {
   )
     throw new Error('Invalid backup repository');
 }
+/** A backslash is an ordinary character here: backups are written and restored on Linux only. */
 export function validateBackupPath(value: string): void {
   if (
     value.length === 0 ||
     value.length > 4096 ||
-    value.includes('\\') ||
     [...value].some(
       (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
     ) ||
@@ -49,7 +50,7 @@ export function validateBackupPath(value: string): void {
     value !== posix.normalize(value) ||
     value.split('/').some((p) => p === '..' || p === '.' || p === '')
   ) {
-    throw new Error('Unsafe backup path');
+    throw new BackupPathError();
   }
 }
 function record(value: unknown): Record<string, unknown> {

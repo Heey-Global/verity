@@ -93,7 +93,8 @@ Older records may lack diagnostics. Never display unknown codes verbatim.
 The PostgreSQL upgrade preparation stores its own `diagnostic` and `updatedAt`
 so later captures cannot change the cause shown for a stopped upgrade.
 Correlate the time with the server's `backup-capture-failed` event by `kind`
-(`scheduled`, `manual` or `pre-update`). The event contains no exception or file data.
+(`scheduled`, `manual` or `pre-update`). The event also names the error's class,
+code and code location, never its message or file data.
 A pre-update deadline can expire while waiting for another operation, before
 any capture begins. This failure appears in upgrade preparation and the log.
 

@@ -1,6 +1,10 @@
 import { StagingSpaceError } from './compact-space.js';
 import { z } from 'zod';
-import { IncompleteBackupError, BackupFileChangedError } from './capture-errors.js';
+import {
+  BackupFileChangedError,
+  BackupPathError,
+  IncompleteBackupError,
+} from './capture-errors.js';
 import { BackupSpaceError, BackupDestinationError } from './destination.js';
 import { BackupLockBusyError } from './repository-lock.js';
 
@@ -97,6 +101,7 @@ export function diagnose(error: unknown, stage: CaptureStage, signal?: AbortSign
       message?.endsWith('exceeds size limit')
     )
       return 'size-limit';
+    if (error instanceof BackupPathError) return 'unreadable';
     if (code === 'EACCES' || code === 'EPERM' || code === 'ENOENT') return 'unreadable';
     if (
       stage === 'inventory' ||
@@ -107,6 +112,20 @@ export function diagnose(error: unknown, stage: CaptureStage, signal?: AbortSign
   }
   return { stage, reason: classify() };
 }
+/**
+ * Where a failure came from, for the log: class, code and code location. Never the message,
+ * which may quote a file name, a query or a value.
+ */
+export function origin(error: unknown): { error: string; code?: string; at?: string } {
+  const cause = error instanceof Error ? error : undefined;
+  const code = (cause as NodeJS.ErrnoException | undefined)?.code;
+  const at = /^\s+at .*?([\w.-]+\.[jt]s:\d+)(?::\d+)?\)?$/m.exec(cause?.stack ?? '')?.[1];
+  return {
+    error: cause && /^\w{1,64}$/.test(cause.name) ? cause.name : 'unknown',
+    ...(typeof code === 'string' && /^\w{1,64}$/.test(code) ? { code } : {}),
+    ...(at === undefined ? {} : { at }),
+  };
+}
 export function recordFailure(
   kind: 'scheduled' | 'manual' | 'pre-update',
   startedAt: number,
@@ -116,6 +135,14 @@ export function recordFailure(
 ): Diagnostic {
   const diagnostic = diagnose(error, stage, signal);
 
-  console.warn(JSON.stringify({ event: 'backup-capture-failed', kind, startedAt, ...diagnostic }));
+  console.warn(
+    JSON.stringify({
+      event: 'backup-capture-failed',
+      kind,
+      startedAt,
+      ...diagnostic,
+      ...origin(error),
+    }),
+  );
   return diagnostic;
 }

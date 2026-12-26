@@ -169,7 +169,6 @@ export class CompactIndex {
       signal?.throwIfAborted();
       if (this.charge) await this.charge(2048);
       const name = entry.name;
-      if (name.includes('\uFFFD')) throw new Error('Invalid UTF-8 backup path');
       insert.run(depth, Buffer.from(name, 'utf16le').swap16(), name);
     }
     const next = this.db.prepare(

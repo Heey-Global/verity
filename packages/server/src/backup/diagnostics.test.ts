@@ -1,13 +1,14 @@
 import { it, expect } from 'vitest';
-import { diagnose, diagnosticSchema } from './diagnostics.js';
+import { diagnose, diagnosticSchema, origin } from './diagnostics.js';
 import { BackupDestinationError, BackupSpaceError } from './destination.js';
-import { BackupFileChangedError } from './capture-errors.js';
+import { BackupFileChangedError, BackupPathError } from './capture-errors.js';
 import { BackupLockBusyError } from './repository-lock.js';
 it.each([
   [new BackupLockBusyError(), 'repository-locked'],
   [new BackupDestinationError(), 'destination-unavailable'],
   [new BackupSpaceError(), 'space'],
   [new BackupFileChangedError(), 'file-changed'],
+  [new BackupPathError(), 'unreadable'],
   [new Error('Git directory has no captured project ownership'), 'git-ownership'],
   [new Error('Backup manifest exceeds limit'), 'size-limit'],
   [
@@ -28,4 +29,18 @@ it('rejects arbitrary persisted reasons and separates deadline, cancellation and
   expect(diagnose(Object.assign(new Error(), { code: 'ENOSPC' }), 'git').reason).toBe(
     'staging-space',
   );
+});
+it('names class, code and code location of a failure, but nothing the message quotes', () => {
+  const failure = Object.assign(
+    new TypeError("open '/work/private\n    at secret (leak.js:1:1)'"),
+    {
+      code: 'EMFILE',
+    },
+  );
+  failure.stack = `${failure.name}: open\n    at walk (file:///app/dist/backup/filesystem.js:107:15)`;
+  expect(origin(failure)).toEqual({ error: 'TypeError', code: 'EMFILE', at: 'filesystem.js:107' });
+  const odd = Object.assign(new Error('x'), { name: 'a private name', code: 'a b' });
+  odd.stack = '';
+  expect(origin(odd)).toEqual({ error: 'unknown' });
+  expect(origin('text')).toEqual({ error: 'unknown' });
 });
