@@ -691,8 +691,8 @@ export class BackupService {
       }
   }
   async startProbe(recoveryKey: string): Promise<ProbeJob> {
-    if (this.closed || !this.probes) throw new Error('Restore probe unavailable');
     await this.exposeKey(recoveryKey);
+    if (this.closed || !this.probes) throw new Error('Restore probe unavailable');
     return this.probes.start(recoveryKey);
   }
   createProbeKey(): { id: string; publicKey: string; expiresAt: number } {

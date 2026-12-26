@@ -193,7 +193,7 @@ it('asks Uplink again for the subscription rights from the Uplink card', async (
   await waitFor(() => expect(client.checkUplinkEntitlements).toHaveBeenCalledTimes(1));
 });
 
-it('mentions Verity Backup only once Uplink grants it and links to its switch', async () => {
+it('mentions Verity Backup only where the subscription includes it and links to its switch', async () => {
   const { client } = clientWithKey(true);
   const { unmount } = await render(<PremiumScreen />);
   expect(await screen.findByLabelText(/^Remote access(,|$)/)).toBeOnTheScreen();
@@ -201,16 +201,16 @@ it('mentions Verity Backup only once Uplink grants it and links to its switch', 
   await unmount();
   client.getUplinkDiagnostics = jest.fn().mockResolvedValue({
     ...diagnostics(),
-    features: { ...diagnostics().features, backup: { granted: true } },
+    // Idle connections report no current grant; the Backup status still knows it.
+    features: { ...diagnostics().features, backup: { granted: false } },
   });
-  client.getBackupStatus = jest
-    .fn()
-    .mockResolvedValue({
-      available: true,
-      configured: true,
-      alerts: [],
-      remote: { enabled: false },
-    });
+  const status = { available: true, configured: true, alerts: [] };
+  client.getBackupStatus = jest.fn().mockResolvedValue(status);
+  const without = await render(<PremiumScreen />);
+  await waitFor(() => expect(client.getBackupStatus).toHaveBeenCalled());
+  expect(screen.queryByText('Verity Backup')).toBeNull();
+  await without.unmount();
+  client.getBackupStatus = jest.fn().mockResolvedValue({ ...status, remote: { enabled: false } });
   await render(<PremiumScreen />);
   expect(await screen.findByText('Set up')).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole('button', { name: /^Verity Backup/ }));

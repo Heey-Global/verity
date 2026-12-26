@@ -159,8 +159,8 @@ it('copies the first backup of a new key without waiting out the old failure', a
   const first = confirmation(offer);
   await service.confirmSetup(offer.id, first.proof);
   await service.setRemoteEnabled(true);
-  // Exposes the key; the probe itself is not available here.
-  await service.confirmSetup(offer.id, first.recoveryKey).catch(() => undefined);
+  // The restore test is not available here, but the key was sent all the same.
+  await expect(service.startProbe(first.recoveryKey)).rejects.toThrow('unavailable');
   await service.capturePreUpdate();
   await vi.waitFor(async () =>
     expect((await service.status()).remote!.failure?.code).toBe('new-key-required'),

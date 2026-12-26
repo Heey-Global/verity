@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { BackupTokenGrant, BackupTokenRefusal } from '../../uplink-backup-token.js';
@@ -264,4 +264,28 @@ it('does not finish an upload with a key exposed meanwhile', async () => {
   await f.copies.settled();
   expect(entries(f)).toEqual([]);
   expect((await f.copies.status())!.failure!.code).toBe('new-key-required');
+});
+
+it('changes nothing when the switch cannot be saved, but stops uploading', async () => {
+  const f = await setup();
+  await f.capture(1, 'one');
+  const file = join(f.root, 'state', 'remote-copies');
+  const blockWrites = async () => {
+    await rm(file, { force: true });
+    await mkdir(join(file, 'occupied'), { recursive: true });
+  };
+  await blockWrites();
+  await expect(f.copies.setEnabled(true)).rejects.toThrow();
+  f.copies.trigger();
+  await f.copies.settled();
+  expect(f.server.received).toEqual([]);
+  await rm(file, { recursive: true });
+  f.world.token = () => new Promise(() => undefined);
+  await f.copies.setEnabled(true);
+  await vi.waitFor(() => expect(f.token).toHaveBeenCalled());
+  await blockWrites();
+  await expect(f.copies.setEnabled(false)).rejects.toThrow();
+  // Nothing runs any more, and the switch still shows what the disk says.
+  await f.copies.settled();
+  expect((await f.copies.status())!.enabled).toBe(true);
 });

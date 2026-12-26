@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { DockerClient } from './docker.js';
 import type { EmbeddedServerConfig } from './embedded-types.js';
 import { SERVER_COMPAT } from './self-update/compat.js';
+import { RemoteBackupError } from './backup/remote/contract.js';
 import { openBackupRuntime, type BackupRuntimeOptions } from './backup/runtime.js';
 import { createSafeKeyEscrowSync, type SafeKeyEscrowRecords } from './backup/safe-key-escrow.js';
 import { secretHttpSocketPath } from '@verity/vault';
@@ -60,8 +61,11 @@ export async function createEmbeddedBackup(ctx: {
               : Promise.resolve(),
           token: (repositoryId) => uplinkControl.backupToken(repositoryId),
         },
-        onError: () => {
-          console.warn('verity: backup operation unavailable; queued revocations remain durable');
+        onError: (error) => {
+          // Fixed text only; other errors may name files.
+          if (error instanceof RemoteBackupError) console.warn(`verity: ${error.message}`);
+          else
+            console.warn('verity: backup operation unavailable; queued revocations remain durable');
         },
       })
     : undefined;

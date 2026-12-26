@@ -155,12 +155,14 @@ export class RemoteCopies {
       const blocked = await this.blocker();
       if (blocked) throw new RemoteSwitchError(blocked);
     }
-    await this.save({ enabled, failure: null });
-    if (enabled) this.retry();
-    else {
+    // Stop first: off must mean off even when the change cannot be saved.
+    if (!enabled) {
+      this.wanted = false;
       this.active?.abort.abort();
       await this.active?.done;
     }
+    await this.save({ enabled, failure: null });
+    if (enabled) this.retry();
   }
   retry(): void {
     this.failures = 0;
@@ -250,7 +252,7 @@ export class RemoteCopies {
         (settled
           ? MAX_RETRY_MS
           : Math.min(FIRST_RETRY_MS * 2 ** Math.min(this.failures - 1, 10), MAX_RETRY_MS));
-      if (code === 'local-error') this.options.onError(error);
+      if (code === 'local-error' || code === 'service-error') this.options.onError(error);
       const previous = this.state.failure;
       if (previous?.code !== code)
         await this.save({ failure: { code, since: previous?.since ?? this.now() } });
@@ -337,11 +339,13 @@ export class RemoteCopies {
     }
   }
 
+  /** A change that cannot be saved does not apply: memory and disk stay the same. */
   private save(change: Partial<State>): Promise<void> {
-    this.state = { ...this.state, ...change };
-    const work = this.tail.then(() =>
-      writeDurable(this.path, Buffer.from(JSON.stringify(this.state)), false),
-    );
+    const work = this.tail.then(async () => {
+      const next = { ...this.state, ...change };
+      await writeDurable(this.path, Buffer.from(JSON.stringify(next)), false);
+      this.state = next;
+    });
     this.tail = work.catch(() => undefined);
     return work;
   }

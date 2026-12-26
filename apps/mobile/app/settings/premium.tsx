@@ -71,16 +71,17 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
       generation.current += 1;
     };
   }, []);
-  // Undefined until known; Verity Backup has its switch in the Backup settings.
-  const [remoteBackupOn, setRemoteBackupOn] = useState<boolean | undefined>(undefined);
+  // Undefined unless the subscription includes it. The Backup status knows that also while
+  // Uplink is idle; the switch is in the Backup settings.
+  const [remoteBackup, setRemoteBackup] = useState<'on' | 'off' | undefined>(undefined);
   const refresh = useCallback(async () => {
     try {
       const next = await client.getUplinkDiagnostics();
       if (mounted.current) setStatus(next);
-      if (next.features?.backup?.granted === true) {
+      if (next.features?.backup !== undefined) {
         const backup = await client.getBackupStatus().catch(() => undefined);
         if (mounted.current && backup?.available)
-          setRemoteBackupOn(backup.configured && backup.remote?.enabled === true);
+          setRemoteBackup(backup.remote && (backup.remote.enabled ? 'on' : 'off'));
       }
     } catch {
       if (mounted.current) setStatus(null);
@@ -100,6 +101,7 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
       .checkUplinkEntitlements()
       .then((next) => {
         if (mounted.current) setStatus(next);
+        return refresh();
       })
       .catch(() => {
         if (mounted.current) setRightsFailed(true);
@@ -192,7 +194,7 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
   };
   const manage = configured && mode === 'default';
   const features = premiumFeatures.filter(
-    (feature) => feature.id !== 'backup' || status?.features?.backup?.granted === true,
+    (feature) => feature.id !== 'backup' || remoteBackup !== undefined,
   );
   if (settings === null && (loading || failed))
     return (
@@ -212,9 +214,7 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
           onPress={() => router.push('/settings/backup')}
         >
           <CardText title={feature.name} subtitle={feature.description} />
-          {remoteBackupOn === undefined ? null : (
-            <TrailingValue>{remoteBackupOn ? 'On' : 'Set up'}</TrailingValue>
-          )}
+          <TrailingValue>{remoteBackup === 'on' ? 'On' : 'Set up'}</TrailingValue>
           <Icon name="chevron-right" size={18} color={theme.colors.textMuted} />
         </PremiumCard>
       );
@@ -482,7 +482,7 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
         message={
           asking === 'remove'
             ? `Online sharing and Remote access will stop. Active public links will be revoked.${
-                remoteBackupOn ? ' New backups will stay on this server only.' : ''
+                remoteBackup === 'on' ? ' New backups will stay on this server only.' : ''
               }`
             : asking === 'premiumSharingEnabled'
               ? 'Active public links will be revoked.'
