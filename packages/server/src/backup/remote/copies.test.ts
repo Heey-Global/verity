@@ -1,0 +1,241 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, it, vi } from 'vitest';
+import type { BackupTokenGrant, BackupTokenRefusal } from '../../uplink-backup-token.js';
+import type { BackupState } from '../state.js';
+import { RemoteCopies, type RemoteCopiesOptions } from './copies.js';
+import { cert, cleanup, fixture } from './fixture.testing.js';
+
+async function setup(options: { hybrid?: boolean } = {}) {
+  const f = await fixture(options);
+  const world = {
+    now: 1_800_000_000_000,
+    granted: true as boolean | undefined,
+    sealed: true,
+    supportsHybrid: true,
+    configured: true,
+    token: (): Promise<BackupTokenGrant | BackupTokenRefusal> =>
+      Promise.resolve({
+        origin: f.server.origin,
+        token: f.server.token(),
+        expiresAt: Date.now() + 600_000,
+      }),
+  };
+  const state = {
+    installationId: f.installation,
+    keyGeneration: 1,
+    repositoryNumber: 1,
+    host: f.host,
+  } as BackupState;
+  const errors: unknown[] = [];
+  const check = vi.fn(() => Promise.resolve());
+  const token = vi.fn(() => world.token());
+  const remote: RemoteCopiesOptions = {
+    stateRoot: join(f.root, 'state'),
+    base: f.root,
+    uplink: { granted: () => world.granted, check, token, ca: cert },
+    current: () => Promise.resolve(world.configured ? state : undefined),
+    sealedKey: () => Promise.resolve(world.sealed),
+    supportsHybrid: () => Promise.resolve(world.supportsHybrid),
+    onError: (error) => errors.push(error),
+    now: () => world.now,
+  };
+  const open = async () => {
+    const copies = await RemoteCopies.open(remote);
+    cleanup.push(() => copies.close());
+    return copies;
+  };
+  return { ...f, world, state, errors, check, token, open, copies: await open() };
+}
+const entries = (f: Awaited<ReturnType<typeof setup>>) =>
+  [...f.server.repositories.values()].flatMap((repository) =>
+    [...repository.entries.values()].flatMap(({ committed }) =>
+      committed ? [committed.entry.type] : [],
+    ),
+  );
+
+it('stays hidden without the entitlement and asks for it at most every ten minutes', async () => {
+  const f = await setup();
+  f.world.granted = undefined;
+  expect(await f.copies.status()).toBeUndefined();
+  expect(await f.copies.status()).toBeUndefined();
+  expect(f.check).toHaveBeenCalledTimes(1);
+  f.world.now += 10 * 60_000;
+  await f.copies.status();
+  expect(f.check).toHaveBeenCalledTimes(2);
+  await expect(f.copies.setEnabled(true)).rejects.toMatchObject({ code: 'not-entitled' });
+  f.world.granted = true;
+  expect(await f.copies.status()).toEqual({
+    enabled: false,
+    blocked: null,
+    lastCopy: null,
+    uploading: null,
+    failure: null,
+  });
+  // Uplink being offline after a restart does not make the location disappear.
+  await f.copies.close();
+  f.world.granted = undefined;
+  expect(await (await f.open()).status()).toBeDefined();
+});
+
+it('uploads nothing until switched on, then every new backup once', async () => {
+  const f = await setup();
+  await f.capture(1, 'one');
+  f.copies.trigger();
+  await f.copies.settled();
+  expect(f.server.received).toEqual([]);
+  await f.copies.setEnabled(true);
+  await f.copies.settled();
+  expect(await f.copies.status()).toMatchObject({
+    enabled: true,
+    lastCopy: { usedBytes: expect.any(Number) as number },
+    uploading: null,
+    failure: null,
+  });
+  const quiet = f.server.requests.length;
+  f.copies.trigger();
+  await f.copies.settled();
+  expect(f.server.requests).toHaveLength(quiet);
+  await f.capture(2, 'two');
+  f.copies.trigger();
+  await f.copies.settled();
+  await f.revoke(1, 'removed-phone');
+  f.copies.trigger();
+  await f.copies.settled();
+  expect(entries(f)).toEqual(['snapshot', 'snapshot', 'update']);
+  // A restart remembers what was copied.
+  await f.copies.close();
+  const again = await f.open();
+  again.trigger();
+  await again.settled();
+  expect(entries(f)).toHaveLength(3);
+  expect(f.errors).toEqual([]);
+});
+
+// The notice belongs to people whose key predates the sealed transfer, and to nobody else.
+it.each([
+  ['a key that travelled sealed', { sealed: true }, null],
+  ['no backup set up yet', { configured: false, sealed: false }, null],
+  ['a hybrid key from before sealed transfers', { sealed: false }, 'new-key-required'],
+  [
+    'a host that cannot make a hybrid key',
+    { sealed: false, supportsHybrid: false },
+    'server-update-required',
+  ],
+] as const)('knows whether %s needs replacing', async (_name, change, blocked) => {
+  const f = await setup();
+  Object.assign(f.world, change);
+  expect((await f.copies.status())!.blocked).toBe(blocked);
+  const attempt = f.copies.setEnabled(true);
+  if (blocked) await expect(attempt).rejects.toMatchObject({ code: blocked });
+  else await attempt;
+  await f.copies.settled();
+  if (blocked) expect((await f.copies.status())!.enabled).toBe(false);
+  expect(f.server.received).toEqual([]);
+});
+
+it('refuses an X25519 key even when its record claims a sealed transfer', async () => {
+  const f = await setup({ hybrid: false });
+  await f.capture(1, 'one');
+  await expect(f.copies.setEnabled(true)).rejects.toMatchObject({ code: 'new-key-required' });
+  expect(f.token).not.toHaveBeenCalled();
+});
+
+it('stops before any request once the key was exposed after switching on', async () => {
+  const f = await setup();
+  await f.copies.setEnabled(true);
+  f.world.sealed = false;
+  await f.capture(1, 'one');
+  f.copies.retry();
+  await f.copies.settled();
+  expect(await f.copies.status()).toMatchObject({
+    blocked: 'new-key-required',
+    failure: { code: 'new-key-required' },
+  });
+  expect(f.token).not.toHaveBeenCalled();
+});
+
+it('starts a new remote repository for a new key generation', async () => {
+  const f = await setup();
+  await f.capture(1, 'one');
+  await f.copies.setEnabled(true);
+  await f.copies.settled();
+  const before = (f.token.mock.calls as unknown[][]).at(-1)![0];
+  // The same local repository stands in for the next generation's.
+  f.state.keyGeneration = 2;
+  f.copies.trigger();
+  await f.copies.settled();
+  expect((f.token.mock.calls as unknown[][]).at(-1)![0]).not.toBe(before);
+  expect(f.server.repositories.size).toBe(2);
+});
+
+it('backs off after a failure, keeps its start time and recovers on its own', async () => {
+  const f = await setup();
+  await f.capture(1, 'one');
+  const online = f.world.token;
+  f.world.token = () => Promise.reject(new Error('Uplink offline'));
+  await f.copies.setEnabled(true);
+  await f.copies.settled();
+  const since = f.world.now;
+  expect((await f.copies.status())!.failure).toEqual({ code: 'unreachable', since });
+  f.world.now += 59_000;
+  f.copies.trigger();
+  await f.copies.settled();
+  expect(f.token).toHaveBeenCalledTimes(1);
+  f.world.now += 1_000;
+  f.copies.trigger();
+  await f.copies.settled();
+  expect(f.token).toHaveBeenCalledTimes(2);
+  expect((await f.copies.status())!.failure).toEqual({ code: 'unreachable', since });
+  f.world.token = online;
+  f.copies.retry();
+  await f.copies.settled();
+  expect(await f.copies.status()).toMatchObject({ failure: null });
+  expect(entries(f)).toEqual(['snapshot']);
+  // A lost connection is expected; it must not fill the log.
+  expect(f.errors).toEqual([]);
+});
+
+it.each(['not_entitled', 'quota_exceeded', 'unavailable'] as const)(
+  'reports the refusal %s without its text',
+  async (refusal) => {
+    const f = await setup();
+    await f.capture(1, 'one');
+    f.world.token = () => Promise.resolve(refusal);
+    await f.copies.setEnabled(true);
+    await f.copies.settled();
+    expect((await f.copies.status())!.failure!.code).toBe(
+      {
+        not_entitled: 'not-entitled',
+        quota_exceeded: 'quota-exceeded',
+        unavailable: 'service-error',
+      }[refusal],
+    );
+  },
+);
+
+it('stops a running upload when switched off and shows no entry for it', async () => {
+  const f = await setup();
+  await f.capture(1, 'one');
+  let reached!: () => void;
+  const uploading = new Promise<void>((resolve) => (reached = resolve));
+  f.server.intercept((line) => {
+    if (line.startsWith('PUT ')) reached();
+    return undefined;
+  });
+  await f.copies.setEnabled(true);
+  await uploading;
+  await f.copies.setEnabled(false);
+  expect(entries(f)).toEqual([]);
+  expect(await f.copies.status()).toMatchObject({ enabled: false, uploading: null, failure: null });
+});
+
+it('keeps neither a token nor a key in its state', async () => {
+  const f = await setup();
+  await f.capture(1, 'one');
+  await f.copies.setEnabled(true);
+  await f.copies.settled();
+  const saved = await readFile(join(f.root, 'state', 'remote-copies'), 'utf8');
+  for (const secret of ['token-', f.recoveryKey, f.host.signingKey])
+    expect(saved).not.toContain(secret);
+});

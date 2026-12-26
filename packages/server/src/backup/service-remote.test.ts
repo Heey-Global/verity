@@ -1,0 +1,149 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createRecoveryKeyTransportKey, openRecoveryKey, recoveryKeyProof } from '@verity/vault';
+import { expect, it, vi } from 'vitest';
+import * as capture from './capture.js';
+import { generateBackupKeys } from './crypto.js';
+import { sealCaIdentityReceipt } from './identity-receipt.js';
+import * as identityRequest from './identity-request.js';
+import {
+  cert,
+  cleanup,
+  contents,
+  key,
+  records,
+  restoreDirectory,
+  signal,
+} from './remote/fixture.testing.js';
+import { RemoteBackupClient } from './remote/client.js';
+import { downloadSnapshot } from './remote/download.js';
+import { startReferenceServer } from './remote/reference-server.testing.js';
+import { BackupService } from './service.js';
+import { writeBackupIdentityFixture } from './testing.js';
+
+vi.mock('./capture.js', async (originalImport) => ({
+  ...(await originalImport<typeof import('./capture.js')>()),
+  captureCompactInstallation: vi.fn(),
+}));
+
+/** A real service and store; only the collection of files and the host helper are stubbed. */
+async function open() {
+  const root = await mkdtemp(join(tmpdir(), 'service-remote-'));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const installationId = randomUUID();
+  await writeBackupIdentityFixture(root, (await generateBackupKeys(true)).host, installationId);
+  const paths = {
+    pairing: join(root, 'pairing'),
+    destination: join(root, 'destination'),
+    identityRequests: join(root, 'requests'),
+  };
+  for (const path of Object.values(paths)) await mkdir(path);
+  await writeFile(join(paths.pairing, 'installation-id'), installationId);
+  await writeFile(join(paths.pairing, 'backup-postgres-password'), 'a'.repeat(64));
+  await writeFile(join(paths.destination, '.verity-backup-target'), randomUUID());
+  await symlink('supported', join(paths.identityRequests, 'hybrid-age-v1'));
+  vi.spyOn(identityRequest, 'requestBackupIdentity').mockImplementation(async (request) => {
+    const path = join(root, `receipt-${randomUUID()}`);
+    const { recipient, keyGeneration } = request;
+    await writeFile(
+      path,
+      await sealCaIdentityReceipt(
+        { recipient, installationId, keyGeneration },
+        await readFile(join(root, 'ca.pem')),
+        request.certificate,
+      ),
+    );
+    return path;
+  });
+  vi.mocked(capture.captureCompactInstallation).mockImplementation(async (options, output) =>
+    output.store.write(
+      { sequence: output.sequence, capturedAt: new Date().toISOString(), kind: options.kind },
+      records(`content ${String(output.sequence)}`, randomBytes(1024), true),
+    ),
+  );
+  const server = await startReferenceServer({ key, cert });
+  cleanup.push(() => server.close());
+  const world = { online: true };
+  const service = (await BackupService.open({
+    ...{ root, ...paths, identityRoot: join(root, 'identity'), architecture: 'amd64' },
+    image: `ghcr.io/heey-global/verity/verity-server@sha256:${'a'.repeat(64)}`,
+    ...{ release: 'test', schema: '0164' },
+    connect: () => Promise.reject(new Error('capture is stubbed')),
+    store: {
+      subscribeBackupRevocations: () => () => undefined,
+      setBackupJournaling: () => Promise.resolve(),
+      backupGitRepositoryKey: () => Promise.resolve(randomUUID()),
+      listBackupRevocations: () => Promise.resolve([]),
+      acknowledgeBackupRevocation: () => Promise.resolve(),
+    },
+    onError: () => undefined,
+    uplink: {
+      ca: cert,
+      granted: () => true,
+      check: () => Promise.resolve(),
+      token: () =>
+        world.online
+          ? Promise.resolve({
+              origin: server.origin,
+              token: server.token(),
+              expiresAt: Date.now() + 600_000,
+            })
+          : Promise.reject(new Error('Uplink offline')),
+    },
+  }))!;
+  cleanup.push(() => service.close());
+  return { service, server, world, destination: paths.destination };
+}
+
+it('copies each backup from sealed setup to a restorable remote entry', async () => {
+  const { service, server, world, destination } = await open();
+  // Before setup the location is offered, and the key made next will do.
+  expect((await service.status()).remote).toMatchObject({ enabled: false, blocked: null });
+  const app = createRecoveryKeyTransportKey();
+  const offer = await service.beginSetup(app.publicKey);
+  const recoveryKey = openRecoveryKey(app, 'offer', offer.id, offer.sealedRecoveryKey!);
+  await service.confirmSetup(offer.id, { proof: recoveryKeyProof(offer.id, recoveryKey) });
+  await service.setRemoteEnabled(true);
+
+  // An update must not wait for Uplink or fail with it.
+  world.online = false;
+  await service.capturePreUpdate();
+  await vi.waitFor(async () =>
+    expect((await service.status()).remote!.failure?.code).toBe('unreachable'),
+  );
+  expect((await service.status()).attempt!.failure).toBeNull();
+  world.online = true;
+  service.retryRemote();
+  await vi.waitFor(async () => expect((await service.status()).remote!.lastCopy).not.toBeNull());
+
+  const [repositoryId, repository] = [...server.repositories][0]!;
+  const entry = [...repository.entries.keys()][0]!;
+  const client = new RemoteBackupClient({
+    ...{ repositoryId, ca: cert },
+    grant: () =>
+      Promise.resolve({
+        ...{ origin: server.origin, token: server.token() },
+        expiresAt: Date.now() + 600_000,
+      }),
+  });
+  cleanup.push(() => Promise.resolve(client.close()));
+  const restored = await restoreDirectory();
+  const { repository: name, sequence } = await downloadSnapshot({
+    ...{ client, entry, recoveryKey, destination: restored, signal },
+  });
+  expect(await contents(restored, name, sequence, recoveryKey)).toEqual(
+    await contents(destination, name, sequence, recoveryKey),
+  );
+});
+
+it('refuses remote copies for a key that an older app set up', async () => {
+  const { service, server } = await open();
+  const offer = await service.beginSetup();
+  await service.confirmSetup(offer.id, offer.recoveryKey);
+  expect((await service.status()).remote).toMatchObject({ blocked: 'new-key-required' });
+  await expect(service.setRemoteEnabled(true)).rejects.toMatchObject({ code: 'new-key-required' });
+  await service.capturePreUpdate();
+  expect(server.received).toEqual([]);
+});

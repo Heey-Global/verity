@@ -52,6 +52,12 @@ and does not authorize team membership. The draft includes a scoped team-grant
 expiry rule for direct access; it does not change the existing preview or remote
 transport lease behavior. It is not implemented or activated by this document.
 
+## Backup storage
+
+[Uplink backup v1](protocols/uplink-backup-v1.md) defines the `backup-storage` feature, the
+`backup-storage-v1` capability and the `backup.token` request. The data itself travels over HTTPS,
+never over the control connection.
+
 ## Scope and relationship to the MVP tunnel
 
 `packages/preview-tunnel` currently implements a **per-share** tunnel: one `PreviewEdge` instance is

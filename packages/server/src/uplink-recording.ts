@@ -1,5 +1,10 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
+  selectedEvidenceExportSchema,
+  selectedEvidenceHashInput,
+  socketEvidenceExportSchema,
+  socketEvidenceHashInput,
   selectedEvidenceMetadataSchema,
   selectedEvidenceRecordSchema,
   socketEvidenceMetadataSchema,
@@ -224,4 +229,22 @@ export function parseRecordingResponse(value: unknown, runId: string, version: 1
       throw new Error('invalid_diagnostics_response_lifecycle');
   }
   return parsed.data;
+}
+
+/** A complete export, checked against its size limit and the hash the service gave. */
+export function verifiedEvidence(version: 2 | 3, value: unknown) {
+  const evidence =
+    version === 3
+      ? selectedEvidenceExportSchema.parse(value)
+      : socketEvidenceExportSchema.parse(value);
+  const input =
+    evidence.version === 3
+      ? selectedEvidenceHashInput(evidence)
+      : socketEvidenceHashInput(evidence);
+  if (
+    Buffer.byteLength(JSON.stringify(evidence)) > 262144 ||
+    createHash('sha256').update(input, 'utf8').digest('hex') !== evidence.exportHash
+  )
+    throw new Error('invalid_diagnostics_hash');
+  return evidence;
 }

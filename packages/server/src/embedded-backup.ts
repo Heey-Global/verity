@@ -6,6 +6,7 @@ import { SERVER_COMPAT } from './self-update/compat.js';
 import { openBackupRuntime, type BackupRuntimeOptions } from './backup/runtime.js';
 import { createSafeKeyEscrowSync, type SafeKeyEscrowRecords } from './backup/safe-key-escrow.js';
 import { secretHttpSocketPath } from '@verity/vault';
+import type { UplinkControlClient } from './uplink-control-client.js';
 
 export async function createEmbeddedBackup(ctx: {
   config: Pick<
@@ -14,8 +15,10 @@ export async function createEmbeddedBackup(ctx: {
   >;
   projectDocker: DockerClient | undefined;
   eventStore: BackupRuntimeOptions['store'] & { safeKeyEscrow: SafeKeyEscrowRecords };
+  uplinkControl?:
+    Pick<UplinkControlClient, 'backupGranted' | 'backupToken' | 'checkEntitlements'> | undefined;
 }) {
-  const { config, projectDocker, eventStore } = ctx;
+  const { config, projectDocker, eventStore, uplinkControl } = ctx;
   const safeKeyEscrow =
     config.agentGatewayControlSocket === undefined
       ? undefined
@@ -43,6 +46,11 @@ export async function createEmbeddedBackup(ctx: {
         schema: SERVER_COMPAT.schema.current,
         store: eventStore,
         safeKeyEscrow,
+        uplink: uplinkControl && {
+          granted: () => uplinkControl.backupGranted(),
+          check: () => uplinkControl.checkEntitlements(),
+          token: (repositoryId) => uplinkControl.backupToken(repositoryId),
+        },
         onError: () => {
           console.warn('verity: backup operation unavailable; queued revocations remain durable');
         },

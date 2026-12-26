@@ -30,7 +30,12 @@ export interface UplinkDiagnostics {
   lastCloseCode?: number;
   /** Per-feature grant/switch/effective breakdown. Always present from the
    * client; optional in the type so hand-built fixtures stay valid. */
-  features?: { sharing: PremiumFeatureState; remoteAccess: PremiumFeatureState };
+  features?: {
+    sharing: PremiumFeatureState;
+    remoteAccess: PremiumFeatureState;
+    /** Remote backup copies; switched on in the Backup settings, not here. */
+    backup?: { granted: boolean };
+  };
 }
 
 export function premiumFeatureSwitches(

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { BackupLockBusyError } from './repository-lock.js';
 import type { BackupService } from './service.js';
 import { BackupSetupExpiredError } from './setup.js';
+import { RemoteSwitchError } from './remote/copies.js';
 import {
   recoveryKeyProofSchema,
   recoveryKeyTransportPublicKeySchema,
@@ -23,6 +24,8 @@ type BackupApi = Pick<
   | 'startProbe'
   | 'createProbeKey'
   | 'startSealedProbe'
+  | 'setRemoteEnabled'
+  | 'retryRemote'
   | 'probeStatus'
   | 'cancelProbe'
 >;
@@ -165,6 +168,22 @@ export function registerBackupRoutes(app: FastifyInstance, deps: BackupRouteDepe
         });
         return { ok: true };
       });
+    });
+    app.patch('/api/backups/locations', { bodyLimit: 1024 }, async (request, reply) => {
+      const body = z.object({ remote: z.boolean() }).strict().safeParse(request.body);
+      if (!body.success) return reply.code(400).send({ error: 'invalid backup location' });
+      try {
+        await deps.service!.setRemoteEnabled(body.data.remote);
+        return { ok: true };
+      } catch (error) {
+        return reply
+          .code(409)
+          .send({ error: error instanceof RemoteSwitchError ? error.code : 'local-error' });
+      }
+    });
+    app.post('/api/backups/remote/retry', { bodyLimit: 1024 }, (_request, reply) => {
+      deps.service!.retryRemote();
+      return reply.code(202).send({ ok: true });
     });
     app.post('/api/backups/probes/key', { bodyLimit: 1024 }, async (_request, reply) =>
       execute(reply, () => Promise.resolve().then(() => deps.service!.createProbeKey())),

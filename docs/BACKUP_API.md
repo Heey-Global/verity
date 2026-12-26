@@ -21,6 +21,8 @@ use `Cache-Control: no-store`.
 | `POST /api/backups/key-replacement/confirm` | `{ id, proof }` or `{ id, recoveryKey }` | `{ ok: true }` |
 | `POST /api/backups/key-replacement/cancel` | None | `{ ok: true }` |
 | `PATCH /api/backups/policy` | `{ paused?: boolean, intervalMs?: number }` | `{ ok: true }` |
+| `PATCH /api/backups/locations` | `{ remote: boolean }` | `{ ok: true }` |
+| `POST /api/backups/remote/retry` | None | `202` with `{ ok: true }` |
 | `POST /api/backups/probes/key` | `{}` | `{ id, publicKey, expiresAt }`, for one restore test |
 | `POST /api/backups/probes` | `{ keyId, sealed }` or `{ recoveryKey }` | `202` with a key-free job record |
 | `GET /api/backups/probes/:id` | None | Current or most recent job record |
@@ -282,6 +284,28 @@ that Last test shows Passed for the new backup. The test verifies the newest
 snapshot without replacing the running installation. Writable sandbox layers,
 services running inside sandboxes, external custom mounts, regenerable caches
 and dependencies, and agent gateway sign-ins are outside the backup.
+
+## Remote copies
+
+The optional `remote` object describes [Verity Backup](adr/0042-remote-backup-through-uplink.md).
+It is absent while the subscription does not include it and it is off; clients then
+show no such location.
+
+- `enabled` is the switch. Switching it off stops uploads; existing remote copies
+  follow the service's retention.
+- `blocked` is null, `new-key-required` or `server-update-required`. The first
+  applies only to a recovery key from before sealed transfers, or one that arrived
+  in the clear since. Before setup it is null when the host supports hybrid keys.
+- `lastCopy` holds the commit time in Unix milliseconds and `usedBytes`, or null.
+- `uploading` holds `uploadedBytes` and an estimated `totalBytes`, or null.
+- `failure` holds a closed `code` and the time `since` which copying has failed:
+  `unreachable`, `insecure-transport`, `not-entitled`, `quota-exceeded`,
+  `new-key-required`, `not-post-quantum`, `service-error` or `local-error`.
+
+Switching on returns 409 with the blocking code, or `not-entitled`. Copies are made
+after each complete backup and after a device revocation. Failures are retried with
+a delay from one minute to one hour; `retry` skips the delay. They never affect local
+backups or server updates.
 
 ## Compact backup status
 

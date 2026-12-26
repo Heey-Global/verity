@@ -36,6 +36,12 @@ import {
 } from './scheduler.js';
 import { BackupSetup, type BackupKeyConfirmation, type BackupKeyOffer } from './setup.js';
 import { ProbeTransportKeys, SealedKeyRecord } from './key-delivery.js';
+import {
+  RemoteCopies,
+  RemoteSwitchError,
+  type RemoteBackupUplink,
+  type RemoteStatus,
+} from './remote/copies.js';
 import { confirmRecoveryKey } from './crypto.js';
 import type { SealedRecoveryKey } from '@verity/secret-contracts';
 import type { SafeKeyEscrowStatus, SafeKeyEscrowSync } from './safe-key-escrow.js';
@@ -73,6 +79,8 @@ export interface BackupServiceOptions {
   onError: (error: unknown) => void;
   /** Escrows the Safe master key for the recovery key (ADR 0035); absent without a Safe. */
   safeKeyEscrow?: SafeKeyEscrowSync | undefined;
+  /** Remote copies through Uplink (ADR 0042); absent without an Uplink connection. */
+  uplink?: RemoteBackupUplink | undefined;
 }
 
 /** Internal runtime composition. Routes remain gated until full fresh-host acceptance passes. */
@@ -85,6 +93,8 @@ export class BackupService {
   private readonly replacement: BackupKeyReplacement;
   private readonly sealedKey: SealedKeyRecord;
   private readonly probeKeys = new ProbeTransportKeys();
+  private remote: RemoteCopies | undefined;
+  private readonly supportsHybrid: () => Promise<boolean>;
   private replacementReason: ReplacementReason | undefined;
   private readonly scheduler: BackupScheduler;
   private readonly shutdown = new AbortController();
@@ -105,9 +115,9 @@ export class BackupService {
   ) {
     const configured = async () => (await state.load()) !== undefined;
     // Both the host helper and, when it escrows, the Safe must accept a hybrid recipient.
-    const supportsHybrid = async () =>
+    const supportsHybrid = (this.supportsHybrid = async () =>
       (await backupHelperSupportsHybrid(options.identityRequests)) &&
-      (options.safeKeyEscrow === undefined || (await options.safeKeyEscrow.acceptsHybrid()));
+      (options.safeKeyEscrow === undefined || (await options.safeKeyEscrow.acceptsHybrid())));
     this.setup = new BackupSetup(configured, Date.now, false, supportsHybrid);
     this.replacementSetup = new BackupSetup(configured, Date.now, true, supportsHybrid);
     this.replacement = new BackupKeyReplacement(state);
@@ -127,6 +137,7 @@ export class BackupService {
       },
       capture: async (signal, onStage, kind, deadline) => {
         await this.capture(signal, onStage, kind, deadline);
+        this.remote?.trigger();
       },
       maintain: () => this.maintain(),
       syncRevocations: () => this.syncRevocations(),
@@ -193,6 +204,7 @@ export class BackupService {
           this.shutdown.signal,
         );
         for (const journal of journals) await journal.flush();
+        this.remote?.trigger();
       }
     });
     this.revocationActive = work;
@@ -223,6 +235,16 @@ export class BackupService {
     try {
       service.sharedDisk = await sharesServerDisk(destination, options.root).catch(() => null);
       service.alerts = await BackupOperationalAlerts.open(state.root);
+      if (options.uplink)
+        service.remote = await RemoteCopies.open({
+          stateRoot: state.root,
+          base: destination.pinnedPath() + '/.',
+          uplink: options.uplink,
+          current: () => state.load(),
+          sealedKey: (current) => service.sealedKey.covers(current),
+          supportsHybrid: service.supportsHybrid,
+          onError: options.onError,
+        });
       if (current) await service.run(() => service.resumeReplacement());
       if (current) await registerBackupGeneration(state.root, current);
       // The Safe may start after the Server; the next capture retries a failed escrow.
@@ -610,6 +632,7 @@ export class BackupService {
         } finally {
           this.preUpdateStarted = null;
         }
+        this.remote?.trigger();
         // A committed snapshot is a committed snapshot: it settles staleness and failure
         // alerts exactly as a scheduled one does. Bookkeeping that fails afterwards is
         // logged, never reported as a failed snapshot.
@@ -716,6 +739,7 @@ export class BackupService {
     if (this.closed) throw new Error('Backup service is closed');
     if (this.timer) return;
     const tick = (): void => {
+      this.remote?.trigger();
       if (!this.active) void this.tick().catch(this.options.onError);
       else if (!this.closed) void this.health().catch(this.options.onError);
     };
@@ -741,6 +765,8 @@ export class BackupService {
     lastProbe?: BackupState['lastProbe'];
     probe?: ProbeJob | null;
     secretsKey?: SafeKeyEscrowStatus;
+    /** Verity Backup; absent while the subscription does not include it. */
+    remote?: RemoteStatus;
     alerts: string[];
   }> {
     const capacity = await manualCapacity(this.destination, this.sharedDisk, this.alerts);
@@ -769,8 +795,10 @@ export class BackupService {
       }
     }
     const startedAt = this.scheduler.startedAt ?? this.preUpdateStarted ?? observedStart;
+    const remote = await this.remote?.status();
     return current
       ? {
+          ...(remote === undefined ? {} : { remote }),
           ...(secretsKey === undefined ? {} : { secretsKey }),
           configured: true,
           ...(this.compact?.generation === current.keyGeneration
@@ -814,9 +842,16 @@ export class BackupService {
               : []),
           ],
         }
-      : { configured: false, alerts: [] };
+      : { configured: false, ...(remote === undefined ? {} : { remote }), alerts: [] };
   }
 
+  async setRemoteEnabled(enabled: boolean): Promise<void> {
+    if (this.closed || !this.remote) throw new RemoteSwitchError('not-entitled');
+    await this.remote.setEnabled(enabled);
+  }
+  retryRemote(): void {
+    this.remote?.retry();
+  }
   setAlertNotifier(notify: BackupAlertNotifier): void {
     this.alerts.setNotifier(notify);
   }
@@ -896,6 +931,8 @@ export class BackupService {
     this.shutdown.abort();
     this.probes?.abort();
     this.probeKeys.clear();
+    // Before the destination closes: an upload reads from its pinned directory.
+    await this.remote?.close().catch(this.options.onError);
     try {
       await Promise.allSettled([this.active, this.revocationActive, this.healthActive]);
     } finally {

@@ -1,0 +1,358 @@
+import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
+import { z } from 'zod';
+import type { BackupTokenGrant, BackupTokenRefusal } from '../../uplink-backup-token.js';
+import { readBounded, writeDurable } from '../repository.js';
+import type { BackupState } from '../state.js';
+import { RemoteBackupClient } from './client.js';
+import { RemoteBackupError, objectIdSchema, remoteIdSchema } from './contract.js';
+import { UnsealedUploadError } from './envelope.js';
+import { RemoteSource, SnapshotGoneError } from './source.js';
+import { filesDigest, uploadFiles, uploadSnapshot, type UploadProgress } from './upload.js';
+
+const FIRST_RETRY_MS = 60_000;
+const MAX_RETRY_MS = 60 * 60_000;
+/** How often an unknown or refused entitlement is asked for again. */
+const RECHECK_MS = 10 * 60_000;
+const MAX_RESTARTS = 3;
+
+/** What the app may show; never a message of the service or an exception text. */
+const failureCodes = [
+  'unreachable',
+  'insecure-transport',
+  'not-entitled',
+  'quota-exceeded',
+  'new-key-required',
+  'not-post-quantum',
+  'service-error',
+  'local-error',
+] as const;
+export type RemoteFailureCode = (typeof failureCodes)[number];
+
+const time = z.number().int().nonnegative();
+const stateSchema = z
+  .object({
+    format: z.literal(1),
+    enabled: z.boolean(),
+    /** The last answer about the subscription, for a start while Uplink is offline. */
+    granted: z.boolean(),
+    generation: z.number().int().positive().nullable(),
+    repositoryId: remoteIdSchema.nullable(),
+    last: z
+      .object({
+        sequence: z.number().int().positive().safe(),
+        entry: remoteIdSchema,
+        committedAt: time,
+        usedBytes: z.number().int().nonnegative().safe().nullable(),
+        filesDigest: objectIdSchema,
+      })
+      .strict()
+      .nullable(),
+    failure: z
+      .object({ code: z.enum(failureCodes), since: time })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+type State = z.infer<typeof stateSchema>;
+const initial: State = {
+  format: 1,
+  enabled: false,
+  granted: false,
+  generation: null,
+  repositoryId: null,
+  last: null,
+  failure: null,
+};
+
+export interface RemoteBackupUplink {
+  granted: () => boolean | undefined;
+  check: () => Promise<unknown>;
+  token: (repositoryId: string) => Promise<BackupTokenGrant | BackupTokenRefusal>;
+  /** A private CA, for tests. */
+  ca?: string | Buffer;
+}
+export interface RemoteCopiesOptions {
+  stateRoot: string;
+  /** The pinned backup directory. */
+  base: string;
+  uplink: RemoteBackupUplink;
+  current: () => Promise<BackupState | undefined>;
+  /** Whether this generation's recovery key only ever travelled sealed (ADR 0041). */
+  sealedKey: (state: BackupState) => Promise<boolean>;
+  /** Whether a new recovery key would be a post-quantum one on this host. */
+  supportsHybrid: () => Promise<boolean>;
+  onError: (error: unknown) => void;
+  now?: () => number;
+}
+/** Why Verity Backup cannot be switched on right now. */
+export type RemoteBlocker = 'new-key-required' | 'server-update-required';
+export interface RemoteStatus {
+  enabled: boolean;
+  blocked: RemoteBlocker | null;
+  lastCopy: { at: number; usedBytes: number | null } | null;
+  uploading: UploadProgress | null;
+  failure: { code: RemoteFailureCode; since: number } | null;
+}
+export class RemoteSwitchError extends Error {
+  constructor(readonly code: RemoteBlocker | 'not-entitled') {
+    super(`Verity Backup cannot be switched on: ${code}`);
+  }
+}
+
+/**
+ * Keeps the newest complete backup in Verity Backup. It runs beside the backup service and
+ * outside its lock: whatever happens here, a local capture neither waits nor fails.
+ */
+export class RemoteCopies {
+  private state: State = initial;
+  private readonly path: string;
+  private readonly now: () => number;
+  private active: { done: Promise<void>; abort: AbortController } | undefined;
+  private wanted = false;
+  private progress: UploadProgress | null = null;
+  private failures = 0;
+  private nextAttempt = 0;
+  private checkedAt: number | undefined;
+  private closed = false;
+  private tail: Promise<unknown> = Promise.resolve();
+
+  private constructor(private readonly options: RemoteCopiesOptions) {
+    this.path = join(options.stateRoot, 'remote-copies');
+    this.now = options.now ?? Date.now;
+  }
+  static async open(options: RemoteCopiesOptions): Promise<RemoteCopies> {
+    const copies = new RemoteCopies(options);
+    try {
+      copies.state = stateSchema.parse(
+        JSON.parse((await readBounded(copies.path, 16384)).toString('utf8')),
+      );
+    } catch (error) {
+      // Unreadable state costs a repeated upload, never a local backup.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') options.onError(error);
+    }
+    return copies;
+  }
+
+  /** Undefined hides the location: the subscription does not include it, and never did. */
+  async status(): Promise<RemoteStatus | undefined> {
+    const granted = this.granted();
+    if (!granted && !this.state.enabled) return undefined;
+    const { enabled, last, failure } = this.state;
+    return {
+      enabled,
+      blocked: await this.blocker(),
+      lastCopy: last && { at: last.committedAt, usedBytes: last.usedBytes },
+      uploading: this.progress && { ...this.progress },
+      failure,
+    };
+  }
+
+  /** Switching off stops uploads; the service keeps what it promised to keep. */
+  async setEnabled(enabled: boolean): Promise<void> {
+    if (enabled) {
+      if (!this.granted()) throw new RemoteSwitchError('not-entitled');
+      const blocked = await this.blocker();
+      if (blocked) throw new RemoteSwitchError(blocked);
+    }
+    await this.save({ enabled, failure: null });
+    if (enabled) this.retry();
+    else {
+      this.active?.abort.abort();
+      await this.active?.done;
+    }
+  }
+  retry(): void {
+    this.failures = 0;
+    this.nextAttempt = 0;
+    this.trigger();
+  }
+
+  /** After a capture, after a device revocation and from the timer; cheap when up to date. */
+  trigger(): void {
+    if (this.closed || !this.state.enabled) return;
+    if (this.active) {
+      this.wanted = true;
+      return;
+    }
+    if (this.now() < this.nextAttempt) return;
+    const abort = new AbortController();
+    const done = this.run(abort.signal)
+      .catch(this.options.onError)
+      .finally(() => {
+        this.active = undefined;
+        this.progress = null;
+        if (!this.wanted) return;
+        this.wanted = false;
+        this.trigger();
+      });
+    this.active = { done, abort };
+  }
+  /** For tests and shutdown: resolves once nothing is running. */
+  async settled(): Promise<void> {
+    while (this.active) await this.active.done;
+  }
+  async close(): Promise<void> {
+    this.closed = true;
+    this.active?.abort.abort();
+    await this.settled();
+    await this.tail;
+  }
+
+  private granted(): boolean {
+    const answer = this.options.uplink.granted();
+    if (answer !== undefined && answer !== this.state.granted)
+      void this.save({ granted: answer }).catch(this.options.onError);
+    // Uplink connects on demand only, so nobody else asks for a feature granted later.
+    if (
+      answer !== true &&
+      !this.closed &&
+      (this.checkedAt === undefined || this.now() - this.checkedAt >= RECHECK_MS)
+    ) {
+      this.checkedAt = this.now();
+      void this.options.uplink.check().catch(() => undefined);
+    }
+    return answer ?? this.state.granted;
+  }
+
+  private async blocker(): Promise<RemoteBlocker | null> {
+    const current = await this.options.current();
+    // Before setup nothing blocks: the key made there qualifies if the host supports it.
+    if (current && (await this.keyReady(current))) return null;
+    if (!(await this.options.supportsHybrid())) return 'server-update-required';
+    return current ? 'new-key-required' : null;
+  }
+  private async keyReady(current: BackupState): Promise<boolean> {
+    return current.host.recipient.startsWith('age1pq1') && (await this.options.sealedKey(current));
+  }
+
+  private async run(signal: AbortSignal): Promise<void> {
+    try {
+      await this.upload(signal);
+      this.failures = 0;
+      this.nextAttempt = 0;
+      if (this.state.failure) await this.save({ failure: null });
+    } catch (error) {
+      if (signal.aborted) return;
+      this.failures++;
+      this.nextAttempt =
+        this.now() + Math.min(FIRST_RETRY_MS * 2 ** Math.min(this.failures - 1, 10), MAX_RETRY_MS);
+      const code = failureCode(error);
+      if (code === 'local-error') this.options.onError(error);
+      const previous = this.state.failure;
+      if (previous?.code !== code)
+        await this.save({ failure: { code, since: previous?.since ?? this.now() } });
+    }
+  }
+
+  private async upload(signal: AbortSignal): Promise<void> {
+    const current = await this.options.current();
+    if (!current) return;
+    if (!(await this.keyReady(current))) throw new Failure('new-key-required');
+    const { host, keyGeneration, installationId, repositoryNumber } = current;
+    if (this.state.generation !== keyGeneration || this.state.repositoryId === null)
+      await this.save({
+        generation: keyGeneration,
+        repositoryId: randomBytes(16).toString('hex'),
+        last: null,
+      });
+    const repositoryId = this.state.repositoryId!;
+    const source = new RemoteSource(
+      this.options.base,
+      `${installationId}-r${String(repositoryNumber)}`,
+      host,
+    );
+    const client = new RemoteBackupClient({
+      repositoryId,
+      ...(this.options.uplink.ca === undefined ? {} : { ca: this.options.uplink.ca }),
+      grant: async () => {
+        const answer = await this.options.uplink.token(repositoryId).catch((error: unknown) => {
+          throw new RemoteBackupError('unreachable', { cause: error });
+        });
+        if (typeof answer !== 'string') return answer;
+        throw new RemoteBackupError(answer);
+      },
+    });
+    const options = {
+      client,
+      source,
+      host,
+      signal,
+      onProgress: (progress: UploadProgress) => {
+        this.progress = progress;
+      },
+    };
+    try {
+      for (let restart = 0; ; restart++) {
+        try {
+          const snapshot = await source.newest(signal);
+          // Nothing to copy yet; revocations belong to a snapshot.
+          if (!snapshot) return;
+          const { last } = this.state;
+          const isNew = !last || last.sequence < snapshot.root.sequence;
+          if (!isNew && filesDigest(await source.files()) === last.filesDigest) return;
+          this.progress = { uploadedBytes: 0, totalBytes: null };
+          const result = isNew
+            ? await uploadSnapshot(snapshot, options)
+            : await uploadFiles(options);
+          const { usedBytes } = await client
+            .repository(signal)
+            .catch(() => ({ usedBytes: last?.usedBytes ?? null }));
+          await this.save({
+            last: {
+              sequence: snapshot.root.sequence,
+              entry: result.entry,
+              // An update leaves the age of the copied backup as it was.
+              committedAt: isNew ? Date.parse(result.committedAt) : last.committedAt,
+              usedBytes,
+              filesDigest: result.filesDigest,
+            },
+          });
+          return;
+        } catch (error) {
+          const stale =
+            error instanceof SnapshotGoneError ||
+            (error instanceof RemoteBackupError &&
+              (error.code === 'missing_objects' || error.code === 'conflict'));
+          if (!stale || restart >= MAX_RESTARTS) throw error;
+        }
+      }
+    } finally {
+      client.close();
+    }
+  }
+
+  private save(change: Partial<State>): Promise<void> {
+    this.state = { ...this.state, ...change };
+    const work = this.tail.then(() =>
+      writeDurable(this.path, Buffer.from(JSON.stringify(this.state)), false),
+    );
+    this.tail = work.catch(() => undefined);
+    return work;
+  }
+}
+
+class Failure extends Error {
+  constructor(readonly code: RemoteFailureCode) {
+    super(code);
+  }
+}
+function failureCode(error: unknown): RemoteFailureCode {
+  if (error instanceof Failure) return error.code;
+  if (error instanceof UnsealedUploadError) return 'not-post-quantum';
+  if (!(error instanceof RemoteBackupError)) return 'local-error';
+  switch (error.code) {
+    case 'unreachable':
+      return 'unreachable';
+    case 'insecure_transport':
+      return 'insecure-transport';
+    case 'not_entitled':
+      return 'not-entitled';
+    case 'quota_exceeded':
+      return 'quota-exceeded';
+    case 'post_quantum_required':
+      return 'not-post-quantum';
+    default:
+      return 'service-error';
+  }
+}
