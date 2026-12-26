@@ -5,7 +5,17 @@
  * It uses Node's own modules only, so it starts in the time a Docker restart leaves it.
  */
 import { spawn } from 'node:child_process';
-import { chmod, mkdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import {
@@ -75,6 +85,8 @@ async function writeBootRules(state: LocalNetworkState): Promise<boolean> {
   if (host === undefined) return false;
   if (!(await stat(join(host, 'run/systemd/system')).catch(() => undefined))?.isDirectory())
     return false;
+  // The unit runs the host's own nft; without it, it would fail unnoticed on every boot.
+  if ((await lstat(join(host, 'usr/sbin/nft')).catch(() => undefined)) === undefined) return false;
   const rules = localNetworkRules(
     { ...state, allowed: state.allowed.filter((entry) => entry.expiresAt === null) },
     Date.now(),

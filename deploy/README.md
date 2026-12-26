@@ -589,8 +589,8 @@ After going back to a Server release without this feature, remove what the guard
 Otherwise its last rules stay in force, and that release cannot change them:
 
 ```sh
+docker exec verity-local-network-guard nft delete table inet verity_local_network
 docker rm -f verity-local-network-guard
-nft delete table inet verity_local_network
 rm -f /etc/systemd/system/multi-user.target.wants/verity-local-network.service \
   /etc/systemd/system/verity-local-network.service
 rm -rf /etc/verity-local-network

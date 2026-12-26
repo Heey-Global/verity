@@ -371,6 +371,12 @@ def main():
     # After a reboot Docker starts sandboxes before the guard; the stored rules come first.
     guard.sync(allowed=[allow(bridge, TEN, 9000), allow(bridge, VPN, 9000, seconds=300)])
     check('the host can store the rules for a boot', guard.boot is True)
+    # The stored unit needs the host's own nft; the Server warns when it is missing.
+    Path('/usr/sbin/nft').rename('/usr/sbin/nft.away')
+    guard.sync()
+    check('a host without nft is reported', guard.boot is False)
+    Path('/usr/sbin/nft.away').rename('/usr/sbin/nft')
+    guard.sync()
     guard.stop()
     run(f'nft delete table inet {TABLE}')
     unit = Path('/etc/systemd/system/verity-local-network.service').read_text().splitlines()
