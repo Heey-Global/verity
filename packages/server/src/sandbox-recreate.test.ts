@@ -304,3 +304,25 @@ it('does not update a project that is being deleted', async () => {
     await t.server.close();
   }
 });
+
+it('does not build a rebuild again for every late refusal', async () => {
+  const t = await setup('rebuild-late');
+  try {
+    t.recreateContainer.mockRejectedValue(
+      new ProvisioningError('project rebuild-late is busy; automatic repair deferred'),
+    );
+    expect((await t.update({ forceRebuild: true })).json()).toMatchObject({
+      code: 'update_changed',
+    });
+    t.servers.unverified = true;
+    await t.update({ forceRebuild: true });
+    t.servers.unverified = false;
+    await vi.waitFor(
+      async () => expect(await t.lifecycle()).toMatchObject({ reasonCode: 'overtaken' }),
+      { timeout: 5_000 },
+    );
+    expect(t.recreateContainer).toHaveBeenCalledTimes(2);
+  } finally {
+    await t.server.close();
+  }
+});

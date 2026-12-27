@@ -151,7 +151,10 @@ export function createSandboxRecreate(
       await replaceSandbox(id, request, request.consent);
       return finished;
     } catch (error) {
-      if (refusedForActivity(error)) return { state: 'unconfirmed' };
+      // A rebuild already built its image from scratch; trying again would build it
+      // again on every check. It ends visibly and is retried by choice.
+      if (refusedForActivity(error))
+        return request.forceRebuild ? overtaken : { state: 'unconfirmed' };
       // Nobody has seen these yet, so they are shown instead of accepted.
       if (error instanceof ProvisioningWarning)
         return { state: 'failed', error: error.warnings.join(' ') };
@@ -294,6 +297,7 @@ export function createSandboxRecreate(
         // that was not agreed to needs the person again.
         if (
           mayWait &&
+          !wanted.forceRebuild &&
           blockersOf(current, wanted).every((reason) => reason === 'unknown') &&
           withinConsent(current, await serviceNames(id, current), consent)
         )

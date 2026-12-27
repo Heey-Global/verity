@@ -184,6 +184,12 @@ describe('the lifecycle a person sees', () => {
       error: 'sandbox image build failed',
     });
     expect(flow).toMatchObject({ phase: 'failed', reasonCode: 'build', primaryAction: 'retry' });
+    const named = lifecycleFor({}, 'p', AVAILABLE_SANDBOX_UPDATE, undefined, undefined, 5, {
+      ...pending,
+      state: 'failed',
+      error: 'Recreating the sandbox of “build-tools” failed: no such container',
+    });
+    expect(named.reasonCode).toBe('internal');
   });
 
   const flow = (overrides: Partial<UpdateLifecycle>): UpdateLifecycle => ({
@@ -211,6 +217,8 @@ describe('the lifecycle a person sees', () => {
     const busy = observedLifecycle(flow({}), see(turn, server), ['web'], []);
     expect(busy).toMatchObject({ phase: 'waiting', primaryAction: 'stop' });
     expect(busy.schedule).toBeUndefined();
+    // The nightly pass refuses while anything is unverified.
+    expect(observedLifecycle(flow({}), see(server, late), ['web'], []).schedule).toBeUndefined();
     const ended = observedLifecycle(
       flow({ phase: 'waiting', blockers: ['turn'], primaryAction: 'stop' }),
       see(),

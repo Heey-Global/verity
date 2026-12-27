@@ -146,7 +146,11 @@ export function lifecycleFor(
         (since === undefined ? status.turnBlocked : now - (check?.since ?? since) >= 3600000)) &&
       (check?.state === 'timed_out' ||
         blockers.some((b) => ['turn', 'dev_server', 'preview'].includes(b))));
-  const failureMessage = pending?.error ?? status.lastRepairFailure?.message ?? '';
+  // Without the project's name, which may itself read like a cause.
+  const failureMessage = (pending?.error ?? status.lastRepairFailure?.message ?? '').replace(
+    /^Recreating the sandbox of .*? failed: /u,
+    '',
+  );
   const reason =
     phase === 'failed'
       ? failedRecovery && !pending
@@ -264,7 +268,7 @@ export function observedLifecycle(
       phase: 'waiting',
       blockers: reasons,
       primaryAction: 'stop',
-      ...(canInterruptSandboxServices(known) ? { schedule: 'tonight' as const } : {}),
+      ...(canInterruptSandboxServices(reasons) ? { schedule: 'tonight' as const } : {}),
     };
   if (reasons.length > 0) return { ...viewed, blockers: flow.blockers };
   // Nothing runs any more; the next pass starts the update.
