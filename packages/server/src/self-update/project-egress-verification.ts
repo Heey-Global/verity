@@ -33,12 +33,19 @@ export function hasProjectEgressMounts(spec: Pick<ServerDeploymentSpec, 'mounts'
   );
 }
 
-export function parseProjectEgressProbe(output: string): ProjectEgressHealthReason | undefined {
+export function parseProjectEgressProbe(
+  output: string,
+): { reason: ProjectEgressHealthReason; required: boolean } | undefined {
   if (output.length > 1024) return undefined;
   try {
-    const value = JSON.parse(output.trim()) as { version?: unknown; reason?: unknown } | null;
-    return value?.version === 1
-      ? projectEgressHealthReasons.find((reason) => reason === value.reason)
+    const value = JSON.parse(output.trim()) as {
+      version?: unknown;
+      reason?: unknown;
+      required?: unknown;
+    } | null;
+    const reason = projectEgressHealthReasons.find((item) => item === value?.reason);
+    return value?.version === 1 && reason !== undefined
+      ? { reason, required: value.required !== false }
       : undefined;
   } catch {
     return undefined;
@@ -51,16 +58,19 @@ export function parseProjectEgressProbe(output: string): ProjectEgressHealthReas
  * systemd reporting the controller active says nothing about the Server's side: its
  * bind mounts, its group and its key projection. The probe repeats that side exactly
  * and waits for the candidate's first inventory synchronization. A failure throws
- * inside the cutover's readiness step, which rolls back to the retained Server.
+ * inside the cutover's readiness step, which rolls back to the retained Server. While
+ * protection is switched off nothing depends on the service: its state is only logged.
  */
 export async function verifyCandidateProjectEgress(options: {
   docker: VerificationDocker;
   spec: ServerDeploymentSpec;
   image: string;
+  /** The candidate's own resolved database coordinates, to read the switch. */
+  databaseUrl: string | undefined;
   updateId: string;
   generation: number;
   log: (message: string) => void;
-}): Promise<'unconfigured' | 'unverifiable' | 'unavailable' | 'ready'> {
+}): Promise<'unconfigured' | 'unverifiable' | 'unavailable' | 'not-required' | 'ready'> {
   const { docker, spec, image, log } = options;
   if (!hasProjectEgressMounts(spec)) return 'unconfigured';
   if ((await docker.inspectImageLabels?.(image))?.[PROJECT_EGRESS_VERIFICATION_LABEL] !== '1') {
@@ -81,7 +91,9 @@ export async function verifyCandidateProjectEgress(options: {
       'verity.managed-role': 'egress-check',
       'verity.update-id': options.updateId,
     },
-    network: 'none',
+    // The control plane database is reachable only here; the service itself is a socket.
+    network: spec.network,
+    env: options.databaseUrl === undefined ? [] : [`DATABASE_URL=${options.databaseUrl}`],
     restartPolicy: 'no',
     readOnlyRootfs: true,
     capDrop: ['ALL'],
@@ -102,12 +114,13 @@ export async function verifyCandidateProjectEgress(options: {
   const id = await runHostRenewalJob(docker, probe).catch(() => {
     throw new Error('Network protection check could not run for the updated Server');
   });
-  let reason: ProjectEgressHealthReason | undefined;
+  let answer: ReturnType<typeof parseProjectEgressProbe>;
   try {
-    reason = parseProjectEgressProbe((await docker.containerLogs?.(id, 1)) ?? '');
+    answer = parseProjectEgressProbe((await docker.containerLogs?.(id, 1)) ?? '');
   } finally {
     await docker.removeContainer(id);
   }
+  const reason = answer?.reason;
   if (reason === 'ready') {
     log('Network protection: the updated Server reaches the host service.');
     return 'ready';
@@ -117,6 +130,10 @@ export async function verifyCandidateProjectEgress(options: {
       `Network protection is unavailable on this host (${reason}); protected starts stay blocked.`,
     );
     return 'unavailable';
+  }
+  if (answer?.required === false) {
+    log(`Network protection is off; its host service is not ready (${answer.reason}).`);
+    return 'not-required';
   }
   throw new Error(
     `The updated Server cannot use the network protection service (${reason ?? 'no answer'})`,

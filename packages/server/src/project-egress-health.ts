@@ -186,7 +186,7 @@ const restartingReasons: readonly ProjectEgressHealthReason[] = [
 /** Shown to people and recognized by the app; keep `packages/mobile`'s
  * `sandboxNotice` in step when changing it. */
 export const PROJECT_EGRESS_UNREACHABLE_MESSAGE =
-  'Network protection service is unreachable. Nothing was changed; try again once it responds.';
+  'Network protection service is unreachable. Try again once it responds.';
 
 export class ProjectEgressUnavailableError extends Error {
   constructor(readonly reason: ProjectEgressHealthReason) {

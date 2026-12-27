@@ -227,7 +227,7 @@ it('retries a protected wake from its notice and clears it after success', async
 
 const FIREWALL_DOWN = [
   'docker start failed: Host control start failed (service_unreachable); execution outcome may be unknown',
-  'Network protection service is unreachable. Nothing was changed; try again once it responds. (socket_missing)',
+  'Network protection service is unreachable. Try again once it responds. (socket_missing)',
 ];
 const failedByFirewall = (error: string, administrator: boolean) => {
   const detail = project('failed', {

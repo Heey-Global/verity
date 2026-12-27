@@ -695,8 +695,12 @@ export async function dockerStandbyPromotion(
       readyStart = await confirmCandidate(state, start);
       const deployment = await readManagedDeployment(options.managedRoot);
       if (!deployment.managed) throw new Error(deployment.reason);
+      const { env } = await docker.inspectContainer(state.candidateContainerId);
       await verifyCandidateProjectEgress({
         docker,
+        databaseUrl: env
+          ?.find((entry) => entry.startsWith('DATABASE_URL='))
+          ?.slice('DATABASE_URL='.length),
         spec: deployment.spec,
         image: journal.targetDigest,
         updateId: journal.updateId,

@@ -136,11 +136,20 @@ it('leaves changed packages, unsupported hosts and unsealed deployments alone', 
   expect(jobs('egress-recovery')).toHaveLength(0);
 });
 
-const verify = (reason: string, options: { label?: string; mounts?: [] } = {}) =>
+const verify = (
+  reason: string,
+  options: { label?: string; mounts?: []; required?: boolean } = {},
+) =>
   verifyCandidateProjectEgress({
-    docker: daemon({ 'egress-check': JSON.stringify({ version: 1, reason }) }, options.label),
+    docker: daemon(
+      {
+        'egress-check': JSON.stringify({ version: 1, reason, required: options.required ?? true }),
+      },
+      options.label,
+    ),
     spec: spec(options.mounts),
     image,
+    databaseUrl: 'postgres://verity@postgres/verity',
     updateId: 'update',
     generation: 2,
     log: () => {},
@@ -151,7 +160,8 @@ it('accepts an update only when the candidate’s own user and mounts reach a re
   expect(jobs('egress-check')[0]).toMatchObject({
     user: '1000:1001',
     groupAdd: ['65531'],
-    network: 'none',
+    network: 'verity-net',
+    env: ['DATABASE_URL=postgres://verity@postgres/verity'],
     binds: [
       '/run/verity-egress:/run/verity-egress:ro',
       '/etc/verity-egress-server:/run/verity-egress-key:ro',
@@ -171,4 +181,11 @@ it('neither blocks unsupported hosts nor probes unprotected deployments', async 
   expect(await verify('runtime_unsupported')).toBe('unavailable');
   expect(await verify('ready', { label: '0' })).toBe('unverifiable');
   expect(await verify('ready', { mounts: [] })).toBe('unconfigured');
+});
+
+it('never rolls an update back for a service nobody switched on', async () => {
+  // A configured endpoint can keep the inventory incomplete forever; with protection
+  // off that would have blocked every update of the host.
+  for (const reason of ['mandatory_inventory_incomplete', 'socket_missing', 'controller_failed'])
+    expect(await verify(reason, { required: false }), reason).toBe('not-required');
 });

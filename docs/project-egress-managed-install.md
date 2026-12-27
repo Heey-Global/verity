@@ -186,10 +186,11 @@ Related contracts: [host controller](project-egress-host.md),
 
 An active systemd unit does not prove that the Server can use the service. Before
 traffic moves to an updated Server, the Updater runs a one-shot check with exactly
-that Server's user, groups and read-only control mounts. It authenticates to the
-service and waits up to 90 seconds for the Server's first inventory
-synchronization. If the service stays unusable, the update fails its readiness step
-and rolls back to the retained Server. A host whose recorded status says that it
+that Server's user, groups and read-only control mounts. While the switch is on, it
+authenticates to the service and waits up to 90 seconds for the Server's first
+inventory synchronization. If the service stays unusable, the update fails its
+readiness step and rolls back to the retained Server. While the switch is off, the
+check asks once and only logs the answer. A host whose recorded status says that it
 cannot run protection passes this check; protected starts stay refused there. The
 check needs an installed Updater and a target image that both carry
 `org.verity.project-egress-verification=1`, so it first applies to the update after

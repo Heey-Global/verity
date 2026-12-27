@@ -1050,7 +1050,7 @@ export function installProjects(
         };
       } catch (error) {
         request.log.error({ err: error, projectId: id }, 'verity: project wake failed');
-        // Nothing was changed yet, and the reader can act on this cause.
+        // The reader can act on this cause, unlike on an internal error.
         if (
           error instanceof ProvisioningError &&
           error.cause instanceof ProjectEgressUnavailableError

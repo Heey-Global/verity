@@ -3,6 +3,7 @@
  * the service ready to protect? Prints one fixed reason; it changes nothing. */
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { createPostgresDb } from '@verity/store';
 import { createProjectEgressHostClient } from './project-egress-host-client.js';
 import {
   projectEgressAvailability,
@@ -45,14 +46,32 @@ export async function probeProjectEgress(options: {
   }
 }
 
+/** The switch as the candidate will read it. An unreadable setting counts as on, so a
+ * protected server never passes unverified. */
+export async function protectionRequired(databaseUrl: string | undefined): Promise<boolean> {
+  if (!databaseUrl) return true;
+  const db = createPostgresDb(databaseUrl);
+  try {
+    const rows = await db.selectFrom('verity_settings').select('project_egress_enabled').execute();
+    return rows.some((row) => row.project_egress_enabled === true);
+  } catch {
+    return true;
+  } finally {
+    await db.destroy().catch(() => undefined);
+  }
+}
+
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const timeoutMs = Number(process.argv[2]);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 300_000)
     throw new Error('Invalid network protection probe budget');
+  // Only a switched-on server depends on the service. Otherwise ask once, for the log:
+  // waiting would hold every update of a host whose protection nobody uses.
+  const required = await protectionRequired(process.env.DATABASE_URL);
   const reason = await probeProjectEgress({
     socketPath: '/run/verity-egress/control.sock',
     keyPath: '/run/verity-egress-key/control.key',
-    timeoutMs,
+    timeoutMs: required ? timeoutMs : 0,
   });
-  console.log(JSON.stringify({ version: 1, reason }));
+  console.log(JSON.stringify({ version: 1, reason, required }));
 }
