@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import {
   mkdtemp,
   mkdir,
@@ -10,13 +10,19 @@ import {
   symlink,
 } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
-import { afterEach, it, expect } from 'vitest';
+import { afterEach, it, expect, vi } from 'vitest';
 import { generateBackupKeys } from './crypto.js';
 import { BackupRepository, readSnapshot } from './repository.js';
 import { CompactStore, readCompact, newestCompactSnapshot } from './compact-store.js';
+import { encodePage } from './compact-page.js';
 import { blockSize, digest, signRoot, RecordCheck, type CompactRecord } from './compact-format.js';
 
+vi.mock('./compact-page.js', async (original) => {
+  const module = await original<typeof import('./compact-page.js')>();
+  return { ...module, encodePage: vi.fn(module.encodePage) };
+});
 const roots: string[] = [];
 afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
@@ -90,6 +96,43 @@ it('reuses encrypted pages, survives V1 writes and maintenance, and restores wit
   const expected: CompactRecord[] = [];
   for await (const entry of sample()) expected.push(entry);
   expect(result).toEqual(expected);
+}, 30000);
+it('reads snapshots from before compression', async () => {
+  const f = await fixture();
+  vi.mocked(encodePage).mockImplementationOnce(async (page) => page);
+  await f.store.write(info, sample());
+  // Without the host cache nothing is reused, so the second one is compressed.
+  await rm(f.state, { recursive: true });
+  const { blocks } = await f.store.write({ ...info, sequence: 2 }, sample());
+  expect(blocks).toHaveLength(1);
+  const expected: CompactRecord[] = [];
+  for await (const entry of sample()) expected.push(entry);
+  for (const sequence of [1, 2]) {
+    const result: CompactRecord[] = [];
+    await readCompact(f.root, f.name, sequence, f.recoveryKey, async (record) => {
+      result.push(record);
+    });
+    expect(result).toEqual(expected);
+  }
+}, 30000);
+it('keeps compressed pages out of reach of a release that cannot read them', async () => {
+  const f = await fixture();
+  vi.mocked(encodePage).mockClear();
+  await f.store.write(info, sample());
+  const page = vi.mocked(encodePage).mock.calls[0]![0];
+  // How releases before compression look a page up. A hit would let them publish a snapshot
+  // after a rollback that they cannot restore themselves.
+  const key = createHmac('sha256', Buffer.from(f.host.fingerprintKey, 'base64url'))
+    .update(`compact-v2:${f.name}:${f.host.recipient}:${f.host.verificationKey}:`)
+    .update(page)
+    .digest('hex');
+  const db = new DatabaseSync(join(f.state, 'compact-v2', f.name, 'index.sqlite'));
+  try {
+    expect(db.prepare('SELECT count(*) AS n FROM pages').get()).toEqual({ n: 1 });
+    expect(db.prepare('SELECT id FROM pages WHERE key=?').get(key)).toBeUndefined();
+  } finally {
+    db.close();
+  }
 }, 30000);
 it('marks over 200,000 references and refuses deletion on a damaged block', async () => {
   const f = await fixture();

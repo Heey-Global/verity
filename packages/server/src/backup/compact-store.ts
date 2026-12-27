@@ -20,6 +20,7 @@ import {
   type CompactRecord,
   type CompactRoot,
 } from './compact-format.js';
+import { decodePage, encodePage } from './compact-page.js';
 import { GC_GRACE_MS } from './retention.js';
 
 const maxEnvelope = pageBytes + 65600;
@@ -173,7 +174,7 @@ export async function readCompact(
     const check = new RecordCheck();
     for await (const id of references(manifest, (id) => object(root, id))) {
       signal?.throwIfAborted();
-      const page = await openMetadata(key, await object(root, id), signal);
+      const page = await decodePage(await openMetadata(key, await object(root, id), signal));
       if (!page.length || page.length > pageBytes || page.at(-1) !== 10)
         throw new Error('Invalid V2 page');
       let start = 0,
@@ -360,7 +361,9 @@ export class CompactStore {
       const mac = (bytes: Uint8Array | string) =>
         createHmac('sha256', Buffer.from(this.host.fingerprintKey, 'base64url'))
           .update(
-            'compact-v2:' +
+            // Also keeps the pages apart that a release without compression cannot read: after
+            // a rollback it must not refer to one of these from a new snapshot.
+            'compact-v2-zstd:' +
               this.name +
               ':' +
               this.host.recipient +
@@ -404,7 +407,7 @@ export class CompactStore {
           }
         }
         if (!id) {
-          const bytes = await sealMetadata(this.host, page);
+          const bytes = await sealMetadata(this.host, await encodePage(page));
           id = digest(bytes);
           await object(root, id, bytes, space);
           save.run(key, id, mac(key + ':' + id));
