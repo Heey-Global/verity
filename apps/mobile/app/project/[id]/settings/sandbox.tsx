@@ -846,7 +846,7 @@ function SandboxSection({
                             ? undefined
                             : `Check ${String(flow.check.attempt)}`,
                           `Checking since ${new Date(flow.check.since).toLocaleTimeString()}`,
-                          'Nothing was stopped',
+                          'The sandbox was not replaced',
                         ]
                           .filter(Boolean)
                           .join(' · ')

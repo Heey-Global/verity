@@ -929,6 +929,8 @@ export function installProjects(
           return { code: 409, requiresConfirmation: true as const, warnings };
         }
       }
+      // The repair answers what an earlier request was waiting for or failed at.
+      await cancelPending(project.id);
       const queued =
         project.state === 'absent' || project.state === 'failed'
           ? ((await deps.eventStore.updateProjectState(project.id, 'cloning')) ?? project)

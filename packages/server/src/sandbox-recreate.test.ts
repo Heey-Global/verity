@@ -35,7 +35,11 @@ async function setup(id: string) {
     eventStore: ctx.store,
     bus,
     conductor,
-    provisioner: { provision: vi.fn(), recreateContainer, sandboxUpdateStates: () => new Map() },
+    provisioner: {
+      provision: vi.fn(async () => (await ctx.store.getProject(id))!),
+      recreateContainer,
+      sandboxUpdateStates: () => new Map(),
+    },
     sandboxUpdates: {
       status: async () => updates.status,
       statusAll: async (projects) =>
@@ -254,6 +258,20 @@ it('never agrees to a switch while activity is unverified', async () => {
       waiting: true,
     });
     expect(agreed).toBe(false);
+  } finally {
+    await t.server.close();
+  }
+});
+
+it('drops an unanswered rebuild once the project is repaired', async () => {
+  const t = await setup('repaired');
+  try {
+    t.servers.unverified = true;
+    await t.update({ forceRebuild: true });
+    await ctx.store.updateProjectState('repaired', 'failed', 'stopped');
+    const repair = await t.server.inject({ method: 'POST', url: '/projects/repaired/repair' });
+    expect(repair.statusCode).toBe(202);
+    expect((await ctx.store.sandboxUpdateState.pending.list()).size).toBe(0);
   } finally {
     await t.server.close();
   }
