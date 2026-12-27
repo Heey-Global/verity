@@ -146,6 +146,7 @@ export class PendingSandboxUpdates {
       return;
     }
     let outcome: PendingUpdateOutcome;
+    let began = false;
     try {
       outcome = await this.options.run(projectId, entry, async () => {
         if (this.closed || this.entries.get(projectId) !== entry) return false;
@@ -154,7 +155,11 @@ export class PendingSandboxUpdates {
         // it a second time from this record.
         await this.options.store?.clear(projectId);
         // Someone may have paused or asked anew while the record was removed.
-        return !this.closed && this.entries.get(projectId) === entry;
+        if (this.entries.get(projectId) !== entry) return false;
+        // Shutting down is no decision: the next process continues the request.
+        if (this.closed) await this.save(projectId, entry);
+        else began = true;
+        return began;
       });
     } catch (error) {
       this.options.onError?.(projectId, error);
@@ -162,7 +167,7 @@ export class PendingSandboxUpdates {
     } finally {
       this.running.delete(projectId);
     }
-    if (this.entries.get(projectId) !== entry) return;
+    if (this.entries.get(projectId) !== entry || (this.closed && !began)) return;
     if (outcome.state === 'finished') await this.cancel(projectId);
     else if (outcome.state === 'failed')
       await this.settle(projectId, entry, {

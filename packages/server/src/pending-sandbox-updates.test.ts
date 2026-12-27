@@ -139,3 +139,28 @@ it('does not begin when it is cancelled while the record is being removed', asyn
   await vi.advanceTimersByTimeAsync(1_000);
   expect.assertions(1);
 });
+
+it.each(['during the check', 'while the record is removed'])(
+  'keeps the request for the next process when the server stops %s',
+  async (when) => {
+    const store = memoryStore();
+    const updates: PendingSandboxUpdates = new PendingSandboxUpdates({
+      store: {
+        ...store,
+        clear: async (id) => {
+          store.rows.delete(id);
+          updates.close();
+        },
+      },
+      run: async (_id, _request, begin) => {
+        if (when === 'during the check') updates.close();
+        expect(await begin()).toBe(false);
+        return { state: 'finished' };
+      },
+    });
+    await updates.add('p', request);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(store.rows.get('p')).toMatchObject({ state: 'checking' });
+    expect.assertions(2);
+  },
+);
