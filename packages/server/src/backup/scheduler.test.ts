@@ -175,14 +175,16 @@ it('reports only a safe failure before saving it and clears it after recovery', 
     await scheduler.tick();
     const expected = { stage: 'database', reason: 'database-disconnected' };
     expect(f.state().attempt?.failure).toEqual(expected);
-    expect(log).toHaveBeenCalledWith(
-      JSON.stringify({
-        event: 'backup-capture-failed',
-        kind: 'scheduled',
-        startedAt: f.dependencies.now(),
-        ...expected,
-      }),
-    );
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      event: 'backup-capture-failed',
+      kind: 'scheduled',
+      startedAt: f.dependencies.now(),
+      ...expected,
+      error: 'Error',
+      code: '25P03',
+      at: expect.stringMatching(/^scheduler\.test\.ts:\d+$/),
+    });
+    expect(String(log.mock.calls[0]![0])).not.toContain('secret');
     expect(JSON.stringify(f.state())).not.toContain('secret');
     f.advance(DEFAULT_BACKUP_INTERVAL_MS);
     await new BackupScheduler(f.dependencies).tick();

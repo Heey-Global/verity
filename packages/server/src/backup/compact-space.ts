@@ -13,8 +13,16 @@ import type { CheckoutIssues } from './compact-issues.js';
 
 const MiB = 1024n * 1024n;
 const interval = 8n * MiB;
+/** A backup that fills the server's own disk would take the server down with it. */
+const SERVER_RESERVE = 10n * 1024n * MiB;
 export class StagingSpaceError extends BackupSpaceError {}
-type Volume = { dev: bigint; available: bigint; freeNodes: bigint | null };
+type Volume = {
+  dev: bigint;
+  available: bigint;
+  freeNodes: bigint | null;
+  /** Left free beyond the reserve, because the server itself lives here. */
+  keep?: bigint;
+};
 type Demand = { bytes: bigint; nodes: bigint };
 export interface SpaceReport {
   destinationBytes: bigint;
@@ -29,10 +37,13 @@ export interface SpaceReport {
 export class CompactEstimate {
   private raw = 0n;
   private largest = 0n;
+  /** With a block for each file, as the private copy takes them. */
   private git = 0n;
+  private packs = 0n;
   private largestRepo = 0n;
   private gitNodes = 0n;
   private metadata = 0n;
+  private referenced = 0n;
   account(path: string) {
     this.metadata += 512n + BigInt(Buffer.byteLength(path)) * 4n;
   }
@@ -48,6 +59,7 @@ export class CompactEstimate {
     if (bytes > this.largest) this.largest = bytes;
     if (git) {
       this.git += bytes + 4096n;
+      this.packs += bytes;
       this.gitNodes++;
     }
   }
@@ -82,19 +94,36 @@ export class CompactEstimate {
       if (this.git - start > this.largestRepo) this.largestRepo = this.git - start;
     }
   }
+  /**
+   * Bytes of files that Git tracks. The frozen repository holds them already, so a snapshot
+   * only refers to them. Some have changed since and are stored after all, hence the tenth.
+   */
+  reference(tracked: bigint) {
+    this.referenced = (tracked * 9n) / 10n;
+  }
+  /**
+   * What a backup is likely to need, not the most it could. It compresses pages and stores
+   * nothing twice, but neither shows before everything has been read. Half is what mixed
+   * workspaces and database text came to at worst; packs are compressed already. A wrong
+   * guess is safe: free space is checked while writing, and a run that stops for lack of it
+   * removes what it wrote.
+   */
   demand(database: bigint) {
     if (database < 0n) throw new Error('Invalid database size');
     // COPY text may exceed physical database size. Budget expansion and a
-    // single rewindable stream. Do not assume compression or deduplication.
+    // single rewindable stream, which is not compressed.
     const copy = (database * 3n) / 2n;
     const spool = copy > this.largest ? copy : this.largest;
-    const payload = this.raw + copy;
+    const files = this.raw - this.packs;
+    const content = (files > this.referenced ? files - this.referenced : 0n) + copy;
+    const payload = content + this.packs;
     // pack isolates base64 data records above 64 KiB, flushing any
     // preceding metadata page. Allow both pages per 47 KiB of input
     // (including JSON framing), plus small records and reference blocks.
     const pages = 2n * (payload / (47n * 1024n)) + this.metadata / (MiB / 4n) + 512n;
     const target = {
-      bytes: (payload * 3n) / 2n + this.metadata + pages * 4096n + 16n * MiB,
+      // An encrypted object holds at least 64 KiB of content and rounds up to a block.
+      bytes: (content + this.metadata) / 2n + this.packs + payload / 16n + 16n * MiB,
       nodes: pages + pages / 4096n + 260n,
     };
     // A retry can hold the old and new freeze together, but it precedes COPY.
@@ -104,7 +133,9 @@ export class CompactEstimate {
       nodes: this.gitNodes * 2n + 128n,
     };
     const cache = { bytes: pages * 1024n + 8n * MiB, nodes: 16n };
-    return { target, stage, cache };
+    // What is left of it once the repositories are copied.
+    const rest = { bytes: temporary + 16n * MiB, nodes: 128n };
+    return { target, stage, cache, spool: rest };
   }
 }
 
@@ -122,36 +153,43 @@ export function checkVolumes(
     totals.set(dev, total);
   }
   for (const key of ['target', 'stage', 'cache'] as const) {
-    const { dev, available, freeNodes } = volumes[key];
+    const { dev, available, freeNodes, keep = 0n } = volumes[key];
     const total = totals.get(dev)!;
     const ErrorType = dev === volumes.target.dev ? BackupSpaceError : StagingSpaceError;
-    if (available < total.bytes + reserve) throw new ErrorType('Insufficient compact backup space');
+    if (available < total.bytes + reserve + keep)
+      throw new ErrorType('Insufficient compact backup space');
     if (freeNodes !== null && freeNodes < total.nodes + 64n)
       throw new ErrorType('Insufficient compact backup inodes');
   }
   return totals.get(volumes.target.dev)!.bytes;
 }
 
-async function volume(path: string): Promise<Volume> {
+export function serverReserve(size: bigint) {
+  const share = size / 20n;
+  return share < SERVER_RESERVE ? share : SERVER_RESERVE;
+}
+async function volume(path: string, server?: bigint): Promise<Volume> {
   const info = await stat(path, { bigint: true });
   const fs = await statfs(path, { bigint: true });
   return {
     dev: info.dev,
     available: fs.bavail * fs.bsize,
     freeNodes: fs.files === 0n ? null : fs.ffree,
+    keep: info.dev === server ? serverReserve(fs.blocks * fs.bsize) : 0n,
   };
 }
-async function cacheVolume(path: string): Promise<Volume> {
+async function cacheVolume(path: string, server?: bigint): Promise<Volume> {
   try {
-    return await volume(path);
+    return await volume(path, server);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(path) === path) throw error;
-    return cacheVolume(dirname(path));
+    return cacheVolume(dirname(path), server);
   }
 }
 export class CompactSpace {
   added = 0n;
   private untilCheck = 0n;
+  private server?: bigint;
   private initial?: { target: Volume; stage: Volume; cache: Volume };
   constructor(
     private destination: BackupDestination,
@@ -167,9 +205,9 @@ export class CompactSpace {
     if (target.dev !== store.dev || target.ino !== store.ino)
       throw new BackupDestinationError('Compact repository destination mismatch');
     const volumes = {
-      target: await volume(pinned),
-      stage: await volume(this.run),
-      cache: await cacheVolume(this.cache),
+      target: await volume(pinned, this.server),
+      stage: await volume(this.run, this.server),
+      cache: await cacheVolume(this.cache, this.server),
     };
     if (
       this.initial &&
@@ -180,32 +218,55 @@ export class CompactSpace {
       throw new BackupDestinationError('Compact backup filesystem changed');
     return volumes;
   }
+  /** Before anything is written: whether the private copies of the repositories fit. */
   async start(
     estimate: CompactEstimate,
     database: bigint,
     notify?: (bytes: bigint) => Promise<void>,
     source = this.run,
   ) {
-    const needs = estimate.demand(database);
-    const volumes = await this.volumes();
-    this.initial = volumes;
-    const sharedFilesystem = volumes.target.dev === (await stat(source, { bigint: true })).dev;
-    const required =
-      needs.target.bytes +
-      (volumes.target.dev === volumes.stage.dev ? needs.stage.bytes : 0n) +
-      (volumes.target.dev === volumes.cache.dev ? needs.cache.bytes : 0n);
-    await notify?.(required);
-    checkVolumes(await this.volumes(), needs);
+    this.server = (await stat(source, { bigint: true })).dev;
+    this.initial = await this.volumes();
+    const { stage } = estimate.demand(database);
+    const none = { bytes: 0n, nodes: 0n };
+    try {
+      checkVolumes(this.initial, { target: none, stage, cache: none });
+    } catch (error) {
+      await notify?.(this.required(estimate, database).bytes);
+      throw error;
+    }
     await this.destination.checkWritable();
+    await this.check();
+  }
+  /** With the repositories copied: whether the rest of the backup is likely to fit. */
+  async plan(
+    estimate: CompactEstimate,
+    database: bigint,
+    notify?: (bytes: bigint) => Promise<void>,
+  ): Promise<SpaceReport> {
+    const { needs, bytes } = this.required(estimate, database);
+    await notify?.(bytes);
+    // The copies are on the disk by now, so its free space accounts for them.
+    const stage = estimate.demand(database).spool;
+    checkVolumes(await this.volumes(), { ...needs, stage });
     await this.check();
     return {
       destinationBytes: needs.target.bytes,
       stagingBytes: needs.stage.bytes,
       cacheBytes: needs.cache.bytes,
-      targetRequiredBytes: required,
-      sharedFilesystem,
+      targetRequiredBytes: bytes,
+      sharedFilesystem: this.initial!.target.dev === this.server,
       addedBytes: 0n,
     };
+  }
+  private required(estimate: CompactEstimate, database: bigint) {
+    const { target, stage, cache } = estimate.demand(database);
+    const volumes = this.initial!;
+    const bytes =
+      target.bytes +
+      (volumes.target.dev === volumes.stage.dev ? stage.bytes : 0n) +
+      (volumes.target.dev === volumes.cache.dev ? cache.bytes : 0n);
+    return { needs: { target, stage, cache }, bytes };
   }
   async check(repository?: string, headroom = interval) {
     if (

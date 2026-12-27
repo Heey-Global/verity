@@ -283,6 +283,9 @@ export async function openPullRequest(
   };
 }
 
+/** How long one pull request with unreadable checks waits before it is read again. */
+const PULL_REQUEST_RETRY_MS = 15_000;
+
 export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrService {
   const git = opts.git ?? defaultGit;
   const doFetch: HttpFetch = opts.fetch ?? ((url, init) => fetch(url, init));
@@ -296,7 +299,11 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
   // Resolve the repo identity once and memoize it (the origin remote is stable).
   const identity = opts.identity ?? makeIdentityResolver(git, opts.repoDir);
 
-  const cache = new GitHubPollCache<string, { status: PullRequestStatus | null; at: number }>();
+  /** `retryAt`: this pull request's checks could not be read; ask again only then. */
+  const cache = new GitHubPollCache<
+    string,
+    { status: PullRequestStatus | null; at: number; retryAt?: number }
+  >();
   const localFailureCooldowns = new GitHubPollCache<
     string,
     { until: number; inFlight?: Promise<void> }
@@ -690,6 +697,35 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
           : typeof mergedAt === 'string' && mergedAt.length > 0
             ? 'merged'
             : 'closed';
+      const identified = {
+        number: num,
+        title: typeof title === 'string' && title.length > 0 ? title : `PR #${String(num)}`,
+        url:
+          typeof htmlUrl === 'string' && htmlUrl.length > 0
+            ? htmlUrl
+            : `https://github.com/${id.owner}/${id.repo}/pull/${String(num)}`,
+        phase,
+        ...(typeof completedAt === 'string' && completedAt.length > 0 ? { completedAt } : {}),
+        ...(typeof updatedAt === 'string' && updatedAt.length > 0 ? { updatedAt } : {}),
+        ...(typeof sha === 'string' && sha.length > 0 ? { headSha: sha } : {}),
+        ...(phase === 'merged' && typeof mergeCommitSha === 'string' && mergeCommitSha.length > 0
+          ? { mergeCommitSha }
+          : {}),
+        ...(typeof baseRef === 'string' && baseRef.length > 0 ? { baseRef } : {}),
+        ...(typeof baseSha === 'string' && baseSha.length > 0 ? { baseSha } : {}),
+      };
+      // The pull request exists even when its checks cannot be read. Without its
+      // identity a newly opened one would look like no pull request at all.
+      const unread = {
+        ok: false,
+        status: {
+          ...identified,
+          pipeline: 'unknown' as const,
+          checks: emptyChecks,
+          mergeable: null,
+          observationFailed: true,
+        },
+      };
       const statusSha =
         phase === 'merged' && typeof mergeCommitSha === 'string' && mergeCommitSha.length > 0
           ? mergeCommitSha
@@ -702,7 +738,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
           : phase === 'merged'
             ? await workflowRunCounts(id, statusSha, token)
             : await checkCounts(id, statusSha, token);
-      if (!checksResult.ok) return { ok: false, status: null };
+      if (!checksResult.ok) return unread;
       const checks = checksResult.checks;
       const pipeline = pipelineFromChecks(checks);
       // Push workflows can still be running when a base update introduces a
@@ -720,25 +756,13 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
       // starts — and dropping the whole status because the detail call hiccuped would
       // make the PR chip disappear from the session, a far worse failure than not yet
       // knowing whether it conflicts. Degrade to "no conflict signal", retry next poll.
-      if (!mergeability.ok && greenPath) return { ok: false, status: null };
+      if (!mergeability.ok && greenPath) return unread;
       const mergeable = mergeability.ok ? mergeability.value : null;
       const mergeState = mergeability.ok ? mergeability.mergeState : undefined;
       return {
         ok: true,
         status: {
-          number: num,
-          title: typeof title === 'string' && title.length > 0 ? title : `PR #${String(num)}`,
-          url:
-            typeof htmlUrl === 'string' && htmlUrl.length > 0
-              ? htmlUrl
-              : `https://github.com/${id.owner}/${id.repo}/pull/${String(num)}`,
-          phase,
-          ...(typeof completedAt === 'string' && completedAt.length > 0 ? { completedAt } : {}),
-          ...(typeof updatedAt === 'string' && updatedAt.length > 0 ? { updatedAt } : {}),
-          ...(typeof sha === 'string' && sha.length > 0 ? { headSha: sha } : {}),
-          ...(phase === 'merged' && typeof mergeCommitSha === 'string' && mergeCommitSha.length > 0
-            ? { mergeCommitSha }
-            : {}),
+          ...identified,
           pipeline,
           checks,
           ...(checksResult.failedNames?.length ? { failedChecks: checksResult.failedNames } : {}),
@@ -749,8 +773,6 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
             ? { viewerCanMerge: mergeability.viewerCanMerge }
             : {}),
           ...(mergeState === undefined ? {} : { mergeState }),
-          ...(typeof baseRef === 'string' && baseRef.length > 0 ? { baseRef } : {}),
-          ...(typeof baseSha === 'string' && baseSha.length > 0 ? { baseSha } : {}),
         },
       };
     } catch {
@@ -789,7 +811,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
       token === undefined ? (lastCredential ?? 'unavailable') : credentialId(token);
     if (token !== undefined) lastCredential = credential;
     const cacheKey = `${credential}\0${branch}${number === undefined ? '' : `\0${number}`}`;
-    const cached = cache.get(cacheKey);
+    let cached = cache.get(cacheKey);
     const unavailableCachedStatus = (): PullRequestStatus | null => {
       if (cached?.status === undefined || cached.status === null) {
         if (opts.reportObservationErrors)
@@ -821,6 +843,7 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
     if (now() < Math.max(failureCooldown.until, rateLimitCooldown.until)) {
       return unavailableCachedStatus();
     }
+    if (cached?.retryAt !== undefined && now() < cached.retryAt) return unavailableCachedStatus();
     const recoveryCooldown =
       rateLimitCooldown.until > failureCooldown.until ? rateLimitCooldown : failureCooldown;
     let releaseProbe: (() => void) | undefined;
@@ -863,6 +886,20 @@ export function createGitHubPrService(opts: GitHubPrServiceOptions): GitHubPrSer
         const entry = { status: result.status, at: now() };
         cache.set(cacheKey, entry);
         return result.status;
+      }
+      if (result.status !== null) {
+        // GitHub answered and named the pull request; only its checks were unreadable.
+        // That pauses this pull request, not every other one of the repository: each
+        // read refused by a shared pause counted as a failure of its own and kept
+        // healthy pull requests unavailable for minutes.
+        if (probe !== undefined && recoveryCooldown.until <= now()) recoveryCooldown.until = 0;
+        cached = {
+          status: result.status,
+          at: -Infinity,
+          retryAt: now() + Math.min(failureBackoffMs, PULL_REQUEST_RETRY_MS),
+        };
+        cache.set(cacheKey, cached);
+        return unavailableCachedStatus();
       }
       // Do not keep presenting an old in-progress count as live forever when GitHub
       // is unavailable or rate-limited. Preserve the PR identity/bar, but make its

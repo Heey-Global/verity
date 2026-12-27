@@ -96,7 +96,7 @@ it('reads branch metadata in one scoped operation with a shared HEAD result', as
   });
   expect(scoped).toHaveBeenCalledOnce();
   expect(calls.filter((args) => args.includes('rev-parse'))).toHaveLength(1);
-  expect(calls).toHaveLength(4);
+  expect(calls).toHaveLength(5); // detached for `symbolic-ref`: no own commits to look for
 });
 
 /** The pins the local-merge path puts on every index-touching invocation in `repoPath`.

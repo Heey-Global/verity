@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile, readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { checkVolumes, CompactEstimate, StagingSpaceError } from './compact-space.js';
+import {
+  checkVolumes,
+  CompactEstimate,
+  serverReserve,
+  StagingSpaceError,
+} from './compact-space.js';
 import { BACKUP_RESERVE, BackupDestination, BackupSpaceError } from './destination.js';
 import { diagnose } from './diagnostics.js';
 import { generateBackupKeys } from './crypto.js';
@@ -37,21 +42,54 @@ it('checks separate volumes independently and identifies staging shortage', () =
   expect(() => checkVolumes(volumes, demand)).toThrow(StagingSpaceError);
   expect(diagnose(new StagingSpaceError(), 'files').reason).toBe('staging-space');
 });
-it('budgets a large Git pack and COPY without assuming compression or deduplication', () => {
+const gib = 1024n ** 3n;
+const file = (path: string, sizeBytes: bigint) => ({
+  path,
+  mode: 0o600,
+  sizeBytes,
+  source: async function* () {},
+});
+it('budgets packs in full, content at half and the export stream uncompressed', () => {
   const size = new CompactEstimate();
-  const gib = 1024n ** 3n;
-  size.add(
-    {
-      path: 'workspaces/a/.git/pack',
-      mode: 0o600,
-      sizeBytes: 11n * gib,
-      source: async function* () {},
-    },
-    true,
+  size.add(file('workspaces/a/.git/pack', 11n * gib), true);
+  const { target, stage, spool } = size.demand(14n * gib);
+  // 11 GiB of packs, and 21 GiB of exported text that compresses.
+  expect(target.bytes).toBeGreaterThan((43n * gib) / 2n);
+  expect(target.bytes).toBeLessThan(25n * gib);
+  expect(stage.bytes).toBeGreaterThan(32n * gib);
+  // The copy of the pack is on the disk by the time the rest is checked.
+  expect(spool.bytes).toBeGreaterThan(21n * gib);
+  expect(spool.bytes).toBeLessThan(22n * gib);
+});
+it('counts files that Git tracks once, however many checkouts hold them', () => {
+  const size = new CompactEstimate();
+  for (let i = 0; i < 100; i++) size.add(file(`sessions/${String(i)}/src`, gib));
+  const all = size.demand(0n).target.bytes;
+  size.reference(90n * gib);
+  const own = size.demand(0n).target.bytes;
+  expect(own).toBeLessThan(all / 5n);
+  // Changed files are stored after all, so tracked ones never count for nothing.
+  size.reference(100n * gib);
+  expect(size.demand(0n).target.bytes).toBeGreaterThan(5n * gib);
+  size.reference(1000n * gib);
+  expect(size.demand(0n).target.bytes).toBeLessThan(gib);
+});
+it('does not take the blocks of many small Git files for content of the checkout', () => {
+  const size = new CompactEstimate();
+  size.add(file('workspaces/a/file', gib));
+  const before = size.demand(0n).target.bytes;
+  for (let i = 0; i < 300_000; i++) size.add(file('.git/objects/x', 1n), true);
+  expect(size.demand(0n).target.bytes).toBeGreaterThan(before);
+});
+it('keeps room for the server on its own disk only', () => {
+  expect(serverReserve(100n * gib)).toBe(5n * gib);
+  expect(serverReserve(4000n * gib)).toBe(10n * gib);
+  const own = { ...disk, keep: 1000n };
+  expect(() => checkVolumes({ target: own, stage: own, cache: own }, demand)).toThrow(
+    BackupSpaceError,
   );
-  const { target, stage } = size.demand(14n * gib);
-  expect(target.bytes).toBeGreaterThan(25n * gib);
-  expect(stage.bytes).toBeGreaterThan(25n * gib);
+  const roomy = { ...own, available: own.available + 1000n };
+  expect(checkVolumes({ target: roomy, stage: roomy, cache: roomy }, demand)).toBe(310n);
 });
 it('allows separate data and metadata pages for each 50 KiB file', () => {
   const size = new CompactEstimate();
@@ -119,6 +157,9 @@ it('rechecks mid-stream and before signing off, and measures only new repository
       store.write({ ...info, sequence: 1 }, records(true), undefined, guard),
     ).rejects.toThrow(BackupSpaceError);
     await expect(readFile(join(repo, 'snapshot-1'))).rejects.toMatchObject({ code: 'ENOENT' });
+    // Collection would leave them for a day, on a disk that is full.
+    const left = await readdir(repo, { recursive: true });
+    expect(left.filter((path) => /[0-9a-f]{64}$/.test(path))).toEqual([]);
     limited.space = false;
     async function actual() {
       let total = 0n;
@@ -128,6 +169,22 @@ it('rechecks mid-stream and before signing off, and measures only new repository
       }
       return total;
     }
+    // The host index has no room left, although the destination still has.
+    const full = Object.assign(new Error('database or disk is full'), { errcode: 13 });
+    await expect(
+      store.write(
+        { ...info, sequence: 1 },
+        (async function* () {
+          yield* records();
+          throw full;
+        })(),
+        undefined,
+        guard,
+      ),
+    ).rejects.toBe(full);
+    expect(
+      (await readdir(repo, { recursive: true })).filter((path) => /[0-9a-f]{64}$/.test(path)),
+    ).toEqual([]);
     for (const sequence of [1, 2]) {
       const before = await actual();
       const current = store.spaceGuard(dest, root);

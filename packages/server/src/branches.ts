@@ -225,6 +225,9 @@ export interface GitBranchService {
     current: string;
     switchable: string[];
     previewableRaw: string[];
+    /** Whether the attached branch has commits no other `origin` branch has: work
+     * of its own, pushed or not. Absent when detached, without a remote, or unread. */
+    ownCommits?: boolean;
   }>;
   /** The branch currently checked out in the worktree. When the worktree is
    * detached at a previewed `origin/<branch>` tip, resolves to that branch name
@@ -672,12 +675,39 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
     return result;
   }
 
-  async function previewable(worktreePath: string, knownCurrent?: string): Promise<string[]> {
+  /** See `ownCommits` of {@link GitBranchService.metadata}. Independent of the base
+   *  branch's name, and a branch stacked on another pushed one has none at first. */
+  async function hasOwnCommits(worktreePath: string): Promise<boolean | undefined> {
+    try {
+      const branch = await attachedBranch(worktreePath, git);
+      if (branch === undefined) return undefined;
+      const own = await git([
+        '-C',
+        worktreePath,
+        'rev-list',
+        '--max-count=1',
+        'HEAD',
+        '--not',
+        `--exclude=origin/${branch}`,
+        '--remotes=origin',
+      ]);
+      return own.trim().length > 0;
+    } catch {
+      // Only the progress bar reads it: never worth failing the branch list.
+      return undefined;
+    }
+  }
+
+  async function previewable(
+    worktreePath: string,
+    knownCurrent?: string,
+    knownRemote?: string[],
+  ): Promise<string[]> {
     // All pushed branches, minus the base (you switch to it locally, not preview)
     // and minus whatever HEAD is already on. Crucially this does NOT exclude
     // branches checked out in another worktree — previewing those (detached) is
     // the whole point (#122).
-    const remote = await remoteBranches(worktreePath);
+    const remote = knownRemote ?? (await remoteBranches(worktreePath));
     const here = knownCurrent ?? (await current(worktreePath));
     const result = remote.filter((b) => b !== baseBranch && b !== here).sort();
     return result;
@@ -1253,6 +1283,7 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
     current: string;
     switchable: string[];
     previewableRaw: string[];
+    ownCommits?: boolean;
   }> {
     const { withGit, ...scopedOptions } = opts;
     if (withGit) {
@@ -1261,11 +1292,18 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
       );
     }
     const here = await current(worktreePath);
-    const [switchableBranches, previewableBranches] = await Promise.all([
+    const [switchableBranches, remote, ownCommits] = await Promise.all([
       switchable(worktreePath, here),
-      previewable(worktreePath, here),
+      remoteBranches(worktreePath),
+      hasOwnCommits(worktreePath),
     ]);
-    return { current: here, switchable: switchableBranches, previewableRaw: previewableBranches };
+    return {
+      current: here,
+      switchable: switchableBranches,
+      previewableRaw: await previewable(worktreePath, here, remote),
+      // Without a remote every commit would count as the branch's own.
+      ...(ownCommits === undefined || remote.length === 0 ? {} : { ownCommits }),
+    };
   }
 
   return {

@@ -11,8 +11,11 @@ let store: EventStore['projectEgress'];
 const order: string[] = [];
 const guard = {
   // Project b stands for one the guard does not cover, such as Verity Control.
-  status: vi.fn((id: string) => Promise.resolve(id === 'b' ? undefined : ('enforced' as const))),
+  status: vi.fn((id: string) =>
+    Promise.resolve<'enforced' | 'open' | undefined>(id === 'b' ? undefined : 'enforced'),
+  ),
   refresh: vi.fn(() => Promise.resolve(void order.push('rules'))),
+  problem: () => 'firewall_rules' as const,
 };
 const resume = vi.fn(() => {
   order.push('resume');
@@ -121,6 +124,12 @@ it('says whether the block is in place, and stays silent on a server without one
       policy: { localNetwork?: string };
     }>().policy.localNetwork;
   expect(await read(app)).toBe('enforced');
+  guard.status.mockResolvedValueOnce('open');
+  const open = await app.inject({ method: 'GET', url: '/projects/a/egress' });
+  expect(open.json().policy).toMatchObject({
+    localNetwork: 'open',
+    localNetworkProblem: 'firewall_rules',
+  });
   const uncovered = await app.inject({ method: 'GET', url: '/projects/b/egress' });
   expect(uncovered.statusCode).toBe(200);
   expect(uncovered.json().policy).not.toHaveProperty('localNetwork');

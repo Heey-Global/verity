@@ -58,7 +58,8 @@ export function registerProjectEgressRoutes(
   resume?: ProjectEgressResume,
   localNetwork?: Pick<LocalNetworkGuard, 'refresh'> & {
     /** Undefined for a project whose sandbox the guard does not cover. */
-    status(projectId: string): Promise<ReturnType<LocalNetworkGuard['status']> | undefined>;
+    status(projectId: string): Promise<ReturnType<LocalNetworkGuard['status']>>;
+    problem: LocalNetworkGuard['problem'];
   },
 ): void {
   const local = localNetwork !== undefined;
@@ -95,6 +96,7 @@ export function registerProjectEgressRoutes(
           ...read,
           allowOnce: true,
           ...(covered === undefined ? {} : { localNetwork: covered }),
+          ...(covered === 'open' ? { localNetworkProblem: localNetwork?.problem() } : {}),
         },
       };
     });

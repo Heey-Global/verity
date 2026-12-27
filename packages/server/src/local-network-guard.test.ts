@@ -146,6 +146,7 @@ describe('local network guard', () => {
     attempts: () => LocalNetworkAttempt[] = () => [],
     root = dataRoot(),
     networks = [network('one', 'a', project)],
+    containers: unknown[] = [],
   ) => {
     const sync = vi.fn<
       (state: unknown) => Promise<{ refused: LocalNetworkAttempt[]; boot: boolean }>
@@ -158,6 +159,7 @@ describe('local network guard', () => {
     const guard = createLocalNetworkGuard({
       docker: {
         listNetworks: () => Promise.resolve(networks),
+        listContainers: () => Promise.resolve(containers),
       } as never,
       policies: {
         policies: () => Promise.resolve(new Map([['p1', policy([grant('100.101.20.7')])]])),
@@ -184,9 +186,11 @@ describe('local network guard', () => {
 
   it('claims the block only after the guard confirmed the rules', async () => {
     const { guard, sync } = setup();
-    expect(guard.status()).toBe('open');
+    // No claim either way before the first attempt has ended.
+    expect(guard.status()).toBeUndefined();
     await guard.refresh();
     expect(guard.status()).toBe('enforced');
+    expect(guard.problem()).toBeUndefined();
     expect(sync).toHaveBeenCalledWith(
       expect.objectContaining({ sandboxes: ['br-aaaaaaaaaaaa'], builds: ['verity-bk0'] }),
     );
@@ -247,7 +251,27 @@ describe('local network guard', () => {
     // Nothing listens on the control socket here, so every try fails after the start.
     await guard.refresh();
     expect(guard.status()).toBe('open');
+    expect(guard.problem()).toBe('guard_unreachable');
     expect(startContainer.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  // With full network protection on, only a sandbox still on an open network is a warning.
+  it('knows whether a running sandbox is without the block', async () => {
+    const containers = [{ id: 'c1', imageId: 'i', state: 'running', networkNames: ['one'] }];
+    const networks = [
+      network('one', 'a', project),
+      network('foreign', 'b', { ...project, 'verity.project-id': 'elsewhere' }),
+    ];
+    const { guard, sync } = setup(undefined, undefined, networks, containers);
+    sync.mockRejectedValue(new Error('nft failed'));
+    await guard.refresh();
+    expect(guard.exposed()).toBe(true);
+    // Another installation's sandbox is not this one's to warn about.
+    for (const name of ['verity-egress-x', 'foreign']) {
+      containers[0]!.networkNames = [name];
+      await guard.refresh();
+      expect(guard.exposed()).toBe(false);
+    }
   });
 
   it('reports a failing block once, not on every run', async () => {

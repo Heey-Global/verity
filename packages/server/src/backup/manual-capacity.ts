@@ -1,4 +1,5 @@
 import { stat } from 'node:fs/promises';
+import { serverReserve } from './compact-space.js';
 import { BACKUP_RESERVE, type BackupDestination } from './destination.js';
 import type { BackupOperationalAlerts } from './operational-alerts.js';
 
@@ -32,6 +33,10 @@ function capacityOf(destination: BackupDestination) {
   pending.set(destination, work);
   return work;
 }
+/** The room a capture insists on leaving free. */
+export function captureReserve(capacity: Pick<Capacity, 'totalBytes'>, shared: boolean | null) {
+  return BACKUP_RESERVE + (shared === true ? serverReserve(capacity.totalBytes) : 0n);
+}
 export async function manualCapacity(
   destination: BackupDestination,
   shared: boolean | null,
@@ -41,11 +46,13 @@ export async function manualCapacity(
   const sameDisk = capacity ? shared : null;
   const bytes = alerts.requiredBytes();
   const at = alerts.estimateTime();
+  // So that a start is refused here and not after it has read everything.
+  const reserve = capacity ? captureReserve(capacity, shared) : BACKUP_RESERVE;
   return {
     availableBytes: capacity?.availableBytes.toString() ?? null,
     estimate: at === null ? null : { bytes: bytes.toString(), at },
-    insufficient: !!capacity && capacity.availableBytes < bytes + BACKUP_RESERVE,
-    blocked: !!capacity && capacity.availableBytes < BACKUP_RESERVE,
+    insufficient: !!capacity && capacity.availableBytes < bytes + reserve,
+    blocked: !!capacity && capacity.availableBytes < reserve,
     sameDisk,
   };
 }

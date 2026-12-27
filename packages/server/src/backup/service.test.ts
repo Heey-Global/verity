@@ -272,7 +272,7 @@ it('commits only after identity confirmation, skips abandoned repositories and s
     expect((await service!.status()).alerts).not.toContain('destination-unavailable');
     const capacity = vi
       .spyOn(BackupDestination.prototype, 'assertWritable')
-      .mockResolvedValue({ availableBytes: 0n, nearlyFull: true });
+      .mockResolvedValue({ availableBytes: 0n, totalBytes: 1n, nearlyFull: true });
     try {
       await service!.tick();
       expect((await service!.status()).alerts).toContain('insufficient-space');

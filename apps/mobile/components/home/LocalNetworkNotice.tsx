@@ -1,10 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { VerityClient } from '@verity/mobile';
-import { useEffect, useState } from 'react';
+import type { LocalNetworkProblem, VerityClient } from '@verity/mobile';
+import { router, useFocusEffect, type Href } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { getVerityBaseUrl } from '../../lib/client';
+import { localNetworkProblemText } from '../../lib/localNetworkProblem';
 import { getServerProfile } from '../../lib/serverProfile';
 import { Button, Card, CardHead, StatusTag, Text } from '../ui';
 
@@ -13,20 +15,24 @@ const storageKey = (): string =>
   `verity.localNetworkNotice.v1.dismissed:${getServerProfile()?.serverId ?? getVerityBaseUrl() ?? ''}`;
 
 /**
- * Said once after the update that closed the local network to existing projects. Only people
- * who may read the server's settings see it; everyone else meets the change as an approval.
+ * What people have to know about the block without opening a project. A missing block stays
+ * until it works: after an update nobody would otherwise learn that sandboxes are open. That
+ * it exists is said once. Only people who may read the server's settings see either.
  */
 export function LocalNetworkNotice({ client }: { client: VerityClient }) {
   const [visible, setVisible] = useState(false);
-  useEffect(() => {
+  const [problem, setProblem] = useState<LocalNetworkProblem>();
+  const load = useCallback(() => {
     let active = true;
     void Promise.resolve()
-      .then(async () => {
-        if ((await AsyncStorage.getItem(storageKey())) !== null) return false;
-        return (await client.getVeritySettings())?.localNetworkChanged === true;
-      })
-      .then((show) => {
-        if (active) setVisible(show);
+      .then(() => client.getVeritySettings())
+      .then(async (settings) => {
+        const announce =
+          settings?.localNetworkChanged === true &&
+          (await AsyncStorage.getItem(storageKey())) === null;
+        if (!active) return;
+        setProblem(settings?.localNetworkProblem);
+        setVisible(announce);
       })
       // Home never turns into an error screen for a notice.
       .catch(() => undefined);
@@ -34,6 +40,32 @@ export function LocalNetworkNotice({ client }: { client: VerityClient }) {
       active = false;
     };
   }, [client]);
+  // Again on every return to Home, so a repaired block takes its warning away.
+  useFocusEffect(load);
+  if (problem !== undefined) {
+    const text = localNetworkProblemText(problem);
+    return (
+      <Card stacked>
+        <CardHead
+          title="Local network is open"
+          subtitle={text.cause}
+          trailing={<StatusTag intent="needsSetup" label="Open" />}
+        />
+        <Text variant="bodySmall" tone="muted">
+          Sandboxes can reach your NAS and other devices on your network or VPN without asking.{' '}
+          {text.action} Verity keeps trying.
+        </Text>
+        <View style={styles.actions}>
+          <Button
+            size="small"
+            variant="secondary"
+            label="Open server logs"
+            onPress={() => router.push('/settings/audit-logs?category=system' as Href)}
+          />
+        </View>
+      </Card>
+    );
+  }
   if (!visible) return null;
   return (
     <Card stacked>

@@ -1023,7 +1023,11 @@ export {
   type ProgressItem,
 } from './ui/sessionProgressDetails.js';
 
-export { projectEgressPolicySchema, type ProjectEgressPolicy } from './projectEgress.js';
+export {
+  projectEgressPolicySchema,
+  type LocalNetworkProblem,
+  type ProjectEgressPolicy,
+} from './projectEgress.js';
 export type {
   AssistantConversation,
   AssistantApproval,

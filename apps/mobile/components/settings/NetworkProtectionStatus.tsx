@@ -1,5 +1,6 @@
 import type { ProjectEgressPolicy } from '@verity/mobile';
 
+import { localNetworkProblemText } from '../../lib/localNetworkProblem';
 import { Row, StatusDot, Text } from '../ui';
 import { SettingsGroup, SettingsListPanel } from './SettingsChrome';
 
@@ -9,16 +10,13 @@ export function NetworkProtectionStatus({ policy }: { policy: ProjectEgressPolic
   const fenced = policy.protection === 'on' || policy.sandboxProtection === 'protected';
   if (policy.localNetwork !== undefined && !fenced) {
     const enforced = policy.localNetwork === 'enforced';
+    const problem = localNetworkProblemText(policy.localNetworkProblem);
     return (
       <SettingsGroup title="Protection">
         <SettingsListPanel>
           <Row
             title="Local network"
-            subtitle={
-              enforced
-                ? 'Your network, VPN and this server’s host'
-                : 'The block could not be set up on this server'
-            }
+            subtitle={enforced ? 'Your network, VPN and this server’s host' : problem.cause}
             leading={{ icon: 'server' }}
             trailing={
               <StatusDot
@@ -49,7 +47,7 @@ export function NetworkProtectionStatus({ policy }: { policy: ProjectEgressPolic
         <Text variant="subtitle" tone={enforced ? 'muted' : 'attention'}>
           {enforced
             ? 'Sessions in this project reach only the local devices and ports allowed here.'
-            : 'Sessions can reach every device on your local network. The rules below have no effect until the block is set up.'}
+            : `Sessions can reach every device on your local network, and the rules below have no effect. ${problem.action} Verity keeps trying.`}
         </Text>
       </SettingsGroup>
     );

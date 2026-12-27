@@ -201,6 +201,7 @@ it('blocks only known reserve shortfalls before reservation', async () => {
   const backup = await configuredService();
   vi.spyOn(BackupDestination.prototype, 'capacity').mockResolvedValue({
     availableBytes: 1n,
+    totalBytes: 100n,
     nearlyFull: true,
   });
   expect((await backup.status()).manual).toMatchObject({

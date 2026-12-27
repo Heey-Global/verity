@@ -562,7 +562,10 @@ export function installSessionRoutes(
             (fresh && settled?.failed === false && Date.now() - settled.at >= FRESH_MIN_MS)
           ) {
             const started: NonNullable<ReturnType<typeof repositoryPRReads.get>> = {
-              read: resolvePullRequests(session, pullRequest),
+              // Nothing found by a search that failed is unknown, not "no pull request".
+              read: resolvePullRequests(session, pullRequest).then((rows) =>
+                rows?.length === 0 && resolvePullRequests.isIncomplete(id) ? null : rows,
+              ),
               expires: Infinity,
               waitingForResult: false,
               invalidated: false,
@@ -614,7 +617,7 @@ export function installSessionRoutes(
           pullRequest: null,
         };
       }
-      const { current, switchable, previewableRaw } = branchState;
+      const { current, switchable, previewableRaw, ownCommits } = branchState;
       // A branch that's locally switchable here doesn't also need a preview row —
       // dedupe so each pushed branch shows in exactly one section.
       const switchableSet = new Set(switchable);
@@ -821,6 +824,7 @@ export function installSessionRoutes(
         current,
         switchable,
         previewable,
+        ...(ownCommits === undefined ? {} : { ownCommits }),
         ...(currentPr !== undefined ? { currentPr } : {}),
         ...(pullRequest !== undefined ? { pullRequest } : {}),
         ...(pullRequests === undefined

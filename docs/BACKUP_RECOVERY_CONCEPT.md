@@ -1314,6 +1314,13 @@ available inodes for the destination, temporary staging and cache, combining
 demand on shared filesystems. A second copy on the source disk cannot protect
 against disk loss.
 
+The estimate is what a capture is likely to need. Files that Git tracks count a
+tenth, because the snapshot refers to the frozen repository. Other content and
+the database export count half for compression, packs in full. The check runs
+twice, before and after the repositories are copied. Free space is checked again
+while writing, and on the server's own disk a twentieth, at most 10 GiB, always
+stays free. A capture that stops for lack of space removes what it wrote.
+
 A verified frozen Git blob can supply matching file bytes during reconstruction.
 Direct storage covers other retained files, including large ignored files outside
 regenerable exclusions. After recovery, reinstall omitted dependencies from the
@@ -1325,6 +1332,17 @@ pre-update success. Keep up to three partial snapshots separately. Only an
 explicit sequence can be used for verified record salvage. Never select one for
 normal recovery or a restore test. Resolve access, Git or concurrent write
 problems and retry until a full capture succeeds.
+
+### Releases without page compression
+
+A release that does not know compressed pages refuses such a snapshot as
+invalid. Recover it with the release that wrote it or a later one. After a
+rollback to an earlier release, its new snapshots do not refer to compressed
+pages, and snapshots from before the update stay usable.
+
+The first capture after the update writes every page again in the new form, and
+a remote copy transfers them. Until retention removes the snapshots from before
+it, the destination holds both.
 
 ### Move the repository to another volume
 

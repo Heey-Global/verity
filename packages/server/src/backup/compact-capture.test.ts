@@ -10,6 +10,7 @@ import { type CompleteCaptureOptions } from './capture.js';
 import { writeBackupIdentityFixture } from './testing.js';
 import { generateBackupKeys } from './crypto.js';
 import type { CompactOutput } from './compact-capture.js';
+import { CompactEstimate } from './compact-space.js';
 import { BackupSpaceError, BackupDestination } from './destination.js';
 import { BackupRepository } from './repository.js';
 import { BackupLifecycleCoordinator } from './lifecycle.js';
@@ -88,6 +89,10 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     await writeFile(join(project, 'index-only'), 'index-only-content');
     await exec('git', ['-C', project, 'add', 'index-only'], { env });
     await rm(join(project, 'index-only'));
+    // Tracked, gone from the checkout, and unnameable in the backup.
+    await writeFile(join(project, 'Icon\r'), 'icon');
+    await exec('git', ['-C', project, 'add', 'Icon\r'], { env });
+    await rm(join(project, 'Icon\r'));
     const hostileMarker = join(root, 'hostile-git-executed');
     await exec('git', ['-C', project, 'config', 'extensions.worktreeConfig', 'true'], { env });
     const include = join(root, 'hostile-include');
@@ -170,6 +175,9 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     await writeFile(join(project, 'session/file'), 'dirty');
     await rm(join(project, 'replaced'), { recursive: true });
     await writeFile(join(project, 'replaced'), 'replacement');
+    // Ordinary on Linux: systemd unit files carry a backslash, tools leave named pipes behind.
+    await writeFile(join(project, 'unit\\x2dname.slice'), 'escaped name');
+    await exec('mkfifo', [join(project, 'pipe')]);
     const index = await readFile(join(project, '.git/index'));
     const base = join(root, 'backup'),
       state = join(root, 'host-state');
@@ -198,6 +206,7 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     await expect(
       readFile(join(base, 'compact-v2', repositoryName, 'snapshot-1')),
     ).rejects.toMatchObject({ code: 'ENOENT' });
+    const reference = vi.spyOn(CompactEstimate.prototype, 'reference');
     await captureCompactInstallation(options, output);
     expect(output.progress?.read()).toMatchObject({
       affected: 0,
@@ -205,6 +214,12 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
       estimate: String(output.metrics?.targetRequiredBytes),
     });
     expect(output.progress?.read().rebuilt).toBeGreaterThan(0);
+    // Both checkouts hold these files and Git holds them once.
+    expect(reference).toHaveBeenCalledOnce();
+    expect(reference.mock.calls[0]![0]).toBe(
+      2n * BigInt('local history'.length + 'original'.length) +
+        BigInt('index-only-content'.length + 'icon'.length),
+    );
     expect(output.metrics?.sharedFilesystem).toBe(true);
     expect(output.metrics?.addedBytes).toBeGreaterThan(0n);
     const warnings: string[] = [];
@@ -218,6 +233,7 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     expect(kinds.get('workspaces/project/session/file')).toBe('file');
     expect(kinds.get('workspaces/project/index-only')).toBe('deleted');
     expect(kinds.get('workspaces/project/node_modules')).toBe('excluded');
+    expect(kinds.get('workspaces/project/pipe')).toBe('excluded');
     await chmod(join(project, 'session/.git'), 0o444);
     await captureCompactInstallation(options, { store, sequence: 2 });
     await chmod(join(project, 'session/.git'), 0o600);
@@ -276,15 +292,29 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     } finally {
       await chmod(join(project, '.env'), 0o600);
     }
+    // A name the format cannot hold costs this checkout its completeness, nothing else.
+    const odd = join(project, 'odd');
+    await mkdir(odd);
+    await writeFile(join(odd, 'line\nbreak'), 'x');
+    // Two names that are not UTF-8 and read as the same text.
+    for (const byte of [0xe4, 0xf6])
+      await writeFile(Buffer.concat([Buffer.from(odd + '/'), Buffer.from([byte])]), 'x');
+    const named: CompactOutput = { store, sequence: 5 };
+    await expect(captureCompactInstallation(options, named)).rejects.toMatchObject({
+      name: 'IncompleteBackupError',
+    });
+    expect(named.progress?.read()).toMatchObject({ affected: 1 });
+    expect(named.progress?.read().reasons).toContain('unreadable');
+    await rm(odd, { recursive: true });
     await chmod(join(source, 'knowledge'), 0);
     try {
       await expect(
-        captureCompactInstallation(options, { store, sequence: 5 }),
+        captureCompactInstallation(options, { store, sequence: 6 }),
       ).rejects.toMatchObject({ code: 'EACCES' });
     } finally {
       await chmod(join(source, 'knowledge'), 0o700);
     }
-    expect((await store.listPartial()).map((p) => p.sequence)).toEqual([4, 3]);
+    expect((await store.listPartial()).map((p) => p.sequence)).toEqual([5, 4, 3]);
     await rm(source, { recursive: true });
     await rm(state, { recursive: true });
     await probeCompact(
@@ -299,6 +329,7 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
         expect(await readFile(join(work, '.git/index'))).toEqual(index);
         expect(await readFile(join(work, '.env'), 'utf8')).toBe('uncommitted private value');
         expect(await readFile(join(work, 'session/file'), 'utf8')).toBe('dirty');
+        expect(await readFile(join(work, 'unit\\x2dname.slice'), 'utf8')).toBe('escaped name');
         expect(await readFile(join(work, 'file'), 'utf8')).toBe('local history');
         expect(await readFile(join(work, '.git/logs/HEAD'), 'utf8')).toContain(reflogCommit);
         expect(await readFile(join(work, '.git/refs/stash'), 'utf8')).toBeTruthy();

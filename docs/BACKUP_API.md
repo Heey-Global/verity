@@ -51,8 +51,9 @@ The server continues after disconnect. Poll status for the outcome.
 `availableBytes` and `estimate.bytes` are decimal strings. Free space and
 `estimate` can each be null. `estimate.at` dates the last measurement in Unix
 milliseconds. `insufficient` warns when that estimate plus reserve would exceed
-free space. Only a known reserve shortfall sets `blocked` and rejects a start
-with 507. Capture still checks the current inventory against destination space.
+free space. The reserve is 64 MiB, on the server's own disk also a twentieth of
+it, at most 10 GiB. Only a known reserve shortfall sets `blocked` and rejects a
+start with 507. Capture still checks the current inventory against destination space.
 `sameDisk` is true on a shared filesystem and null when uncertain.
 Incomplete setup returns 400 and competing work returns 409. Neither counts as an attempt.
 
@@ -93,7 +94,8 @@ Older records may lack diagnostics. Never display unknown codes verbatim.
 The PostgreSQL upgrade preparation stores its own `diagnostic` and `updatedAt`
 so later captures cannot change the cause shown for a stopped upgrade.
 Correlate the time with the server's `backup-capture-failed` event by `kind`
-(`scheduled`, `manual` or `pre-update`). The event contains no exception or file data.
+(`scheduled`, `manual` or `pre-update`). The event also names the error's class,
+code and code location, never its message or file data.
 A pre-update deadline can expire while waiting for another operation, before
 any capture begins. This failure appears in upgrade preparation and the log.
 
@@ -253,7 +255,8 @@ Keep the recovery key separately.
 Before setup, estimate the sum of database size, retained workspace, session
 and knowledge files and Git data, counting Git once. Exclude regenerable
 dependency and cache trees. Leave room for encryption, retention and growth.
-The destination check uses this estimate plus 64 MiB. Database COPY text can
+The destination check expects less, because backups are compressed and refer to
+Git for tracked files, and adds the reserve described above. Database COPY text can
 expand binary data and omits indexes, so on-disk database size is only a proxy.
 Allow separate local space for frozen Git trees, an overlapping retry copy
 and the host index. A restore test also stages all plaintext plus a 64 MiB

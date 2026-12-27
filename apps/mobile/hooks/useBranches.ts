@@ -30,6 +30,8 @@ const ANNOUNCED_BRANCH_READ_MS = 30_000;
 
 export type BranchPullRequest = NonNullable<BranchList['pullRequest']> & {
   repository?: SessionPullRequestStatus['repository'];
+  /** Its branch; absent from an older server or outside the repository rows. */
+  headRef?: string | undefined;
 };
 
 export interface UseBranches {
@@ -40,12 +42,17 @@ export interface UseBranches {
   /** Pushed branches (open PRs / `origin/*`) the worktree can PREVIEW live (#122) —
    * including ones checked out in another worktree. Empty if the server is older. */
   previewable: string[];
+  /** Whether `current` has commits no other pushed branch has; undefined from an
+   * older server, on a detached worktree or without a remote. */
+  ownCommits: boolean | undefined;
   /** The open PR number for the current branch (#125), or null when there's none /
    * GitHub isn't configured (or the server is older). The header shows `PR #N` only
    * when this is a number — independent of the branch-derived issue chip. */
   currentPr: number | null;
   pullRequest: NonNullable<BranchList['pullRequest']> | null;
   pullRequests: BranchPullRequest[];
+  /** False until the session's pull requests were read: an empty list then says nothing. */
+  pullRequestsKnown: boolean;
   /** The project repo's GitHub `owner`/`repo` (#161), from the server's `origin`-remote
    * parse — used to build tappable Issue/PR chip URLs. Both undefined when the server
    * is older OR there's no GitHub remote, in which case the chips stay non-tappable. */
@@ -171,6 +178,7 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
   const [current, setCurrent] = useState<string | undefined>(cached?.current);
   const [switchable, setSwitchable] = useState<string[]>(cached?.switchable ?? []);
   const [previewable, setPreviewable] = useState<string[]>(cached?.previewable ?? []);
+  const [ownCommits, setOwnCommits] = useState(cached?.ownCommits);
   const [currentPr, setCurrentPr] = useState<number | null>(cached?.currentPr ?? null);
   const [pullRequest, setPullRequest] = useState<NonNullable<BranchList['pullRequest']> | null>(
     cached?.pullRequest ?? null,
@@ -230,6 +238,7 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
     setCurrent(cached?.current);
     setSwitchable(cached?.switchable ?? []);
     setPreviewable(cached?.previewable ?? []);
+    setOwnCommits(cached?.ownCommits);
     setCurrentPr(cached?.currentPr ?? null);
     setPullRequest(cached?.pullRequest ?? null);
     setRepositoryPullRequests(cached?.pullRequests);
@@ -313,6 +322,7 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
               setCurrent(res.current);
               setSwitchable(res.switchable);
               setPreviewable(res.previewable ?? []);
+              setOwnCommits(res.ownCommits);
               setCurrentPr(res.currentPr ?? null);
               setPullRequest(res.pullRequest ?? null);
               // `null`: the rows were not read in time. Their last state is
@@ -662,6 +672,7 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
     current,
     switchable,
     previewable,
+    ownCommits,
     currentPr,
     pullRequest: shownPr,
     pullRequests:
@@ -671,6 +682,7 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
           !shownRows?.some((row) => row.repository.isDefault && row.number === shownPr.number)))
         ? [shownPr, ...(shownRows ?? [])]
         : (shownRows ?? []),
+    pullRequestsKnown: repositoryPullRequests != null,
     owner,
     repo,
     codeHost,

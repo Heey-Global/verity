@@ -14,6 +14,7 @@ import {
   sandboxUpdateProgress,
   sandboxUpdateSummary,
   usesDevcontainerImage,
+  type ProjectEgressPolicy,
   type ProjectRecord,
   type VerityClient,
 } from '@verity/mobile';
@@ -30,6 +31,7 @@ import {
 import { SettingsMessage, SettingsScaffold } from '../../../../components/settings/SettingsChrome';
 import { settingsStyles as styles } from '../../../../components/settings/settingsStyles';
 import { createVerityClient } from '../../../../lib/client';
+import { localNetworkProblemText } from '../../../../lib/localNetworkProblem';
 import { projectAccess, type ProjectAccess } from '../../../../lib/projectAccess';
 import { repairProject } from '../../../../lib/projectRepair';
 import { toolkitDriftNotice } from '../../../../lib/projectSetup';
@@ -160,7 +162,8 @@ function SandboxSection({
   // nothing (see `healthSchema.imageRebuildSupported`).
   const [rebuildSupported, setRebuildSupported] = useState(false);
   const [interruptionSupported, setInterruptionSupported] = useState(false);
-  const [localNetworkOpen, setLocalNetworkOpen] = useState(false);
+  /** The policy while it says the local network is open. */
+  const [localNetworkOpen, setLocalNetworkOpen] = useState<ProjectEgressPolicy>();
   useEffect(() => {
     let active = true;
     void Promise.resolve()
@@ -169,7 +172,9 @@ function SandboxSection({
         // Network protection closes the local network on its own, without this block.
         if (active)
           setLocalNetworkOpen(
-            policy.localNetwork === 'open' && policy.sandboxProtection !== 'protected',
+            policy.localNetwork === 'open' && policy.sandboxProtection !== 'protected'
+              ? policy
+              : undefined,
           );
       })
       // Unknown is not a warning: an older server or a read-only member has no status.
@@ -705,13 +710,15 @@ function SandboxSection({
     });
   if (error && error !== warning && error !== project.provisionError)
     notices.push({ notice: sandboxNotice('action', error, { running }) });
-  if (localNetworkOpen)
+  if (localNetworkOpen) {
+    const problem = localNetworkProblemText(localNetworkOpen.localNetworkProblem);
     notices.push({
-      notice: sandboxNotice(
-        'localNetwork',
-        'Could not be set up on this server. The server log names the reason.',
-      ),
+      notice: {
+        ...sandboxNotice('localNetwork', problem.cause),
+        summary: `${problem.cause} Until it works, agents can reach devices on your local network without asking. ${problem.action} Verity keeps trying.`,
+      },
     });
+  }
   if (driftNotice) notices.push({ notice: sandboxNotice('verification', driftNotice) });
 
   const versions = [
@@ -761,7 +768,7 @@ function SandboxSection({
           label: statusLabel,
         }}
         needsRepair={statusIntent === 'needsSetup'}
-        localNetworkOpen={localNetworkOpen}
+        localNetworkOpen={localNetworkOpen !== undefined}
         notices={notices}
         update={
           updateSummary

@@ -1,4 +1,4 @@
-import { BackupFileChangedError } from './capture-errors.js';
+import { BackupFileChangedError, BackupPathError } from './capture-errors.js';
 import type { CompactRecord } from './compact-format.js';
 import type { CaptureMetadata } from './capture-metadata.js';
 import { UNASSIGNED_BACKUP_SCOPE } from './inventory.js';
@@ -11,6 +11,7 @@ export class InvalidCheckout extends Error {}
 export function sourceReason(error: unknown): Issue['reason'] | undefined {
   if (error instanceof BackupFileChangedError) return 'unstable';
   if (error instanceof InvalidCheckout) return 'invalid-git';
+  if (error instanceof BackupPathError) return 'unreadable';
   const code = (error as NodeJS.ErrnoException | null)?.code;
   if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP') return 'unstable';
   if (code === 'EACCES' || code === 'EPERM') return 'unreadable';

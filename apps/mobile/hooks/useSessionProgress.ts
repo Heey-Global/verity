@@ -6,7 +6,7 @@ import {
   sessionProgressDetails,
 } from '@verity/mobile';
 import { useMemo } from 'react';
-import type { BranchPullRequest } from './useBranches';
+import type { BranchPullRequest, UseBranches } from './useBranches';
 
 /**
  * The session progress bar's state (docs/session-progress.md), read off the
@@ -17,8 +17,8 @@ import type { BranchPullRequest } from './useBranches';
 export function useSessionProgress(
   rows: readonly Row[],
   pullRequests: BranchPullRequest[],
-  /** The branch checked out in the session's worktree and its open pull request. */
-  branch: { pullRequest: number | undefined; name: string | undefined },
+  /** The branch list, and the live name of the branch checked out in the worktree. */
+  { branches, name: branchName }: { branches: UseBranches; name: string | undefined },
   session: {
     planning: SessionPlanning | undefined;
     planningPlan: string | null | undefined;
@@ -32,7 +32,25 @@ export function useSessionProgress(
 ) {
   const todo = useMemo(() => openTaskList(rows), [rows]);
   const { planning, planningPlan, answeredPlan, mockupReview, working, review } = session;
-  const { pullRequest: branchPullRequest, name: branchName } = branch;
+  const branchPullRequest = branches.pullRequest?.number;
+  // The session's own status can be there before its row names the branch.
+  const primary = branches.pullRequest;
+  // Another repository can use the same number and the same branch name.
+  const own = branches.pullRequests.filter((pr) => pr.repository?.isDefault !== false);
+  const primaryBranch = own.find((pr) => pr.number === primary?.number)?.headRef;
+  const finishedPrimary =
+    primary !== null &&
+    primary.phase !== 'open' &&
+    (primaryBranch === undefined || primaryBranch === branchName);
+  // Commits a merge already took stay on the branch until the worktree leaves it, so
+  // a finished pull request of the branch covers them, hidden from the bar or not.
+  const branchWork =
+    branches.ownCommits === true &&
+    branches.current === branchName &&
+    // Before the first read finished, "No pull request yet" would be a guess.
+    branches.pullRequestsKnown &&
+    !finishedPrimary &&
+    !own.some((pr) => pr.phase !== 'open' && pr.headRef === branchName);
   // The same condition that pins the plan card above the composer.
   const planWaiting = planning === 'active' && planningPlan != null && !answeredPlan;
   const plan = useMemo(
@@ -50,14 +68,13 @@ export function useSessionProgress(
       todo,
       working,
       branchPullRequest,
+      branch: branchName,
+      branchWork,
       review,
     };
     const view = sessionProgress(input);
     if (view === null) return null;
-    const details = sessionProgressDetails(
-      { ...input, planTitle: plan?.title || undefined, branch: branchName },
-      view,
-    );
+    const details = sessionProgressDetails({ ...input, planTitle: plan?.title || undefined }, view);
     return { view, details };
   }, [
     pullRequests,
@@ -68,6 +85,7 @@ export function useSessionProgress(
     todo,
     working,
     branchPullRequest,
+    branchWork,
     review,
     plan,
     branchName,

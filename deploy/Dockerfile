@@ -239,6 +239,26 @@ RUN mkdir /protected-toolchain \
     && node /protected-toolchain/devcontainer.js --version \
     && /protected-toolchain/docker-buildx version
 
+# nft for the local network guard (ADR 0043). The guard works in the host's network namespace,
+# next to tables the host's own nft wrote. The runtime base's nft 1.0.6 crashes when it reads
+# tables a newer nft created, such as those of project network protection, and then no rule can
+# be loaded at all. This stage brings a current nft with its own libraries, because the runtime
+# base has an older C library.
+# ---------------------------------------------------------------------------
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS nftables
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends nftables; \
+    rm -rf /var/lib/apt/lists/*; \
+    install -d /nft/lib/verity-nft /nft/sbin; \
+    ldd /usr/sbin/nft | awk '$2 == "=>" { print $3 } $1 ~ /^\// { print $1 }' \
+      | xargs -I '{}' cp -L '{}' /nft/lib/verity-nft/; \
+    cp /usr/sbin/nft /nft/lib/verity-nft/nft; \
+    mv /nft/lib/verity-nft/ld-linux-*.so.* /nft/lib/verity-nft/ld.so; \
+    printf '%s\n' '#!/bin/sh' 'd=/usr/local/lib/verity-nft' \
+      'exec "$d/ld.so" --library-path "$d" "$d/nft" "$@"' > /nft/sbin/nft; \
+    chmod 0755 /nft/sbin/nft /nft/lib/verity-nft/ld.so /nft/lib/verity-nft/nft
+
 # Stage 4: runtime — the shipped image.
 # ---------------------------------------------------------------------------
 # renovate: datasource=docker depName=node
@@ -256,8 +276,10 @@ FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba5
 # smbclient: carries out network share (SMB 3, encrypted) operations for agents.
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends git ca-certificates tini openssh-client openssl ffmpeg expect util-linux systemd jq python3 python3-samba smbclient nftables; \
+    apt-get install -y --no-install-recommends git ca-certificates tini openssh-client openssl ffmpeg expect util-linux systemd jq python3 python3-samba smbclient; \
     rm -rf /var/lib/apt/lists/*
+COPY --from=nftables /nft/ /usr/local/
+RUN nft --version
 
 # `ctr` comes from the same verified static bundle. The Server never talks to
 # containerd itself; it runs `ctr` in a short-lived helper container to retire
@@ -453,7 +475,7 @@ LABEL org.verity.postgres-support=${VERITY_BUNDLED_POSTGRES_SUPPORT}
 # a new runtime can never be activated on a host that does not have it. A literal and not a
 # build-arg on purpose: every build of this Dockerfile, release or not, declares the same
 # pins its own code verifies against; gvisor-runtime-config.test.ts keeps the three in step.
-LABEL org.verity.host-runtimes="{\"release\":\"release-20261223.0\",\"sha512\":{\"x86_64\":\"f7f7780aac176dc852caa87c02394d31db6a91efb50fdeeadcb8c35419bb0722cb11e7dc18e3b9ed33dab30115801673b784ed1fadc91a0cdab3adfc21faeb90\",\"aarch64\":\"f9c60c937a140c1f7f1febcf9c1282f95ce9fb75e52959fc4e1a3dafe16b2a32c16163e751b112ea37ac609cd3aa98e3cabe1ba88444937f15e6facca95fd552\"},\"archiveSha512\":{\"x86_64\":\"43e83acfca44dbabf59ba62c65aff363e1cea217b224b9a6994d9f608d736ad86f256e3091b2d3ae62ff79771d20793030554587e4295fc53b00429ade794b94\",\"aarch64\":\"61475bae831ca4b7296965fb228d5efad5ac0eca235ba9b9cc43fb127330e4d18731c324f15d400b89c522e7ba1ad929a1199dabc142d98c808e60254a8141b8\"},\"runtimes\":{\"runsc\":[\"--platform=systrap\",\"--network=none\"],\"runsc-project\":[\"--platform=systrap\",\"--network=sandbox\",\"--host-uds=create\"]}}"
+LABEL org.verity.host-runtimes="{\"release\":\"release-20261224.0\",\"sha512\":{\"x86_64\":\"5403386c0d2b508900bb213f03a65a219bff2c294ed7f127cf4047dc9c8bec8f3fc88bc2e5c6827b1627b452080af5f64115dca9b5971b3b87d8b4e231aaa0f6\",\"aarch64\":\"e7e2c26d67d871c6e56e05d43e5a4d179c903198415af2d45adb5bf5aeb73f9ec1530eb9f0e64ae45268d5e3194f2af498c41ba858d1ca56a3b293817b197a66\"},\"archiveSha512\":{\"x86_64\":\"9936577ace87ed5e56bd3e07f8f6d3e5bb0d368795f6069117f996d0e742197cdeb6eb2d755278affe564751709c28514daab5f6d1c02b5f87f25d7f72fc39a0\",\"aarch64\":\"82dcd452735e54762b0fb679cfc1158c7f9cd5d5048de1a3524af8b9c723517b9f4281dd419f7cd48583a26d03cca4a270e31eb52e9149163ab9b293860df3e1\"},\"runtimes\":{\"runsc\":[\"--platform=systrap\",\"--network=none\"],\"runsc-project\":[\"--platform=systrap\",\"--network=sandbox\",\"--host-uds=create\"]}}"
 
 # This image carries the devcontainer builder bundle under /opt/verity-install/deploy in the
 # form deploy/host/verity-host-builder installs from. During an update the Updater names this

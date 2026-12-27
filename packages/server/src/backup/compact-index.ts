@@ -3,8 +3,11 @@ import { opendir } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import { dirname, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { BackupPathError } from './capture-errors.js';
+import { validateBackupPath } from './format.js';
 import { backupCommand } from './priority.js';
 import type { FrozenGit } from './git.js';
 import type { CompactRecord } from './compact-format.js';
@@ -89,6 +92,20 @@ async function* entries(git: string, signal: AbortSignal) {
   }
 }
 
+/**
+ * A tracked name the format cannot hold. The frozen index keeps it, and where the file still
+ * exists, the walk marks the checkout; only the comparison has to do without it.
+ */
+function representable(path: string) {
+  try {
+    validateBackupPath(path);
+    return true;
+  } catch (error) {
+    if (error instanceof BackupPathError) return false;
+    throw error;
+  }
+}
+
 async function indexCheckout(
   db: DatabaseSync,
   git: string,
@@ -120,6 +137,7 @@ async function indexCheckout(
     for await (const entry of entries(git, signal)) {
       signal.throwIfAborted();
       const { oid, path } = entry;
+      if (!representable(prefix + '/' + path)) continue;
       if (charge) await charge(1024 + Buffer.byteLength(path) * 2);
       if (!cached.get(target, oid)) {
         proc.child.stdin.write(oid + '\n');
@@ -150,6 +168,57 @@ async function indexCheckout(
   }
 }
 
+async function checkoutBytes(git: string, signal: AbortSignal) {
+  const proc = command(git, ['cat-file', '--batch-check=%(objectsize)'], signal);
+  let size = 0n;
+  try {
+    const lines = createInterface({ input: proc.child.stdout });
+    lines.on('line', (line) => {
+      if (/^[0-9]{1,15}$/.test(line)) size += BigInt(line);
+    });
+    const read = once(lines, 'close');
+    for await (const { oid } of entries(git, signal))
+      // A process that has ended never drains; its exit ends the wait instead.
+      if (!proc.child.stdin.write(oid + '\n'))
+        await Promise.race([once(proc.child.stdin, 'drain', { signal }), proc.check()]);
+    proc.child.stdin.end();
+    await proc.check();
+    await read;
+    return size;
+  } finally {
+    await proc.finish();
+  }
+}
+
+/**
+ * Size of the tracked files in every checkout that exists. Only an estimate rests on it, so
+ * a repository Git cannot read simply counts nothing.
+ */
+export async function trackedBytes(
+  root: string,
+  frozen: Freeze[],
+  exists: (path: string) => boolean,
+  signal: AbortSignal,
+) {
+  let total = 0n;
+  for (const { path, copy } of frozen) {
+    if (copy.status !== 'validated') continue;
+    const checkouts = [copy.git];
+    for (const pointer of copy.pointers) {
+      if (!/^worktrees\/[^/]+\/gitdir$/.test(pointer.path)) continue;
+      const local = relative(root, resolve(root, path, dirname(pointer.path), pointer.target));
+      if (exists(local)) checkouts.push(join(copy.git, dirname(pointer.path)));
+    }
+    for (const git of checkouts)
+      try {
+        total += await checkoutBytes(git, signal);
+      } catch {
+        signal.throwIfAborted();
+      }
+  }
+  return total;
+}
+
 export class CompactIndex {
   private db: DatabaseSync;
   constructor(
@@ -164,12 +233,12 @@ export class CompactIndex {
   async *names(directory: string, depth: number, signal?: AbortSignal) {
     // An unreadable directory can leave a partially enumerated level.
     this.db.prepare('DELETE FROM names WHERE depth=?').run(depth);
-    const insert = this.db.prepare('INSERT INTO names VALUES(?,?,?)');
+    // Names that are not UTF-8 may decode to the same text; the walk reports the first one.
+    const insert = this.db.prepare('INSERT OR IGNORE INTO names VALUES(?,?,?)');
     for await (const entry of await opendir(directory)) {
       signal?.throwIfAborted();
       if (this.charge) await this.charge(2048);
       const name = entry.name;
-      if (name.includes('\uFFFD')) throw new Error('Invalid UTF-8 backup path');
       insert.run(depth, Buffer.from(name, 'utf16le').swap16(), name);
     }
     const next = this.db.prepare(
