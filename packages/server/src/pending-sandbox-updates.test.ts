@@ -127,7 +127,7 @@ it('does not begin when it is cancelled while the record is being removed', asyn
       ...store,
       clear: async (id) => {
         store.rows.delete(id);
-        if (updates.get(id) === undefined) await updates.cancel(id);
+        if (updates.get(id) === undefined) void updates.cancel(id);
       },
     },
     run: async (_id, _request, begin) => {
@@ -164,3 +164,22 @@ it.each(['during the check', 'while the record is removed'])(
     expect.assertions(2);
   },
 );
+
+it('leaves no record when a cancel overtakes a slow save', async () => {
+  const store = memoryStore();
+  const updates = new PendingSandboxUpdates({
+    store: {
+      ...store,
+      set: async (id, value) => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        store.rows.set(id, value);
+      },
+    },
+    run: async () => ({ state: 'finished' }),
+  });
+  const added = updates.add('p', request);
+  const cancelled = updates.cancel('p');
+  await vi.advanceTimersByTimeAsync(200);
+  await Promise.all([added, cancelled]);
+  expect(store.rows.size).toBe(0);
+});

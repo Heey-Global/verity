@@ -36,7 +36,7 @@ async function setup(id: string) {
     eventStore: ctx.store,
     bus,
     conductor,
-    deprovisioner: { deprovision } as never,
+    deprovisioner: { deprovision },
     provisioner: {
       provision: vi.fn(async () => (await ctx.store.getProject(id))!),
       recreateContainer,

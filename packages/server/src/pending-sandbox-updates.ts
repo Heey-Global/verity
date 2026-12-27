@@ -31,6 +31,7 @@ export class PendingSandboxUpdates {
   private readonly entries = new Map<string, PendingSandboxUpdateRecord>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly running = new Set<string>();
+  private readonly writes = new Map<string, Promise<void>>();
   private closed = false;
 
   constructor(
@@ -81,9 +82,9 @@ export class PendingSandboxUpdates {
     clearTimeout(this.timers.get(projectId));
     this.timers.delete(projectId);
     if (!this.entries.delete(projectId)) return;
-    await this.options.store
-      ?.clear(projectId)
-      .catch((error: unknown) => this.options.onError?.(projectId, error));
+    await this.write(projectId, (store) => store.clear(projectId)).catch((error: unknown) =>
+      this.options.onError?.(projectId, error),
+    );
   }
 
   /** Continue after a Server restart, on the clock the request started with. */
@@ -105,11 +106,25 @@ export class PendingSandboxUpdates {
     this.timers.clear();
   }
 
+  /** In order per project: pooled connections could otherwise let an earlier save
+   *  land after the delete, and a restart would revive an answered request. */
+  private write(projectId: string, work: (store: PendingStore) => Promise<void>): Promise<void> {
+    const store = this.options.store;
+    if (!store) return Promise.resolve();
+    const next = (this.writes.get(projectId) ?? Promise.resolve()).then(() => work(store));
+    const settled = next.catch(() => undefined);
+    this.writes.set(projectId, settled);
+    void settled.then(() => {
+      if (this.writes.get(projectId) === settled) this.writes.delete(projectId);
+    });
+    return next;
+  }
+
   private async save(projectId: string, entry: PendingSandboxUpdateRecord): Promise<void> {
     // Memory keeps the request going; only a restart would lose it.
-    await this.options.store
-      ?.set(projectId, entry)
-      .catch((error: unknown) => this.options.onError?.(projectId, error));
+    await this.write(projectId, (store) => store.set(projectId, entry)).catch((error: unknown) =>
+      this.options.onError?.(projectId, error),
+    );
   }
 
   private schedule(projectId: string, entry: PendingSandboxUpdateRecord): void {
@@ -153,7 +168,7 @@ export class PendingSandboxUpdates {
         this.running.add(projectId);
         // From here on the provisioner owns the attempt. A restart must not run
         // it a second time from this record.
-        await this.options.store?.clear(projectId);
+        await this.write(projectId, (store) => store.clear(projectId));
         // Someone may have paused or asked anew while the record was removed.
         if (this.entries.get(projectId) !== entry) return false;
         // Shutting down is no decision: the next process continues the request.
