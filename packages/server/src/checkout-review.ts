@@ -180,7 +180,6 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
   )
     throw new Error('Unsupported branch');
   const branch = detached ? undefined : head.slice('ref: refs/heads/'.length);
-  await assertNoStash(root, common, branch);
   const objects = join(common, 'objects');
   if (
     (await realpath(objects)) !== objects ||
@@ -317,14 +316,16 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
     const outside = Number((await git('rev-list', '--count', 'HEAD', '--not', '--remotes')).trim());
     if (!Number.isSafeInteger(outside) || outside < 0) throw new Error('Invalid history');
     const dirty = Object.values(status).some((n) => n > 0);
+    // Local changes are reported as such, whatever else keeps the checkout.
+    if (!dirty) await assertNoStash(root, common, branch);
     // The branch and its reflog stay in the clone. Commits made without a branch,
     // or on one deleted since, may be named only here and go with the registration.
     const visited = await reflogCommits(join(admin, 'logs', 'HEAD'), false);
     if (branch !== undefined)
       for (const commit of await reflogCommits(join(common, 'logs', 'refs', 'heads', branch), true))
         visited.delete(commit);
-    if (visited.size > 1000) throw new Error('Reflog limit');
-    if (visited.size) {
+    if (!dirty && visited.size > 1000) throw new Error('Reflog limit');
+    if (!dirty && visited.size) {
       const lost = await git(
         ...['rev-list', '--count', '--ignore-missing', ...visited],
         ...['--not', 'HEAD', '--branches', '--tags', '--remotes'],

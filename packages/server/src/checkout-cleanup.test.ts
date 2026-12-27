@@ -365,6 +365,9 @@ it('waits for a running backup and stops as soon as it is switched off', async (
   expect(switching.published).toHaveBeenCalledTimes(2);
   expect(existsSync(path)).toBe(true);
   expect(copies()).toEqual([]);
+  // The interruption is no verdict: switched on again, the next pass removes it.
+  await mode('remove');
+  expect(await pass()).toMatchObject({ removed: 1 });
 });
 
 it('leaves live sessions, their extra worktrees and other projects alone', async () => {

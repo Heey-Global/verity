@@ -403,6 +403,9 @@ export async function cleanupPass(
         continue;
       }
     }
+    // Interrupted, by a shutdown or by switching removal off: that says nothing
+    // about the checkout, so the next pass looks again.
+    if (stopped.aborted || (verdict.reason === null && (await read(db)).mode !== mode)) break;
     items[c.id] = { reason, bytes, checkedAt: Date.now() };
   }
   // Saved first: deleting may wait for a backup, and a restart must not lose the count.
