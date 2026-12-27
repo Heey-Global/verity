@@ -31,6 +31,8 @@ export type ProgressPhaseId = 'plan' | 'code' | 'review' | 'ci' | 'merge' | 'rel
  *   keeps its shape across sessions.
  * - `earlier-done` / `earlier-failed`: the result of a previous round, kept
  *   faint while the agent works on the pull request again.
+ * - `also-running`: runs beside the phase in progress, such as CI of the pushed head
+ *   while the next one is under review. Not `pending`, which would deny that it runs.
  */
 export type ProgressPhaseState =
   | 'pending'
@@ -41,7 +43,8 @@ export type ProgressPhaseState =
   | 'ready'
   | 'skipped'
   | 'earlier-done'
-  | 'earlier-failed';
+  | 'earlier-failed'
+  | 'also-running';
 
 export interface ProgressPhase {
   id: ProgressPhaseId;
@@ -142,6 +145,8 @@ export interface ProgressReview {
   error: string | null;
   /** The branch it reviewed. */
   branch?: string | undefined;
+  /** The commit it reviewed. */
+  headSha?: string | undefined;
 }
 
 /** "verity #3583", or "#3583" for the project's own repository. */
@@ -436,12 +441,38 @@ export function openTaskList(rows: readonly Row[]): PlanView | null {
 }
 
 /**
- * Whether the agent is reworking the pull request of its branch right now: a
- * running turn with an open task list. Only then is its merge withheld — a list
- * left unfinished after the turn must not keep the person from merging.
+ * Whether the newest review is of a commit that will replace the pull request's head.
+ * Once that review passed, only a blocked pull request counts as replaced: a mergeable
+ * one may also have moved past the review, and its merge must stay offered.
+ */
+function headBeingReplaced(
+  pr: ProgressPullRequest,
+  review: ProgressReview | null | undefined,
+): boolean {
+  return (
+    review != null &&
+    isOwn(pr) &&
+    pr.headRef !== undefined &&
+    pr.headRef === review.branch &&
+    pr.headSha !== undefined &&
+    review.headSha !== undefined &&
+    pr.headSha !== review.headSha &&
+    (isOpenReview(review) || blockedReason(pr) !== undefined)
+  );
+}
+
+/**
+ * Whether the agent is reworking the pull request right now: a running turn with an
+ * open task list on its branch, or with a review of the commit that comes next. Only
+ * then is its merge withheld — a list left unfinished after the turn must not keep the
+ * person from merging.
  */
 function reworking(pr: ProgressPullRequest, input: SessionProgressInput<ProgressPullRequest>) {
-  return onBranch(pr, input) && pr.phase === 'open' && input.todo !== null && input.working;
+  return (
+    pr.phase === 'open' &&
+    input.working &&
+    ((onBranch(pr, input) && input.todo !== null) || headBeingReplaced(pr, input.review))
+  );
 }
 
 function taskMeta(todo: PlanView | null): string | undefined {
@@ -604,8 +635,8 @@ export function sessionProgress<P extends ProgressPullRequest>(
     state.release = releasePhase(current);
     const { checks } = current;
     if (reworking(current, input) && !ciRunning(current)) {
-      // Another round on the same pull request — real work with an open task
-      // list, not a question answered: earlier results stay, faint.
+      // Another round on the same pull request — an open task list or a review of
+      // its next commit, not a question answered: earlier results stay, faint.
       state.code = 'active';
       state.review = 'pending';
       state.ci = earlier(state.ci);
@@ -722,9 +753,11 @@ export function sessionProgress<P extends ProgressPullRequest>(
 
   // One step at a time: the earliest active phase is what the status line names. A
   // later one, such as CI still running on a head a new review is about to replace,
-  // stays quiet; its details keep saying that it runs.
+  // is drawn faint, and the status line adds the pull request it belongs to.
   const [, ...later] = PROGRESS_PHASES.filter(({ id }) => state[id] === 'active');
-  for (const { id } of later) state[id] = 'pending';
+  for (const { id } of later) state[id] = 'also-running';
+  if (current && state.ci === 'also-running')
+    meta = [meta, `${progressPullRequestLabel(current)} CI running`].filter(Boolean).join(' · ');
 
   return {
     phases: PROGRESS_PHASES.map(({ id, label }) => ({ id, label, state: state[id] })),

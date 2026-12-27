@@ -662,6 +662,61 @@ describe('the lane follows one branch', () => {
     expect(view!.title).toBe('Reviewing');
     expect(view!.pullRequest).toBe(running);
     expect(active(view)).toEqual(['review']);
+    // Gray would deny the CI the session list reports at the same time.
+    expect(lane(view).ci).toBe('also-running');
+    expect(view!.meta).toBe('round 1 of 3 · #1 CI running');
+  });
+
+  describe('a review of the commit that replaces the head of the pull request', () => {
+    const failed = pr({
+      number: 1,
+      headRef: 'feat/first',
+      headSha: 'old',
+      pipeline: 'failure',
+      checks: checks(9, 9, 1),
+    });
+    const next = (over: Partial<ProgressReview> = {}, working = true, row = failed) =>
+      sessionProgress(
+        input({
+          pullRequests: [row],
+          branchPullRequest: 1,
+          branch: 'feat/first',
+          review: review({ branch: 'feat/first', headSha: 'new', ...over }),
+          working,
+        }),
+      )!;
+
+    it('keeps the failed CI of the old head faint and asks for no fix', () => {
+      const view = next();
+      expect(view.title).toBe('Reviewing');
+      expect(lane(view)).toMatchObject({ code: 'done', review: 'active', ci: 'earlier-failed' });
+      expect(view.needs).toEqual([]);
+    });
+
+    it('stays that way after the review passed, until the push', () => {
+      const view = next({ state: 'passed' });
+      expect(lane(view)).toMatchObject({ code: 'active', review: 'done', ci: 'earlier-failed' });
+      expect(view.needs).toEqual([]);
+    });
+
+    it('offers the fix once the agent stopped, and for a review of the failed head itself', () => {
+      for (const view of [
+        next({}, false),
+        next({ headSha: 'old' }),
+        next({ headSha: undefined }),
+      ]) {
+        expect(lane(view).ci).toBe('failed');
+        expect(view.needs.map((need) => need.kind)).toEqual(['fix']);
+      }
+    });
+
+    it('keeps the merge of a pull request that moved past its passed review', () => {
+      const ready = pr({ number: 1, headRef: 'feat/first', headSha: 'old' });
+      expect(next({ state: 'passed' }, true, ready).needs.map((need) => need.kind)).toEqual([
+        'merge',
+      ]);
+      expect(next({}, true, ready).needs).toEqual([]);
+    });
   });
 
   it('never marks two steps, whatever runs at once', () => {
