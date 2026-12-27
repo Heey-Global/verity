@@ -344,6 +344,9 @@ it('keeps bounded Git failures ahead of output notices and drops untrusted refer
       for (let i = 0; i < 10; i++) observe(projectRef.slice(0, -1) + i, 'ok', true);
       observe('/private/path', 'signal', false);
       observe(projectRef, 'missing', false);
+      observe(projectRef, 'ok', true);
+      observe(projectRef.slice(0, -1) + '9', 'timeout', false);
+      observe(projectRef.slice(0, -1) + '9', 'signal', true);
       throw new IncompleteBackupError(3);
     },
   });
@@ -354,6 +357,11 @@ it('keeps bounded Git failures ahead of output notices and drops untrusted refer
   expect(attempt?.gitChecks).toContainEqual({
     projectRef,
     reason: 'missing',
+    outputTruncated: false,
+  });
+  expect(attempt?.gitChecks).toContainEqual({
+    projectRef: projectRef.slice(0, -1) + '9',
+    reason: 'timeout',
     outputTruncated: false,
   });
   expect(JSON.stringify(attempt)).not.toContain('private');

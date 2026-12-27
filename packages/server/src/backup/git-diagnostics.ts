@@ -33,8 +33,9 @@ export class GitDiagnostics {
     if (!candidate.success) return;
     const prior = this.checks.find((item) => item.projectRef === projectRef);
     if (prior) {
-      prior.outputTruncated ||= outputTruncated;
-      if (prior.reason === 'ok') prior.reason = reason;
+      // A project can contain several repositories. Keep the first failure
+      // and its own output flag together, replacing an earlier notice.
+      if (prior.reason === 'ok') Object.assign(prior, candidate.data);
       return;
     }
     if (this.checks.length < maxChecks) this.checks.push(candidate.data);
