@@ -258,7 +258,15 @@ function followedWork<P extends ProgressPullRequest>(
 ): { pullRequest: P | undefined; review: ProgressReview | undefined } {
   const { pullRequests, branch, branchPullRequest } = input;
   const review = input.review ?? undefined;
-  const reviewed = pullRequestOf(pullRequests, review?.branch);
+  // An older server does not name the branch of a pull request.
+  const unnamed = pullRequests.find(
+    (pr) => pr.headRef === undefined && pr.number === branchPullRequest && isOwn(pr),
+  );
+  const reviewed =
+    pullRequestOf(pullRequests, review?.branch) ??
+    (review?.branch === undefined || branch === undefined || review.branch === branch
+      ? unnamed
+      : undefined);
   const newWork = input.todo !== null;
   // A review ends with its pull request, unless the branch is used again: a review
   // running now, or one beside a new task list, belongs to the next pull request.
@@ -266,12 +274,7 @@ function followedWork<P extends ProgressPullRequest>(
     isOpenReview(review) &&
     !(reviewed && isFinished(reviewed) && review.state !== 'running' && !newWork);
   const followed = openReview ? (review.branch ?? branch) : branch;
-  const own =
-    pullRequestOf(pullRequests, followed) ??
-    // An older server does not name the branch of a pull request.
-    pullRequests.find(
-      (pr) => pr.headRef === undefined && pr.number === branchPullRequest && isOwn(pr),
-    );
+  const own = pullRequestOf(pullRequests, followed) ?? unnamed;
   const reviewFor = (pr: P | undefined) => {
     if (pr && isFinished(pr)) return undefined;
     const subject = pr?.headRef ?? followed;

@@ -48,6 +48,11 @@ it('claims no missing pull request before the list was read', async () => {
   expect(await title({ pullRequestsKnown: false })).toBeUndefined();
 });
 
+it('does not take a pull request of another repository for the branch', async () => {
+  const repository = { id: 'x', name: 'x', owner: 'o', repo: 'x', isDefault: false };
+  expect(await title({ pullRequests: [{ ...merged, repository }] })).toBe('No pull request yet');
+});
+
 it('leaves commits a finished pull request took out of the bar, even a hidden one', async () => {
   expect(await title({ pullRequests: [merged] })).toBeUndefined();
   expect(await title({ pullRequest: merged })).toBeUndefined();

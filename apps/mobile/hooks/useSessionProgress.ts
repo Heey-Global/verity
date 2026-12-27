@@ -35,7 +35,9 @@ export function useSessionProgress(
   const branchPullRequest = branches.pullRequest?.number;
   // The session's own status can be there before its row names the branch.
   const primary = branches.pullRequest;
-  const primaryBranch = branches.pullRequests.find((pr) => pr.number === primary?.number)?.headRef;
+  // Another repository can use the same number and the same branch name.
+  const own = branches.pullRequests.filter((pr) => pr.repository?.isDefault !== false);
+  const primaryBranch = own.find((pr) => pr.number === primary?.number)?.headRef;
   const finishedPrimary =
     primary !== null &&
     primary.phase !== 'open' &&
@@ -48,7 +50,7 @@ export function useSessionProgress(
     // Before the first read finished, "No pull request yet" would be a guess.
     branches.pullRequestsKnown &&
     !finishedPrimary &&
-    !branches.pullRequests.some((pr) => pr.phase !== 'open' && pr.headRef === branchName);
+    !own.some((pr) => pr.phase !== 'open' && pr.headRef === branchName);
   // The same condition that pins the plan card above the composer.
   const planWaiting = planning === 'active' && planningPlan != null && !answeredPlan;
   const plan = useMemo(

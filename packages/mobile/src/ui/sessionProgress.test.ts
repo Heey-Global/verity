@@ -738,6 +738,16 @@ describe('the lane follows one branch', () => {
     expect(shown('disputed', todo).pullRequest).toBeUndefined();
     // Left open when its pull request was merged: over.
     expect(shown('disputed', null).title).toBe('Released');
+    // An older server does not name the pull request's branch.
+    const unnamed = sessionProgress(
+      input({
+        pullRequests: [pr({ number: 1, phase: 'merged' })],
+        branchPullRequest: 1,
+        branch: 'feat/first',
+        review: review({ state: 'disputed', branch: 'feat/first' }),
+      }),
+    )!;
+    expect(unnamed.title).toBe('Released');
   });
 
   it('ignores a review of another branch than the one it follows', () => {
