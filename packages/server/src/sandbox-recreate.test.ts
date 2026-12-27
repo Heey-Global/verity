@@ -202,3 +202,27 @@ it('keeps a waiting rebuild a rebuild, and shows warnings nobody accepted', asyn
     await t.server.close();
   }
 });
+
+it('answers a waiting rebuild even when a session started first', async () => {
+  const t = await setup('rebuild-overtaken');
+  try {
+    t.updates.status = { ...AVAILABLE_SANDBOX_UPDATE, state: 'current' };
+    t.servers.unverified = true;
+    await t.update({ forceRebuild: true });
+    t.servers.unverified = false;
+    isBusy.mockReturnValue(true);
+    await vi.waitFor(
+      async () =>
+        expect(await t.lifecycle()).toMatchObject({
+          phase: 'failed',
+          request: 'rebuild',
+          reasonCode: 'overtaken',
+          primaryAction: 'retry',
+        }),
+      { timeout: 5_000 },
+    );
+    expect(t.recreateContainer).not.toHaveBeenCalled();
+  } finally {
+    await t.server.close();
+  }
+});

@@ -24,7 +24,7 @@ import {
   withinConsent,
   type UpdateConsent,
 } from './sandbox-update-activity.js';
-import { activityToken } from './sandbox-lifecycle.js';
+import { activityToken, REBUILD_OVERTAKEN } from './sandbox-lifecycle.js';
 import type { ServerContext } from './server-context.js';
 
 /** Enough for any project; the refusal text itself names only a few. */
@@ -110,10 +110,15 @@ export function createSandboxRecreate(
     begin: () => Promise<boolean>,
   ): Promise<PendingUpdateOutcome> => {
     const finished = { state: 'finished' } as const;
+    // An update that ran or waits by itself answers a request for an update. It
+    // does not answer one for a rebuild, which must not disappear unanswered.
+    const overtaken: PendingUpdateOutcome = request.forceRebuild
+      ? { state: 'failed', error: REBUILD_OVERTAKEN }
+      : finished;
     const project = await deps.eventStore.getProject(id);
     if (!project || project.hiddenAt !== null || !['active', 'failed'].includes(project.state))
       return finished;
-    if (activeUpdate(id)) return finished;
+    if (activeUpdate(id)) return overtaken;
     // The right to update is checked when it happens, not only when it was asked.
     if (request.userId && !(await deps.eventStore.isActiveAdministrator(request.userId)))
       return finished;
@@ -124,7 +129,7 @@ export function createSandboxRecreate(
       blockers.some((reason) => reason !== 'unknown') ||
       !withinConsent(snapshot, await serviceNames(id, snapshot), request.consent)
     )
-      return finished;
+      return overtaken;
     if (blockers.length > 0) return { state: 'unconfirmed' };
     // Verity may have updated the sandbox by itself since the last check. Doing it
     // again would restart everything for nothing; a rebuild was asked for as such.
@@ -143,7 +148,7 @@ export function createSandboxRecreate(
       // Nobody has seen these yet, so they are shown instead of accepted.
       if (error instanceof ProvisioningWarning)
         return { state: 'failed', error: error.warnings.join(' ') };
-      if (error instanceof ProvisioningError && alreadyProvisioning(error)) return finished;
+      if (error instanceof ProvisioningError && alreadyProvisioning(error)) return overtaken;
       app.log.error({ err: error, projectId: id }, 'project sandbox update failed after waiting');
       return { state: 'failed', error: describeRecreateFailure(error, project).body.error };
     }

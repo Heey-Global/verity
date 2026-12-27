@@ -458,6 +458,7 @@ describe('project settings — sandbox', () => {
         forceRebuild: false,
         interruptServices: false,
         cancelTurns: false,
+        waitForActivity: true,
       }),
     );
   });
@@ -564,6 +565,7 @@ describe('project settings — sandbox', () => {
             forceRebuild: false,
             interruptServices: true,
             cancelTurns: true,
+            waitForActivity: true,
           }),
         );
         expect(alert).not.toHaveBeenCalled();
@@ -794,6 +796,7 @@ describe('project settings — sandbox', () => {
         forceRebuild: true,
         interruptServices: false,
         cancelTurns: false,
+        waitForActivity: true,
       }),
     );
   });

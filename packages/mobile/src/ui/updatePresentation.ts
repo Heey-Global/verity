@@ -3,6 +3,7 @@ import type { SandboxUpdate } from '../api.js';
 export type UpdateFlow = NonNullable<SandboxUpdate['lifecycle']>;
 
 const causes: Record<string, string> = {
+  overtaken: 'Another update or new activity in the project came first, so it did not start.',
   storage: 'The server doesn’t have enough free space to build the new version.',
   build: 'The new version couldn’t be built.',
   recovery: 'A service did not restart after the update.',

@@ -41,7 +41,8 @@ export interface UpdateLifecycle {
   queue?: { position: number; total: number };
   build?: { step: string; estimatedRemainingSeconds?: number };
   attention: { required: boolean; since?: number };
-  reasonCode?: 'storage' | 'build' | 'recovery' | 'unavailable' | 'stalled' | 'internal';
+  reasonCode?:
+    'overtaken' | 'storage' | 'build' | 'recovery' | 'unavailable' | 'stalled' | 'internal';
   primaryAction?: 'update' | 'stop' | 'retry' | 'storage' | 'diagnostics' | 'services';
 }
 export function activityToken(snapshot: ProjectActivitySnapshot, names: string[]) {
@@ -63,7 +64,11 @@ export function activityToken(snapshot: ProjectActivitySnapshot, names: string[]
     )
     .digest('hex');
 }
+/** Why a waiting rebuild ended without being started. */
+export const REBUILD_OVERTAKEN =
+  'Another sandbox update or new project activity came first; the rebuild was not started.';
 function failureCode(message: string) {
+  if (message === REBUILD_OVERTAKEN) return 'overtaken';
   if (
     /insufficient.*(space|storage)|storage admission|not enough.*(disk|space)|no space left|GiB.*(free|need)/i.test(
       message,

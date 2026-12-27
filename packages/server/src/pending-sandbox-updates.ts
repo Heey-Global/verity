@@ -184,10 +184,9 @@ export function registerPendingSandboxUpdates(owner: object, updates: PendingSan
 const CLOCK_TOLERANCE_MS = 5_000;
 
 /**
- * The request to show for a project. One that ended is dropped once it has
- * nothing left to say: an update when the sandbox is up to date, and either kind
- * when the sandbox changed since. A rebuild asks for more than being up to date,
- * so its result stays.
+ * The request to show for a project. An update that ended is dropped once it has
+ * nothing left to say: the sandbox is up to date, or changed since. Neither
+ * answers a rebuild, so its result stays until someone retries or pauses.
  */
 export function pendingSandboxUpdate(
   owner: object | undefined,
@@ -198,8 +197,8 @@ export function pendingSandboxUpdate(
   const entry = updates?.get(project.id);
   if (
     entry?.settledAt !== undefined &&
-    ((current && !entry.forceRebuild) ||
-      project.stateChangedAt.getTime() > entry.settledAt + CLOCK_TOLERANCE_MS)
+    !entry.forceRebuild &&
+    (current || project.stateChangedAt.getTime() > entry.settledAt + CLOCK_TOLERANCE_MS)
   ) {
     void updates?.cancel(project.id);
     return undefined;
