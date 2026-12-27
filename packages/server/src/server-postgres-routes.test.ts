@@ -691,8 +691,14 @@ describe('the pre-update backup', () => {
         state: 'failed',
         failure: 'backup-interrupted',
       });
-      // Stops the stand-in for the Server that went away.
+      // Wait for the old process's asynchronous final write before removing its directory.
       backup.finish(new Error('stopped'));
+      await vi.waitFor(async () => {
+        const file = join(dataRoot, 'postgres-upgrade-preparation.json');
+        expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
+          failure: 'backup-failed',
+        });
+      });
     } finally {
       await rm(dataRoot, { recursive: true, force: true });
     }

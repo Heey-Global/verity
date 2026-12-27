@@ -433,7 +433,7 @@ export async function freezeGitDirectory(
       signal?.throwIfAborted();
       result.status =
         compact || result.status === 'alternates-dropped' ? 'not-validated' : 'unstable';
-      result.findings.push('connectivity');
+      result.findings.push(result.check?.reason ?? 'process');
     }
     return result;
   } catch (error) {
