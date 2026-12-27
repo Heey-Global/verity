@@ -1,4 +1,10 @@
 import { updatePresentation } from './updatePresentation.js';
+export {
+  updateActionLabel,
+  updateConfirmation,
+  updatePresentation,
+  type UpdateFlow,
+} from './updatePresentation.js';
 import type { SandboxUpdate } from '../api.js';
 
 /**

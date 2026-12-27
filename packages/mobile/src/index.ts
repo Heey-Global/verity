@@ -113,6 +113,10 @@ export {
   sandboxUpdateProgress,
   sandboxUpdateSummary,
   sandboxUpdateWaitingLabel,
+  updateActionLabel,
+  updateConfirmation,
+  updatePresentation,
+  type UpdateFlow,
 } from './ui/sandboxUpdate.js';
 export {
   agentEventDescriptor,

@@ -30,7 +30,27 @@ export const sandboxUpdateSchema = z.object({
       targetVersion: z.string().nullable(),
       schedule: z.enum(['tonight', 'idle']).optional(),
       blockers: z.array(z.string()),
+      // Set while activity cannot be verified; a state a newer Server adds is dropped.
+      check: z
+        .object({
+          state: z.enum(['checking', 'timed_out']),
+          since: z.number(),
+          attempt: z.number().optional(),
+        })
+        .optional()
+        .catch(undefined),
       names: z.array(z.string()).optional(),
+      activity: z
+        .array(
+          z.object({
+            kind: z.enum(['session', 'dev_server', 'preview']),
+            name: z.string(),
+            previews: z.array(z.enum(['local', 'public'])).optional(),
+            needsApproval: z.boolean().optional(),
+          }),
+        )
+        .optional()
+        .catch(undefined),
       confirmation: z.string().optional(),
       queue: z.object({ position: z.number(), total: z.number() }).optional(),
       build: z

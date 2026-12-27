@@ -144,6 +144,15 @@ export function createSandboxUpdateView(deps: Pick<ServerDeps, 'provisioner'>) {
     const pending = pendingSandboxUpdate(deps.provisioner, project.id, status.state === 'current');
     return {
       ...base,
+      // The request's own failure, so its message reaches the technical details.
+      ...(pending?.state === 'failed' && pending.error && !live
+        ? {
+            lastRepairFailure: {
+              at: new Date(pending.since).toISOString(),
+              message: pending.error,
+            },
+          }
+        : {}),
       lifecycle: lifecycleFor(deps.provisioner, project.id, base, live, saved, Date.now(), pending),
     };
   };
