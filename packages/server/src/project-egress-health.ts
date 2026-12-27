@@ -270,7 +270,7 @@ export function projectEgressAvailability(
 }
 
 export type ProjectEgressAvailability = ((fresh?: boolean) => Promise<ProjectEgressHealth>) & {
-  invalidate(): void;
+  invalidate: () => void;
 };
 
 export function hostReference(value: unknown): string | undefined {
