@@ -16,6 +16,7 @@ type Colors = ReturnType<typeof useUnistyles>['theme']['colors'];
 function stateColor(state: ProgressPhaseState, c: Colors): string {
   switch (state) {
     case 'active':
+    case 'also-running':
       return c.signature;
     case 'done':
     case 'earlier-done':

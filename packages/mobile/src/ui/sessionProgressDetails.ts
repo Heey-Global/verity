@@ -54,6 +54,7 @@ const STATE_STATUS: Record<ProgressPhaseState, string> = {
   skipped: 'Skipped',
   'earlier-done': 'Passed earlier',
   'earlier-failed': 'Failed earlier',
+  'also-running': 'Running',
 };
 
 function planDetail(

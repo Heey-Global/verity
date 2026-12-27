@@ -65,6 +65,7 @@ function phaseColor(phase: ProgressPhase, c: Colors): string {
     case 'earlier-failed':
       return c.attention;
     case 'active':
+    case 'also-running':
       return c.signature;
     case 'waiting':
       return c.textFaint;
@@ -148,7 +149,7 @@ export function SessionProgress({
             accessibilityRole={details ? 'button' : undefined}
             accessibilityState={details ? { expanded: selected !== undefined } : undefined}
             accessibilityLabel={`${view.title}${view.meta ? `, ${view.meta}` : ''}. ${view.phases
-              .map((phase) => `${phase.label} ${phase.state.replace('earlier-', 'earlier ')}`)
+              .map((phase) => `${phase.label} ${phase.state.replace('-', ' ')}`)
               .join(', ')}${details ? (selected ? '. Hide progress' : '. Show progress') : ''}`}
           >
             <Icon name={glyph} size={16} color={accent} />
@@ -261,7 +262,7 @@ function Lane({
       {phases.flatMap((phase) => {
         const color = phaseColor(phase, theme.colors);
         const faint = phase.state === 'skipped';
-        const earlier = phase.state === 'earlier-done' || phase.state === 'earlier-failed';
+        const quiet = ['earlier-done', 'earlier-failed', 'also-running'].includes(phase.state);
         const emphasized = phase.state === 'active' || phase.state === 'failed';
         const isSelected = phase.id === selected;
         const strong = emphasized || isSelected || phase.state === 'ready';
@@ -269,7 +270,7 @@ function Lane({
           <>
             <View
               testID={`progress-segment-${phase.id}`}
-              style={[styles.segment, { backgroundColor: color }, earlier && styles.earlier]}
+              style={[styles.segment, { backgroundColor: color }, quiet && styles.quiet]}
             />
             <Text
               variant="footnote"
@@ -298,7 +299,7 @@ function Lane({
             hitSlop={{ top: 8, bottom: 8 }}
             accessibilityRole="tab"
             accessibilityState={{ selected: isSelected }}
-            accessibilityLabel={`${phase.label}, ${phase.state.replace('earlier-', 'earlier ')}`}
+            accessibilityLabel={`${phase.label}, ${phase.state.replace('-', ' ')}`}
           >
             {content}
           </Pressable>
@@ -777,7 +778,7 @@ const styles = StyleSheet.create((theme) => ({
     borderTopColor: theme.colors.border,
   },
   segment: { height: 3, width: '100%', borderRadius: theme.radius.sm },
-  earlier: { opacity: 0.35 },
+  quiet: { opacity: 0.35 },
   skipped: { opacity: 0.42 },
   divider: {
     width: 1,
