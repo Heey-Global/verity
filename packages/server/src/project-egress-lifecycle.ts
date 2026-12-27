@@ -80,7 +80,15 @@ export class ProjectEgressLifecycle {
         }
       } catch (error) {
         if (!active()) return;
-        if (!hostInterrupted(error)) return this.stopRenewal(identity);
+        // An unanswered read cannot establish that the controller restarted.
+        // Wait for a definitive inspection before attempting a restored connect.
+        state.ready = false;
+        if (
+          hostInterrupted(error) ||
+          (error instanceof ProjectEgressHealthError && error.outcomeUnknown)
+        )
+          return schedule(checkRelay, 5000);
+        return this.stopRenewal(identity);
       }
       state.ready = false;
       await recover();
@@ -126,6 +134,13 @@ export class ProjectEgressLifecycle {
         await tick('recovery');
       } catch (error) {
         if (!active()) return;
+        if (
+          uncertain &&
+          error instanceof ProjectEgressHealthError &&
+          error.outcomeUnknown &&
+          error.reason === 'protocol_mismatch'
+        )
+          return schedule(recover, 5000);
         if (
           hostInterrupted(error) &&
           !(

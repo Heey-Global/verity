@@ -575,7 +575,7 @@ it.each(['save', 'restore', 'revalidate', 'deny'])(
   },
 );
 
-it.each(['recover', 'prepared', 'retired', 'lost', 'relay-only'])(
+it.each(['recover', 'prepared', 'retired', 'lost', 'malformed', 'relay-only'])(
   'restores transport only for an untouched generation (%s)',
   async (scenario) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
@@ -601,12 +601,19 @@ it.each(['recover', 'prepared', 'retired', 'lost', 'relay-only'])(
     let current = create();
     let online = true;
     let attempts = 0;
+    let inspectionTimeout = false;
     const lifecycle = new ProjectEgressLifecycle(async (input) => {
       if (!online) throw new ProjectEgressHealthError('service_unreachable');
+      if (inspectionTimeout && input.operation === 'inspect-start') {
+        inspectionTimeout = false;
+        throw new ProjectEgressHealthError('timeout', { operation: 'inspect-start' });
+      }
       try {
         const result = await current.host.execute(input);
         if (input.operation === 'connect' && input.restoredOnly) {
           attempts++;
+          if (scenario === 'malformed')
+            throw new ProjectEgressHealthError('protocol_mismatch', { operation: 'connect' });
           if (scenario === 'lost' || scenario === 'relay-only')
             throw new ProjectEgressHealthError('timeout', { operation: 'connect' });
         }
@@ -620,6 +627,13 @@ it.each(['recover', 'prepared', 'retired', 'lost', 'relay-only'])(
     try {
       await lifecycle.connect(identity);
       await lifecycle.confirmTransport(identity, ids.sandbox, relay.transport.relay.address);
+      if (scenario === 'relay-only') {
+        inspectionTimeout = true;
+        await vi.advanceTimersByTimeAsync(15500);
+        expect(inspectionTimeout).toBe(false);
+        expect(attempts).toBe(0);
+        await lifecycle.confirmTransport(identity, ids.sandbox, relay.transport.relay.address);
+      }
       online = false;
       await vi.advanceTimersByTimeAsync(2500);
       current = create();
@@ -629,9 +643,9 @@ it.each(['recover', 'prepared', 'retired', 'lost', 'relay-only'])(
       if (scenario === 'prepared')
         await current.host.execute({ operation: 'prepare', projectId: 'a', generation: 'g1' });
       if (scenario === 'retired') await lifecycle.retire(identity);
-      await vi.advanceTimersByTimeAsync(scenario === 'relay-only' ? 14000 : 10500);
+      await vi.advanceTimersByTimeAsync(scenario === 'relay-only' ? 14000 : 11000);
       expect(startContainer).not.toHaveBeenCalled();
-      const resumed = ['recover', 'lost', 'relay-only'].includes(scenario);
+      const resumed = ['recover', 'lost', 'malformed', 'relay-only'].includes(scenario);
       expect(current.deadline.configureRelay).toHaveBeenCalledTimes(resumed ? 1 : 0);
       if (resumed) {
         expect(attempts).toBe(1);
