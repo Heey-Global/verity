@@ -6,6 +6,23 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.142.0](https://github.com/Heey-Global/verity/compare/v4.141.0...v4.142.0) (2026-12-27)
+
+
+### Features
+
+* **backup:** compress backup pages before encrypting them ([#3774](https://github.com/Heey-Global/verity/issues/3774)) ([ff400f6](https://github.com/Heey-Global/verity/commit/ff400f61e52c792fec143a07f8ffaea31c6fcb5f))
+
+
+### Bug Fixes
+
+* **backup:** estimate the space a backup really needs ([#3775](https://github.com/Heey-Global/verity/issues/3775)) ([3918796](https://github.com/Heey-Global/verity/commit/3918796e1b5f9c4e392688702707d996b8c1f517))
+* **backup:** keep backing up when a file has an unusual name ([#3771](https://github.com/Heey-Global/verity/issues/3771)) ([349bc5f](https://github.com/Heey-Global/verity/commit/349bc5fb1c6dfbaf138ff94653cc63ded4977764))
+* **deps:** update gvisor runtime to v20261224 ([#3773](https://github.com/Heey-Global/verity/issues/3773)) ([6410233](https://github.com/Heey-Global/verity/commit/641023338cb093a511ba3c13d7187106c76bcfbf))
+* **sandbox:** recover protected cold wakes after direct refresh failures ([#3768](https://github.com/Heey-Global/verity/issues/3768)) ([8fba89f](https://github.com/Heey-Global/verity/commit/8fba89fcaf29018a799ff1bec2fedab5c446b7e7))
+* **sandbox:** review additional repositories of a session in the sandbox ([#3765](https://github.com/Heey-Global/verity/issues/3765)) ([8c626c4](https://github.com/Heey-Global/verity/commit/8c626c467953ee07a028ecae5239802f7bfee9e3))
+* **server:** load the local network block next to newer firewall tables ([#3770](https://github.com/Heey-Global/verity/issues/3770)) ([1031c36](https://github.com/Heey-Global/verity/commit/1031c36666d1925a2b4c3654f78af89cd8e63b0a))
+
 ## [4.141.0](https://github.com/Heey-Global/verity/compare/v4.140.0...v4.141.0) (2026-12-26)
 
 
