@@ -1,0 +1,143 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import type { ManagedDevServerManager } from './managed-dev-server-manager.js';
+import { ProvisioningError } from './provisioner.js';
+import {
+  AVAILABLE_SANDBOX_UPDATE,
+  bus,
+  conductor,
+  ctx,
+  isBusy,
+} from './server-fixture.test-helper.js';
+import type { SandboxUpdateStatus } from './sandbox-updates.js';
+import { buildServer } from './server.js';
+
+afterEach(() => void isBusy.mockReturnValue(false));
+
+async function setup(id: string) {
+  await ctx.store.upsertProject({
+    id,
+    owner: 'test',
+    repo: id,
+    containerName: id,
+    state: 'active',
+  });
+  await ctx.store.createSession({
+    sessionId: id,
+    projectId: id,
+    worktree: '/work',
+    model: 'claude-opus-4-8',
+    name: 'Improve navigation',
+  });
+  const servers = { running: false, unverified: false };
+  const recreateContainer = vi.fn(async () => (await ctx.store.getProject(id))!);
+  const server = buildServer({
+    eventStore: ctx.store,
+    bus,
+    conductor,
+    provisioner: { provision: vi.fn(), recreateContainer, sandboxUpdateStates: () => new Map() },
+    sandboxUpdates: {
+      status: async () => AVAILABLE_SANDBOX_UPDATE,
+      statusAll: async (projects) =>
+        new Map(projects.map((project) => [project.id, AVAILABLE_SANDBOX_UPDATE])),
+    },
+    managedDevServerManager: {
+      hasRunningServers: () => servers.running,
+      hasUnverifiedServers: () => servers.unverified,
+      hasRunningSessionServers: () => false,
+      refreshLiveness: async () => undefined,
+      view: async () => [],
+    } as unknown as ManagedDevServerManager,
+  });
+  const lifecycle = async () =>
+    (await server.inject({ method: 'GET', url: `/projects/${id}` })).json<{
+      project: { sandboxUpdate: SandboxUpdateStatus };
+    }>().project.sandboxUpdate.lifecycle!;
+  const update = async (payload: Record<string, unknown> = {}) =>
+    server.inject({
+      method: 'POST',
+      url: `/verity-control/projects/${id}/recreate-container`,
+      payload: { interruptServices: true, ...payload },
+    });
+  return { server, servers, recreateContainer, lifecycle, update };
+}
+
+// Observed on a project with running dev servers: "activity could not be
+// confirmed idle — wait for verification, then recreate", answered as an error.
+it('waits for unverified activity and updates by itself once it is verified', async () => {
+  const t = await setup('waits');
+  try {
+    t.servers.unverified = true;
+    const { confirmation } = await t.lifecycle();
+    const response = await t.update({ confirmation });
+    expect(response.statusCode).toBe(200);
+    expect(t.recreateContainer).not.toHaveBeenCalled();
+    expect(await t.lifecycle()).toMatchObject({ phase: 'waiting', check: { state: 'checking' } });
+    expect((await ctx.store.sandboxUpdateState.pending.list()).has('waits')).toBe(true);
+    t.servers.unverified = false;
+    await vi.waitFor(() => expect(t.recreateContainer).toHaveBeenCalledTimes(1), {
+      timeout: 5_000,
+    });
+    await vi.waitFor(async () =>
+      expect((await ctx.store.sandboxUpdateState.pending.list()).size).toBe(0),
+    );
+  } finally {
+    await t.server.close();
+  }
+});
+
+it('gives up the wait, without touching the sandbox, when a session starts working', async () => {
+  const t = await setup('turn-starts');
+  try {
+    t.servers.unverified = true;
+    expect((await t.update()).statusCode).toBe(200);
+    t.servers.unverified = false;
+    isBusy.mockReturnValue(true);
+    await vi.waitFor(
+      async () => {
+        const flow = await t.lifecycle();
+        expect(flow).toMatchObject({
+          phase: 'waiting',
+          primaryAction: 'stop',
+          names: ['Improve navigation'],
+        });
+        expect(flow.check).toBeUndefined();
+      },
+      { timeout: 5_000 },
+    );
+    expect(t.recreateContainer).not.toHaveBeenCalled();
+  } finally {
+    await t.server.close();
+  }
+});
+
+it('waits too when activity becomes unverifiable right before the switch', async () => {
+  const t = await setup('late-refusal');
+  try {
+    t.recreateContainer.mockImplementationOnce(async () => {
+      t.servers.unverified = true;
+      throw new ProvisioningError('project late-refusal is busy; automatic repair deferred');
+    });
+    const response = await t.update();
+    expect(response.statusCode).toBe(200);
+    expect((await t.lifecycle()).check?.state).toBe('checking');
+    t.servers.unverified = false;
+    await vi.waitFor(() => expect(t.recreateContainer).toHaveBeenCalledTimes(2), {
+      timeout: 5_000,
+    });
+  } finally {
+    await t.server.close();
+  }
+});
+
+it('never cancels a turn through the dev-server action', async () => {
+  const t = await setup('server-only');
+  try {
+    isBusy.mockReturnValue(true);
+    const response = await t.update({ confirmation: (await t.lifecycle()).confirmation });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ code: 'project_active' });
+    expect(t.recreateContainer).not.toHaveBeenCalled();
+  } finally {
+    await t.server.close();
+  }
+});

@@ -43,6 +43,7 @@ export async function runningDevServerNames(
     get(id: string): Promise<{ name: string } | undefined>;
   },
   projectId: string,
+  limit = 5,
 ): Promise<string[]> {
   try {
     const ids = [
@@ -50,7 +51,9 @@ export async function runningDevServerNames(
         (await store.listInstances({ projectId, desired: 'running' })).map((i) => i.serverId),
       ),
     ];
-    const names = await Promise.all(ids.slice(0, 5).map(async (id) => (await store.get(id))?.name));
+    const names = await Promise.all(
+      ids.slice(0, limit).map(async (id) => (await store.get(id))?.name),
+    );
     return names.filter((name): name is string => typeof name === 'string' && name.length > 0);
   } catch {
     // The refusal stands without the names; they only make it clearer.

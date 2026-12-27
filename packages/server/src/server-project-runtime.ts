@@ -227,8 +227,11 @@ export function createServerProjectSandboxRuntime(ctx: ServerContext): ProjectSa
   const projectActivity = async (
     projectId: string,
     exceptSessionIds?: ReadonlySet<string>,
-  ): Promise<ProjectActivitySnapshot> =>
-    observeProjectActivity({
+  ): Promise<ProjectActivitySnapshot> => {
+    // Settle a late liveness check first, so one slow supervision pass does not
+    // turn a running dev server into "unknown" activity.
+    await deps.managedDevServerManager?.refreshLiveness?.(projectId);
+    return observeProjectActivity({
       projectId,
       exceptSessionIds,
       listSessions: () => deps.eventStore.listSessions(),
@@ -243,6 +246,7 @@ export function createServerProjectSandboxRuntime(ctx: ServerContext): ProjectSa
       hasRunningDevServers: () =>
         deps.managedDevServerManager?.hasRunningServers(projectId) ?? false,
     });
+  };
   const isProjectBusy = async (
     projectId: string,
     exceptSessionIds?: ReadonlySet<string>,

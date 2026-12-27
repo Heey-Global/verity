@@ -42,7 +42,7 @@ import {
   nightlySandboxUpdate,
   canInterruptSandboxServices,
 } from './sandbox-update-policy.js';
-import { removeLegacyProjectNetwork, rollbackProjectNetwork } from './project-network-cleanup.js';
+import { removeUnusedProjectNetwork, rollbackProjectNetwork } from './project-network-cleanup.js';
 import {
   activityObservations,
   activityReasons,
@@ -3697,11 +3697,9 @@ export class ProvisionerImpl implements Provisioner {
       if (this.inFlightProvisions.has(projectId) || this.turnSandboxRepairs.has(projectId))
         continue;
       try {
-        await this.withProjectExclusiveMutation(projectId, async () => {
-          const project = await this.opts.store.getProject(projectId);
-          if (project && project.state !== 'absent' && project.state !== 'failed') return;
-          await removeLegacyProjectNetwork(docker, projectId, candidate.Id);
-        });
+        await removeUnusedProjectNetwork(docker, this.opts.store, projectId, candidate.Id, (work) =>
+          this.withProjectExclusiveMutation(projectId, work),
+        );
       } catch (error) {
         failures.push(error);
       }

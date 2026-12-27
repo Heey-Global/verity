@@ -2,7 +2,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { SandboxUpdateStatus } from './sandbox-updates.js';
 import type { SandboxUpdateProgress } from './sandbox-update-progress.js';
 import type { SandboxUpdateState } from './sandbox-update-policy.js';
-import type { ProjectActivitySnapshot } from './project-idle-sleep.js';
+import type { PendingSandboxUpdateRecord } from '@verity/store';
+import { ACTIVITY_CHECK_DEADLINE_MS } from './pending-sandbox-updates.js';
+import {
+  activityReasons,
+  type ProjectActivityObservation,
+  type ProjectActivitySnapshot,
+} from './project-idle-sleep.js';
+import { observesDevServer, type UpdateActivity } from './sandbox-update-activity.js';
+import { canInterruptSandboxServices } from './sandbox-update-policy.js';
 
 export interface UpdateLifecycle {
   phase:
@@ -19,9 +27,14 @@ export interface UpdateLifecycle {
   attemptId: string;
   phaseSince: number;
   targetVersion: string | null;
+  /** When it starts by itself. A waiting update keeps its nightly window. */
   schedule?: 'tonight' | 'idle';
   blockers: string[];
+  /** Set while the only thing in the way is activity that cannot be verified. */
+  check?: { state: 'checking' | 'timed_out'; since: number; attempt?: number };
   names?: string[];
+  /** What runs, for the administrators' project page only. */
+  activity?: UpdateActivity[];
   confirmation?: string;
   queue?: { position: number; total: number };
   build?: { step: string; estimatedRemainingSeconds?: number };
@@ -30,10 +43,17 @@ export interface UpdateLifecycle {
   primaryAction?: 'update' | 'stop' | 'retry' | 'storage' | 'diagnostics' | 'services';
 }
 export function activityToken(snapshot: ProjectActivitySnapshot, names: string[]) {
+  // A late liveness check is the same server, not other activity: `names` lists
+  // it either way, so an agreement survives the check.
+  const observations: ProjectActivityObservation[] = snapshot.observations.filter(
+    (o) => o.reason !== 'dev_server' && o.source !== 'dev_server_unverified',
+  );
+  if (observesDevServer(snapshot))
+    observations.push({ reason: 'dev_server', source: 'dev_server' });
   return createHash('sha256')
     .update(
       JSON.stringify([
-        snapshot.observations
+        observations
           .map((o) => [o.reason, o.source, o.sessionId, o.turnIdentity, o.shareId].join('/'))
           .sort(),
         [...names].sort(),
@@ -48,7 +68,10 @@ function failureCode(message: string) {
     )
   )
     return 'storage';
-  if (/upstream unavailable|temporarily unavailable/i.test(message)) return 'unavailable';
+  if (
+    /upstream unavailable|temporarily unavailable|service_unreachable|socket_missing/i.test(message)
+  )
+    return 'unavailable';
   if (/lock.*(timeout|timed out)|stalled/i.test(message)) return 'stalled';
   if (/build|image preparation/i.test(message)) return 'build';
   return 'internal';
@@ -62,6 +85,7 @@ export function lifecycleFor(
   live: SandboxUpdateProgress | undefined,
   saved: SandboxUpdateState | undefined,
   now = Date.now(),
+  pending?: Readonly<PendingSandboxUpdateRecord>,
 ): UpdateLifecycle {
   let map = snapshots.get(owner);
   if (!map) {
@@ -71,38 +95,53 @@ export function lifecycleFor(
   const old = map.get(id);
   const recovery = status.recovery;
   const failedRecovery = recovery?.state === 'failed';
+  const settled: UpdateLifecycle['phase'] = failedRecovery
+    ? 'failed'
+    : status.state === 'current'
+      ? recovery?.state === 'ready' && now - recovery.at < 300000
+        ? 'updated'
+        : 'current'
+      : status.turnBlocked
+        ? 'waiting'
+        : status.selfRepair === 'stalled'
+          ? 'failed'
+          : status.state === 'available'
+            ? 'scheduled'
+            : 'unknown';
   const phase: UpdateLifecycle['phase'] =
     live?.phase === 'applying'
       ? 'switching'
-      : (live?.phase ??
-        (failedRecovery
-          ? 'failed'
-          : status.state === 'current'
-            ? recovery?.state === 'ready' && now - recovery.at < 300000
-              ? 'updated'
-              : 'current'
-            : status.turnBlocked
-              ? status.scheduledTonight && !status.overdue
-                ? 'scheduled'
-                : 'waiting'
-              : status.selfRepair === 'stalled'
-                ? 'failed'
-                : status.state === 'available'
-                  ? 'scheduled'
-                  : 'unknown'));
+      : (live?.phase ?? (pending?.state === 'failed' ? 'failed' : pending ? 'waiting' : settled));
   const waiting = phase === 'waiting';
-  const blockers = waiting || phase === 'scheduled' ? status.blockedBy : [];
-  const since = saved?.since;
+  const blockers = !waiting ? [] : pending ? ['unknown'] : status.blockedBy;
+  const since = pending?.since ?? saved?.since;
+  const check: UpdateLifecycle['check'] =
+    waiting && since !== undefined && blockers.length > 0 && blockers.every((b) => b === 'unknown')
+      ? {
+          state:
+            pending?.state === 'timed_out' ||
+            (!pending && now - since >= ACTIVITY_CHECK_DEADLINE_MS)
+              ? 'timed_out'
+              : 'checking',
+          since,
+          ...(pending ? { attempt: pending.attempts + 1 } : {}),
+        }
+      : undefined;
+  const tonight = !pending && status.scheduledTonight === true;
   const required =
     phase === 'failed' ||
     (waiting &&
+      // Tonight's window restarts dev servers by itself, so nobody has to act.
+      (!tonight || !!status.overdue) &&
       (!!status.overdue || (since === undefined ? status.turnBlocked : now - since >= 3600000)) &&
-      blockers.some((b) => ['turn', 'dev_server', 'preview'].includes(b)));
+      (check?.state === 'timed_out' ||
+        blockers.some((b) => ['turn', 'dev_server', 'preview'].includes(b))));
+  const failureMessage = pending?.error ?? status.lastRepairFailure?.message ?? '';
   const reason =
     phase === 'failed'
-      ? failedRecovery
+      ? failedRecovery && !pending
         ? 'recovery'
-        : failureCode(status.lastRepairFailure?.message ?? '')
+        : failureCode(failureMessage)
       : undefined;
   const action =
     reason === 'storage'
@@ -111,7 +150,7 @@ export function lifecycleFor(
         ? 'services'
         : reason === 'stalled'
           ? 'diagnostics'
-          : reason
+          : reason || check?.state === 'timed_out'
             ? 'retry'
             : waiting && blockers.some((b) => b !== 'unknown')
               ? 'stop'
@@ -119,7 +158,7 @@ export function lifecycleFor(
                 ? 'update'
                 : undefined;
   const targetVersion = status.targetVersion ?? status.currentVersion;
-  const schedule = status.scheduledTonight ? 'tonight' : 'idle';
+  const schedule = tonight ? 'tonight' : phase === 'scheduled' ? 'idle' : undefined;
   const key = JSON.stringify([
     phase,
     live,
@@ -131,6 +170,8 @@ export function lifecycleFor(
     required,
     reason,
     schedule,
+    check,
+    pending?.state,
     status.wakeFailure,
     recovery?.at,
     status.lastRepairFailure?.at,
@@ -147,6 +188,7 @@ export function lifecycleFor(
     revision: Math.max(now, saved?.attempt?.revision ?? 0, (previous?.revision ?? 0) + 1),
     attemptId:
       live?.attemptId ??
+      pending?.attemptId ??
       (recovery ? saved?.attempt?.id : undefined) ??
       (previous?.targetVersion === targetVersion && previous.phase === phase
         ? previous.attemptId
@@ -154,7 +196,8 @@ export function lifecycleFor(
     targetVersion,
     blockers,
     attention: { required, ...(required ? { since: phaseSince } : {}) },
-    ...(phase === 'scheduled' ? { schedule } : {}),
+    ...((phase === 'scheduled' || waiting) && schedule ? { schedule } : {}),
+    ...(check ? { check } : {}),
     ...(reason ? { reasonCode: reason } : {}),
     ...(action ? { primaryAction: action } : {}),
     ...(live?.queue ? { queue: live.queue } : {}),
@@ -170,4 +213,53 @@ export function lifecycleFor(
   if (map.size >= 10000 && !old) map.delete(map.keys().next().value!);
   map.set(id, { key, value });
   return value;
+}
+
+/**
+ * The lifecycle as one person's project page shows it: what runs right now wins
+ * over what the last reconciler pass saw, so a dev server started a moment ago
+ * is named before anyone chooses "Update now".
+ */
+export function observedLifecycle(
+  flow: UpdateLifecycle,
+  snapshot: ProjectActivitySnapshot,
+  services: string[],
+  activity: UpdateActivity[] | undefined,
+): UpdateLifecycle {
+  const reasons = activityReasons(snapshot);
+  const blockers = [...new Set([...flow.blockers, ...reasons])];
+  const viewed: UpdateLifecycle = {
+    ...flow,
+    confirmation: activityToken(snapshot, services),
+    blockers,
+    names: activity
+      ? [...new Set(activity.map((entry) => entry.name))]
+      : snapshot.observations.length
+        ? ['other project activity']
+        : [],
+    ...(activity ? { activity } : {}),
+  };
+  // A request that waits for its own checks keeps saying so until it settles.
+  if (flow.check?.attempt !== undefined) return viewed;
+  if (flow.phase !== 'scheduled' && flow.phase !== 'waiting') return viewed;
+  const known = reasons.filter((reason) => reason !== 'unknown');
+  const { schedule: _schedule, check: _check, primaryAction: _action, ...rest } = viewed;
+  if (known.length > 0)
+    return {
+      ...rest,
+      phase: 'waiting',
+      blockers: reasons,
+      primaryAction: 'stop',
+      ...(canInterruptSandboxServices(known) ? { schedule: 'tonight' as const } : {}),
+    };
+  if (reasons.length > 0) return { ...viewed, blockers: flow.blockers };
+  // Nothing runs any more; the next pass starts the update.
+  return {
+    ...rest,
+    phase: 'scheduled',
+    blockers: [],
+    schedule: 'idle',
+    attention: { required: false },
+    primaryAction: 'update',
+  };
 }

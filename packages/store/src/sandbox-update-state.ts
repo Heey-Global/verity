@@ -1,4 +1,5 @@
 import { sql, type Kysely } from 'kysely';
+import { PendingSandboxUpdateStore } from './pending-sandbox-updates.js';
 import type { Database } from './schema.js';
 
 export interface SandboxUpdateState {
@@ -9,7 +10,11 @@ export interface SandboxUpdateState {
 }
 /** Durable observations, never an authorization to replace a sandbox. */
 export class SandboxUpdateStateStore {
-  constructor(private readonly db: Kysely<Database>) {}
+  /** Updates people asked for that still wait for a verified activity check. */
+  readonly pending: PendingSandboxUpdateStore;
+  constructor(private readonly db: Kysely<Database>) {
+    this.pending = new PendingSandboxUpdateStore(db);
+  }
   async list(): Promise<Map<string, SandboxUpdateState>> {
     const result = await sql<{
       project_id: string;

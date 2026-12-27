@@ -37,7 +37,9 @@ import {
   type LinkCloneToGitHubResult,
 } from './provisioner.js';
 import { cachedTrustedToolkitIdentity } from './runner-boundary-attestation.js';
-import { activityToken } from './sandbox-lifecycle.js';
+import { activityToken, observedLifecycle } from './sandbox-lifecycle.js';
+import { createSandboxRecreate } from './sandbox-recreate.js';
+import { describeUpdateActivity } from './sandbox-update-activity.js';
 import { createSandboxUpdateView } from './sandbox-update-view.js';
 import { type SandboxUpdateStatus } from './sandbox-updates.js';
 import { type ServerContext } from './server-context.js';
@@ -254,14 +256,12 @@ export function installProjects(
     current: string | undefined,
   ): ProjectToolkitDrift | null => reportedToolkitDrift(project, current);
 
-  const activeUpdate = (id: string) => deps.provisioner?.sandboxUpdateProgress?.().get(id);
+  const { activeUpdate, serviceNames, cancelPending, recreate } = createSandboxRecreate(app, ctx, {
+    projectActivity,
+    afterProjectProvision,
+  });
   const conflict =
     'The sandbox update is already in progress. Refresh the sandbox before trying again.';
-  const serviceNames = async (id: string, snapshot: ProjectActivitySnapshot) =>
-    snapshot.observations.some((o) => o.reason === 'dev_server') &&
-    deps.eventStore.managedDevServers
-      ? runningDevServerNames(deps.eventStore.managedDevServers, id)
-      : [];
   const { withSelfRepair, sandboxRepairVerdicts } = createSandboxUpdateView(deps);
 
   const viewerRights = createProjectViewerRights(
@@ -480,33 +480,20 @@ export function installProjects(
           (rights.canDelete && ['queued', 'building', 'switching'].includes(flow.phase)))
       ) {
         const snapshot = await projectActivity(id);
-        const services = await serviceNames(id, snapshot);
-        const names = snapshot.observations
-          .filter((o) => o.reason === 'turn')
-          .map(
-            (o) =>
-              sessions.find((session) => session.sessionId === o.sessionId)?.name ||
-              'another session',
-          );
-        names.push(...services);
-        sandboxUpdate.lifecycle = {
-          ...flow,
-          confirmation: activityToken(snapshot, services),
-          blockers: [...new Set([...flow.blockers, ...snapshot.observations.map((o) => o.reason)])],
-          names: !rights.isAdministrator
-            ? names.length
-              ? ['other project activity']
-              : []
-            : [
-                ...new Set(
-                  names.map((name) =>
-                    name
-                      .replace(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi, 'another session')
-                      .slice(0, 100),
-                  ),
-                ),
-              ],
-        };
+        sandboxUpdate.lifecycle = observedLifecycle(
+          flow,
+          snapshot,
+          await serviceNames(id, snapshot),
+          rights.isAdministrator
+            ? await describeUpdateActivity({
+                projectId: id,
+                snapshot,
+                sessions,
+                store: deps.eventStore,
+                devServers: deps.managedDevServerManager,
+              })
+            : undefined,
+        );
       }
       // The project page shows this person's dismissed health items too, so the
       // project carries their view state just as its sessions do.
@@ -917,6 +904,7 @@ export function installProjects(
         )
           return { code: 409, error: conflict };
       } else if (activeUpdate(id)) return { code: 409, error: conflict };
+      await cancelPending(id);
       try {
         return {
           code: 200,
@@ -1066,153 +1054,7 @@ export function installProjects(
       return { projectId: project.id, refreshedAt: new Date().toISOString() };
     },
     canRecreateContainer: () => deps.provisioner?.recreateContainer !== undefined,
-    recreateContainer: async (request, reply, id) => {
-      const provisioner = deps.provisioner!;
-      const recreateContainer = provisioner.recreateContainer!.bind(provisioner);
-      const project = await deps.eventStore.getProject(id);
-      // Hidden = soft-deleted: recreate must not resurrect it (mirrors /repair).
-      if (project === undefined || project.hiddenAt !== null) {
-        reply.code(404);
-        return { error: `project ${id} not found` };
-      }
-      const body = parseRecreateContainerBody(request.body);
-      const changed = () => {
-        reply.code(409);
-        return {
-          code: 'update_changed',
-          error: 'Project activity changed. Review the sandbox and confirm again.',
-        };
-      };
-      const live = activeUpdate(id);
-      if (body?.overrideAttempt !== undefined) {
-        if (!body.confirmation || !body.forceRebuild || live?.attemptId !== body.overrideAttempt)
-          return changed();
-      } else if (live) {
-        if (!live.attemptId || body?.forceRebuild || body?.cancelTurns) return changed();
-        return { project };
-      }
-      if (project.state === 'absent') {
-        reply.code(409);
-        return { error: `project ${id} is absent; provision it instead` };
-      }
-      if (!live && (project.state === 'cloning' || project.state === 'container_starting')) {
-        reply.code(409);
-        return { error: `project ${id} is already provisioning` };
-      }
-      let snapshot = await projectActivity(id);
-      let names = body?.confirmation ? await serviceNames(id, snapshot) : [];
-      if (body?.confirmation && activityToken(snapshot, names) !== body.confirmation)
-        return changed();
-      if (body?.overrideAttempt) {
-        if (!(await provisioner.overrideSandboxUpdate?.(id, body.overrideAttempt)))
-          return changed();
-        snapshot = await projectActivity(id);
-        names = await serviceNames(id, snapshot);
-        if (body.confirmation && activityToken(snapshot, names) !== body.confirmation)
-          return changed();
-      }
-      if (activeUpdate(id)) return changed();
-      const confirmedServices = body?.confirmation
-        ? activityToken(
-            { observations: snapshot.observations.filter((o) => o.reason !== 'turn') },
-            names,
-          )
-        : undefined;
-      if (body?.cancelTurns === true) {
-        const cancelled = new Set<string>();
-        for (const observation of snapshot.observations) {
-          if (observation.reason !== 'turn' || !observation.sessionId) continue;
-          if (
-            body.confirmation &&
-            (!observation.turnIdentity ||
-              conductor.activeTurnIdentity(observation.sessionId) !== observation.turnIdentity)
-          )
-            return changed();
-          if (await conductor.cancelTurn(observation.sessionId))
-            cancelled.add(observation.sessionId);
-        }
-        // Cancellation acknowledges the request before the runner releases its fence.
-        // Allow the bounded stop watchdog to settle, then retain the full activity guard.
-        const deadline = Date.now() + 9_000;
-        do {
-          snapshot = await projectActivity(id);
-          if (
-            !snapshot.observations.some(
-              (observation) =>
-                observation.reason === 'turn' &&
-                observation.sessionId !== undefined &&
-                cancelled.has(observation.sessionId),
-            ) ||
-            Date.now() >= deadline
-          )
-            break;
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        } while (Date.now() < deadline);
-      }
-      if (
-        confirmedServices &&
-        activityToken(
-          { observations: snapshot.observations.filter((o) => o.reason !== 'turn') },
-          await serviceNames(id, snapshot),
-        ) !== confirmedServices
-      )
-        return changed();
-      const activity = activityReasons(snapshot).filter(
-        (reason) => !body?.interruptServices || !['dev_server', 'preview'].includes(reason),
-      );
-      if (activity.length > 0) {
-        reply.code(409);
-        const devServers =
-          activity.includes('dev_server') && deps.eventStore.managedDevServers
-            ? await runningDevServerNames(deps.eventStore.managedDevServers, id)
-            : [];
-        return {
-          code: 'project_active',
-          error: recreateRefusalMessage(projectLabel(project), activity, devServers),
-        };
-      }
-      let updated: ProjectRecord;
-      try {
-        updated = await recreateContainer(project.id, {
-          confirmWarnings: body?.confirmWarnings === true,
-          forceRebuild: body?.forceRebuild === true,
-          ...(confirmedServices
-            ? {
-                checkActivity: async () => {
-                  const current = await projectActivity(id);
-                  return (
-                    activityToken(current, await serviceNames(id, current)) === confirmedServices
-                  );
-                },
-              }
-            : {}),
-          ...(body?.interruptServices === true ? { interruptServices: true } : {}),
-          initiator: { kind: 'user', userId: request.localUserId },
-        });
-        await afterProjectProvision(project.id);
-      } catch (error) {
-        if (error instanceof ProvisioningWarning) {
-          reply.code(409);
-          return { requiresConfirmation: true, warnings: error.warnings };
-        }
-        if (error instanceof ProvisioningError) {
-          reply.code(409);
-          return alreadyProvisioning(error)
-            ? {
-                code: 'already_rebuilding',
-                error: `${projectLabel(project)} is already being rebuilt or recreated. The sandbox keeps running until it is done.`,
-              }
-            : { error: error.message };
-        }
-        // Logged with the project, so a failure stays diagnosable after the
-        // container logs have rotated past it.
-        request.log.error({ err: error, projectId: id }, 'project sandbox recreate failed');
-        const failure = describeRecreateFailure(error, project);
-        reply.code(failure.status);
-        return failure.body;
-      }
-      return { project: updated };
-    },
+    recreateContainer: recreate,
   });
 
   registerProjectReplacedRepositoryRoutes(app, {

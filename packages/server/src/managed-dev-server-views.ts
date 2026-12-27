@@ -1,4 +1,6 @@
 import {
+  managedDevServerBindingsEqual,
+  type ManagedDevServerRecord,
   type ManagedDevServerSecretBinding,
   type ManagedDevServerInstanceRecord,
 } from '@verity/store';
@@ -50,4 +52,17 @@ export interface ManagedServerView {
   instance: ManagedInstanceView | null;
   /** Running or starting instances in other sessions of the project. */
   elsewhere: Array<{ instanceId: string; sessionId: string; sessionName: string | null }>;
+}
+
+/** Whether what an instance runs is exactly what was approved. */
+export function ranApproved(
+  entry: ManagedDevServerRecord,
+  instance: ManagedDevServerInstanceRecord,
+): boolean {
+  return (
+    entry.approved &&
+    instance.lastRunCommand === entry.command &&
+    instance.lastRunWorkdir === entry.workdir &&
+    managedDevServerBindingsEqual(instance.lastRunSecretBindings, entry.secretBindings)
+  );
 }

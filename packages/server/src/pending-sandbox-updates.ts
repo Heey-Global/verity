@@ -1,0 +1,187 @@
+import { randomUUID } from 'node:crypto';
+import type { PendingSandboxUpdateRecord } from '@verity/store';
+
+/** Quick checks first: most uncertainty is one late probe. */
+const QUICK_RETRIES_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as const;
+const LATER_RETRY_MS = 30_000;
+/** After this the person decides again; the sandbox was not touched. */
+export const ACTIVITY_CHECK_DEADLINE_MS = 10 * 60_000;
+
+/**
+ * - `finished`: the update ran, joined a running one, or no longer applies;
+ * - `unconfirmed`: activity still cannot be verified, check again later;
+ * - `failed`: the update was tried and failed, with a message for the person.
+ */
+export type PendingUpdateOutcome =
+  { state: 'finished' } | { state: 'unconfirmed' } | { state: 'failed'; error: string };
+
+interface PendingStore {
+  list(): Promise<Map<string, PendingSandboxUpdateRecord>>;
+  set(projectId: string, value: PendingSandboxUpdateRecord): Promise<void>;
+  clear(projectId: string): Promise<void>;
+}
+
+/**
+ * Updates people asked for while project activity could not be verified. They
+ * are checked again outside the project's mutation barrier and start by
+ * themselves once the check answers. Nothing here ever treats an unverified
+ * project as idle: when the deadline passes, the request ends instead.
+ */
+export class PendingSandboxUpdates {
+  private readonly entries = new Map<string, PendingSandboxUpdateRecord>();
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly running = new Set<string>();
+  private closed = false;
+
+  constructor(
+    private readonly options: {
+      store: PendingStore | undefined;
+      run: (
+        projectId: string,
+        request: PendingSandboxUpdateRecord,
+        /** Call right before the sandbox may change; false when the request ended. */
+        begin: () => Promise<boolean>,
+      ) => Promise<PendingUpdateOutcome>;
+      now?: () => number;
+      onError?: (projectId: string | undefined, error: unknown) => void;
+    },
+  ) {}
+
+  private now(): number {
+    return (this.options.now ?? Date.now)();
+  }
+
+  /** What to show; nothing while the update itself runs and reports progress. */
+  get(projectId: string): Readonly<PendingSandboxUpdateRecord> | undefined {
+    return this.running.has(projectId) ? undefined : this.entries.get(projectId);
+  }
+
+  async add(
+    projectId: string,
+    request: Pick<
+      PendingSandboxUpdateRecord,
+      'userId' | 'forceRebuild' | 'interruptServices' | 'consent'
+    >,
+  ): Promise<void> {
+    if (this.closed) return;
+    const entry: PendingSandboxUpdateRecord = {
+      ...request,
+      state: 'checking',
+      attemptId: randomUUID(),
+      since: this.now(),
+      attempts: 0,
+    };
+    this.entries.set(projectId, entry);
+    await this.save(projectId, entry);
+    this.schedule(projectId, entry);
+  }
+
+  /** The person or another operation decided otherwise. */
+  async cancel(projectId: string): Promise<void> {
+    clearTimeout(this.timers.get(projectId));
+    this.timers.delete(projectId);
+    if (!this.entries.delete(projectId)) return;
+    await this.options.store
+      ?.clear(projectId)
+      .catch((error: unknown) => this.options.onError?.(projectId, error));
+  }
+
+  /** Continue after a Server restart, on the clock the request started with. */
+  async restore(): Promise<void> {
+    try {
+      for (const [projectId, entry] of (await this.options.store?.list()) ?? []) {
+        if (this.closed || this.entries.has(projectId)) continue;
+        this.entries.set(projectId, entry);
+        if (entry.state === 'checking') this.schedule(projectId, entry);
+      }
+    } catch (error) {
+      this.options.onError?.(undefined, error);
+    }
+  }
+
+  close(): void {
+    this.closed = true;
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+  }
+
+  private async save(projectId: string, entry: PendingSandboxUpdateRecord): Promise<void> {
+    // Memory keeps the request going; only a restart would lose it.
+    await this.options.store
+      ?.set(projectId, entry)
+      .catch((error: unknown) => this.options.onError?.(projectId, error));
+  }
+
+  private schedule(projectId: string, entry: PendingSandboxUpdateRecord): void {
+    if (this.closed || this.entries.get(projectId) !== entry) return;
+    clearTimeout(this.timers.get(projectId));
+    const timer = setTimeout(
+      () => void this.check(projectId, entry),
+      QUICK_RETRIES_MS[entry.attempts] ?? LATER_RETRY_MS,
+    );
+    timer.unref?.();
+    this.timers.set(projectId, timer);
+  }
+
+  private async settle(
+    projectId: string,
+    entry: PendingSandboxUpdateRecord,
+    next: PendingSandboxUpdateRecord,
+  ): Promise<void> {
+    if (this.entries.get(projectId) !== entry) return;
+    this.entries.set(projectId, next);
+    await this.save(projectId, next);
+    if (next.state === 'checking') this.schedule(projectId, next);
+  }
+
+  private async check(projectId: string, entry: PendingSandboxUpdateRecord): Promise<void> {
+    if (this.closed || this.entries.get(projectId) !== entry) return;
+    // Decided before the check, so an update never starts after its deadline.
+    if (this.now() - entry.since >= ACTIVITY_CHECK_DEADLINE_MS) {
+      await this.settle(projectId, entry, { ...entry, state: 'timed_out' });
+      return;
+    }
+    let outcome: PendingUpdateOutcome;
+    try {
+      outcome = await this.options.run(projectId, entry, async () => {
+        if (this.closed || this.entries.get(projectId) !== entry) return false;
+        this.running.add(projectId);
+        // From here on the provisioner owns the attempt. A restart must not run
+        // it a second time from this record.
+        await this.options.store?.clear(projectId);
+        return true;
+      });
+    } catch (error) {
+      this.options.onError?.(projectId, error);
+      outcome = { state: 'unconfirmed' };
+    } finally {
+      this.running.delete(projectId);
+    }
+    if (this.entries.get(projectId) !== entry) return;
+    if (outcome.state === 'finished') await this.cancel(projectId);
+    else if (outcome.state === 'failed')
+      await this.settle(projectId, entry, { ...entry, state: 'failed', error: outcome.error });
+    else await this.settle(projectId, entry, { ...entry, attempts: entry.attempts + 1 });
+  }
+}
+
+// The status view and the live events are built apart from the routes; the
+// provisioner is what all of them share.
+const registry = new WeakMap<object, PendingSandboxUpdates>();
+export function registerPendingSandboxUpdates(owner: object, updates: PendingSandboxUpdates): void {
+  registry.set(owner, updates);
+}
+/** `current`: the sandbox is up to date, so an ended request has nothing left to say. */
+export function pendingSandboxUpdate(
+  owner: object | undefined,
+  projectId: string,
+  current = false,
+): Readonly<PendingSandboxUpdateRecord> | undefined {
+  const updates = owner === undefined ? undefined : registry.get(owner);
+  const entry = updates?.get(projectId);
+  if (entry && current && entry.state !== 'checking') {
+    void updates?.cancel(projectId);
+    return undefined;
+  }
+  return entry;
+}

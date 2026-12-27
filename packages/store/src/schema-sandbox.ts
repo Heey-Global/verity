@@ -1,4 +1,5 @@
 import type { JSONColumnType } from 'kysely';
+import type { PendingSandboxUpdatesTable } from './pending-sandbox-updates.js';
 import type { SandboxUpdateState } from './sandbox-update-state.js';
 
 interface SandboxUpdateStateTable {
@@ -7,6 +8,7 @@ interface SandboxUpdateStateTable {
 }
 
 export interface SandboxDatabase {
+  pending_sandbox_updates: PendingSandboxUpdatesTable;
   sandbox_update_state: SandboxUpdateStateTable;
 }
 

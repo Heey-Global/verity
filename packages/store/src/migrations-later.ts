@@ -1,3 +1,4 @@
+import { pendingSandboxUpdatesMigration } from './pending-sandbox-updates.js';
 import { capacityLeasesMigration } from './capacity-leases-migration.js';
 import { secretDestinationsMigration } from './secret-destinations-migration.js';
 import { projectCheckoutReplacementMigration } from './project-checkout-replacement-migration.js';
@@ -1052,3 +1053,5 @@ migrations['0285_checkout_alerts'] = {
     await sql`drop table checkout_alerts`.execute(db);
   },
 };
+
+migrations['0286_pending_sandbox_updates'] = pendingSandboxUpdatesMigration;
