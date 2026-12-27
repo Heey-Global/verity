@@ -244,15 +244,25 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
       ).stdout;
     };
     const sha = (await git('rev-parse', '--verify', 'HEAD^{commit}')).trim();
-    const reflogCommits = async (path: string) => {
-      const commits = new Set<string>();
-      if (await absent(path)) return commits;
-      for (const line of (await bounded(root, path, 1024 * 1024)).toString().split('\n')) {
-        const [, commit, message] = /^[a-f0-9]{40} ([a-f0-9]{40}) [^\t]*\t?(.*)$/.exec(line) ?? [];
-        // Each step of a rebase is a copy of a commit the branch had before it.
-        if (commit && !message?.startsWith('rebase')) commits.add(commit);
-      }
-      return commits;
+    const reflogCommits = async (path: string, steps: boolean) => {
+      if (await absent(path)) return new Set<string>();
+      const entries = (await bounded(root, path, 1024 * 1024))
+        .toString()
+        .split('\n')
+        .flatMap((line) => {
+          const match = /^[a-f0-9]{40} ([a-f0-9]{40}) [^\t]*\t?(.*)$/.exec(line);
+          return match ? [{ commit: match[1]!, message: match[2]! }] : [];
+        });
+      const rebase = (index: number) => !!entries[index]?.message.startsWith('rebase');
+      return new Set(
+        entries
+          // The steps of a rebase lead to its result, which is what counts.
+          .filter(
+            ({ message }, index) =>
+              steps || !rebase(index) || !rebase(index + 1) || message.includes('(finish)'),
+          )
+          .map(({ commit }) => commit),
+      );
     };
     const flags = await git('ls-files', '-v', '--stage', '-z');
     if (flags.split('\0').some((s) => s && !/^H (?:100644|100755|120000) [a-f0-9]+ 0\t/.test(s)))
@@ -309,9 +319,9 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
     const dirty = Object.values(status).some((n) => n > 0);
     // The branch and its reflog stay in the clone. Commits made without a branch,
     // or on one deleted since, may be named only here and go with the registration.
-    const visited = await reflogCommits(join(admin, 'logs', 'HEAD'));
+    const visited = await reflogCommits(join(admin, 'logs', 'HEAD'), false);
     if (branch !== undefined)
-      for (const commit of await reflogCommits(join(common, 'logs', 'refs', 'heads', branch)))
+      for (const commit of await reflogCommits(join(common, 'logs', 'refs', 'heads', branch), true))
         visited.delete(commit);
     if (visited.size > 1000) throw new Error('Reflog limit');
     if (visited.size) {

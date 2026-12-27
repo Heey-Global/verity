@@ -250,6 +250,17 @@ it('keeps a worktree without a branch while only its reflog names a commit', asy
   expect(await pass()).toMatchObject({ removed: 0 });
   expect(await keptReasons()).toEqual({ not_published: 1 });
   git(root, 'branch', 'kept', experiment);
+  // The result of a rebase is named by a rebase entry alone.
+  git(path, 'checkout', '-q', experiment);
+  git(root, 'commit', '-q', '--allow-empty', '-m', 'main moved');
+  git(path, 'rebase', '-q', '--empty=keep', '--keep-empty', 'main');
+  const rebased = git(path, 'rev-parse', 'HEAD');
+  expect(rebased).not.toBe(experiment);
+  git(path, 'checkout', '-q', sha);
+  offset += 2 * 24 * 60 * 60_000;
+  expect(await pass()).toMatchObject({ removed: 0 });
+  expect(await keptReasons()).toEqual({ not_published: 1 });
+  git(root, 'branch', 'rebased', rebased);
   offset += 2 * 24 * 60 * 60_000;
   expect(await pass()).toMatchObject({ removed: 1 });
 });

@@ -665,9 +665,8 @@ not recreated without a matching record.
 
 Registered orphan worktrees are discovered through Git's worktree inventory,
 not directory-name guesses. First observation is recorded durably. After another
-seven days they are reported as `Checkout requires explicit review`; collection
-never removes them on its own. A Control checkout review lists unclaimed
-checkouts, and retiring selected ones requires separate approval and repeats the
+seven days they are reported as `Checkout requires explicit review`; collection never removes them. Only the [automatic cleanup](#automatic-cleanup-of-unowned-checkouts) can, once an administrator switches it on. A Control checkout review lists unclaimed
+checkouts, and retiring selected ones there requires separate approval and repeats the
 local-work and remote-commit checks.
 
 Retirement moves the checkout to `.verity-sessions/.retired-*/checkout` in the
