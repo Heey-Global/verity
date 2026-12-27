@@ -323,6 +323,20 @@ describe('shared session PR cache', () => {
     expect(await cache.get(session, sweep)).toBe(pr);
   });
 
+  it('keeps the growing pause for a finished pull request, open session or not', async () => {
+    let now = 0;
+    const load = vi.fn(async () => ({
+      ...pr,
+      phase: 'merged' as const,
+      observationFailed: true,
+    }));
+    const cache = createSessionPrCache({ load, now: () => now });
+    for (; now <= 60_000; now += 15_000)
+      await cache.get(session, { background: true, viewed: true });
+    // At 0 and 30 seconds; the next one is due a minute later.
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it('does not restore a result from before a switch or merge', async () => {
     const read = deferred<PullRequestStatus>();
     const load = vi

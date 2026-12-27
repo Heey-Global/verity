@@ -562,7 +562,10 @@ export function installSessionRoutes(
             (fresh && settled?.failed === false && Date.now() - settled.at >= FRESH_MIN_MS)
           ) {
             const started: NonNullable<ReturnType<typeof repositoryPRReads.get>> = {
-              read: resolvePullRequests(session, pullRequest),
+              // Nothing found by a search that failed is unknown, not "no pull request".
+              read: resolvePullRequests(session, pullRequest).then((rows) =>
+                rows?.length === 0 && resolvePullRequests.isIncomplete(id) ? null : rows,
+              ),
               expires: Infinity,
               waitingForResult: false,
               invalidated: false,

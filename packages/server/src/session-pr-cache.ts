@@ -92,7 +92,8 @@ function interval(
   dormant = false,
   viewed = !background,
 ): number {
-  if (entry.failures > 0 && viewed) return VIEWED_RETRY_MS;
+  const finished = entry.status !== null && entry.status.phase !== 'open';
+  if (entry.failures > 0 && viewed && !finished) return VIEWED_RETRY_MS;
   const base = activeInterval(entry, background);
   const running = entry.status?.pipeline === 'running' || entry.status?.pipeline === 'pending';
   // A failing forge keeps its own, shorter backoff: the next read is a retry.

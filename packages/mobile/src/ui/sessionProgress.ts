@@ -262,11 +262,10 @@ function followedWork<P extends ProgressPullRequest>(
   const unnamed = pullRequests.find(
     (pr) => pr.headRef === undefined && pr.number === branchPullRequest && isOwn(pr),
   );
-  const reviewed =
-    pullRequestOf(pullRequests, review?.branch) ??
-    (review?.branch === undefined || branch === undefined || review.branch === branch
-      ? unnamed
-      : undefined);
+  const ownOf = (name: string | undefined) =>
+    pullRequestOf(pullRequests, name) ??
+    (name === undefined || branch === undefined || name === branch ? unnamed : undefined);
+  const reviewed = ownOf(review?.branch);
   const newWork = input.todo !== null;
   // A review ends with its pull request, unless the branch is used again: a review
   // running now, or one beside a new task list, belongs to the next pull request.
@@ -274,7 +273,7 @@ function followedWork<P extends ProgressPullRequest>(
     isOpenReview(review) &&
     !(reviewed && isFinished(reviewed) && review.state !== 'running' && !newWork);
   const followed = openReview ? (review.branch ?? branch) : branch;
-  const own = pullRequestOf(pullRequests, followed) ?? unnamed;
+  const own = ownOf(followed);
   const reviewFor = (pr: P | undefined) => {
     if (pr && isFinished(pr)) return undefined;
     const subject = pr?.headRef ?? followed;

@@ -445,6 +445,39 @@ it('reads in the background only the branches the open pull request listing name
   expect(await readHeads(true)).toEqual(['feat/open', 'feat/local']);
 });
 
+it('tells a failed search from a session without pull requests', async () => {
+  const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
+  const repository = {
+    ...project,
+    id: 'default:p',
+    projectId: 'p',
+    name: 'site',
+    isDefault: true,
+    removedAt: null,
+  };
+  const status = vi
+    .fn<ProjectPullRequestBackend['status']>()
+    .mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValue(null);
+  const resolve = createSessionRepositoryPullRequests(
+    {
+      eventStore: {
+        getProject: async () => project,
+        listProjectRepositories: async () => [repository],
+        listSessionRepositoryWorkspaces: async () => [],
+      } as unknown as EventStore,
+      projectPullRequests: { list: vi.fn(), merge: vi.fn(), status },
+    },
+    async () => ({ sessionBranches: async () => ['feat/a'] }) as unknown as GitBranchService,
+  );
+  const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
+  expect(await resolve(session)).toEqual([]);
+  expect(resolve.isIncomplete('s')).toBe(true);
+  expect(resolve.isIncomplete('other')).toBe(false);
+  expect(await resolve(session)).toEqual([]);
+  expect(resolve.isIncomplete('s')).toBe(false);
+});
+
 // A pull request found on a branch is not recorded by number. Once it leaves
 // the open listing, its branch must be read once more, or the sweep never sees
 // it merged and its row keeps the last open state.

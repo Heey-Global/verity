@@ -84,7 +84,8 @@ function freshFor(entry: Entry, background: boolean, headSha?: string): number {
   const { value, failures } = entry;
   // Someone waits for this pull request's Merge: a growing pause would keep it from
   // them for minutes after the forge recovered. The forge's own cooldowns still apply.
-  if (failures && !background) return VIEWED_RETRY_MS;
+  // A finished one has no Merge to wait for and keeps the growing pause.
+  if (failures && !background && (value === null || value.phase === 'open')) return VIEWED_RETRY_MS;
   if (failures) return Math.min(300_000, 30_000 * 2 ** Math.min(failures - 1, 4));
   if (!value) return background ? 120_000 : 5_000;
   if (value.phase !== 'open')

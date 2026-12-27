@@ -312,7 +312,7 @@ export function createSessionRepositoryPullRequests(
     );
     return results.flat();
   };
-  return async (
+  const read = async (
     session: SessionRecord,
     legacy?: PullRequestStatus | null,
     signal?: AbortSignal,
@@ -341,6 +341,12 @@ export function createSessionRepositoryPullRequests(
       clearTimeout(timer);
     }
   };
+  return Object.assign(read, {
+    /** Whether the last read missed a branch of one of the session's repositories: an
+     * empty list then does not mean that there is no pull request. */
+    isIncomplete: (sessionId: string): boolean =>
+      [...incomplete].some((key) => (JSON.parse(key) as string[])[0] === sessionId),
+  });
 }
 
 // A branch name can be reused. A completed PR discovered only by branch

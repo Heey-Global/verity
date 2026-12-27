@@ -748,6 +748,15 @@ describe('the lane follows one branch', () => {
       }),
     )!;
     expect(unnamed.title).toBe('Released');
+    const second = sessionProgress(
+      input({
+        pullRequests: [pr({ number: 1 })],
+        branchPullRequest: 1,
+        branch: 'feat/first',
+        review: review(),
+      }),
+    )!;
+    expect([second.title, second.pullRequest]).toEqual(['Reviewing', undefined]);
   });
 
   it('ignores a review of another branch than the one it follows', () => {
