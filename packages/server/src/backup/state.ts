@@ -109,6 +109,34 @@ export class BackupStateStore {
       false,
     );
   }
+  // Keep the strict v1 state readable by a rolled-back server. Never attribute a
+  // stale display timestamp to a different successful probe.
+  async saveProbeTime(state: BackupState, capturedAt: number) {
+    await writeDurable(
+      join(this.root, 'probe-time'),
+      Buffer.from(JSON.stringify({ ...state.lastProbe, capturedAt })),
+      false,
+    );
+  }
+  async probeDetails({ lastProbe }: BackupState) {
+    if (!lastProbe) return null;
+    try {
+      const bytes = await readBounded(join(this.root, 'probe-time'), 512);
+      const data = z
+        .object({
+          repository: z.literal(lastProbe.repository),
+          sequence: z.literal(lastProbe.sequence),
+          finishedAt: z.literal(lastProbe.finishedAt),
+          format: lastProbe.format === 2 ? z.literal(2) : z.undefined().optional(),
+          capturedAt: z.number().int().nonnegative().max(8640000000000000),
+        })
+        .strict()
+        .parse(JSON.parse(bytes.toString()));
+      return { ...lastProbe, capturedAt: data.capturedAt };
+    } catch {
+      return lastProbe;
+    }
+  }
   private anchor(state: BackupState) {
     return {
       installationId: state.installationId,
@@ -121,7 +149,7 @@ export class BackupStateStore {
   async loadAttempt(state: BackupState): Promise<Attempt | undefined> {
     try {
       const data: unknown = JSON.parse(
-        (await readBounded(join(this.root, 'last-attempt'), 1024)).toString('utf8'),
+        (await readBounded(join(this.root, 'last-attempt'), 4096)).toString('utf8'),
       );
       const anchor = this.anchor(state);
       return z

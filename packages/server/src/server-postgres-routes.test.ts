@@ -1,5 +1,5 @@
 import Fastify, { type FastifyInstance } from 'fastify';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
@@ -11,6 +11,7 @@ import {
 import type { UpdateOperation } from './self-update/update-operation.js';
 import type { PostgresUpgradeView } from './self-update/updater-postgres.js';
 import { UpdaterRequestError } from './self-update/updater-status.js';
+import { PreUpdateFailure } from './backup/diagnostics.js';
 import type { PreUpdateBackup } from './postgres-upgrade-preparation.js';
 import { registerServerPostgresRoutes } from './server-postgres-routes.js';
 import type { ServerDeps } from './server-deps.js';
@@ -281,6 +282,50 @@ describe('the pre-update backup', () => {
       preparation: { state: 'handed-over', backup: 'skipped' },
     });
     expect(backup.service.capturePreUpdate).toHaveBeenCalledOnce();
+  });
+
+  it('persists a partial Git diagnostic across restart without starting the upgrade', async () => {
+    const dataRoot = await mkdtemp(join(tmpdir(), 'pg-preparation-'));
+    try {
+      const backup = backupService();
+      const requestPostgresUpgrade = vi.fn(async () => operation);
+      const app = routes({ requestPostgresUpgrade }, true, { backup: backup.service, dataRoot });
+      await upgrade(app, body);
+      const diagnostic = {
+        stage: 'publication',
+        reason: 'incomplete',
+        gitReason: 'timeout',
+      } as const;
+      backup.finish(new PreUpdateFailure(diagnostic, new Error('/private/repository')));
+      const after = routes({ requestPostgresUpgrade }, true, { backup: backup.service, dataRoot });
+      await vi.waitFor(async () =>
+        expect((await preparationOf(after)).preparation).toMatchObject({
+          state: 'failed',
+          failure: 'backup-failed',
+          diagnostic,
+        }),
+      );
+      expect((await status(after)).body).not.toContain('/private/repository');
+      const file = join(dataRoot, 'postgres-upgrade-preparation.json');
+      expect(
+        (JSON.parse(await readFile(file, 'utf8')) as { diagnostic: unknown }).diagnostic,
+      ).toEqual({
+        stage: 'publication',
+        reason: 'incomplete',
+      });
+      await writeFile(file + '.git-check', 'broken');
+      const fallback = routes({ requestPostgresUpgrade }, true, {
+        backup: backup.service,
+        dataRoot,
+      });
+      expect((await preparationOf(fallback)).preparation?.diagnostic).toEqual({
+        stage: 'publication',
+        reason: 'incomplete',
+      });
+      expect(requestPostgresUpgrade).not.toHaveBeenCalled();
+    } finally {
+      await rm(dataRoot, { recursive: true, force: true });
+    }
   });
 
   it('uses a backup service that appears after the routes were registered', async () => {
@@ -646,8 +691,14 @@ describe('the pre-update backup', () => {
         state: 'failed',
         failure: 'backup-interrupted',
       });
-      // Stops the stand-in for the Server that went away.
+      // Wait for the old process's asynchronous final write before removing its directory.
       backup.finish(new Error('stopped'));
+      await vi.waitFor(async () => {
+        const file = join(dataRoot, 'postgres-upgrade-preparation.json');
+        expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
+          failure: 'backup-failed',
+        });
+      });
     } finally {
       await rm(dataRoot, { recursive: true, force: true });
     }

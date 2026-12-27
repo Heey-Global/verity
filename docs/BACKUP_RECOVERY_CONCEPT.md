@@ -592,15 +592,20 @@ In the frozen copy:
 Every command then runs with `GIT_DIR` set to the frozen copy and reads nothing
 from the live repository. The copy is live and not atomic: a `git gc` in the
 sandbox can delete a pack after its refs were copied. Each frozen copy therefore
-gets `git fsck --connectivity-only` before it is accepted, except one flagged
-`alternates-dropped`, whose failure is expected and which skips the check and
-the retry loop. Missing objects
-trigger a re-freeze with bounded retries, each of which takes the lifecycle
-lock again, so a retried copy still sees the same projects and mounts as the
-database export or the project is recorded as changed; after the last attempt the latest copy
-is stored as plain files with an `unstable` flag. Repositories with unknown
-extensions (for example `extensions.refStorage`) or out-of-project pointers are
-stored as plain files and flagged "not validated".
+must pass `git fsck --connectivity-only` before V2 can use it for reconstruction.
+If Git fails or cannot finish, V2 marks the copy `not-validated`, keeps the
+frozen files and stores retained working files directly for that checkout.
+The project is incomplete and capture continues as a partial backup. Only
+observed file instability triggers a bounded re-freeze under the lifecycle
+lock. Cancellation, the overall deadline and failures writing staging or the
+destination still interrupt the whole run.
+
+Each connectivity check and worktree repair gets up to five minutes. Both
+output streams are drained and discarded. Crossing 1 MiB in total sets a
+diagnostic flag without overriding a successful exit. The caller can stop
+Git sooner. Scheduled and manual runs and restore tests have six hours each.
+The pre-update hour includes waiting for other work. Restore also has separate
+limits of two minutes per Git blob and one hour per volume copy or load.
 
 An `objects/info/alternates` file is never honored; the provisioner does not
 create shared clones. The repository is captured from its own objects and
@@ -633,8 +638,8 @@ measures it on a large installation.
    `config.worktree` files and `hooks` back from staging and remove the staging
    copy. Nothing in the restore executes them afterwards.
 
-Repositories stored as "not validated" are restored as plain files without any
-Git command; path and link validation still applies.
+V1 can restore unvalidated repositories as plain files with path and link
+checks. V2 permits only explicit salvage from a partial snapshot.
 
 #### Git command hardening
 
@@ -1332,6 +1337,27 @@ pre-update success. Keep up to three partial snapshots separately. Only an
 explicit sequence can be used for verified record salvage. Never select one for
 normal recovery or a restore test. Resolve access, Git or concurrent write
 problems and retry until a full capture succeeds.
+
+### Git verification resource check
+
+Two local trials used Git 2.39.5 and PostgreSQL 15 with one small table.
+The fixture contained 300,000 distinct 1 KiB blobs across 30 commits
+(300,090 objects in one highly compressible 23.27 MiB pack). A Node harness
+opened the read-only export under the lifecycle barrier, froze and checked
+the repository at backup priority, released the barrier and consumed COPY.
+The barrier lasted 493–722 ms and the export 496–725 ms. Repeating twice
+with 20 ms of JavaScript work every 50 ms gave 674–749 ms and 680–752 ms,
+respectively. Across all four runs Git's highest sampled RSS was 61.3 MiB
+and the Node harness high-water mark was 190.2 MiB.
+
+These are component measurements. They cannot establish headroom for a
+running server in 4 GiB, or bound Git memory for other object graphs.
+Checks run serially. Their durations add to the barrier and snapshot age,
+which can delay destructive operations and PostgreSQL vacuum cleanup.
+There is no evidence here of a restart-specific failure window. Keep
+manual starts immediate and allow overdue scheduled work to catch up.
+For deployment validation, measure total memory, barrier and transaction
+duration with representative repositories under actual startup load.
 
 ### Releases without page compression
 

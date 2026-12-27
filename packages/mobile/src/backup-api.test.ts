@@ -204,3 +204,29 @@ it('switches remote copies and reads their status, or none it does not understan
     remote: undefined,
   });
 });
+
+it('keeps Git checks and the tested snapshot time, discarding unsafe detail without losing the failure', () => {
+  const attempt = {
+    startedAt: 1,
+    failure: { stage: 'publication', reason: 'incomplete', gitReason: 'signal' },
+  };
+  const check = {
+    projectRef: '7b208dc8-3b55-4c64-b206-62ea7dacaaae',
+    reason: 'signal',
+    outputTruncated: false,
+  };
+  const status = {
+    available: true,
+    configured: true,
+    lastProbe: { capturedAt: 1, sequence: 1, finishedAt: 4 },
+    alerts: [],
+    attempt: { ...attempt, gitChecks: [check] },
+  };
+  expect(backupStatusSchema.parse(status)).toEqual(status);
+  expect(
+    backupStatusSchema.parse({
+      ...status,
+      attempt: { ...attempt, gitChecks: [{ ...check, projectRef: '/private' }] },
+    }),
+  ).toEqual({ ...status, attempt });
+});

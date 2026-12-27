@@ -35,6 +35,7 @@ export interface BackupProbeResult {
   repository: string;
   sequence: number;
   finishedAt: string;
+  capturedAt?: number;
   deploymentId: string;
   files: number;
   plaintextBytes: string;
@@ -140,6 +141,7 @@ export async function probeSnapshot(options: BackupProbeOptions): Promise<Backup
       repository: manifest.repository,
       sequence: manifest.sequence,
       finishedAt: new Date().toISOString(),
+      capturedAt: Date.parse(manifest.capturedAt),
       deploymentId,
       files: snapshot.files,
       plaintextBytes: total.toString(),

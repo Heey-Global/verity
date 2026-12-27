@@ -24,7 +24,7 @@ const messages = new Map<string, [string, string]>([
     'incomplete',
     [
       'Some projects are incomplete',
-      'Check project access and Git data, wait for writes to finish and try again.',
+      'Saved data can be recovered separately. This backup cannot be used for a full restore or upgrade.',
     ],
   ],
   ['space', ['Not enough space', 'Check available space on the backup destination and server.']],
@@ -97,7 +97,35 @@ const stages = new Map(
     publication: 'saving the backup',
   }),
 );
-export function diagnosticText(failure: { reason: string; stage: string }) {
+export function gitCheckText(reason: string) {
+  switch (reason) {
+    case 'timeout':
+      return 'Git check timed out';
+    case 'signal':
+      return 'Git check stopped by a signal';
+    case 'missing':
+      return 'Git is missing on the server';
+    case 'not-executable':
+      return 'The server cannot run Git';
+    case 'connectivity':
+      return 'Git connectivity check failed';
+    case 'ok':
+      return 'Git check passed';
+    default:
+      return 'Git process failed';
+  }
+}
+
+export function diagnosticText(failure: {
+  reason: string;
+  stage: string;
+  gitReason?: string | undefined;
+}) {
+  if (failure.reason === 'incomplete' && failure.gitReason)
+    return {
+      title: gitCheckText(failure.gitReason),
+      message: 'The backup is incomplete. Check the affected projects in Backup.',
+    };
   const known = messages.get(failure.reason);
   const stage = stages.get(failure.stage);
   if (known) return { title: known[0], message: known[1] };

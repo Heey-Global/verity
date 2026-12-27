@@ -266,7 +266,7 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
                     {issue.message} Confirm a successful backup before you retry.
                   </Text>
                   <Button
-                    label="View backup status"
+                    label="View backup details"
                     variant="text"
                     size="compact"
                     onPress={() => router.push('/settings/backup')}
@@ -290,7 +290,19 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
             <Text variant="bodySmall" tone="muted">
               {`Optional. Verity copies your data to PostgreSQL ${String(offer.toMajor)} and checks it before switching. PostgreSQL ${String(running.major)} stays on the server as a fallback.`}
             </Text>
-            <Button label="Upgrade" variant="secondary" onPress={confirm} fullWidth />
+            <Button
+              label={
+                preparation?.state === 'failed' &&
+                preparation.toMajor === offer.toMajor &&
+                preparation.diagnostic?.reason === 'incomplete' &&
+                database.backup
+                  ? 'Retry with backup'
+                  : 'Upgrade'
+              }
+              variant="secondary"
+              onPress={confirm}
+              fullWidth
+            />
           </View>
         ) : null}
       </Card>

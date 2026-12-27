@@ -11,8 +11,17 @@ import {
 
 export type { RandomBytes } from './backup-key-transport.js';
 
+const gitFailure = z.enum([
+  'timeout',
+  'signal',
+  'missing',
+  'not-executable',
+  'connectivity',
+  'process',
+]);
 export const backupDiagnosticSchema = z.object({
   stage: z.string().max(32),
+  gitReason: gitFailure.optional().catch(undefined),
   reason: z.string().max(40),
 });
 /** A restore probe as the server reports it. The server keeps no key in it.
@@ -53,7 +62,8 @@ const manualBackupSchema = z.object({
   startedAt: timestamp.nullable(),
   nextAttemptAt: timestamp.nullable(),
   availableBytes: byteCount.nullable(),
-  estimate: z.object({ bytes: byteCount, at: timestamp }).nullable(),
+  estimate: z.object({ bytes: byteCount, at: timestamp, stale: z.boolean().optional() }).nullable(),
+  nearlyFull: z.boolean().optional(),
   insufficient: z.boolean(),
   blocked: z.boolean(),
   sameDisk: z.boolean().nullable(),
@@ -84,6 +94,17 @@ export const backupStatusSchema = z.discriminatedUnion('available', [
       .object({
         startedAt: z.number().int().nonnegative(),
         failure: backupDiagnosticSchema.nullable(),
+        gitChecks: z
+          .array(
+            z.object({
+              projectRef: z.string().uuid(),
+              reason: z.union([gitFailure, z.literal('ok')]),
+              outputTruncated: z.boolean(),
+            }),
+          )
+          .max(10)
+          .optional()
+          .catch(undefined),
       })
       .optional()
       .catch(undefined),
@@ -93,7 +114,14 @@ export const backupStatusSchema = z.discriminatedUnion('available', [
     keyGeneration: z.number().optional(),
     /** The recovery key only ever travelled sealed; absent from older servers. */
     sealedKey: z.boolean().optional(),
-    lastProbe: z.object({ finishedAt: z.number(), sequence: z.number() }).nullable().optional(),
+    lastProbe: z
+      .object({
+        capturedAt: timestamp.optional().catch(undefined),
+        finishedAt: z.number(),
+        sequence: z.number(),
+      })
+      .nullable()
+      .optional(),
     probe: backupProbeJobSchema.nullable().optional(),
     /** The Secret Safe key's escrow for the recovery key. A shape this app does not
      *  know reads as absent rather than making the whole status unreadable. */

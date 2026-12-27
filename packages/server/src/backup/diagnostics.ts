@@ -1,3 +1,4 @@
+import { gitChecks, gitFailure, type GitDiagnostics } from './git-diagnostics.js';
 import { StagingSpaceError } from './compact-space.js';
 import { z } from 'zod';
 import {
@@ -10,6 +11,7 @@ import { BackupLockBusyError } from './repository-lock.js';
 
 export const diagnosticSchema = z
   .object({
+    gitReason: gitFailure.optional(),
     stage: z.enum([
       'waiting',
       'preparation',
@@ -44,7 +46,11 @@ export const diagnosticSchema = z
 export type Diagnostic = z.infer<typeof diagnosticSchema>;
 export type CaptureStage = Diagnostic['stage'];
 export const attemptSchema = z
-  .object({ startedAt: z.number().int().nonnegative(), failure: diagnosticSchema.nullable() })
+  .object({
+    startedAt: z.number().int().nonnegative(),
+    failure: diagnosticSchema.nullable(),
+    gitChecks: gitChecks.optional(),
+  })
   .strict();
 export type Attempt = z.infer<typeof attemptSchema>;
 
@@ -135,15 +141,18 @@ export function recordFailure(
   error: unknown,
   stage: CaptureStage,
   signal: AbortSignal,
+  git?: GitDiagnostics,
 ): Diagnostic {
   const diagnostic = diagnose(error, stage, signal);
 
+  if (diagnostic.reason === 'incomplete') Object.assign(diagnostic, git?.failure());
   console.warn(
     JSON.stringify({
       event: 'backup-capture-failed',
       kind,
       startedAt,
       ...diagnostic,
+      ...git?.log(),
       ...origin(error),
     }),
   );

@@ -1,3 +1,4 @@
+import { GitDiagnostics } from './git-diagnostics.js';
 import { recordFailure, type Attempt, type CaptureStage } from './diagnostics.js';
 export const DEFAULT_BACKUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const BACKUP_RUN_TIMEOUT_MS = 6 * 60 * 60 * 1000;
@@ -21,6 +22,7 @@ export interface BackupScheduleDependencies {
     stage: (value: CaptureStage) => void,
     kind: 'manual' | 'scheduled',
     deadline: number,
+    onGitCheck: GitDiagnostics['observe'],
   ) => Promise<void>;
   maintain: () => Promise<void>;
   syncRevocations: () => Promise<void>;
@@ -161,6 +163,7 @@ export class BackupScheduler {
         ? AbortSignal.any([timeout, this.dependencies.shutdown])
         : timeout;
       let stage: CaptureStage = 'preparation';
+      const git = new GitDiagnostics();
       try {
         // Include manual preparation failures in the acknowledged attempt.
         if (manual) {
@@ -178,15 +181,23 @@ export class BackupScheduler {
           },
           manual ? 'manual' : 'scheduled',
           deadline,
+          git.observe,
         );
         // Capture checks cancellation before publishing. Once it resolves the
         // snapshot is committed, even if the deadline elapsed during cleanup.
         skipMaintenance = signal.aborted;
       } catch (error) {
-        const failure = recordFailure(manual ? 'manual' : 'scheduled', now, error, stage, signal);
+        const failure = recordFailure(
+          manual ? 'manual' : 'scheduled',
+          now,
+          error,
+          stage,
+          signal,
+          git,
+        );
         await this.dependencies.update((current) => ({
           ...current,
-          attempt: { startedAt: now, failure },
+          attempt: { startedAt: now, failure, ...git.details() },
         }));
         // The attempt was durably recorded already. Never prune after a failed capture.
         return;
@@ -195,7 +206,7 @@ export class BackupScheduler {
         validateScheduleState(current);
         return {
           ...current,
-          attempt: { startedAt: now, failure: null },
+          attempt: { startedAt: now, failure: null, ...git.details() },
           lastSuccess: this.now(),
           failures: 0,
         };

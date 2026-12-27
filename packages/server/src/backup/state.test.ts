@@ -80,6 +80,22 @@ describe('confirmed host-only backup state', () => {
           schedule: { ...current.schedule, lastSuccess: 3000 },
         }),
       ).toBeUndefined();
+      const verified = {
+        ...current,
+        lastProbe: { repository: installationId + '-r1', sequence: 1, finishedAt: 3000 },
+      };
+      await restarted.saveProbeTime(verified, 1500);
+      expect(await store.probeDetails(verified)).toEqual({
+        ...verified.lastProbe,
+        capturedAt: 1500,
+      });
+      expect(
+        await store.probeDetails({
+          ...verified,
+          lastProbe: { ...verified.lastProbe, sequence: 2 },
+        }),
+      ).not.toHaveProperty('capturedAt');
+      expect(await readFile(join(root, 'state'), 'utf8')).toBe(before);
       await writeFile(join(root, 'last-attempt'), 'damaged');
       expect(await store.loadAttempt(current)).toBeUndefined();
       expect((await store.load())!.schedule).toMatchObject({

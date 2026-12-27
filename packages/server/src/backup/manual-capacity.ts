@@ -41,17 +41,20 @@ export async function manualCapacity(
   destination: BackupDestination,
   shared: boolean | null,
   alerts: BackupOperationalAlerts,
+  startedAt = 0,
 ) {
   const capacity = await capacityOf(destination);
   const sameDisk = capacity ? shared : null;
   const bytes = alerts.requiredBytes();
   const at = alerts.estimateTime();
+  const stale = !alerts.currentEstimate(startedAt);
   // So that a start is refused here and not after it has read everything.
   const reserve = capacity ? captureReserve(capacity, shared) : BACKUP_RESERVE;
   return {
     availableBytes: capacity?.availableBytes.toString() ?? null,
-    estimate: at === null ? null : { bytes: bytes.toString(), at },
-    insufficient: !!capacity && capacity.availableBytes < bytes + reserve,
+    estimate: at === null ? null : { bytes: bytes.toString(), at, stale },
+    nearlyFull: capacity?.nearlyFull ?? false,
+    insufficient: !!capacity && capacity.availableBytes < (stale ? 0n : bytes) + reserve,
     blocked: !!capacity && capacity.availableBytes < reserve,
     sameDisk,
   };

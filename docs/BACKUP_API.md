@@ -50,7 +50,10 @@ The server continues after disconnect. Poll status for the outcome.
 
 `availableBytes` and `estimate.bytes` are decimal strings. Free space and
 `estimate` can each be null. `estimate.at` dates the last measurement in Unix
-milliseconds. `insufficient` warns when that estimate plus reserve would exceed
+milliseconds. Optional `estimate.stale` flags a measurement from a prior
+process, before the latest attempt or more than 24 hours old. Only the
+reserve counts while the estimate is stale. Optional `manual.nearlyFull` independently flags a current reading below 10% free. Otherwise `insufficient` warns
+when the estimate plus reserve would exceed
 free space. The reserve is 64 MiB, on the server's own disk also a twentieth of
 it, at most 10 GiB. Only a known reserve shortfall sets `blocked` and rejects a
 start with 507. Capture still checks the current inventory against destination space.
@@ -90,6 +93,15 @@ The optional `attempt` describes the most recent recorded capture. Its
 `startedAt` is Unix milliseconds. A null `failure` means success. On failure,
 `stage` identifies the operation and `reason` is a closed diagnostic code.
 A scheduled reservation left unfinished by a restart reports an interruption.
+For an incomplete backup, optional `failure.gitReason` reports the first
+Git verification failure. Optional `attempt.gitChecks` includes up to ten
+affected project UUIDs (`projectRef`), each with a `reason` and
+`outputTruncated`. Resolve names only from the caller's visible projects.
+Reasons are `timeout`, `signal`, `missing`, `not-executable`, `process`,
+`connectivity` and `ok`. An output notice alone can accompany a successful
+check. Failure events can include `gitReason` and `gitOutputTruncated`
+without project identifiers or process output.
+
 Older records may lack diagnostics. Never display unknown codes verbatim.
 The PostgreSQL upgrade preparation stores its own `diagnostic` and `updatedAt`
 so later captures cannot change the cause shown for a stopped upgrade.
@@ -101,7 +113,9 @@ any capture begins. This failure appears in upgrade preparation and the log.
 
 Before the first successful backup, `stale-backup` counts from setup, so a fresh
 setup does not report a missing backup. `lastProbe` is null until a complete probe succeeds, then
-contains the authenticated repository, sequence and completion time. It describes
+contains the authenticated repository, sequence and completion time. Optional
+`lastProbe.capturedAt` gives the tested snapshot time in Unix milliseconds.
+It describes
 that snapshot, not later backups. `probe` contains the current or most recent job,
 or null. A `probe-overdue` alert appears 90 days after the last successful probe,
 or 90 days after setup when no probe has succeeded.
