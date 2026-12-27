@@ -116,8 +116,9 @@ export function createSandboxRecreate(
       ? { state: 'failed', error: REBUILD_OVERTAKEN }
       : finished;
     const project = await deps.eventStore.getProject(id);
-    if (!project || project.hiddenAt !== null || !['active', 'failed'].includes(project.state))
-      return finished;
+    if (!project || project.hiddenAt !== null || project.state === 'absent') return finished;
+    // Starting, during another update's switch, or asleep.
+    if (!['active', 'failed'].includes(project.state)) return overtaken;
     if (activeUpdate(id)) return overtaken;
     // The right to update is checked when it happens, not only when it was asked.
     if (request.userId && !(await deps.eventStore.isActiveAdministrator(request.userId)))

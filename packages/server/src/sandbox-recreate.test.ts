@@ -203,14 +203,21 @@ it('keeps a waiting rebuild a rebuild, and shows warnings nobody accepted', asyn
   }
 });
 
-it('answers a waiting rebuild even when a session started first', async () => {
-  const t = await setup('rebuild-overtaken');
+it.each([
+  ['a session started', 'rebuild-turn', async () => void isBusy.mockReturnValue(true)],
+  [
+    'another update is switching',
+    'rebuild-switch',
+    () => ctx.store.updateProjectState('rebuild-switch', 'container_starting'),
+  ],
+])('answers a waiting rebuild when %s first', async (_what, id, overtake) => {
+  const t = await setup(id);
   try {
     t.updates.status = { ...AVAILABLE_SANDBOX_UPDATE, state: 'current' };
     t.servers.unverified = true;
     await t.update({ forceRebuild: true });
     t.servers.unverified = false;
-    isBusy.mockReturnValue(true);
+    await overtake();
     await vi.waitFor(
       async () =>
         expect(await t.lifecycle()).toMatchObject({
