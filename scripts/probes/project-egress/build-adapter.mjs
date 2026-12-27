@@ -28,4 +28,5 @@ await build({
   platform: 'node',
   format: 'esm',
   target: 'node22',
+  alias: { '@verity/store': resolve('packages/store/src/project-egress.ts') },
 });

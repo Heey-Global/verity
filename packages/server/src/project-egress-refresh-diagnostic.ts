@@ -7,6 +7,7 @@ import {
   ProjectFenceTransactionError,
 } from './project-egress-fence.js';
 import { DockerError } from './docker.js';
+import { ProjectDeadlineOperationError } from './project-egress-deadline-channel.js';
 import { ProjectEgressHealthError, ProjectEgressHostRefusal } from './project-egress-health.js';
 
 import { RefreshStepError } from './project-egress-refresh-step.js';
@@ -14,7 +15,16 @@ import { RefreshStepError } from './project-egress-refresh-step.js';
 // Subprocess failures can include full commands, stdout and stderr. Journal only fixed
 // classifications derived from the error and keep the original cause in memory.
 export function refreshDiagnostic(refusal: ProjectEgressHostRefusal) {
-  const pending: { error: unknown; step?: string; phase?: string }[] = [{ error: refusal }];
+  return failureDiagnostic(refusal, 'packet-admission');
+}
+
+/** The same fixed classifications for a refused start or a fatal registry error. */
+export function hostFailureDiagnostic(error: unknown) {
+  return failureDiagnostic(error, 'host-operation');
+}
+
+function failureDiagnostic(failure: unknown, primaryStep: string) {
+  const pending: { error: unknown; step?: string; phase?: string }[] = [{ error: failure }];
   const failures = [];
   for (let visited = 0; pending.length && visited < 64; visited++) {
     const { error, step, phase } = pending.shift()!;
@@ -47,10 +57,7 @@ export function refreshDiagnostic(refusal: ProjectEgressHostRefusal) {
       });
     } else {
       failures.push({
-        ...classifyRefreshFailure(
-          error,
-          step ?? (failures.length ? 'recovery' : 'packet-admission'),
-        ),
+        ...classifyRefreshFailure(error, step ?? (failures.length ? 'recovery' : primaryStep)),
         ...(phase ? { phase } : {}),
       });
     }
@@ -80,6 +87,12 @@ function classifyRefreshFailure(error: unknown, step: string) {
       failure: 'netfilter',
       detail: error.evidence.timedOut ? 'timeout' : 'transaction-failed',
       exitCode: error.evidence.exitCode,
+    };
+  if (error instanceof ProjectDeadlineOperationError)
+    return {
+      step,
+      failure: 'packet-deadline',
+      ...(error.detail === undefined ? {} : { detail: error.detail }),
     };
   if (error instanceof EgressDockerReadError)
     return { step, failure: 'docker', detail: 'http-error', httpStatus: error.status };

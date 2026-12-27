@@ -685,10 +685,10 @@ export async function buildEmbeddedServer(
       projectDocker,
       ({ projectId, containerGeneration }) =>
         eventStore.projectEgress.expireSandbox(projectId, containerGeneration),
+      projectEgressHealth.invalidate,
     );
-    // Turn preparation calls this before every message. Reuse the same ~50-minute
-    // token as the sandbox broker so a chat does not mint once per turn; authority
-    // changes still invalidate the cache immediately.
+    // Turn preparation calls this before every message. Reuse the sandbox broker's ~50-minute
+    // token so a chat does not mint once per turn; authority changes invalidate it immediately.
     refreshProjectToken = (project: ProjectRecord): Promise<void> =>
       refreshProjectGitHubToken(project, cachedProjectTokenMint.strict);
     projectWorktrees = createEmbeddedProjectWorktrees(
@@ -1187,7 +1187,7 @@ export async function buildEmbeddedServer(
       volumeUsage,
       provisioner,
       getLastDockerGcReport: () => lastDockerGcReport,
-      projectEgressHealth: () => projectEgressHealth(),
+      projectEgressHealth: () => projectEgressHealth(true),
     }),
     ...(secretJobRuntimeReadiness !== undefined ? { secretJobRuntimeReadiness } : {}),
     ...(config.pushEnabled === true

@@ -116,7 +116,10 @@ async function fixture(
     projectEgressEnabled: async () => protectedBuild,
     // Changed-input tests stop before touching the existing protected generation.
     ...(protectedBuild
-      ? { protectedDevcontainerBuild: build, projectEgress: {} as ProjectEgressLifecycle }
+      ? {
+          protectedDevcontainerBuild: build,
+          projectEgress: { awaitReady: async () => {} } as ProjectEgressLifecycle,
+        }
       : {}),
     dockerHostForBuild: 'unix:///var/run/docker.sock',
     containerCommand: command,

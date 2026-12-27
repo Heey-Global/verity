@@ -5,6 +5,7 @@ import {
 import { RefreshStepError, refreshStep } from './project-egress-refresh-step.js';
 import { ProjectEgressHealthError, ProjectEgressHostRefusal } from './project-egress-health.js';
 import { ProjectEgressInventoryError } from './project-egress-inventory-error.js';
+import { hostFailureDiagnostic } from './project-egress-refresh-diagnostic.js';
 import {
   transportRules,
   directCorridorRules,
@@ -346,17 +347,20 @@ export class ProjectEgressHost {
     this.queue = pending.catch(() => undefined);
     return pending;
   }
-  private requireRestart(step: string): void {
+  private requireRestart(step: string, cause: unknown): void {
     if (!this.healthy) return;
     this.healthy = false;
-    console.error('verity: host registry requires restart', { step });
+    console.error('verity: host registry requires restart', {
+      step,
+      diagnostic: hostFailureDiagnostic(cause),
+    });
     this.deps.onFatalRegistryError?.();
   }
   private async save(): Promise<void> {
     try {
       await this.deps.save(structuredClone(this.state));
     } catch (error) {
-      this.requireRestart('save_registry');
+      this.requireRestart('save_registry', error);
       throw error;
     }
   }
@@ -404,7 +408,7 @@ export class ProjectEgressHost {
         }
         if (changed) await this.save();
       } catch (error) {
-        this.requireRestart('restore_rules');
+        this.requireRestart('restore_rules', error);
         const stopped = await Promise.allSettled(
           this.state.records.flatMap(containerIds).map((id) => this.deps.stopContainer(id)),
         );
@@ -479,11 +483,12 @@ export class ProjectEgressHost {
         }
       }
       if (failures.length) {
-        this.requireRestart('revalidate_bindings');
-        throw new AggregateError(
+        const mismatch = new AggregateError(
           failures,
           'Restored container binding mismatch; containment attempted',
         );
+        this.requireRestart('revalidate_bindings', mismatch);
+        throw mismatch;
       }
     });
   }
@@ -1035,7 +1040,7 @@ export class ProjectEgressHost {
       );
       await this.deps.enforcement?.deny(record.binding);
     } catch (error) {
-      this.requireRestart('deny_transport');
+      this.requireRestart('deny_transport', error);
       const stopped = await Promise.allSettled(
         containerIds(record).map((id) => this.deps.stopContainer(id)),
       );

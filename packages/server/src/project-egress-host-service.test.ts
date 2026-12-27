@@ -78,6 +78,24 @@ it('closes control and restores denial when systemd does not accept readiness', 
   expect(f.events).toEqual(['deny', 'host', 'bindings', 'socket', 'stop-deny']);
 });
 
+it('answers the command whose failure ends the controller before closing its connection', async () => {
+  // The silent failure: cutting the connection reported a named refusal as an
+  // unreachable service with an unknown outcome.
+  const f = fixture();
+  let respond!: () => void;
+  f.server.on('request', (_request, response) => {
+    respond = () => response.writeHead(409).end('refused');
+  });
+  const service = await serveProjectEgressHost(f.deps);
+  const address = f.server.address() as { port: number };
+  const reply = fetch(`http://127.0.0.1:${address.port}/`);
+  await vi.waitFor(() => expect(respond).toBeDefined());
+  f.deps.deny.mockImplementationOnce(async () => respond());
+  await service.stop();
+  expect((await reply).status).toBe(409);
+  expect(f.server.listening).toBe(false);
+});
+
 describe('supported host contract', () => {
   it.each([
     ['systemd 248', 'systemd'],

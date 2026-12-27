@@ -1,4 +1,4 @@
-import { refreshDiagnostic } from './project-egress-refresh-diagnostic.js';
+import { hostFailureDiagnostic, refreshDiagnostic } from './project-egress-refresh-diagnostic.js';
 import { protectedBuildCommand } from './project-egress-build.js';
 import { protectedBuildFailure } from './project-egress-build-error.js';
 import { DockerError } from './docker.js';
@@ -142,7 +142,9 @@ export async function listenProjectEgressHost(options: {
                 ? {
                     diagnostic: refreshDiagnostic(error),
                   }
-                : {}),
+                : operation === 'start' || operation === 'connect'
+                  ? { diagnostic: hostFailureDiagnostic(error) }
+                  : {}),
             });
           if (!response.headersSent) response.writeHead(409);
           const outcomeUnknown =

@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { auditDate, logTime } from '../../lib/auditLabels';
 import { portLabel } from '../../lib/networkEgressTarget';
 import { firewallLeading, type FirewallVerdict } from '../network/firewallLeading';
-import { Row, Sheet, Text } from '../ui';
+import { Row, Sheet, StatusDot, Text } from '../ui';
+import type { StatusIntent } from '../ui/Status';
 
 const events = {
   'network.lookup_blocked': { action: 'Blocked DNS lookup for', verdict: 'blocked' },
@@ -17,12 +18,26 @@ const events = {
   'network.host_unblocked': { action: 'Unblocked', verdict: 'unblocked' },
 } as const satisfies Record<string, { action: string; verdict: FirewallVerdict }>;
 
+const VERDICTS: Record<FirewallVerdict, { label: string; intent: StatusIntent }> = {
+  requested: { label: 'Requested', intent: 'action' },
+  allowed: { label: 'Allowed', intent: 'ready' },
+  allowed_for_now: { label: 'Allowed', intent: 'ready' },
+  denied: { label: 'Denied', intent: 'needsSetup' },
+  blocked: { label: 'Blocked', intent: 'needsSetup' },
+  removed: { label: 'Removed', intent: 'optional' },
+  expired: { label: 'Expired', intent: 'optional' },
+  unblocked: { label: 'Unblocked', intent: 'optional' },
+};
+
 export function NetworkEventRow({
   event,
   showProject = false,
+  compact = false,
 }: {
   event: AuditEvent;
   showProject?: boolean;
+  /** A line of a short list inside a settings card: the host and its verdict. */
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const design = events[event.kind as keyof typeof events];
@@ -44,20 +59,35 @@ export function NetworkEventRow({
   const project = event.project?.label ?? event.project?.id;
   return (
     <>
-      <Row
-        title={title}
-        subtitle={[destinationPort, showProject ? project : null, actor, logTime(event.recordedAt)]
-          .filter(Boolean)
-          .join(' · ')}
-        leading={firewallLeading(
-          design?.verdict === 'allowed' && event.payload.duration === 'for_now'
-            ? 'allowed_for_now'
-            : design?.verdict,
-        )}
-        onPress={() => setOpen(true)}
-        navigates
-        wrap
-      />
+      {compact && design && host ? (
+        <Row
+          title={host}
+          subtitle={[project, logTime(event.recordedAt)].filter(Boolean).join(' · ')}
+          trailing={<StatusDot {...VERDICTS[design.verdict]} />}
+          accessibilityLabel={title}
+          onPress={() => setOpen(true)}
+        />
+      ) : (
+        <Row
+          title={title}
+          subtitle={[
+            destinationPort,
+            showProject ? project : null,
+            actor,
+            logTime(event.recordedAt),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+          leading={firewallLeading(
+            design?.verdict === 'allowed' && event.payload.duration === 'for_now'
+              ? 'allowed_for_now'
+              : design?.verdict,
+          )}
+          onPress={() => setOpen(true)}
+          navigates
+          wrap
+        />
+      )}
       {open ? (
         <Sheet visible title={title} onClose={() => setOpen(false)}>
           <Text variant="footnote">

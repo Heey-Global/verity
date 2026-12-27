@@ -8,6 +8,16 @@ export interface DeadlineChannelTiming {
   failed: boolean;
 }
 
+/** A refusal from the packet deadline helper. `detail` is set only for its fixed
+ * sentences: words alone cannot carry an address, identity or command line. */
+export class ProjectDeadlineOperationError extends Error {
+  readonly detail: string | undefined;
+  constructor(reply: string) {
+    super('Host packet deadline operation failed: ' + reply);
+    this.detail = /^[A-Z][A-Za-z ,;-]{3,99}$/u.test(reply) ? reply : undefined;
+  }
+}
+
 /** One private pipe pair; a broken channel is terminal until denied-state startup. */
 export function createDeadlineChannel(
   launch: () => ChildProcessWithoutNullStreams = () =>
@@ -126,9 +136,7 @@ export function createDeadlineChannel(
         output = Buffer.alloc(0);
         clearTimeout(current.timer);
         if ('error' in reply)
-          current.reject(
-            new Error('Host packet deadline operation failed: ' + String(reply.error)),
-          );
+          current.reject(new ProjectDeadlineOperationError(String(reply.error)));
         else current.resolve(result);
       } catch (error) {
         close(error instanceof Error ? error : new Error('Invalid host deadline response'));

@@ -169,6 +169,16 @@ export function sandboxWarningKind(message: string): SandboxNoticeKind {
   return STAMPED_BUILD_FAILURE.test(message) ? 'rebuild' : 'warning';
 }
 
+/** The sandbox could not start because the server's network protection service did not
+ * answer. Servers before 4.143 reported the failed host command itself. */
+export function networkProtectionUnreachable(message: string | null | undefined): boolean {
+  return (
+    !!message &&
+    (message.includes('Network protection service is unreachable') ||
+      /Host control [a-z-]+ failed \((?:socket_missing|service_unreachable)\)/u.test(message))
+  );
+}
+
 function mentionsBusySession(message: string): boolean {
   return message.split(/[\r\n\u2028\u2029]/u).some((line) => {
     const text = line.toLowerCase();
@@ -191,17 +201,19 @@ export function sandboxNotice(
   options: { running?: boolean; occurredAt?: Date } = {},
 ): SandboxNotice {
   const storage = parseStorageShortfall(message);
-  const explanation = /upstream unavailable/i.test(message)
-    ? 'The sandbox service is temporarily unavailable.'
-    : /internal error/i.test(message)
-      ? 'Verity couldn’t complete the sandbox operation.'
-      : mentionsBusySession(message)
-        ? 'A session is still running. Wait for it to finish or stop it first.'
-        : /running dev server/i.test(message)
-          ? 'A dev server is still running. Stop it before changing the sandbox.'
-          : /already (changing|provisioning)|mutation in progress/i.test(message)
-            ? 'The sandbox is already changing. Check its current status before trying again.'
-            : undefined;
+  const explanation = networkProtectionUnreachable(message)
+    ? 'The firewall on your server isn’t responding.'
+    : /upstream unavailable/i.test(message)
+      ? 'The sandbox service is temporarily unavailable.'
+      : /internal error/i.test(message)
+        ? 'Verity couldn’t complete the sandbox operation.'
+        : mentionsBusySession(message)
+          ? 'A session is still running. Wait for it to finish or stop it first.'
+          : /running dev server/i.test(message)
+            ? 'A dev server is still running. Stop it before changing the sandbox.'
+            : /already (changing|provisioning)|mutation in progress/i.test(message)
+              ? 'The sandbox is already changing. Check its current status before trying again.'
+              : undefined;
   // An unparseable time from the server is no time, not a reason to fail.
   const given =
     options.occurredAt && !Number.isNaN(options.occurredAt.getTime())

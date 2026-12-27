@@ -5,6 +5,7 @@
 import {
   VerityApiError,
   PROJECT_IMAGE_REBUILDING_WARNING,
+  networkProtectionUnreachable,
   projectBadge,
   projectDisplayName,
   REBUILDING_PROJECT_BADGE,
@@ -18,7 +19,7 @@ import {
   type ProjectRecord,
   type VerityClient,
 } from '@verity/mobile';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
@@ -323,7 +324,9 @@ function SandboxSection({
       void client
         .wakeProject(project.id)
         .then(onUpdated)
-        .catch(() => {
+        .catch((caught) => {
+          if (caught instanceof VerityApiError && networkProtectionUnreachable(caught.message))
+            return setError(caught.message);
           setError('Couldn’t confirm the sandbox started. Check its status before trying again.');
           onReload();
         })
@@ -657,12 +660,23 @@ function SandboxSection({
             allowed: retryWake ? access.execute : access.manage,
           };
 
+  // The one failure that is neither the sandbox's nor repaired from here: the card names
+  // the firewall and offers only the retry, which checks the service again.
+  const firewallDown =
+    !running &&
+    !live &&
+    !starting &&
+    (networkProtectionUnreachable(error) ||
+      (failed && networkProtectionUnreachable(project.provisionError)));
+
   // One line per problem; the server's own message stays behind it. A local
   // failure that only repeats the server's warning is not listed twice.
   const notices: SandboxCardNotice[] = [];
   // A failed sandbox always says so and what answers it, with or without a
   // message from the server.
-  if (wakeFailure && !live) {
+  if (firewallDown) {
+    // Said by the card itself.
+  } else if (wakeFailure && !live) {
     const reference = wakeFailure.reference;
     const support = reference
       ? ` If it still fails, share this reference with support.\n\n${reference}`
@@ -708,7 +722,7 @@ function SandboxSection({
         { running, occurredAt: new Date(lastFailure.at) },
       ),
     });
-  if (error && error !== warning && error !== project.provisionError)
+  if (error && !firewallDown && error !== warning && error !== project.provisionError)
     notices.push({ notice: sandboxNotice('action', error, { running }) });
   if (localNetworkOpen) {
     const problem = localNetworkProblemText(localNetworkOpen.localNetworkProblem);
@@ -741,15 +755,21 @@ function SandboxSection({
   const actions: SandboxCardAction[] = [];
   if (primary.allowed)
     actions.push({
-      label: primary.label,
-      icon: primary.label === 'Pause' ? 'pause' : primary.label === 'Repair' ? 'tool' : 'play',
-      accessibilityLabel: `${primary.label} project`,
-      primary: primary.label === 'Repair',
+      label: firewallDown ? 'Try again' : primary.label,
+      icon: firewallDown
+        ? 'refresh-cw'
+        : primary.label === 'Pause'
+          ? 'pause'
+          : primary.label === 'Repair'
+            ? 'tool'
+            : 'play',
+      accessibilityLabel: firewallDown ? 'Try again' : `${primary.label} project`,
+      primary: firewallDown || primary.label === 'Repair',
       loading: primary.busy,
       disabled: !primary.enabled || (!canOverride && working !== undefined && !primary.busy),
       onPress: primary.run,
     });
-  if (canRebuild)
+  if (canRebuild && !firewallDown)
     actions.push({
       label: 'Rebuild',
       icon: 'refresh-cw',
@@ -769,9 +789,18 @@ function SandboxSection({
         }}
         needsRepair={statusIntent === 'needsSetup'}
         localNetworkOpen={localNetworkOpen !== undefined}
+        firewallDown={
+          firewallDown
+            ? {
+                onOpen: access.administrator
+                  ? () => router.push('/settings/network-protection' as Href)
+                  : undefined,
+              }
+            : undefined
+        }
         notices={notices}
         update={
-          updateSummary
+          updateSummary && !firewallDown
             ? {
                 title: updateSummary,
                 diagnostics:
