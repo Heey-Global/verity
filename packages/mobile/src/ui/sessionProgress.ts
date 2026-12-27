@@ -757,8 +757,11 @@ export function sessionProgress<P extends ProgressPullRequest>(
   // is drawn faint, and the status line adds the pull request it belongs to.
   const [, ...later] = PROGRESS_PHASES.filter(({ id }) => state[id] === 'active');
   for (const { id } of later) state[id] = 'also-running';
-  if (current && state.ci === 'also-running')
-    meta = [meta, `${progressPullRequestLabel(current)} CI running`].filter(Boolean).join(' · ');
+  const beside = later.find(({ id }) => PULL_REQUEST_PHASES.includes(id));
+  if (current && beside)
+    meta = [meta, `${progressPullRequestLabel(current)} ${beside.label} running`]
+      .filter(Boolean)
+      .join(' · ');
 
   return {
     phases: PROGRESS_PHASES.map(({ id, label }) => ({ id, label, state: state[id] })),

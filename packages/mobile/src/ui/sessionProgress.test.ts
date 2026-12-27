@@ -665,6 +665,11 @@ describe('the lane follows one branch', () => {
     // Gray would deny the CI the session list reports at the same time.
     expect(lane(view).ci).toBe('also-running');
     expect(view!.meta).toBe('round 1 of 3 · #1 CI running');
+    const planning = sessionProgress(
+      input({ pullRequests: [pr({ ...running, phase: 'merged' })], planning: 'active' }),
+    )!;
+    expect(lane(planning)).toMatchObject({ plan: 'active', release: 'also-running' });
+    expect([planning.title, planning.meta]).toEqual(['Planning', '#1 Release running']);
   });
 
   describe('a review of the commit that replaces the head of the pull request', () => {
