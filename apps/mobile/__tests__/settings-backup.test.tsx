@@ -526,10 +526,123 @@ describe('one-time backup', () => {
       estimate: { at: Date.now() - HOUR, bytes: '28000000000' },
       blocked: false,
       insufficient: false,
+      nearlyFull: false,
       sameDisk: true,
     };
   }
   const action = () => screen.getByRole('button', { name: 'Back up now' });
+
+  it('names visible projects, separates the tested snapshot and labels stale estimates', async () => {
+    const startedAt = Date.now();
+    const capturedAt = startedAt - HOUR;
+    const projectRef = '2a0a23ca-c177-4e16-bc31-26164ee2958f';
+    const hidden = '7d394279-cdf9-4c69-81c7-6ea528acdca8';
+    const data = manual();
+    const listProjects = jest.fn().mockResolvedValue([{ id: projectRef, name: 'Atlas' }]);
+    backupClient({
+      listProjects,
+      getBackupStatus: jest.fn().mockResolvedValue(
+        configured({
+          attempt: {
+            startedAt,
+            failure: { stage: 'git', reason: 'incomplete', gitReason: 'timeout' },
+            gitChecks: [
+              { projectRef, reason: 'timeout', outputTruncated: false },
+              { projectRef: hidden, reason: 'signal', outputTruncated: true },
+            ],
+          },
+          manual: data,
+          lastProbe: { finishedAt: capturedAt + 600000, capturedAt, sequence: 7 },
+          alerts: ['incomplete-backup', 'insufficient-space'],
+        }),
+      ),
+    });
+    await render(<BackupScreen />);
+    expect(await screen.findByText('Atlas · Git check timed out')).toBeOnTheScreen();
+    expect(screen.getByText('Backup incomplete')).toBeOnTheScreen();
+    expect(
+      screen.getByText('Project · Git check stopped by a signal · Output truncated'),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText(new RegExp(hidden))).toBeNull();
+    expect(screen.getByText(/Outdated estimate/)).toBeOnTheScreen();
+    expect(
+      screen.queryByText(/Free space at the destination|Not enough space|Low disk space/),
+    ).toBeNull();
+    expect(
+      screen.getByText('Backup from ' + formatBackupTime(capturedAt, startedAt, { inline: true })),
+    ).toBeOnTheScreen();
+    listProjects.mockRejectedValue(new Error('private data'));
+    await act(async () => refocus());
+    expect(screen.queryByText(/Atlas|private data/)).toBeNull();
+  });
+
+  it.each([true, false])(
+    'keeps current disk warnings separate from a Git failure (stale: %s)',
+    async (stale) => {
+      const data = manual();
+      backupClient({
+        getBackupStatus: jest.fn().mockResolvedValue(
+          configured({
+            attempt: {
+              startedAt: Date.now() - 2 * HOUR,
+              failure: { stage: 'git', reason: 'incomplete', gitReason: 'timeout' },
+            },
+            alerts: ['insufficient-space'],
+            manual: {
+              ...data,
+              estimate: { ...data.estimate, stale },
+              nearlyFull: stale,
+              insufficient: !stale,
+            },
+          }),
+        ),
+      });
+      await render(<BackupScreen />);
+      expect(await screen.findByText('Git check timed out')).toBeOnTheScreen();
+      expect(
+        screen.getByText(stale ? /Less than 10%/ : /Free space at the destination/),
+      ).toBeOnTheScreen();
+    },
+  );
+
+  it('retains the disk alert when current capacity is unknown', async () => {
+    const data = manual();
+    backupClient({
+      getBackupStatus: jest.fn().mockResolvedValue(
+        configured({
+          alerts: ['insufficient-space'],
+          manual: { ...data, estimate: { ...data.estimate, stale: true }, availableBytes: null },
+        }),
+      ),
+    });
+    await render(<BackupScreen />);
+    expect(await screen.findByText('Not enough space')).toBeOnTheScreen();
+  });
+
+  it('shows truncated output separately from a successful Git check', async () => {
+    const projectRef = '2a0a23ca-c177-4e16-bc31-26164ee2958f';
+    const data = manual();
+    backupClient({
+      listProjects: jest.fn().mockResolvedValue([{ id: projectRef, name: 'Studio' }]),
+      getBackupStatus: jest.fn().mockResolvedValue(
+        configured({
+          attempt: {
+            startedAt: Date.now() - 2 * HOUR,
+            failure: null,
+            gitChecks: [{ projectRef, reason: 'ok', outputTruncated: true }],
+          },
+          manual: { ...data, estimate: { ...data.estimate, stale: true }, insufficient: true },
+        }),
+      ),
+    });
+    await render(<BackupScreen />);
+    expect(
+      await screen.findByText('Studio · Git check passed · Output truncated'),
+    ).toBeOnTheScreen();
+    expect(screen.getByText('Backup complete')).toBeOnTheScreen();
+    expect(screen.getByText(/Outdated estimate/)).toBeOnTheScreen();
+    expect(screen.queryByText(/Backup may not fit/)).toBeNull();
+  });
 
   it('only offers the action when the configured server advertises it', async () => {
     const client = backupClient();

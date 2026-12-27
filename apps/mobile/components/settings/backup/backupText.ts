@@ -7,6 +7,12 @@ import type { StatusIntent } from '../../ui/Status';
 
 type Available = Extract<BackupStatus, { available: true }>;
 
+// Older servers report when the estimate was made but cannot flag stale estimates.
+export function outdatedEstimate(status: Available): boolean {
+  const estimate = status.manual?.estimate;
+  return !!estimate && (estimate.stale ?? estimate.at < (status.attempt?.startedAt ?? 0));
+}
+
 /** "Today 14:00", "Yesterday 08:00", "Tomorrow 02:00" or "21 Oct, 14:00" in the
  *  device's locale. Days are calendar days, so a DST change does not shift them. */
 export function formatBackupTime(
@@ -55,7 +61,7 @@ export function backupAlertText(code: string): { title: string; message: string 
       return {
         title: 'Incomplete backup',
         message:
-          'Some project data could not be saved. Only full backups are eligible for restore tests.',
+          'Some project data could not be saved or verified. Only full backups are eligible for restore tests.',
       };
     case 'stale-backup':
       return {

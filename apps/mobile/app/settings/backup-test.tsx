@@ -130,7 +130,12 @@ function BackupTestView({ client }: { client: VerityClient }) {
         <SettingsGroup title="Last test">
           <Group>
             <Row
-              title="Backup works"
+              title={
+                status.lastProbe.capturedAt == null
+                  ? 'Restore test passed'
+                  : 'Backup from ' +
+                    formatBackupTime(status.lastProbe.capturedAt, Date.now(), { inline: true })
+              }
               subtitle={formatBackupTime(status.lastProbe.finishedAt)}
               trailing={<StatusDot intent="ready" label="Passed" />}
             />

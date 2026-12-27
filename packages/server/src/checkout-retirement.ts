@@ -1,15 +1,32 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdtemp, opendir, readlink, realpath, rename, rm, rmdir } from 'node:fs/promises';
-import { basename, dirname, join, relative } from 'node:path';
-import { openBackupPath } from './backup/git.js';
+import { constants } from 'node:fs';
+import {
+  lstat,
+  mkdtemp,
+  open,
+  opendir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+  type FileHandle,
+} from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { RETIRED_PREFIX } from './checkout-inventory.js';
-import { checkRemovalLock, assertRegistrationAbsent } from './worktree-removal.js';
+import { matchesPointer } from './checkout-paths.js';
+import { assertRegistrationAbsent, checkRemovalLock } from './worktree-removal.js';
 import { PURGE_LIST, writePurgeList } from './checkout-purge.js';
 import type { Candidate } from './checkout-review.js';
 
-export function matchesPointer(text: string, original: string, admin: string) {
-  return text === 'gitdir: ' + admin || text === 'gitdir: ' + relative(original, admin);
-}
+// Sized for a large repository, still finite: every file is read and hashed.
+const MAX_FILES = 25_000;
+const MAX_BYTES = 512 * 1024 * 1024;
+
+const DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+const blobHash = (content: Buffer) =>
+  createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
+
 // Never run Git against the original configuration or recursively delete a checkout.
 export async function verifiedFiles(
   root: string,
@@ -24,35 +41,28 @@ export async function verifiedFiles(
   for (const line of tree.split('\0')) {
     if (!line) continue;
     const match = /^(100644|100755|120000) blob ([a-f0-9]{40})\t(.+)$/u.exec(line);
-    if (!match || files.size >= 5000) throw new Error('Unsupported tree');
+    if (!match || files.size >= MAX_FILES) throw new Error('Unsupported tree');
     files.set(match[3]!, { mode: match[1]!, hash: match[2]! });
   }
-  const dirs: string[] = [];
-  let remaining = 64 * 1024 * 1024;
-  async function visit(dir: string) {
-    if (dirs.length >= 5000) throw new Error('Directory budget');
-    dirs.push(dir);
-    for await (const entry of await opendir(dir)) {
+  let directories = 0;
+  let remaining = MAX_BYTES;
+  // Every step starts from an open directory, so no parent can be swapped for a
+  // link meanwhile, and a deep tree is not walked from its root for each file.
+  async function visit(dir: FileHandle, prefix: string, depth: number) {
+    if (++directories > MAX_FILES || depth > 256) throw new Error('Directory budget');
+    const pinned = `/proc/self/fd/${dir.fd}`;
+    for await (const entry of await opendir(pinned)) {
       signal.throwIfAborted();
-      const path = join(dir, entry.name);
+      const path = join(pinned, entry.name);
+      const name = prefix + entry.name;
       // A tracked file below a skipped folder stays in `files` and fails below.
-      if (regenerable.has(relative(root, path) + (entry.isDirectory() ? '/' : ''))) continue;
+      if (regenerable.has(name + (entry.isDirectory() ? '/' : ''))) continue;
       if (entry.isDirectory()) {
-        await visit(path);
-        continue;
-      }
-      const name = relative(root, path);
-      if (name === '.verity-worktree.json' && sidecar !== undefined) {
-        const file = await openBackupPath(root, name, false);
+        const child = await open(path, DIRECTORY);
         try {
-          const buf = Buffer.alloc(Buffer.byteLength(sidecar) + 1);
-          if (
-            (await file.read(buf)).bytesRead !== buf.length - 1 ||
-            buf.subarray(0, -1).toString() !== sidecar
-          )
-            throw new Error('Recovery metadata changed');
+          await visit(child, name + '/', depth + 1);
         } finally {
-          await file.close();
+          await child.close();
         }
         continue;
       }
@@ -60,46 +70,48 @@ export async function verifiedFiles(
       if (expected?.mode === '120000') {
         if (!entry.isSymbolicLink()) throw new Error('Symlink replaced');
         const link = await readlink(path, { encoding: 'buffer' });
-        if (
-          createHash('sha1')
-            .update('blob ' + link.length + '\0')
-            .update(link)
-            .digest('hex') !== expected.hash
-        )
-          throw new Error('Symlink changed');
+        if (blobHash(link) !== expected.hash) throw new Error('Symlink changed');
         files.delete(name);
         continue;
       }
-      if (!entry.isFile() || (!files.has(name) && name !== '.git'))
+      const recovery = name === '.verity-worktree.json' && sidecar !== undefined;
+      if (!entry.isFile() || (!expected && name !== '.git' && !recovery))
         throw new Error('Unexpected file');
-      const f = await openBackupPath(root, name, false);
+      const file = await open(
+        path,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
       try {
-        const stat = await f.stat();
-        if (expected && ((stat.mode & 0o100) !== 0) !== (expected.mode === '100755'))
-          throw new Error('Executable bit changed');
+        const stat = await file.stat();
+        if (!stat.isFile()) throw new Error('Unexpected file');
         remaining -= stat.size;
-        if (remaining < 0 || stat.nlink !== 1) throw new Error('File budget');
+        if (remaining < 0 || (!recovery && stat.nlink !== 1)) throw new Error('File budget');
         const bytes = Buffer.alloc(stat.size + 1);
-        if ((await f.read(bytes)).bytesRead !== stat.size) throw new Error('File changed');
+        if ((await file.read(bytes)).bytesRead !== stat.size) throw new Error('File changed');
         const content = bytes.subarray(0, stat.size);
-        if (name === '.git') {
+        if (recovery) {
+          if (content.toString() !== sidecar) throw new Error('Recovery metadata changed');
+        } else if (name === '.git') {
           if (!matchesPointer(content.toString().trim(), original, admin))
             throw new Error('Git pointer changed');
-        } else if (
-          createHash('sha1')
-            .update('blob ' + stat.size + '\0')
-            .update(content)
-            .digest('hex') !== expected?.hash
-        )
-          throw new Error('Local changes');
+        } else {
+          if (((stat.mode & 0o100) !== 0) !== (expected?.mode === '100755'))
+            throw new Error('Executable bit changed');
+          if (blobHash(content) !== expected?.hash) throw new Error('Local changes');
+        }
         files.delete(name);
       } finally {
-        await f.close();
+        await file.close();
       }
     }
   }
 
-  await visit(root);
+  const top = await open(root, DIRECTORY);
+  try {
+    await visit(top, '', 0);
+  } finally {
+    await top.close();
+  }
   if (files.size) throw new Error('Missing tracked files');
 }
 

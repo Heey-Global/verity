@@ -1,3 +1,4 @@
+import { GitDiagnostics } from './git-diagnostics.js';
 import type { CompactProgress } from './compact-progress.js';
 import {
   maintainBackupGenerations,
@@ -135,8 +136,8 @@ export class BackupService {
         if (attempt) await state.saveAttempt(updated, attempt).catch(options.onError);
         return updated.schedule;
       },
-      capture: async (signal, onStage, kind, deadline) => {
-        await this.capture(signal, onStage, kind, deadline);
+      capture: async (signal, onStage, kind, deadline, onGitCheck) => {
+        await this.capture(signal, onStage, kind, deadline, onGitCheck);
         this.remote?.trigger();
       },
       maintain: () => this.maintain(),
@@ -281,7 +282,7 @@ export class BackupService {
               options.architecture,
             ),
             verified: async (result) => {
-              await state.update((current) => ({
+              const verified = await state.update((current) => ({
                 ...current,
                 lastProbe: {
                   ...(result.format === 2 ? { format: result.format } : {}),
@@ -290,6 +291,8 @@ export class BackupService {
                   finishedAt: Date.now(),
                 },
               }));
+              if (result.capturedAt !== undefined)
+                await state.saveProbeTime(verified, result.capturedAt).catch(options.onError);
             },
           }),
         );
@@ -538,7 +541,10 @@ export class BackupService {
     onStage: (stage: CaptureStage) => void,
     kind: BackupKind,
     deadline: number,
+    onGitCheck: GitDiagnostics['observe'],
   ): Promise<void> {
+    // A queued pre-update request can predate the preceding run’s estimate.
+    this.alerts.beginCapture();
     await this.resumeReplacement();
     // Before the database is read, so the snapshot holds the escrow of the current key.
     await this.escrowSafeKey();
@@ -553,6 +559,7 @@ export class BackupService {
       {
         deadline,
         onStage,
+        onGitCheck,
         onCompact: (progress) => {
           this.compact = { generation: current.keyGeneration, progress };
         },
@@ -605,6 +612,7 @@ export class BackupService {
     // Reported as capturing from the request on, also while it waits for a scheduled run.
     const startedAt = Date.now();
     let stage: CaptureStage = 'waiting';
+    const git = new GitDiagnostics();
     this.preUpdateStarted = startedAt;
     try {
       // No await between the last check of `active` and `run`, which claims it.
@@ -624,9 +632,10 @@ export class BackupService {
             },
             'pre-update',
             deadline,
+            git.observe,
           );
         } catch (error) {
-          const failure = recordFailure('pre-update', startedAt, error, stage, combined);
+          const failure = recordFailure('pre-update', startedAt, error, stage, combined, git);
           const pending =
             failure.reason === 'incomplete'
               ? this.state.update((current) => ({
@@ -639,7 +648,9 @@ export class BackupService {
                 }))
               : this.configured();
           await pending
-            .then((current) => this.state.saveAttempt(current, { startedAt, failure }))
+            .then((current) =>
+              this.state.saveAttempt(current, { startedAt, failure, ...git.details() }),
+            )
             .catch(this.options.onError);
           throw new PreUpdateFailure(failure, error);
         } finally {
@@ -659,7 +670,7 @@ export class BackupService {
             },
           }));
           await this.state
-            .saveAttempt(finished, { startedAt, failure: null })
+            .saveAttempt(finished, { startedAt, failure: null, ...git.details() })
             .catch(this.options.onError);
           // Retention keeps the last two pre-update snapshots.
           if (!finished.schedule.paused) await this.maintain();
@@ -777,20 +788,25 @@ export class BackupService {
     keyGeneration?: number;
     /** The current recovery key only ever travelled sealed (ADR 0041). */
     sealedKey?: boolean;
-    lastProbe?: BackupState['lastProbe'];
+    lastProbe?: Awaited<ReturnType<BackupStateStore['probeDetails']>>;
     probe?: ProbeJob | null;
     secretsKey?: SafeKeyEscrowStatus;
     /** Verity Backup; absent while the subscription does not include it. */
     remote?: RemoteStatus;
     alerts: string[];
   }> {
-    const capacity = await manualCapacity(this.destination, this.sharedDisk, this.alerts);
     // Keep an overlapping run visible for this poll if it finishes while reading
     // state. The next idle poll will read its committed schedule and diagnostics.
     const observedStart = this.scheduler.startedAt ?? this.preUpdateStarted;
     const current = await this.state.load();
     const attempt =
       current && observedStart === null ? await this.state.loadAttempt(current) : undefined;
+    const capacity = await manualCapacity(
+      this.destination,
+      this.sharedDisk,
+      this.alerts,
+      Math.max(observedStart ?? 0, attempt?.startedAt ?? 0, current?.schedule.lastAttempt ?? 0),
+    );
     // The escrow's records must not take the whole backup status down with them.
     const secretsKey = current
       ? await this.options.safeKeyEscrow
@@ -831,7 +847,7 @@ export class BackupService {
           capturing: startedAt !== null,
           keyGeneration: current.keyGeneration,
           sealedKey: await this.sealedKey.covers(current),
-          lastProbe: current.lastProbe,
+          lastProbe: await this.state.probeDetails(current),
           probe: this.probes?.status() ?? null,
           alerts: [
             ...backupScheduleAlerts(
@@ -906,7 +922,11 @@ export class BackupService {
     }
     if (present) {
       try {
-        const required = this.alerts.requiredBytes();
+        const required = this.alerts.currentEstimate(
+          Math.max(attempt?.startedAt ?? 0, current.schedule.lastAttempt ?? 0),
+        )
+          ? this.alerts.requiredBytes()
+          : 0n;
         const capacity = await this.destination.assertWritable(required);
         if (
           capacity.nearlyFull ||

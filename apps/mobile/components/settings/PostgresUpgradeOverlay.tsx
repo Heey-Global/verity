@@ -11,6 +11,7 @@ import {
   type UpgradeProgress,
   type VerityClient,
 } from '@verity/mobile';
+import { router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
 import { DOCS_BASE_URL } from '@verity/events';
@@ -366,6 +367,15 @@ function BackupFailedView({
                 {issue.title}
               </Text>
               <Text style={styles.lead}>{issue.message}</Text>
+              <Button
+                label="View backup details"
+                variant="text"
+                size="compact"
+                onPress={() => {
+                  onCancel();
+                  router.push('/settings/backup');
+                }}
+              />
             </View>
           ) : null}
         </View>

@@ -434,7 +434,7 @@ export async function buildCheckoutReport(
           rankedBytes.linked = (rankedBytes.linked ?? 0) + object.linkedBytes;
         }
       }
-      if (owner === 'unknown' && !conflict)
+      if (owner === 'unknown' && !conflict && !result.ambiguous.has(checkout))
         candidates?.push({ root: path, path: checkout, project: key, id: hash(...segments) });
       report.entries.push({
         rankedBytes,
@@ -448,7 +448,7 @@ export async function buildCheckoutReport(
           ? null
           : result.registrations.has(checkout)
             ? true
-            : result.incomplete
+            : result.incomplete || result.ambiguous.has(checkout)
               ? null
               : false,
         locked: result.registrations.get(checkout) ?? null,
@@ -488,6 +488,21 @@ export function checkoutDiagnostics(db: Kysely<Database>, root: string | undefin
     }
     return cached;
   };
+}
+
+/** One checkout. Its transaction is idle meanwhile, and PostgreSQL ends that after 60 s. */
+const ITEM_MS = 30_000;
+const PAGE_MS = 8000;
+
+/**
+ * Whether the report can rule out an owner for this project's checkouts. Gaps in
+ * other projects do not matter: claims are read for all projects at once.
+ */
+function settled(report: Report, project: string): boolean {
+  return (
+    report.claimsIncomplete === false &&
+    report.projects.find((p) => p.project === digest(project))?.incomplete === false
+  );
 }
 
 export function createCheckoutReview(
@@ -537,11 +552,15 @@ export function createCheckoutReview(
         .filter((e) => e.project === digest(project) && e.owner === 'unknown')
         .sort((a, b) => a.checkout.localeCompare(b.checkout));
       const selected = unknown.slice(offset, offset + 5);
-      const signal = AbortSignal.timeout(8000);
+      const pageEnds = Date.now() + PAGE_MS;
       const items: Array<
         Awaited<ReturnType<typeof reviewItem>> & { modifiedAt: number | null; ageMs: number | null }
       > = [];
       for (const entry of selected) {
+        // A large checkout may use up the page. The rest follows on the next one,
+        // instead of being reported as uncheckable for lack of time.
+        if (items.length && Date.now() >= pageEnds) break;
+        const signal = AbortSignal.timeout(ITEM_MS);
         const c = candidates.find((v) => v.project === project && v.id === entry.checkout);
         const fallback = {
           id: entry.checkout,
@@ -554,7 +573,7 @@ export function createCheckoutReview(
           fingerprint: null,
         };
         const item =
-          !c || entry.conflict || report.incomplete || signal.aborted
+          !c || entry.conflict || !settled(report, project) || signal.aborted
             ? fallback
             : await db
                 .transaction()
@@ -576,7 +595,7 @@ export function createCheckoutReview(
                     project,
                   );
                   if (
-                    fresh.incomplete ||
+                    !settled(fresh, project) ||
                     signal.aborted ||
                     !current.some(
                       (v) => v.id === c.id && v.path === c.path && v.project === project,
@@ -605,7 +624,7 @@ export function createCheckoutReview(
       });
       return {
         observedAt: report.observedAt,
-        incomplete: report.incomplete,
+        incomplete: !settled(report, project),
         total: unknown.length,
         nextOffset: offset + items.length < unknown.length ? offset + items.length : null,
         items,
@@ -624,7 +643,7 @@ export function createCheckoutReview(
     const selection = receipts.take(request);
     const results = [];
     for (const item of selection.entries) {
-      const retire = (signal = AbortSignal.timeout(8000)) =>
+      const retire = (signal = AbortSignal.timeout(ITEM_MS)) =>
         db
           .transaction()
           .execute(async (tx) => {
@@ -642,7 +661,9 @@ export function createCheckoutReview(
               const matches = paths.filter(
                 (c) => c.id === item.id && c.project === request.projectId,
               );
-              return !report.incomplete && matches.length === 1 ? matches[0] : undefined;
+              return settled(report, request.projectId) && matches.length === 1
+                ? matches[0]
+                : undefined;
             };
             const c = await lookup();
             if (!c || signal.aborted) return false;
@@ -652,8 +673,6 @@ export function createCheckoutReview(
               tx,
             );
             if (!locked.rows[0]?.locked || (await lookup())?.path !== c.path) return false;
-            const fresh = await inspectCandidate(c, remote, signal);
-            if (fresh.group !== 'pushed' || fresh.fingerprint !== item.fingerprint) return false;
             await authorize();
             if (signal.aborted || Date.now() >= selection.expires) return false;
             const final = await inspectCandidate(c, remote, signal);

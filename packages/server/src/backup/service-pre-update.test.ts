@@ -110,6 +110,7 @@ it('waits for a scheduled capture instead of failing beside it', async () => {
   captureCompactInstallation.mockImplementationOnce(async (input) => {
     order.push(`start:${input.kind}`);
     await new Promise<void>((resolve) => (release = resolve));
+    await input.onEstimate?.(123n);
     order.push(`end:${input.kind}`);
     return undefined as never;
   });
@@ -126,6 +127,7 @@ it('waits for a scheduled capture instead of failing beside it', async () => {
   release();
   await scheduled;
   await preUpdate;
+  expect((await backup.status()).manual?.estimate).toMatchObject({ bytes: '123', stale: true });
   expect(captureCompactInstallation.mock.calls.map((call) => call[1].sequence)).toEqual([1, 2]);
   expect(order).toEqual(['start:scheduled', 'end:scheduled', 'start:pre-update']);
 });
@@ -259,4 +261,35 @@ it('blocks updates on partial publication and surfaces the separately saved diag
   captureCompactInstallation.mockResolvedValue(undefined as never);
   await backup.capturePreUpdate();
   expect((await backup.status()).alerts).not.toContain('incomplete-backup');
+});
+
+it('records scoped Git issues without project references in logs or upgrade diagnostics', async () => {
+  const backup = await configuredService();
+  const projectRef = randomUUID();
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  captureCompactInstallation.mockImplementationOnce(async (input) => {
+    input.onGitCheck?.(projectRef, 'timeout', true);
+    throw new IncompleteBackupError(2);
+  });
+  await expect(backup.capturePreUpdate()).rejects.toMatchObject({
+    diagnostic: { reason: 'incomplete', gitReason: 'timeout' },
+  });
+  const status = await backup.status();
+  expect(status.attempt?.gitChecks).toEqual([
+    { projectRef, reason: 'timeout', outputTruncated: true },
+  ]);
+  expect(status.lastSuccess).toBeNull();
+  const logged = JSON.stringify(log.mock.calls);
+  expect(logged).toContain('gitOutputTruncated');
+  expect(logged).toContain('timeout');
+  expect(logged).not.toContain(projectRef);
+  captureCompactInstallation.mockImplementationOnce(async (input) => {
+    input.onGitCheck?.(projectRef, 'ok', true);
+    return undefined as never;
+  });
+  await backup.capturePreUpdate();
+  expect((await backup.status()).attempt).toMatchObject({
+    failure: null,
+    gitChecks: [{ projectRef, reason: 'ok', outputTruncated: true }],
+  });
 });
