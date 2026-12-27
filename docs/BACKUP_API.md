@@ -52,7 +52,7 @@ The server continues after disconnect. Poll status for the outcome.
 `estimate` can each be null. `estimate.at` dates the last measurement in Unix
 milliseconds. Optional `estimate.stale` flags a measurement from a prior
 process, before the latest attempt or more than 24 hours old. Only the
-reserve counts while the estimate is stale. Otherwise `insufficient` warns
+reserve counts while the estimate is stale. Optional `manual.nearlyFull` independently flags a current reading below 10% free. Otherwise `insufficient` warns
 when the estimate plus reserve would exceed
 free space. The reserve is 64 MiB, on the server's own disk also a twentieth of
 it, at most 10 GiB. Only a known reserve shortfall sets `blocked` and rejects a

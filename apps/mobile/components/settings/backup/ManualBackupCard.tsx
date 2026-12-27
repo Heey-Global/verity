@@ -157,9 +157,7 @@ export function ManualBackupCard({
     !busy && accepted != null && !done && (!attempt || attempt.startedAt !== accepted.startedAt);
   const partial = attempt?.failure?.reason === 'incomplete';
   const outdated = outdatedEstimate(status);
-  const low =
-    manual.blocked ||
-    (manual.insufficient && !outdated && (!failure || attempt?.failure?.reason === 'space'));
+  const low = manual.blocked || manual.nearlyFull || (manual.insufficient && !outdated);
   const heading = failure
     ? status.alerts.includes('consecutive-failures')
       ? 'Backups keep failing'
@@ -222,7 +220,9 @@ export function ManualBackupCard({
         <Text variant="bodySmall" tone="muted">
           {manual.blocked
             ? 'Free space at the backup destination before trying again.'
-            : 'Free space at the destination to leave room for the backup.'}
+            : manual.nearlyFull
+              ? 'Less than 10% of the backup disk is free.'
+              : 'Free space at the destination to leave room for the backup.'}
         </Text>
       ) : null}
       <Text variant="bodySmall" tone="muted">

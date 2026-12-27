@@ -7,7 +7,11 @@ const gib = 1024n ** 3n;
 const check = (availableBytes: bigint, shared: boolean | null, estimate = 0n, fresh = true) =>
   manualCapacity(
     {
-      capacity: async () => ({ availableBytes, totalBytes: 100n * gib, nearlyFull: false }),
+      capacity: async () => ({
+        availableBytes,
+        totalBytes: 100n * gib,
+        nearlyFull: availableBytes < 10n * gib,
+      }),
     } as unknown as BackupDestination,
     shared,
     {
@@ -33,5 +37,6 @@ it('displays a stale estimate without using it for a space warning', async () =>
     blocked: false,
     insufficient: false,
     estimate: { stale: true },
+    nearlyFull: true,
   });
 });

@@ -63,6 +63,7 @@ const manualBackupSchema = z.object({
   nextAttemptAt: timestamp.nullable(),
   availableBytes: byteCount.nullable(),
   estimate: z.object({ bytes: byteCount, at: timestamp, stale: z.boolean().optional() }).nullable(),
+  nearlyFull: z.boolean().optional(),
   insufficient: z.boolean(),
   blocked: z.boolean(),
   sameDisk: z.boolean().nullable(),

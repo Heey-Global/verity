@@ -444,7 +444,10 @@ function BackupStatusView({
             return false;
           if (
             code === 'insufficient-space' &&
-            (status.manual?.blocked || status.manual?.insufficient || outdatedEstimate(status))
+            (status.manual?.blocked ||
+              status.manual?.nearlyFull ||
+              status.manual?.insufficient ||
+              (outdatedEstimate(status) && status.manual?.nearlyFull === false))
           )
             return false;
           return (

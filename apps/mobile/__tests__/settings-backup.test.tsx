@@ -526,6 +526,7 @@ describe('one-time backup', () => {
       estimate: { at: Date.now() - HOUR, bytes: '28000000000' },
       blocked: false,
       insufficient: false,
+      nearlyFull: false,
       sameDisk: true,
     };
   }
@@ -574,6 +575,35 @@ describe('one-time backup', () => {
     await act(async () => refocus());
     expect(screen.queryByText(/Atlas|private data/)).toBeNull();
   });
+
+  it.each([true, false])(
+    'keeps current disk warnings separate from a Git failure (stale: %s)',
+    async (stale) => {
+      const data = manual();
+      backupClient({
+        getBackupStatus: jest.fn().mockResolvedValue(
+          configured({
+            attempt: {
+              startedAt: Date.now() - 2 * HOUR,
+              failure: { stage: 'git', reason: 'incomplete', gitReason: 'timeout' },
+            },
+            alerts: ['insufficient-space'],
+            manual: {
+              ...data,
+              estimate: { ...data.estimate, stale },
+              nearlyFull: stale,
+              insufficient: !stale,
+            },
+          }),
+        ),
+      });
+      await render(<BackupScreen />);
+      expect(await screen.findByText('Git check timed out')).toBeOnTheScreen();
+      expect(
+        screen.getByText(stale ? /Less than 10%/ : /Free space at the destination/),
+      ).toBeOnTheScreen();
+    },
+  );
 
   it('shows truncated output separately from a successful Git check', async () => {
     const projectRef = '2a0a23ca-c177-4e16-bc31-26164ee2958f';

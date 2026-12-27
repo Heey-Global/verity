@@ -53,6 +53,7 @@ export async function manualCapacity(
   return {
     availableBytes: capacity?.availableBytes.toString() ?? null,
     estimate: at === null ? null : { bytes: bytes.toString(), at, stale },
+    nearlyFull: capacity?.nearlyFull ?? false,
     insufficient: !!capacity && capacity.availableBytes < (stale ? 0n : bytes) + reserve,
     blocked: !!capacity && capacity.availableBytes < reserve,
     sameDisk,
