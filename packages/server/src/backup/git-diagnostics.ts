@@ -50,6 +50,6 @@ export class GitDiagnostics {
     return this.firstFailure ? { gitReason: this.firstFailure } : {};
   }
   log() {
-    return this.truncated ? { gitOutputTruncated: true } : {};
+    return { ...this.failure(), ...(this.truncated ? { gitOutputTruncated: true } : {}) };
   }
 }

@@ -605,6 +605,20 @@ describe('one-time backup', () => {
     },
   );
 
+  it('retains the disk alert when current capacity is unknown', async () => {
+    const data = manual();
+    backupClient({
+      getBackupStatus: jest.fn().mockResolvedValue(
+        configured({
+          alerts: ['insufficient-space'],
+          manual: { ...data, estimate: { ...data.estimate, stale: true }, availableBytes: null },
+        }),
+      ),
+    });
+    await render(<BackupScreen />);
+    expect(await screen.findByText('Not enough space')).toBeOnTheScreen();
+  });
+
   it('shows truncated output separately from a successful Git check', async () => {
     const projectRef = '2a0a23ca-c177-4e16-bc31-26164ee2958f';
     const data = manual();

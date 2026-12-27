@@ -279,6 +279,8 @@ async function captureInRun(
           issues.source(gitPath, error.original);
           continue;
         }
+        if (copy.check)
+          options.onGitCheck?.(project.id, copy.check.reason, copy.check.outputTruncated);
         if (!output)
           for await (const entry of captureTree(copy.directory, {
             signal,
@@ -327,10 +329,14 @@ async function captureInRun(
           issues.source(git.path, error.original);
           break;
         }
+        if (git.copy.check)
+          options.onGitCheck?.(
+            git.projectId,
+            git.copy.check.reason,
+            git.copy.check.outputTruncated,
+          );
         await rm(old.directory, { recursive: true, force: true });
       }
-      if (git.copy.check)
-        options.onGitCheck?.(git.projectId, git.copy.check.reason, git.copy.check.outputTruncated);
       if (output && git.copy.status !== 'validated')
         issues.add(git.path, git.copy.status === 'unstable' ? 'unstable' : 'invalid-git');
       metadata.git.push({

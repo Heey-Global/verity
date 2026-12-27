@@ -58,14 +58,17 @@ it.each([
         stderr: new PassThrough(),
         kill: vi.fn(() => true),
       });
-      const ready = Promise.withResolvers<void>();
+      let started!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        started = resolve;
+      });
       fake.spawn.mockImplementationOnce(() => {
-        ready.resolve();
+        started();
         return child;
       });
       const report = vi.fn();
       const result = runBackupGit(root, root, command, undefined, [], undefined, report);
-      await ready.promise;
+      await ready;
       child.stdout.write(Buffer.alloc(1024 * 1024));
       child.stderr.write('extra');
       await vi.advanceTimersByTimeAsync(delay);
