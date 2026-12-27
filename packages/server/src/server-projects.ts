@@ -110,6 +110,10 @@ export interface InstalledProjects {
   ensureVerityControlProject: () => Promise<ProjectRecord>;
 }
 
+/** The host service did not answer: a cause the reader can act on, unlike an internal error. */
+const networkProtectionDown = (error: unknown): error is ProvisioningError =>
+  error instanceof ProvisioningError && error.cause instanceof ProjectEgressUnavailableError;
+
 /**
  * Project routes: the collection, details, lifecycle and deletion, GitHub
  * linking and repositories, and Verity Control's project.
@@ -1032,6 +1036,7 @@ export function installProjects(
             project: presentProject(awake, null, UNKNOWN_SANDBOX_UPDATE, null),
           };
         } catch (error) {
+          if (networkProtectionDown(error)) return { code: 409, error: error.message };
           // A row left in `waking` without a wake in flight (after a restart) stays a conflict.
           if (project.state === 'waking' && error instanceof ProvisioningError)
             return { code: 409, error: `project ${id} is ${project.state}` };
@@ -1050,12 +1055,7 @@ export function installProjects(
         };
       } catch (error) {
         request.log.error({ err: error, projectId: id }, 'verity: project wake failed');
-        // The reader can act on this cause, unlike on an internal error.
-        if (
-          error instanceof ProvisioningError &&
-          error.cause instanceof ProjectEgressUnavailableError
-        )
-          return { code: 409, error: error.message };
+        if (networkProtectionDown(error)) return { code: 409, error: error.message };
         throw error;
       }
     },

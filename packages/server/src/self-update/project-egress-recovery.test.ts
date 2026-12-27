@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ContainerSpec, DockerClient } from '../docker.js';
 import { sealDeploymentSpec, type ServerDeploymentSpec } from './deployment-spec.js';
 import { runHostRenewalJob } from './host-runtime-renewal.js';
+import { withUpdateJournalLease } from './update-journal.js';
 import { initializeManagedDeployment, PROJECT_EGRESS_MOUNTS } from './managed-deployment.js';
 import {
   newProjectEgressRecoveryState,
@@ -188,4 +189,35 @@ it('never rolls an update back for a service nobody switched on', async () => {
   // off that would have blocked every update of the host.
   for (const reason of ['mandatory_inventory_incomplete', 'socket_missing', 'controller_failed'])
     expect(await verify(reason, { required: false }), reason).toBe('not-required');
+});
+
+it('leaves the update slot free while it only watches', async () => {
+  const body: Omit<ServerDeploymentSpec, 'checksum'> & { checksum?: string } = { ...spec() };
+  delete body.checksum;
+  await initializeManagedDeployment({ root, deploymentId: 'test', spec: body });
+  const docker = daemon({ 'egress-recovery': '{"version":1,"outcome":"started"}' });
+  let slotFree: boolean | undefined;
+  const tryLease = async () => {
+    slotFree = await withUpdateJournalLease(root, async () => true).catch(() => false);
+  };
+  docker.containerLogs.mockImplementation(async (id: string) => {
+    if (id !== 'egress-status-probe') return '{"version":1,"outcome":"started"}';
+    await tryLease();
+    return hostStatus('controller_failed');
+  });
+  const state = newProjectEgressRecoveryState();
+  expect(await recoverProjectEgressController({ docker, managedRoot: root, state })).toBe(
+    'observing',
+  );
+  expect(slotFree).toBe(true);
+  // The start itself still excludes an update.
+  vi.mocked(runHostRenewalJob).mockImplementation(async (_docker, job) => {
+    const role = String(job.labels?.['verity.managed-role']);
+    if (role === 'egress-recovery') await tryLease();
+    return role;
+  });
+  expect(await recoverProjectEgressController({ docker, managedRoot: root, state })).toBe(
+    'started',
+  );
+  expect(slotFree).toBe(false);
 });

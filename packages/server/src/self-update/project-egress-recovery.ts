@@ -63,43 +63,58 @@ export async function recoverProjectEgressController(options: {
   now?: () => number;
 }): Promise<ProjectEgressRecoveryOutcome> {
   const { docker, state } = options;
+  // Watching takes no lease: an update request arriving meanwhile would be refused as
+  // if another operation were running.
+  const target = await recoverableDeployment(options);
+  if (typeof target === 'string') return target;
+  const reason = await readHostEgressReason(docker, target.image, target.deploymentId);
+  if (reason === 'busy') return 'probe-busy';
+  if (reason !== 'controller_failed') {
+    Object.assign(state, newProjectEgressRecoveryState());
+    return 'serving';
+  }
+  if (!state.seen) {
+    state.seen = true;
+    return 'observing';
+  }
+  const now = (options.now ?? Date.now)();
+  const wait = Math.min(FIRST_RETRY_MS * 2 ** Math.max(0, state.attempts - 1), MAX_RETRY_MS);
+  // A clock that moved backwards must not defer recovery indefinitely.
+  if (
+    state.lastAttemptAt !== undefined &&
+    now >= state.lastAttemptAt &&
+    now - state.lastAttemptAt < wait
+  )
+    return 'deferred';
   return withUpdateJournalLease(options.managedRoot, async () => {
-    const deployment = await readManagedDeployment(options.managedRoot);
-    if (!deployment.managed) return 'not-managed';
-    const journal = await readUpdateJournal(options.managedRoot);
-    // A failed or rolled-back operation has ended; its host may be what needs this.
-    if (journal !== null && !['completed', 'failed', 'rolled-back'].includes(journal.phase))
-      return 'operation-pending';
-    const { image, deploymentId } = deployment.spec;
-    if (
-      !official.test(image) ||
-      !hasProjectEgressMounts(deployment.spec) ||
-      (await docker.inspectImageLabels?.(image))?.[PROJECT_EGRESS_VERIFICATION_LABEL] !== '1'
-    )
-      return 'not-managed';
-    const reason = await readHostEgressReason(docker, image, deploymentId);
-    if (reason === 'busy') return 'probe-busy';
-    if (reason !== 'controller_failed') {
-      Object.assign(state, newProjectEgressRecoveryState());
-      return 'serving';
-    }
-    if (!state.seen) {
-      state.seen = true;
-      return 'observing';
-    }
-    const now = (options.now ?? Date.now)();
-    const wait = Math.min(FIRST_RETRY_MS * 2 ** Math.max(0, state.attempts - 1), MAX_RETRY_MS);
-    // A clock that moved backwards must not defer recovery indefinitely.
-    if (
-      state.lastAttemptAt !== undefined &&
-      now >= state.lastAttemptAt &&
-      now - state.lastAttemptAt < wait
-    )
-      return 'deferred';
+    // An update accepted since the check owns the controller now.
+    const current = await recoverableDeployment(options);
+    if (typeof current === 'string') return current;
+    if (current.image !== target.image) return 'operation-pending';
     state.lastAttemptAt = now;
     state.attempts++;
-    return startController(docker, image, deploymentId);
+    return startController(docker, current.image, current.deploymentId);
   });
+}
+
+async function recoverableDeployment(options: {
+  docker: DriftDocker;
+  managedRoot: string;
+}): Promise<{ image: string; deploymentId: string } | 'not-managed' | 'operation-pending'> {
+  const deployment = await readManagedDeployment(options.managedRoot);
+  if (!deployment.managed) return 'not-managed';
+  const journal = await readUpdateJournal(options.managedRoot);
+  // A failed or rolled-back operation has ended; its host may be what needs this.
+  if (journal !== null && !['completed', 'failed', 'rolled-back'].includes(journal.phase))
+    return 'operation-pending';
+  const { image, deploymentId } = deployment.spec;
+  if (
+    !official.test(image) ||
+    !hasProjectEgressMounts(deployment.spec) ||
+    (await options.docker.inspectImageLabels?.(image))?.[PROJECT_EGRESS_VERIFICATION_LABEL] !== '1'
+  )
+    return 'not-managed';
+  return { image, deploymentId };
 }
 
 async function startController(
