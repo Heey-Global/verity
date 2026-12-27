@@ -353,7 +353,7 @@ export async function buildCheckoutReport(
     [...claims.keys()]
       .filter((path) => dirname(path) === join(clone, '.verity-sessions'))
       .map((path) => basename(path))
-      .filter((name) => /-[a-f0-9]{8}$/.test(name));
+      .filter((name) => /-[a-f0-9]{8,64}$/.test(name));
   const budget = { remaining: 1024, deadline: Date.now() + 1500, incomplete: false };
   // Always build global claims and detect shared roots. Only enumerate
   // unrelated filesystems for the installation-wide inventory.

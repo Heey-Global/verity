@@ -108,8 +108,12 @@ function CheckoutCleanupView({ client }: { client: VerityClient }) {
   };
 
   return (
-    <SettingsScaffold title="Leftover session files" detail onRetry={load}>
-      {problem ? <Text tone="muted">{problem}</Text> : null}
+    <SettingsScaffold
+      title="Leftover session files"
+      detail
+      state={{ error: problem, saving }}
+      onRetry={load}
+    >
       {status ? (
         <>
           <SettingsGroup

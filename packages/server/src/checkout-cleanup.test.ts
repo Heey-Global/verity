@@ -362,15 +362,19 @@ it('leaves live sessions, their extra worktrees and other projects alone', async
   const session = checkout('agent-topic-12345678');
   const extra = checkout('agent-topic-12345678-ci-lock');
   await ctx.store.reserveCheckout(session, 's', 'p');
+  // Moved and converted sessions carry their whole identifier.
+  const moved = `move-${'ab'.repeat(32)}`;
+  await ctx.store.reserveCheckout(join(root, '.verity-sessions', moved), 'm', 'p');
+  const movedExtra = checkout(`${moved}-probe`);
   const foreign = checkout('agent-b', other);
   writeFileSync(join(foreign, 'file'), 'unsaved');
   await mode('remove');
   expect(await pass()).toMatchObject({ removed: 0 });
-  for (const path of [session, extra, foreign]) expect(existsSync(path)).toBe(true);
+  for (const path of [session, extra, movedExtra, foreign]) expect(existsSync(path)).toBe(true);
   // Without its session the extra worktree follows the same rules as any other.
   await ctx.db.deleteFrom('checkout_reservations').execute();
   offset += 2 * 24 * 60 * 60_000;
-  expect(await pass()).toMatchObject({ removed: 2 });
+  expect(await pass()).toMatchObject({ removed: 3 });
   expect(existsSync(extra)).toBe(false);
   expect(existsSync(foreign)).toBe(true);
 });
