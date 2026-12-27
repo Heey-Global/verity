@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.103.9](https://github.com/Heey-Global/verity/compare/mobile-v1.103.8...mobile-v1.103.9) (2026-12-27)
+
+
+### Bug Fixes
+
+* **session:** keep the progress bar on the branch in progress and recover Merge quickly ([#3776](https://github.com/Heey-Global/verity/issues/3776)) ([4065f19](https://github.com/Heey-Global/verity/commit/4065f19ac86a4a9613569e3c5ab6a7ec13b94498))
+
 ## [1.103.8](https://github.com/Heey-Global/verity/compare/mobile-v1.103.7...mobile-v1.103.8) (2026-12-27)
 
 
