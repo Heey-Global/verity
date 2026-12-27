@@ -73,7 +73,11 @@ async function removeEntry(
 }
 
 /** @returns whether nothing is left to delete. */
-async function purge(recovery: string, projectIds: string[]): Promise<boolean> {
+async function purge(
+  recovery: string,
+  projectIds: string[],
+  signal?: AbortSignal,
+): Promise<boolean> {
   const list = join(recovery, PURGE_LIST);
   // The registration moves last. Before that, startup may still put this back.
   for (const path of [list, join(recovery, 'admin')])
@@ -91,6 +95,7 @@ async function purge(recovery: string, projectIds: string[]): Promise<boolean> {
     try {
       // A capture walks these folders too, and the barrier is shared by all
       // projects: hold it briefly, however large the folder is.
+      do signal?.throwIfAborted();
       while (!(await backupLifecycle.mutate(projectIds, () => purgeListed(recovery, listed))));
     } catch {
       // Retried on the next run, without holding up the entries after it.
@@ -126,6 +131,7 @@ async function purgeListed(recovery: string, listed: string): Promise<boolean> {
 export async function purgeRetired(
   cloneRoot: string,
   clones: ReadonlyMap<string, string[]>,
+  signal?: AbortSignal,
 ): Promise<number> {
   let unfinished = 0;
   for (const [clone, projectIds] of clones) {
@@ -140,7 +146,7 @@ export async function purgeRetired(
       try {
         const recovery = await openBackupPath(cloneRoot, `${sessions}/${name}`, true);
         try {
-          if (!(await purge(`/proc/self/fd/${recovery.fd}/.`, projectIds))) unfinished++;
+          if (!(await purge(`/proc/self/fd/${recovery.fd}/.`, projectIds, signal))) unfinished++;
         } finally {
           await recovery.close();
         }
@@ -156,12 +162,18 @@ export async function purgeRetired(
  * Delete a whole recovery copy in short slices. The registration goes last: a
  * copy without one looks like an interrupted retirement to the next start.
  */
-export async function deleteCopy(cloneRoot: string, path: string, projectId: string) {
+export async function deleteCopy(
+  cloneRoot: string,
+  path: string,
+  projectId: string,
+  signal: AbortSignal,
+) {
   const recovery = await openBackupPath(cloneRoot, path, true).catch(gone);
   if (!recovery) return;
   try {
     const names = await readdir(`/proc/self/fd/${recovery.fd}`);
     for (const name of [...names.filter((n) => n !== 'admin'), 'admin'])
+      do signal.throwIfAborted();
       while (
         !(await backupLifecycle.mutate([projectId], () =>
           removeEntry(recovery, name, Date.now() + PURGE_SLICE_MS),

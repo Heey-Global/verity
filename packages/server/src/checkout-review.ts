@@ -103,20 +103,40 @@ async function insignificant(root: string, name: string): Promise<boolean> {
   return true;
 }
 
-/** Regenerable folders are deleted unseen, so a clone or worktree inside one keeps the checkout. */
-export async function assertNoNestedRepository(paths: Iterable<string>, signal: AbortSignal) {
+/**
+ * Look through folders that are deleted without reading their files. A clone or
+ * worktree inside one holds work of its own and is refused.
+ *
+ * @returns when anything in them last changed.
+ */
+export async function inspectRegenerable(
+  paths: Iterable<string>,
+  signal: AbortSignal,
+): Promise<number> {
   let remaining = 50_000;
+  let changedAt = 0;
   const pending = [...paths];
   for (let path = pending.pop(); path !== undefined; path = pending.pop()) {
-    // Packages are installed without their history.
-    if (basename(path) === 'node_modules' || !(await lstat(path)).isDirectory()) continue;
+    const folder = await lstat(path);
+    changedAt = Math.max(changedAt, folder.mtimeMs, folder.ctimeMs);
+    if (!folder.isDirectory()) continue;
+    // Packages come without their history, and an install replaces them whole.
+    // Tools keep caches next to them, in folders that start with a dot.
+    const packages = basename(path) === 'node_modules';
     for await (const entry of await opendir(path)) {
       signal.throwIfAborted();
       if (--remaining < 0) throw new Error('Directory budget');
       if (entry.name === '.git') throw new Error('Nested repository');
-      if (entry.isDirectory()) pending.push(join(path, entry.name));
+      const child = join(path, entry.name);
+      if (entry.isDirectory() && (!packages || entry.name.startsWith('.'))) {
+        pending.push(child);
+        continue;
+      }
+      const stat = await lstat(child);
+      changedAt = Math.max(changedAt, stat.mtimeMs, stat.ctimeMs);
     }
   }
+  return changedAt;
 }
 
 export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal: AbortSignal) {
@@ -320,11 +340,13 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
     if (confirmed) {
       // Only what could be retired; local work is reported whatever lies next to it.
       serializePurgeList([...regenerable]);
-      await assertNoNestedRepository(
-        [...regenerable].map((name) => join(path, name)),
-        signal,
+      changedAt = Math.max(
+        await inspectRegenerable(
+          [...regenerable].map((name) => join(path, name)),
+          signal,
+        ),
+        await verifiedFiles(path, tree, admin, signal, sidecar, regenerable),
       );
-      changedAt = await verifiedFiles(path, tree, admin, signal, sidecar, regenerable);
       await verifyMetadata();
       if (
         (await git('rev-parse', '--verify', 'HEAD^{commit}')).trim() !== sha ||

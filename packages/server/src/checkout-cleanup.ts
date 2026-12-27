@@ -206,8 +206,7 @@ async function removeUnowned(
       copy,
       project_id: c.project,
       kind: found.kind,
-      // A leftover holds nothing but build output.
-      delete_after: new Date(Date.now() + (found.kind === 'leftover' ? 0 : COPY_MS)),
+      delete_after: new Date(Date.now() + COPY_MS),
     })
     .execute();
   try {
@@ -272,10 +271,18 @@ export async function deleteDueCopies(
     .execute();
   let deleted = 0;
   for (const row of due) {
-    if (signal.aborted) break;
-    if (!RETIRED_NAME.test(row.copy)) continue;
+    // Switching it off takes effect at once, not only from the next pass on.
+    if (signal.aborted || (await read(db)).mode !== 'remove') break;
     const relative = `${row.clone}/.verity-sessions/${row.copy}`;
     const path = join(root, relative);
+    // Looked at again tomorrow. Left in front, a few of these would hold up the rest.
+    const postpone = () =>
+      db
+        .updateTable('checkout_copies')
+        .set({ delete_after: new Date(now + DAY) })
+        .where('clone', '=', row.clone)
+        .where('copy', '=', row.copy)
+        .execute();
     const forget = () =>
       db
         .deleteFrom('checkout_copies')
@@ -296,17 +303,22 @@ export async function deleteDueCopies(
         await forget();
         continue;
       }
-      if (row.kind === 'checkout' && !(await entry('admin'))) continue;
+      // A leftover never had a registration, and nothing in it can be work.
       if (
-        (await entry('checkout')) &&
-        (await usedSince(join(path, 'checkout'), row.created_at.getTime() + 60_000))
-      )
+        !RETIRED_NAME.test(row.copy) ||
+        (row.kind === 'checkout' &&
+          (!(await entry('admin')) ||
+            ((await entry('checkout')) &&
+              (await usedSince(join(path, 'checkout'), row.created_at.getTime() + 60_000)))))
+      ) {
+        await postpone();
         continue;
-      await deleteCopy(root, relative, row.project_id);
+      }
+      await deleteCopy(root, relative, row.project_id, signal);
       await forget();
       deleted++;
     } catch {
-      // Tried again on the next pass, without holding up the copies after it.
+      if (!signal.aborted) await postpone();
     }
   }
   return deleted;
@@ -359,6 +371,7 @@ export async function cleanupPass(
     if (
       previous &&
       Date.now() - previous.checkedAt < RECHECK_MS &&
+      previous.reason !== 'backup_running' &&
       !(mode === 'remove' && previous.reason === null)
     )
       continue;
@@ -389,7 +402,7 @@ export async function cleanupPass(
   if (removed.count > before) {
     const clones = new Map<string, string[]>();
     for (const p of projects) clones.set(cloneName(p), [...(clones.get(cloneName(p)) ?? []), p.id]);
-    await purgeRetired(root, clones);
+    await purgeRetired(root, clones, stopped);
   }
   const next: Stored = {
     observedAt: Date.now(),
@@ -443,15 +456,24 @@ export function installCheckoutCleanup(
         active = undefined;
       });
   };
-  const timer = setInterval(tick, 30 * 60_000);
-  timer.unref();
+  const interval = setInterval(tick, 30 * 60_000);
+  interval.unref();
   // Startup has enough to do, and interrupted retirements are put back first.
   const first = setTimeout(tick, 10 * 60_000);
   first.unref();
   app.addHook('onClose', async () => {
-    clearInterval(timer);
+    clearInterval(interval);
     clearTimeout(first);
     stop.abort();
-    await active;
+    // A deletion stops between two slices, but may be waiting for a backup.
+    // Whatever is left over is picked up after the next start.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      active,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 5000);
+      }),
+    ]);
+    clearTimeout(timer);
   });
 }

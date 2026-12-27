@@ -290,7 +290,6 @@ it('waits for a running backup and stops as soon as it is switched off', async (
   expect(await pass()).toMatchObject({ removed: 0 });
   expect(await keptReasons()).toEqual({ backup_running: 1 });
   capture.release();
-  offset += 2 * 24 * 60 * 60_000;
   // Switched off after the verdict, so that only the last question can notice it.
   const switching = host();
   switching.published = vi.fn(async () => {
@@ -339,11 +338,55 @@ it('removes leftovers without Git only when a build recreates all of them', asyn
   const logs = make('review-logs');
   writeFileSync(join(logs, 'run.log'), 'x');
   await mode('remove');
-  expect(await pass()).toEqual({ removed: 3, deleted: 3 });
+  expect(await pass()).toEqual({ removed: 3, deleted: 0 });
   for (const path of gone) expect(existsSync(path)).toBe(false);
   expect(existsSync(join(logs, 'run.log'))).toBe(true);
   expect(await keptReasons()).toEqual({ not_regenerable: 1 });
+  expect(copies()).toHaveLength(3);
+  offset += COPY_MS + 60_000;
+  expect(await pass()).toEqual({ removed: 0, deleted: 3 });
   expect(copies()).toEqual([]);
+});
+
+it.each(['build/reports', 'node_modules/.vite/deps'])(
+  'counts a write deep inside %s as use',
+  async (folder) => {
+    offset = 0;
+    const path = join(root, '.verity-sessions', 'caches');
+    mkdirSync(join(path, folder), { recursive: true });
+    const file = join(path, folder, 'out');
+    writeFileSync(file, 'a');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    writeFileSync(file, 'b');
+    const written = statSync(file).ctimeMs;
+    const candidate = { root, path, project: 'p', id: 'a' };
+    const at = async (now: number) => (await judge(candidate, host(), live, now)).reason;
+    expect(await at(written + UNCHANGED_MS - 1)).toBe('recent');
+    expect(await at(written + UNCHANGED_MS + 1)).toBeNull();
+  },
+);
+
+it('stops deleting copies once it is switched off, and lets stuck ones wait behind', async () => {
+  const sessions = join(root, '.verity-sessions');
+  const row = { clone: 'local-review', project_id: 'p', kind: 'leftover' as const };
+  mkdirSync(join(sessions, '.retired-aaaaaa', 'checkout'), { recursive: true });
+  const due = { ...row, copy: '.retired-aaaaaa', delete_after: new Date(1) };
+  // No registration, so these are never deleted. They fill a whole selection.
+  const stuck = Array.from({ length: 20 }, (_, index) => {
+    const copy = `.retired-stuc${String(index).padStart(2, '0')}`;
+    mkdirSync(join(sessions, copy, 'checkout'), { recursive: true });
+    return { ...row, copy, kind: 'checkout' as const, delete_after: new Date(0) };
+  });
+  await ctx.db
+    .insertInto('checkout_copies')
+    .values([...stuck, due])
+    .execute();
+  await mode('off');
+  expect(await deleteDueCopies(ctx.db, dir, live)).toBe(0);
+  await mode('remove');
+  expect(await deleteDueCopies(ctx.db, dir, live)).toBe(0);
+  expect(await deleteDueCopies(ctx.db, dir, live)).toBe(1);
+  expect(copies()).toHaveLength(20);
 });
 
 it('survives a restart: records of moves that never happened go, foreign and used copies stay', async () => {
@@ -368,6 +411,7 @@ it('survives a restart: records of moves that never happened go, foreign and use
   make('.retired-inuse1', 'admin', 'checkout');
   writeFileSync(join(sessions, '.retired-inuse1', 'checkout', 'new'), 'work');
   for (const copy of ['.retired-never1', '.retired-broken', '.retired-inuse1']) await record(copy);
+  await mode('remove');
   expect(await deleteDueCopies(ctx.db, dir, live)).toBe(0);
   expect(copies().sort()).toEqual(['.retired-broken', '.retired-inuse1', '.retired-manual']);
   const left = await ctx.db.selectFrom('checkout_copies').select('copy').orderBy('copy').execute();

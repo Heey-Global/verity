@@ -3,7 +3,7 @@ import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
 import { openBackupPath } from './backup/git.js';
 import { recoveryDirectory } from './checkout-retirement.js';
-import { assertNoNestedRepository, type Candidate } from './checkout-review.js';
+import { inspectRegenerable, type Candidate } from './checkout-review.js';
 import { REGENERABLE_DIRECTORIES } from './session-storage-usage.js';
 
 const SIDECAR = '.verity-worktree.json';
@@ -60,8 +60,7 @@ export async function inspectLeftover(c: Candidate, signal: AbortSignal): Promis
       await file.close();
     }
   }
-  await assertNoNestedRepository(folders, signal);
-  return changedAt;
+  return Math.max(changedAt, await inspectRegenerable(folders, signal));
 }
 
 /** Move a leftover aside. It is checked once more where nothing can address it any longer. */

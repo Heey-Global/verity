@@ -716,7 +716,7 @@ Removal is a retirement as described above, and deletes the regenerable folders
 right away. The remaining copy is deleted after 14 days. Its commits are on the code
 host anyway, so the copy only covers a mistake in these checks: 14 days are long
 enough to notice one after an absence and short enough to return the space. A copy
-that was modified after the move is kept. Copies of manually approved removals are
+that was modified after the move is kept, and looked at again every day. Copies of manually approved removals are
 never deleted automatically. The branch always stays.
 
 ## Containers and release images
