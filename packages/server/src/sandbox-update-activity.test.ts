@@ -60,6 +60,14 @@ it('names sessions and servers with their previews and never shows an identifier
       localAccess: true,
       lastRunSecretBindings: [],
     },
+    // The same server in a second session is still one line on the page.
+    {
+      id: 'i3',
+      serverId: 'web',
+      sessionId: 'other',
+      localAccess: false,
+      lastRunSecretBindings: [],
+    },
     { id: 'i2', serverId: 'api', sessionId: 's', localAccess: false, lastRunSecretBindings: [{}] },
   ];
   const activity = await describeUpdateActivity({

@@ -79,24 +79,37 @@ export async function describeUpdateActivity(input: {
       store.managedDevServers.listInstances({ projectId: input.projectId, desired: 'running' }),
       store.listPublicPreviewShares(input.projectId),
     ]);
+    // One server can run in several sessions; the reader knows it as one.
+    const servers = new Map<string, { name: string; previews: Set<string>; approval: boolean }>();
     for (const instance of instances) {
-      const entry = await store.managedDevServers.get(instance.serverId);
-      const previews: ('local' | 'public')[] = [];
-      if (instance.localAccess) previews.push('local');
+      const known = servers.get(instance.serverId);
+      const server = known ?? {
+        name: displayName(
+          (await store.managedDevServers.get(instance.serverId))?.name,
+          'a dev server',
+        ),
+        previews: new Set<string>(),
+        approval: false,
+      };
+      servers.set(instance.serverId, server);
+      if (instance.localAccess) server.previews.add('local');
       if (shares.some((s) => s.managedInstanceId === instance.id && s.state === 'active'))
-        previews.push('public');
+        server.previews.add('public');
       // Recovery refuses a server whose secrets need a new approval, so say so first.
-      const needsApproval =
-        instance.lastRunSecretBindings.length > 0 &&
-        (await input.devServers
-          ?.view(instance.sessionId)
-          .then((views) => views.some((view) => view.id === instance.serverId && !view.approved))
-          .catch(() => false)) === true;
+      if (!server.approval && instance.lastRunSecretBindings.length > 0)
+        server.approval =
+          (await input.devServers
+            ?.view(instance.sessionId)
+            .then((views) => views.some((view) => view.id === instance.serverId && !view.approved))
+            .catch(() => false)) === true;
+    }
+    for (const server of servers.values()) {
+      const previews = (['local', 'public'] as const).filter((kind) => server.previews.has(kind));
       activity.push({
         kind: 'dev_server',
-        name: displayName(entry?.name, 'a dev server'),
+        name: server.name,
         ...(previews.length ? { previews } : {}),
-        ...(needsApproval ? { needsApproval } : {}),
+        ...(server.approval ? { needsApproval: true } : {}),
       });
     }
   }

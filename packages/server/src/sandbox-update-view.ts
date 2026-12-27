@@ -148,7 +148,7 @@ export function createSandboxUpdateView(deps: Pick<ServerDeps, 'provisioner'>) {
       ...(pending?.state === 'failed' && pending.error && !live
         ? {
             lastRepairFailure: {
-              at: new Date(pending.since).toISOString(),
+              at: new Date(pending.settledAt ?? pending.since).toISOString(),
               message: pending.error,
             },
           }
