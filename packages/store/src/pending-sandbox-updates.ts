@@ -21,11 +21,6 @@ export interface PendingSandboxUpdateRecord {
   error?: string;
 }
 
-export interface PendingSandboxUpdatesTable {
-  project_id: string;
-  value: PendingSandboxUpdateRecord;
-}
-
 export class PendingSandboxUpdateStore {
   constructor(private readonly db: Kysely<Database>) {}
   async list(): Promise<Map<string, PendingSandboxUpdateRecord>> {

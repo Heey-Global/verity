@@ -1,10 +1,15 @@
 import type { JSONColumnType } from 'kysely';
-import type { PendingSandboxUpdatesTable } from './pending-sandbox-updates.js';
+import type { PendingSandboxUpdateRecord } from './pending-sandbox-updates.js';
 import type { SandboxUpdateState } from './sandbox-update-state.js';
 
 interface SandboxUpdateStateTable {
   project_id: string;
   value: JSONColumnType<SandboxUpdateState>;
+}
+
+interface PendingSandboxUpdatesTable {
+  project_id: string;
+  value: JSONColumnType<PendingSandboxUpdateRecord>;
 }
 
 export interface SandboxDatabase {
