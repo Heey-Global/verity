@@ -37,7 +37,9 @@ export interface SpaceReport {
 export class CompactEstimate {
   private raw = 0n;
   private largest = 0n;
+  /** With a block for each file, as the private copy takes them. */
   private git = 0n;
+  private packs = 0n;
   private largestRepo = 0n;
   private gitNodes = 0n;
   private metadata = 0n;
@@ -57,6 +59,7 @@ export class CompactEstimate {
     if (bytes > this.largest) this.largest = bytes;
     if (git) {
       this.git += bytes + 4096n;
+      this.packs += bytes;
       this.gitNodes++;
     }
   }
@@ -111,16 +114,16 @@ export class CompactEstimate {
     // single rewindable stream, which is not compressed.
     const copy = (database * 3n) / 2n;
     const spool = copy > this.largest ? copy : this.largest;
-    const files = this.raw - this.git;
+    const files = this.raw - this.packs;
     const content = (files > this.referenced ? files - this.referenced : 0n) + copy;
-    const payload = content + this.git;
+    const payload = content + this.packs;
     // pack isolates base64 data records above 64 KiB, flushing any
     // preceding metadata page. Allow both pages per 47 KiB of input
     // (including JSON framing), plus small records and reference blocks.
     const pages = 2n * (payload / (47n * 1024n)) + this.metadata / (MiB / 4n) + 512n;
     const target = {
       // An encrypted object holds at least 64 KiB of content and rounds up to a block.
-      bytes: (content + this.metadata) / 2n + this.git + payload / 16n + 16n * MiB,
+      bytes: (content + this.metadata) / 2n + this.packs + payload / 16n + 16n * MiB,
       nodes: pages + pages / 4096n + 260n,
     };
     // A retry can hold the old and new freeze together, but it precedes COPY.

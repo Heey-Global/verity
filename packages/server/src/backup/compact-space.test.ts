@@ -74,6 +74,13 @@ it('counts files that Git tracks once, however many checkouts hold them', () => 
   size.reference(1000n * gib);
   expect(size.demand(0n).target.bytes).toBeLessThan(gib);
 });
+it('does not take the blocks of many small Git files for content of the checkout', () => {
+  const size = new CompactEstimate();
+  size.add(file('workspaces/a/file', gib));
+  const before = size.demand(0n).target.bytes;
+  for (let i = 0; i < 300_000; i++) size.add(file('.git/objects/x', 1n), true);
+  expect(size.demand(0n).target.bytes).toBeGreaterThan(before);
+});
 it('keeps room for the server on its own disk only', () => {
   expect(serverReserve(100n * gib)).toBe(5n * gib);
   expect(serverReserve(4000n * gib)).toBe(10n * gib);

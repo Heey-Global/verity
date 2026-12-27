@@ -33,6 +33,10 @@ function capacityOf(destination: BackupDestination) {
   pending.set(destination, work);
   return work;
 }
+/** The room a capture insists on leaving free. */
+export function captureReserve(capacity: Pick<Capacity, 'totalBytes'>, shared: boolean | null) {
+  return BACKUP_RESERVE + (shared === true ? serverReserve(capacity.totalBytes) : 0n);
+}
 export async function manualCapacity(
   destination: BackupDestination,
   shared: boolean | null,
@@ -42,10 +46,8 @@ export async function manualCapacity(
   const sameDisk = capacity ? shared : null;
   const bytes = alerts.requiredBytes();
   const at = alerts.estimateTime();
-  // The same room a capture insists on, so that a start is refused here and not after it
-  // has read everything.
-  const reserve =
-    BACKUP_RESERVE + (capacity && shared === true ? serverReserve(capacity.totalBytes) : 0n);
+  // So that a start is refused here and not after it has read everything.
+  const reserve = capacity ? captureReserve(capacity, shared) : BACKUP_RESERVE;
   return {
     availableBytes: capacity?.availableBytes.toString() ?? null,
     estimate: at === null ? null : { bytes: bytes.toString(), at },

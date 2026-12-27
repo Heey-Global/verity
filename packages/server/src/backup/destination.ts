@@ -63,9 +63,7 @@ export class BackupDestination {
     }
   }
 
-  async assertWritable(
-    estimateBytes = 0n,
-  ): Promise<{ availableBytes: bigint; nearlyFull: boolean }> {
+  async assertWritable(estimateBytes = 0n): ReturnType<BackupDestination['capacity']> {
     if (estimateBytes < 0n) throw new Error('Invalid backup space estimate');
     const capacity = await this.capacity();
     if (capacity.availableBytes < estimateBytes + BACKUP_RESERVE)
