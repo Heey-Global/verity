@@ -723,6 +723,23 @@ describe('the lane follows one branch', () => {
     expect(lane(passed)).toMatchObject({ code: 'done', review: 'done' });
   });
 
+  it('keeps the review of new work on a branch whose pull request is finished', () => {
+    const base = {
+      pullRequests: [pr({ number: 1, headRef: 'feat/first', phase: 'merged' })],
+      branch: 'feat/first',
+    };
+    const shown = (state: ProgressReview['state'], list: typeof todo | null) =>
+      sessionProgress(
+        input({ ...base, todo: list, review: review({ state, branch: 'feat/first' }) }),
+      )!;
+    expect(shown('running', null).title).toBe('Reviewing');
+    expect(shown('running', todo).title).toBe('Reviewing');
+    expect(shown('disputed', todo).title).toBe('Review dispute');
+    expect(shown('disputed', todo).pullRequest).toBeUndefined();
+    // Left open when its pull request was merged: over.
+    expect(shown('disputed', null).title).toBe('Released');
+  });
+
   it('ignores a review of another branch than the one it follows', () => {
     const own = pr({ number: 2, headRef: 'feat/first' });
     const view = sessionProgress(

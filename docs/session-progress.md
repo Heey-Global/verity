@@ -99,7 +99,7 @@ rest ("+2"), which open as a list:
    that the code host blocks, or whose status cannot be read shows "No merge
    access", "Blocked" or "Refresh" in the same place, and the line names that
    state instead of "Ready to merge". While the session is open, a status that
-   could not be read is tried again after about 15 seconds. A refused merge stays
+   could not be read is tried again within about half a minute. A refused merge stays
    visible until the pull request changes, on a line of its own under the
    title.
 4. **Review missing** — the code host would merge the pull request, but its

@@ -141,7 +141,8 @@ export function createSessionRepositoryPullRequests(
                 // (unlisted or incomplete) reads every branch as before.
                 // Recorded pull requests were read by number above, and a
                 // branch whose pull request was open at the last read is read
-                // once more, so the sweep sees it merged or closed. One opened
+                // once more, so the sweep sees it merged or closed, as is one whose
+                // status could not be read then. One opened
                 // and closed between two listings without reported activity
                 // is seen only by a viewer's read.
                 // The first background read of a repository reads every branch:
@@ -157,7 +158,9 @@ export function createSessionRepositoryPullRequests(
                     : null;
                 const wasOpen = new Set(
                   (previous.get(key) ?? []).flatMap((row) =>
-                    row.status.phase === 'open' && row.head ? [row.head] : [],
+                    (row.status.phase === 'open' || row.status.observationFailed) && row.head
+                      ? [row.head]
+                      : [],
                   ),
                 );
                 let branchReadFailure: { error: unknown } | undefined;

@@ -259,8 +259,12 @@ function followedWork<P extends ProgressPullRequest>(
   const { pullRequests, branch, branchPullRequest } = input;
   const review = input.review ?? undefined;
   const reviewed = pullRequestOf(pullRequests, review?.branch);
-  // A review ends with its pull request.
-  const openReview = isOpenReview(review) && !(reviewed && isFinished(reviewed));
+  const newWork = input.todo !== null;
+  // A review ends with its pull request, unless the branch is used again: a review
+  // running now, or one beside a new task list, belongs to the next pull request.
+  const openReview =
+    isOpenReview(review) &&
+    !(reviewed && isFinished(reviewed) && review.state !== 'running' && !newWork);
   const followed = openReview ? (review.branch ?? branch) : branch;
   const own =
     pullRequestOf(pullRequests, followed) ??
@@ -275,16 +279,19 @@ function followedWork<P extends ProgressPullRequest>(
       ? review
       : undefined;
   };
-  const newWork = input.todo !== null;
   // A finished pull request does not hold the lane once the agent works through a
-  // new task list on its branch.
-  if (own && (!isFinished(own) || !newWork)) return { pullRequest: own, review: reviewFor(own) };
+  // new task list on its branch, or that work is under review.
+  if (own && (!isFinished(own) || !(newWork || (openReview && review.branch !== undefined))))
+    return { pullRequest: own, review: reviewFor(own) };
   if (
     newWork ||
     (openReview && review.branch !== undefined) ||
     (input.branchWork === true && own === undefined)
   )
-    return { pullRequest: undefined, review: own ? undefined : reviewFor(undefined) };
+    return {
+      pullRequest: undefined,
+      review: own && !openReview ? undefined : reviewFor(undefined),
+    };
   // Without repository details a pull request belongs to the project's own one.
   const foreign = (pr: P) => (isOwn(pr) ? 0 : 1);
   const other =

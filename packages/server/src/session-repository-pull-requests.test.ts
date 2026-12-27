@@ -485,12 +485,14 @@ it('reads a branch once more after its pull request leaves the open listing', as
   let revision = 'different-commit';
   const headSha = 'remote-commit';
   let phase: PullRequestStatus['phase'] = 'open';
+  let unreadable = false;
   const status = vi.fn<ProjectPullRequestBackend['status']>(async () => ({
     number: 5,
     url: 'https://github.com/team/site/pull/5',
     title: 'Update',
     phase,
     headSha,
+    ...(unreadable ? { observationFailed: true } : {}),
     pipeline: 'success',
     mergeable: phase === 'open' ? true : null,
     checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
@@ -526,7 +528,13 @@ it('reads a branch once more after its pull request leaves the open listing', as
   ]);
   phase = 'merged';
   listed = new Set();
-  expect((await sweep())?.map((row) => row.status.phase)).toEqual(['merged']);
+  // A merged status that could not be read is no final answer: the next sweep reads it.
+  unreadable = true;
+  expect((await sweep())?.[0]?.status.observationFailed).toBe(true);
+  unreadable = false;
+  const [settled] = (await sweep()) ?? [];
+  expect(settled?.status.phase).toBe('merged');
+  expect(settled?.status.observationFailed).toBeUndefined();
   status.mockClear();
   expect(sessionPullRequestBarStatuses((await sweep()) ?? []).map((row) => row.phase)).toEqual([
     'merged',

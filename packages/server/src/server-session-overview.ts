@@ -764,7 +764,12 @@ export function createServerSessionOverview({
         if (
           sessionsBeingReaped.has(session.sessionId) ||
           (!deps.projectPullRequests &&
-            !sessionPrCache.isDue(session, true, dormancy.isDormant(session)))
+            !sessionPrCache.isDue(
+              session,
+              true,
+              dormancy.isDormant(session),
+              isSessionOpen?.(session.sessionId) === true,
+            ))
         )
           continue;
         // Near quota exhaustion background discovery yields to agents and open apps.
