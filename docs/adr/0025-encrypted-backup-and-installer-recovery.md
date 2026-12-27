@@ -471,8 +471,8 @@ snapshots separate from full recovery points, even when publication succeeded.
 Pages are compressed with zstd before they are encrypted. File content is stored
 as bytes inside a page instead of base64. A compressed page starts with the zstd
 magic, an earlier one with the brace of its first record, so readers recognise
-both and earlier snapshots stay readable. Signatures, record checks and size
-limits apply to the restored page. The size of an encrypted page reveals how well
+both and earlier snapshots stay readable. A page is authenticated before it is
+decompressed; the size limit and the record checks apply to the result. The size of an encrypted page reveals how well
 it compresses, which is accepted: whoever can see it already sees page sizes and
 cannot choose what is backed up.
 
