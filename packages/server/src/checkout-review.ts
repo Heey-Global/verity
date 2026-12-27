@@ -89,8 +89,10 @@ const PUSH_MARKERS = new Set([
 ]);
 
 /**
- * Ignored entries that hold no work although no build recreates them: a link to
- * another checkout's packages, and the push markers. They are never deleted.
+ * Entries that hold no work although no build recreates them: a link to another
+ * checkout's packages, and the push markers. They are never deleted. A sandbox
+ * ignores them through its own Git configuration, which is not read here, so
+ * they can show up as untracked too.
  */
 async function insignificant(root: string, name: string): Promise<boolean> {
   const path = join(root, name);
@@ -274,9 +276,11 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
     // What does not count as work. Only the regenerable part of it is ever deleted.
     const regenerable = new Set<string>();
     for (const line of raw.split('\0')) {
-      if (!line.startsWith('!! ')) continue;
+      const ignored = line.startsWith('!! ');
+      if (!ignored && !line.startsWith('?? ')) continue;
       const name = line.slice(3);
-      if (regenerableOutput(name) || (await insignificant(path, name))) regenerable.add(name);
+      if ((ignored && regenerableOutput(name)) || (await insignificant(path, name)))
+        regenerable.add(name);
     }
     const status = changes(
       raw
@@ -284,7 +288,7 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
         .filter((v) => {
           if (sidecar !== undefined && (v === '?? ' + metadata || v === '!! ' + metadata))
             return false;
-          return !v.startsWith('!! ') || !regenerable.has(v.slice(3));
+          return !/^(?:!!|\?\?) /.test(v) || !regenerable.has(v.slice(3));
         })
         .join('\0'),
     );
@@ -292,6 +296,21 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
     const outside = Number((await git('rev-list', '--count', 'HEAD', '--not', '--remotes')).trim());
     if (!Number.isSafeInteger(outside) || outside < 0) throw new Error('Invalid history');
     const dirty = Object.values(status).some((n) => n > 0);
+    // A branch keeps its own reflog in the clone. Without one, commits HEAD has
+    // left behind are named only here, and go with the registration.
+    if (detached && !(await absent(join(admin, 'logs', 'HEAD')))) {
+      const log = (await bounded(root, join(admin, 'logs', 'HEAD'), 1024 * 1024)).toString();
+      const visited = new Set(
+        log.match(/^[a-f0-9]{40} [a-f0-9]{40}/gm)?.flatMap((l) => l.split(' ')),
+      );
+      visited.delete('0'.repeat(40));
+      if (visited.size > 1000) throw new Error('Reflog limit');
+      const lost = await git(
+        ...['rev-list', '--count', '--ignore-missing', ...visited],
+        ...['--not', 'HEAD', '--branches', '--tags', '--remotes'],
+      );
+      if (lost.trim() !== '0') throw new Error('Unpublished commits');
+    }
     signal.throwIfAborted();
     // An unreachable host confirms nothing, and must not outlast the inspection.
     const ask = <T>(work: () => Promise<T>) =>

@@ -112,6 +112,7 @@ function refusal(error: unknown): CheckoutKeepReason {
   if (message === 'Stash present') return 'stash';
   if (message === 'Git operation in progress') return 'git_operation';
   if (message === 'Nested repository') return 'nested_repository';
+  if (message === 'Unpublished commits') return 'not_published';
   if (message === 'Not regenerable') return 'not_regenerable';
   return 'not_checkable';
 }
@@ -249,7 +250,11 @@ async function usedSince(path: string, since: number): Promise<boolean> {
       if (--remaining < 0) return true;
       const child = join(dir, entry.name);
       if (entry.isDirectory()) pending.push(child);
-      else if ((await lstat(child)).mtimeMs > since) return true;
+      else {
+        // The status change also shows files moved in with an old date.
+        const stat = await lstat(child);
+        if (Math.max(stat.mtimeMs, stat.ctimeMs) > since) return true;
+      }
     }
   }
   return false;

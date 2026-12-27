@@ -58,7 +58,7 @@ function checkout(name: string, from = root) {
 function clone(name: string) {
   const path = join(dir, name);
   execFileSync('git', ['init', '-q', '-b', 'main', path]);
-  writeFileSync(join(path, '.gitignore'), 'node_modules\ndist/\n.cache/\n.env\n.agents/\n');
+  writeFileSync(join(path, '.gitignore'), 'node_modules\ndist/\n.cache/\n.env\n');
   writeFileSync(join(path, 'file'), 'content');
   git(path, 'add', '.');
   git(path, 'commit', '-qm', 'initial');
@@ -158,7 +158,7 @@ const blockers: [string, string, (path: string) => void][] = [
   ],
   [
     'more than push markers in .agents',
-    'ignored_files',
+    'changes',
     (p) => {
       mkdirSync(join(p, '.agents'));
       writeFileSync(join(p, '.agents', '.last-code-review-sha'), sha);
@@ -238,6 +238,20 @@ it('removes an agent worktree without a branch, with linked packages and push ma
   offset += COPY_MS + 60_000;
   expect(await pass()).toMatchObject({ deleted: 1 });
   expect(existsSync(join(packages, 'shared'))).toBe(true);
+});
+
+it('keeps a worktree without a branch while only its reflog names a commit', async () => {
+  const path = join(root, '.verity-sessions', 'probe');
+  git(root, 'worktree', 'add', '-q', '--detach', path);
+  git(path, 'commit', '-q', '--allow-empty', '-m', 'experiment');
+  const experiment = git(path, 'rev-parse', 'HEAD');
+  git(path, 'checkout', '-q', sha);
+  await mode('remove');
+  expect(await pass()).toMatchObject({ removed: 0 });
+  expect(await keptReasons()).toEqual({ not_published: 1 });
+  git(root, 'branch', 'kept', experiment);
+  offset += 2 * 24 * 60 * 60_000;
+  expect(await pass()).toMatchObject({ removed: 1 });
 });
 
 // Directory dates alone miss both: neither touches the checkout's own directory.

@@ -63,7 +63,7 @@ export async function inspectLeftover(c: Candidate, signal: AbortSignal): Promis
   return Math.max(changedAt, await inspectRegenerable(folders, signal));
 }
 
-/** Move a leftover aside. It is checked once more where nothing can address it any longer. */
+/** Move a leftover aside, unless it changed since it was inspected. */
 export async function retireLeftover(c: Candidate, changedAt: number, copy: string): Promise<void> {
   const identity = await lstat(c.path);
   const recovery = await recoveryDirectory(c.path, copy);
