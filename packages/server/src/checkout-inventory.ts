@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { clonePath, mayRegister } from './checkout-paths.js';
+import { clonePath } from './checkout-paths.js';
 
 // Recovery copies stay beside the checkouts they came from, where Git, builds and
 // backups already treat the directory as Verity's. They are not checkouts.
@@ -146,7 +146,8 @@ export async function inspectClone(root: string, budget: InventoryBudget) {
       }
     } catch {
       unmatched.push({ name, locked: null });
-      doubt((path) => mayRegister(name, path));
+      // Its worktree may lie inside any checkout, whatever the registration is called.
+      doubt(() => true);
     }
   }
   budget.remaining = local.remaining;

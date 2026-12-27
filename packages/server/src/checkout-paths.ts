@@ -1,4 +1,4 @@
-import { basename, dirname, join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 /** Every sandbox mounts its project's clone here, whatever the server calls it. */
 const SANDBOX_CLONE_ROOT = '/work';
@@ -29,13 +29,4 @@ export function matchesPointer(text: string, checkout: string, admin: string): b
 export function matchesBacklink(text: string, root: string, checkout: string): boolean {
   const pointer = join(checkout, '.git');
   return text === pointer || text === sandboxPath(root, pointer);
-}
-
-/**
- * Whether a registration that cannot be read may belong to a checkout. Git names
- * registrations after the checkout and appends a number when the name is taken.
- */
-export function mayRegister(registration: string, checkout: string): boolean {
-  const name = basename(checkout);
-  return registration.startsWith(name) && /^\d*$/.test(registration.slice(name.length));
 }

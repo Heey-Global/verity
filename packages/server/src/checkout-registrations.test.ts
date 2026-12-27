@@ -64,19 +64,28 @@ it('matches registrations written in a sandbox and ignores stray files', async (
 // review never got past "ownership incomplete".
 it('limits doubt to the checkouts a registration may refer to', async () => {
   const c = inventory();
-  for (const name of ['clean', 'foreign', 'nested', 'stale', 'broken', 'twice']) c.checkout(name);
+  for (const name of ['clean', 'foreign', 'nested', 'stale', 'twice']) c.checkout(name);
   c.register('clean', join(c.sessions, 'clean', '.git'));
   c.register('elsewhere', '/srv/other/workspaces/clone/.verity-sessions/foreign/.git');
   mkdirSync(join(c.sessions, 'nested', '.cache', 'probe'), { recursive: true });
   c.register('probe', '/work/.verity-sessions/nested/.cache/probe/.git');
   c.register('gone', '/work/.verity-sessions/stale/.cache/gone/.git');
   c.register('main-copy', '/work/other/.git');
-  mkdirSync(join(c.registrations, 'broken1'));
   c.register('twice', '/work/.verity-sessions/twice/.git');
   c.register('twice1', join(c.sessions, 'twice', '.git'));
   const result = await c.scan();
   expect(result.incomplete).toBe(false);
-  expect(result.ambiguous).toEqual(['broken', 'foreign', 'nested', 'twice']);
+  expect(result.ambiguous).toEqual(['foreign', 'nested', 'twice']);
+});
+
+// Its worktree may be nested in a checkout with any name, and retiring that
+// checkout deletes the folder around it.
+it('protects every checkout while a registration cannot be read', async () => {
+  const c = inventory();
+  c.checkout('agent-a');
+  c.checkout('agent-b');
+  mkdirSync(join(c.registrations, 'probe'));
+  expect((await c.scan()).ambiguous).toEqual(['agent-a', 'agent-b']);
 });
 
 it('still distrusts the whole clone when a link may hide a checkout', async () => {
@@ -122,8 +131,6 @@ function sandboxCheckout() {
 it('inspects and retires a sandbox checkout of a shallow clone', async () => {
   const c = sandboxCheckout();
   expect(existsSync(join(c.root, '.git', 'shallow'))).toBe(true);
-  // A damaged registration elsewhere must not make a finished retirement fail.
-  mkdirSync(join(c.root, '.git', 'worktrees', 'damaged'));
   const result = await c.inspect();
   expect(result).toMatchObject({ group: 'pushed', outside: 0 });
   await result.retire();

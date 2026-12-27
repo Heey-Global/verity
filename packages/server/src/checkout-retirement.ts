@@ -15,11 +15,7 @@ import {
 import { basename, dirname, join } from 'node:path';
 import { RETIRED_PREFIX } from './checkout-inventory.js';
 import { matchesPointer } from './checkout-paths.js';
-import {
-  assertRegistrationAbsent,
-  checkRemovalLock,
-  worktreeRemovalReason,
-} from './worktree-removal.js';
+import { assertRegistrationAbsent, checkRemovalLock } from './worktree-removal.js';
 import { PURGE_LIST, writePurgeList } from './checkout-purge.js';
 import type { Candidate } from './checkout-review.js';
 
@@ -185,11 +181,7 @@ export async function retireVerified(
   }
   // Rename preserves even late writes through descriptors opened before
   // retirement. Only what the purge list names is deleted, and only from here on.
-  await assertRegistrationAbsent(c.root, c.path, signal).catch((error: unknown) => {
-    // Its own registration is gone. A damaged one elsewhere proves nothing about
-    // this checkout, and the inventory already held back any it might belong to.
-    if (worktreeRemovalReason(error) !== 'worktree_metadata_invalid') throw error;
-  });
+  await assertRegistrationAbsent(c.root, c.path, signal);
   if (
     await lstat(c.path).then(
       () => true,
