@@ -60,7 +60,7 @@ export class PendingSandboxUpdates {
     projectId: string,
     request: Pick<
       PendingSandboxUpdateRecord,
-      'userId' | 'forceRebuild' | 'interruptServices' | 'consent'
+      'userId' | 'forceRebuild' | 'confirmWarnings' | 'interruptServices' | 'consent'
     >,
   ): Promise<void> {
     if (this.closed) return;
@@ -138,7 +138,11 @@ export class PendingSandboxUpdates {
     if (this.closed || this.entries.get(projectId) !== entry) return;
     // Decided before the check, so an update never starts after its deadline.
     if (this.now() - entry.since >= ACTIVITY_CHECK_DEADLINE_MS) {
-      await this.settle(projectId, entry, { ...entry, state: 'timed_out' });
+      await this.settle(projectId, entry, {
+        ...entry,
+        state: 'timed_out',
+        settledAt: this.now(),
+      });
       return;
     }
     let outcome: PendingUpdateOutcome;
@@ -160,7 +164,12 @@ export class PendingSandboxUpdates {
     if (this.entries.get(projectId) !== entry) return;
     if (outcome.state === 'finished') await this.cancel(projectId);
     else if (outcome.state === 'failed')
-      await this.settle(projectId, entry, { ...entry, state: 'failed', error: outcome.error });
+      await this.settle(projectId, entry, {
+        ...entry,
+        state: 'failed',
+        settledAt: this.now(),
+        error: outcome.error,
+      });
     else await this.settle(projectId, entry, { ...entry, attempts: entry.attempts + 1 });
   }
 }
@@ -171,16 +180,28 @@ const registry = new WeakMap<object, PendingSandboxUpdates>();
 export function registerPendingSandboxUpdates(owner: object, updates: PendingSandboxUpdates): void {
   registry.set(owner, updates);
 }
-/** `current`: the sandbox is up to date, so an ended request has nothing left to say. */
+/** Database and Server clocks may differ by this much. */
+const CLOCK_TOLERANCE_MS = 5_000;
+
+/**
+ * The request to show for a project. One that ended is dropped once it has
+ * nothing left to say: an update when the sandbox is up to date, and either kind
+ * when the sandbox changed since. A rebuild asks for more than being up to date,
+ * so its result stays.
+ */
 export function pendingSandboxUpdate(
   owner: object | undefined,
-  projectId: string,
-  current = false,
+  project: { id: string; stateChangedAt: Date },
+  current: boolean,
 ): Readonly<PendingSandboxUpdateRecord> | undefined {
   const updates = owner === undefined ? undefined : registry.get(owner);
-  const entry = updates?.get(projectId);
-  if (entry && current && entry.state !== 'checking') {
-    void updates?.cancel(projectId);
+  const entry = updates?.get(project.id);
+  if (
+    entry?.settledAt !== undefined &&
+    ((current && !entry.forceRebuild) ||
+      project.stateChangedAt.getTime() > entry.settledAt + CLOCK_TOLERANCE_MS)
+  ) {
+    void updates?.cancel(project.id);
     return undefined;
   }
   return entry;

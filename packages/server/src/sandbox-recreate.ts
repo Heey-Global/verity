@@ -32,7 +32,7 @@ const CONSENT_SERVICE_LIMIT = 200;
 
 type RecreateRequest = Pick<
   PendingSandboxUpdateRecord,
-  'userId' | 'forceRebuild' | 'interruptServices'
+  'userId' | 'forceRebuild' | 'confirmWarnings' | 'interruptServices'
 >;
 
 /** The provisioner's own last-moment refusals: something runs, or might. */
@@ -84,10 +84,9 @@ export function createSandboxRecreate(
     id: string,
     request: RecreateRequest,
     consent: UpdateConsent | undefined,
-    confirmWarnings: boolean,
   ): Promise<ProjectRecord> => {
     const updated = await deps.provisioner!.recreateContainer!(id, {
-      confirmWarnings,
+      confirmWarnings: request.confirmWarnings,
       forceRebuild: request.forceRebuild,
       ...(consent
         ? {
@@ -127,12 +126,23 @@ export function createSandboxRecreate(
     )
       return finished;
     if (blockers.length > 0) return { state: 'unconfirmed' };
+    // Verity may have updated the sandbox by itself since the last check. Doing it
+    // again would restart everything for nothing; a rebuild was asked for as such.
+    if (
+      !request.forceRebuild &&
+      (await deps.sandboxUpdates?.status(project, { fresh: true }).catch(() => undefined))
+        ?.state === 'current'
+    )
+      return finished;
     if (!(await begin())) return finished;
     try {
-      await replaceSandbox(id, request, request.consent, true);
+      await replaceSandbox(id, request, request.consent);
       return finished;
     } catch (error) {
       if (refusedForActivity(error)) return { state: 'unconfirmed' };
+      // Nobody has seen these yet, so they are shown instead of accepted.
+      if (error instanceof ProvisioningWarning)
+        return { state: 'failed', error: error.warnings.join(' ') };
       if (error instanceof ProvisioningError && alreadyProvisioning(error)) return finished;
       app.log.error({ err: error, projectId: id }, 'project sandbox update failed after waiting');
       return { state: 'failed', error: describeRecreateFailure(error, project).body.error };
@@ -229,10 +239,12 @@ export function createSandboxRecreate(
     const wanted: RecreateRequest = {
       ...(request.localUserId ? { userId: request.localUserId } : {}),
       forceRebuild: body?.forceRebuild === true,
+      confirmWarnings: body?.confirmWarnings === true,
       interruptServices: body?.interruptServices === true,
     };
     const blockers = blockersOf(snapshot, wanted);
-    if (blockers.some((reason) => reason !== 'unknown')) {
+    const mayWait = body?.waitForActivity === true;
+    if (blockers.some((reason) => reason !== 'unknown') || (blockers.length > 0 && !mayWait)) {
       reply.code(409);
       return {
         code: 'project_active',
@@ -250,19 +262,14 @@ export function createSandboxRecreate(
     /** Keep the request and check again, instead of handing the wait to the person. */
     const wait = async () => {
       await pending.add(id, { ...wanted, consent });
-      return { project };
+      return { project, waiting: true };
     };
     if (blockers.length > 0) return wait();
     // This attempt replaces whatever an earlier request was still waiting for.
     await pending.cancel(id);
     try {
       return {
-        project: await replaceSandbox(
-          id,
-          wanted,
-          body?.confirmation ? consent : undefined,
-          body?.confirmWarnings === true,
-        ),
+        project: await replaceSandbox(id, wanted, body?.confirmation ? consent : undefined),
       };
     } catch (error) {
       if (error instanceof ProvisioningWarning) {
@@ -274,6 +281,7 @@ export function createSandboxRecreate(
         // Only what cannot be verified is worth waiting for; anything confirmed
         // that was not agreed to needs the person again.
         if (
+          mayWait &&
           blockersOf(current, wanted).every((reason) => reason === 'unknown') &&
           withinConsent(current, await serviceNames(id, current), consent)
         )

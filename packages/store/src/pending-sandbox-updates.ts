@@ -11,9 +11,13 @@ export interface PendingSandboxUpdateRecord {
   attempts: number;
   userId?: string;
   forceRebuild: boolean;
+  /** Whether the person accepted devcontainer warnings; never assumed for them. */
+  confirmWarnings: boolean;
   interruptServices: boolean;
   /** What the person agreed to interrupt. Anything else needs a new decision. */
   consent: { services: string[]; previews: string[] };
+  /** When waiting ended without an update, ms since the epoch. */
+  settledAt?: number;
   error?: string;
 }
 

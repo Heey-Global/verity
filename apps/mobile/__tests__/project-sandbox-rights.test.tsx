@@ -266,6 +266,20 @@ describe('an update that waits', () => {
     expect(screen.getByText(/“API” uses protected secrets/)).toBeOnTheScreen();
   });
 
+  it('retries a rebuild as a rebuild, never as a cached update', async () => {
+    await renderSandbox(
+      waiting({
+        blockers: ['unknown'],
+        request: 'rebuild',
+        check: { state: 'timed_out', since: 0 },
+        primaryAction: 'retry',
+      }),
+    );
+    expect(await screen.findByText(/did not start the rebuild/)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText(label('Update project sandbox')));
+    expect(await screen.findByText('Rebuild image?')).toBeOnTheScreen();
+  });
+
   it('shows a running activity check as a wait with nothing to press', async () => {
     await renderSandbox(
       waiting({ blockers: ['unknown'], check: { state: 'checking', since: Date.now() } }),

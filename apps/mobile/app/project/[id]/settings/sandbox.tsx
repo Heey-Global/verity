@@ -418,6 +418,7 @@ function SandboxSection({
           forceRebuild,
           interruptServices,
           cancelTurns,
+          waitForActivity: true,
           ...(flow?.confirmation ? { confirmation: flow.confirmation } : {}),
           ...(forceRebuild && live ? { overrideAttempt: live.attemptId } : {}),
         })
@@ -869,7 +870,11 @@ function SandboxSection({
                       below: !!flow || cancelsTurn,
                       loading: working === 'update',
                       disabled: working !== undefined || checking,
-                      onPress: runUpdate,
+                      // A rebuild that did not happen is retried as one, without the cache.
+                      onPress:
+                        flow?.request === 'rebuild' && flow.primaryAction === 'retry'
+                          ? rebuild
+                          : runUpdate,
                     }
                   : undefined,
               }

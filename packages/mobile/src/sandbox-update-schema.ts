@@ -30,6 +30,7 @@ export const sandboxUpdateSchema = z.object({
       targetVersion: z.string().nullable(),
       schedule: z.enum(['tonight', 'idle']).optional(),
       blockers: z.array(z.string()),
+      request: z.literal('rebuild').optional().catch(undefined),
       // Set while activity cannot be verified; a state a newer Server adds is dropped.
       check: z
         .object({

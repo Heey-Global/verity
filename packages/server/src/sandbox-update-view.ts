@@ -141,7 +141,7 @@ export function createSandboxUpdateView(deps: Pick<ServerDeps, 'provisioner'>) {
     // A regular provision reports progress but cannot be overridden as an update.
     if (live && !live.attemptId) return base;
     const saved = deps.provisioner.sandboxUpdateStates?.().get(project.id);
-    const pending = pendingSandboxUpdate(deps.provisioner, project.id, status.state === 'current');
+    const pending = pendingSandboxUpdate(deps.provisioner, project, status.state === 'current');
     return {
       ...base,
       // The request's own failure, so its message reaches the technical details.

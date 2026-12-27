@@ -11,6 +11,7 @@ afterEach(() => vi.useRealTimers());
 
 const request = {
   forceRebuild: false,
+  confirmWarnings: true,
   interruptServices: true,
   consent: { services: ['web'], previews: [] },
 };

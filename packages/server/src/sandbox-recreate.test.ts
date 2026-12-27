@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ManagedDevServerManager } from './managed-dev-server-manager.js';
-import { ProvisioningError } from './provisioner.js';
+import { ProvisioningError, ProvisioningWarning } from './provisioner.js';
 import {
   AVAILABLE_SANDBOX_UPDATE,
   bus,
@@ -29,6 +29,7 @@ async function setup(id: string) {
     name: 'Improve navigation',
   });
   const servers = { running: false, unverified: false };
+  const updates: { status: SandboxUpdateStatus } = { status: AVAILABLE_SANDBOX_UPDATE };
   const recreateContainer = vi.fn(async () => (await ctx.store.getProject(id))!);
   const server = buildServer({
     eventStore: ctx.store,
@@ -36,9 +37,9 @@ async function setup(id: string) {
     conductor,
     provisioner: { provision: vi.fn(), recreateContainer, sandboxUpdateStates: () => new Map() },
     sandboxUpdates: {
-      status: async () => AVAILABLE_SANDBOX_UPDATE,
+      status: async () => updates.status,
       statusAll: async (projects) =>
-        new Map(projects.map((project) => [project.id, AVAILABLE_SANDBOX_UPDATE])),
+        new Map(projects.map((project) => [project.id, updates.status])),
     },
     managedDevServerManager: {
       hasRunningServers: () => servers.running,
@@ -56,9 +57,9 @@ async function setup(id: string) {
     server.inject({
       method: 'POST',
       url: `/verity-control/projects/${id}/recreate-container`,
-      payload: { interruptServices: true, ...payload },
+      payload: { interruptServices: true, waitForActivity: true, ...payload },
     });
-  return { server, servers, recreateContainer, lifecycle, update };
+  return { server, servers, updates, recreateContainer, lifecycle, update };
 }
 
 // Observed on a project with running dev servers: "activity could not be
@@ -70,6 +71,7 @@ it('waits for unverified activity and updates by itself once it is verified', as
     const { confirmation } = await t.lifecycle();
     const response = await t.update({ confirmation });
     expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ waiting: true });
     expect(t.recreateContainer).not.toHaveBeenCalled();
     expect(await t.lifecycle()).toMatchObject({ phase: 'waiting', check: { state: 'checking' } });
     expect((await ctx.store.sandboxUpdateState.pending.list()).has('waits')).toBe(true);
@@ -137,6 +139,65 @@ it('never cancels a turn through the dev-server action', async () => {
     expect(response.statusCode).toBe(409);
     expect(response.json()).toMatchObject({ code: 'project_active' });
     expect(t.recreateContainer).not.toHaveBeenCalled();
+  } finally {
+    await t.server.close();
+  }
+});
+
+// Callers that apply settings read any success as "applied".
+it('refuses, rather than waits, for a caller that cannot show a wait', async () => {
+  const t = await setup('no-opt-in');
+  try {
+    t.servers.unverified = true;
+    const response = await t.update({ waitForActivity: false });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ code: 'project_active' });
+    expect((await ctx.store.sandboxUpdateState.pending.list()).size).toBe(0);
+  } finally {
+    await t.server.close();
+  }
+});
+
+it('does not restart a sandbox that was updated while the request waited', async () => {
+  const t = await setup('already-current');
+  try {
+    t.servers.unverified = true;
+    await t.update();
+    t.updates.status = { ...AVAILABLE_SANDBOX_UPDATE, state: 'current' };
+    t.servers.unverified = false;
+    await vi.waitFor(
+      async () => expect((await ctx.store.sandboxUpdateState.pending.list()).size).toBe(0),
+      { timeout: 5_000 },
+    );
+    expect(t.recreateContainer).not.toHaveBeenCalled();
+  } finally {
+    await t.server.close();
+  }
+});
+
+it('keeps a waiting rebuild a rebuild, and shows warnings nobody accepted', async () => {
+  const t = await setup('rebuild-warning');
+  try {
+    // Up to date: only an update has nothing left to do then.
+    t.updates.status = { ...AVAILABLE_SANDBOX_UPDATE, state: 'current' };
+    t.servers.unverified = true;
+    t.recreateContainer.mockRejectedValue(new ProvisioningWarning(['Runs as root.']));
+    await t.update({ forceRebuild: true });
+    expect(await t.lifecycle()).toMatchObject({ phase: 'waiting', request: 'rebuild' });
+    t.servers.unverified = false;
+    await vi.waitFor(
+      async () =>
+        expect(await t.lifecycle()).toMatchObject({
+          phase: 'failed',
+          request: 'rebuild',
+          primaryAction: 'retry',
+        }),
+      { timeout: 5_000 },
+    );
+    expect(t.recreateContainer).toHaveBeenCalledWith(
+      'rebuild-warning',
+      expect.objectContaining({ forceRebuild: true, confirmWarnings: false }),
+    );
   } finally {
     await t.server.close();
   }

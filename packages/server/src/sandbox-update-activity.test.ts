@@ -140,6 +140,7 @@ describe('the lifecycle a person sees', () => {
     since: 0,
     attempts: 2,
     forceRebuild: false,
+    confirmWarnings: true,
     interruptServices: true,
     consent: { services: [], previews: [] },
   };

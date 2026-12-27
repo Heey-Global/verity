@@ -30,6 +30,8 @@ export interface UpdateLifecycle {
   /** When it starts by itself. A waiting update keeps its nightly window. */
   schedule?: 'tonight' | 'idle';
   blockers: string[];
+  /** A waiting or failed request for a rebuild, so a retry asks for the same. */
+  request?: 'rebuild';
   /** Set while the only thing in the way is activity that cannot be verified. */
   check?: { state: 'checking' | 'timed_out'; since: number; attempt?: number };
   names?: string[];
@@ -198,6 +200,7 @@ export function lifecycleFor(
     attention: { required, ...(required ? { since: phaseSince } : {}) },
     ...((phase === 'scheduled' || waiting) && schedule ? { schedule } : {}),
     ...(check ? { check } : {}),
+    ...(!live && pending?.forceRebuild ? { request: 'rebuild' as const } : {}),
     ...(reason ? { reasonCode: reason } : {}),
     ...(action ? { primaryAction: action } : {}),
     ...(live?.queue ? { queue: live.queue } : {}),
