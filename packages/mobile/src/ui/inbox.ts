@@ -561,7 +561,8 @@ function projectHealthItem(project: ProjectRecord): InboxItem | undefined {
     if (flow) {
       const running = project.state === 'active';
       const presentation = updatePresentation(flow, undefined, running);
-      const waits = updateWaitsFor(flow);
+      // Home shows no other session next to it that "another" could refer to.
+      const waits = updateWaitsFor(flow).replace(/^another session$/u, 'a session');
       return {
         ...base,
         // Red is for failures; an update that only waits stays neutral.

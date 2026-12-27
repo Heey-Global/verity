@@ -574,7 +574,7 @@ it('asks on Home about a wait that needs someone, without calling it a failure',
     {
       tag: 'Update',
       tone: 'neutral',
-      message: 'Another session has kept the update waiting for more than an hour.',
+      message: 'A session has kept the update waiting for more than an hour.',
       actions: [{ label: 'View update' }],
     },
   ]);
