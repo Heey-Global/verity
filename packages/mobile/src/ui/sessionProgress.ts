@@ -442,8 +442,9 @@ export function openTaskList(rows: readonly Row[]): PlanView | null {
 
 /**
  * Whether the newest review is of a commit that will replace the pull request's head.
- * Once that review passed, only a blocked pull request counts as replaced: a mergeable
- * one may also have moved past the review, and its merge must stay offered.
+ * A passed review may also be older than the head. So it counts only for a blocked pull
+ * request whose own head is not known to lack a review: a merge, or the fix of a head
+ * pushed after the review, must stay offered.
  */
 function headBeingReplaced(
   pr: ProgressPullRequest,
@@ -457,7 +458,7 @@ function headBeingReplaced(
     pr.headSha !== undefined &&
     review.headSha !== undefined &&
     pr.headSha !== review.headSha &&
-    (isOpenReview(review) || blockedReason(pr) !== undefined)
+    (isOpenReview(review) || (blockedReason(pr) !== undefined && pr.reviewHead !== 'missing'))
   );
 }
 

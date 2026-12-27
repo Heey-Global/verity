@@ -34,7 +34,7 @@ status line keeps its icon neutral unless something failed.
 At most one phase is in progress at a time: the one the status line names. When
 another runs beside it, such as CI on a head that a new review is about to replace,
 its segment is a faint magenta and the status line adds it ("Reviewing · round 1 of 3 ·
-#3583 CI running"). Gray always means that a phase has not started.
+#3583 CI running"). A running phase is never gray.
 
 The lane follows one branch: the one under review while a review runs, waits or
 failed, else the one checked out in the session's worktree. It shows the pull request

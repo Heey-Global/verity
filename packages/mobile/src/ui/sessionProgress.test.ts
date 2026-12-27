@@ -710,6 +710,12 @@ describe('the lane follows one branch', () => {
       }
     });
 
+    it('offers the fix of a failed head that moved past its passed review', () => {
+      const view = next({ state: 'passed' }, true, { ...failed, reviewHead: 'missing' });
+      expect(lane(view).ci).toBe('failed');
+      expect(view.needs.map((need) => need.kind)).toEqual(['fix']);
+    });
+
     it('keeps the merge of a pull request that moved past its passed review', () => {
       const ready = pr({ number: 1, headRef: 'feat/first', headSha: 'old' });
       expect(next({ state: 'passed' }, true, ready).needs.map((need) => need.kind)).toEqual([
