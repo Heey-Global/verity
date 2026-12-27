@@ -27,7 +27,7 @@ export class ProjectEgressLifecycle {
     clearTimeout(pending.timer);
     this.renewals.delete(identity.projectId);
   }
-  private async renew(identity: SandboxGenerationRef): Promise<void> {
+  private async renew(identity: SandboxGenerationRef, address: string): Promise<void> {
     this.stopRenewal(identity);
     if (this.closed) throw new Error('Project egress lifecycle is closed');
     const state: { identity: SandboxGenerationRef; timer?: ReturnType<typeof setTimeout> } = {
@@ -35,27 +35,73 @@ export class ProjectEgressLifecycle {
     };
     this.renewals.set(identity.projectId, state);
     const active = () => this.renewals.get(identity.projectId) === state && !this.closed;
+    const schedule = (action: () => Promise<void>, delay: number) => {
+      if (!active()) return;
+      state.timer = setTimeout(() => {
+        void action().catch(() => undefined);
+      }, delay);
+      state.timer.unref();
+    };
+    // A restart drops all transports. Only the host can distinguish a restored
+    // binding from a deliberate prepare or revocation of this same generation.
+    const recover = async (): Promise<void> => {
+      if (!active()) return;
+      if (!(await this.available())) return schedule(recover, 5000);
+      if (!active()) return;
+      try {
+        const binding = await this.current(identity.projectId);
+        if (!active()) return;
+        if (binding?.generation !== identity.containerGeneration) return this.stopRenewal(identity);
+        const reply = await this.command({
+          operation: 'connect',
+          ...this.reference(identity),
+          restoredOnly: true,
+        });
+        if (!active()) return;
+        if (
+          reply.state !== 'connected' ||
+          reply.generation !== identity.containerGeneration ||
+          reply.relayAddress !== address ||
+          !reply.directAuthority
+        ) {
+          await this.prepare(identity);
+          return;
+        }
+        await tick(true);
+      } catch (error) {
+        if (!active()) return;
+        if (
+          hostInterrupted(error) &&
+          !(
+            error instanceof ProjectEgressHealthError &&
+            error.hostReason === 'direct_enforcement_not_ready'
+          )
+        )
+          return schedule(recover, 5000);
+        this.stopRenewal(identity);
+      }
+    };
     const tick = async (initial = false) => {
-      if (this.renewals.get(identity.projectId) !== state || this.closed) return;
+      if (!active()) return;
       const started = performance.now();
       try {
         if (initial) await this.initialRefresh(identity, active);
         else await this.refreshDirect(identity);
       } catch (error) {
-        if (this.renewals.get(identity.projectId) === state) {
-          this.stopRenewal(identity);
-          await this.revokeDirect(identity).catch(() => undefined);
+        if (active()) {
+          const failure: unknown = await this.command({
+            operation: 'revoke-direct',
+            ...this.reference(identity),
+          }).catch((cause: unknown) => cause);
+          if (active()) {
+            if (!initial && (hostInterrupted(error) || hostInterrupted(failure)))
+              schedule(recover, 2000);
+            else this.stopRenewal(identity);
+          }
         }
         throw error;
       }
-      if (this.renewals.get(identity.projectId) !== state || this.closed) return;
-      state.timer = setTimeout(
-        () => {
-          void tick().catch(() => undefined);
-        },
-        Math.max(0, 250 - (performance.now() - started)),
-      );
-      state.timer.unref();
+      schedule(tick, Math.max(0, 250 - (performance.now() - started)));
     };
     await tick(true);
   }
@@ -213,14 +259,15 @@ export class ProjectEgressLifecycle {
     )
       throw new Error('Mismatched host acknowledgement');
     if (result.state === 'started-connected' && result.directAuthority === true && this.renewDirect)
-      await this.renew(identity);
+      await this.renew(identity, result.relayAddress);
   }
   async connect(identity: SandboxGenerationRef): Promise<string> {
     if (this.closed) throw new Error('Project egress lifecycle is closed');
     const result = await this.command({ operation: 'connect', ...this.reference(identity) });
     if (result.state !== 'connected' || result.generation !== identity.containerGeneration)
       throw new Error('Transport readiness was not acknowledged');
-    if (result.directAuthority === true && this.renewDirect) await this.renew(identity);
+    if (result.directAuthority === true && this.renewDirect)
+      await this.renew(identity, result.relayAddress);
     return result.relayAddress;
   }
   async startSandbox(identity: SandboxGenerationRef, containerId: string): Promise<string> {
@@ -243,9 +290,30 @@ export class ProjectEgressLifecycle {
       }).catch(() => undefined);
       if (observed?.state !== 'connected' || observed.generation !== identity.containerGeneration)
         throw error;
-      if (observed.directAuthority === true && this.renewDirect) await this.renew(identity);
+      if (observed.directAuthority === true && this.renewDirect)
+        await this.renew(identity, observed.relayAddress);
       return observed.relayAddress;
     }
+  }
+  async confirmTransport(
+    identity: SandboxGenerationRef,
+    containerId: string,
+    address: string,
+  ): Promise<void> {
+    const result = await this.command({
+      operation: 'inspect-start',
+      ...this.reference(identity),
+      containerId,
+    });
+    if (
+      result.state !== 'connected' ||
+      result.generation !== identity.containerGeneration ||
+      result.relayAddress !== address ||
+      !result.directAuthority ||
+      this.renewals.get(identity.projectId)?.identity.containerGeneration !==
+        identity.containerGeneration
+    )
+      throw new Error('Protected transport is not active');
   }
   async refreshDirect(identity: SandboxGenerationRef, deadline?: number): Promise<void> {
     const reply = await this.command(
@@ -307,4 +375,16 @@ export class ProjectEgressLifecycle {
     if (result.state !== state || result.generation !== generation)
       throw new Error('Mismatched host acknowledgement');
   }
+}
+
+function hostInterrupted(error: unknown): boolean {
+  return (
+    error instanceof ProjectEgressHealthError &&
+    (error.hostReason === 'registry_restart_required' ||
+      error.hostReason === 'direct_enforcement_not_ready' ||
+      error.reason === 'socket_missing' ||
+      error.reason === 'service_unreachable' ||
+      error.reason === 'timeout' ||
+      (error.reason === 'host_not_ready' && !error.hostReason))
+  );
 }

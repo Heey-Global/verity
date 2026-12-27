@@ -1,3 +1,4 @@
+import { ProtectedRelayUnavailable } from './sandbox-relay-readiness.js';
 import { hostReference, ProjectEgressHealthError } from './project-egress-health.js';
 import type { ProjectActivityReason } from './project-idle-sleep.js';
 
@@ -193,12 +194,16 @@ export class SandboxUpdateTracker {
     const seen = new Set<Error>();
     while (cause instanceof Error && !seen.has(cause)) {
       if (
-        cause instanceof ProjectEgressHealthError &&
-        cause.operation === 'refresh-direct' &&
-        (cause.hostReason === 'direct_refresh_failed' ||
-          cause.hostReason === 'direct_refresh_transient')
+        cause instanceof ProtectedRelayUnavailable ||
+        (cause instanceof ProjectEgressHealthError &&
+          (cause.hostReason === 'registry_restart_required' ||
+            (cause.operation === 'refresh-direct' &&
+              (cause.hostReason === 'direct_refresh_failed' ||
+                cause.hostReason === 'direct_refresh_transient'))))
       ) {
-        const reference = hostReference(cause.correlationId);
+        const reference = hostReference(
+          cause instanceof ProjectEgressHealthError ? cause.correlationId : undefined,
+        );
         const state: SandboxUpdateState = {
           since: changedAt,
           reportedAt: changedAt,

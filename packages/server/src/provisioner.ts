@@ -89,6 +89,7 @@ import {
   inspectLocalConfig,
   type LocalConfigState,
 } from './local-clone-config.js';
+import { verifySandboxRelay } from './sandbox-relay-readiness.js';
 import type { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
 import {
   isBuildStorageCapacityRefusal,
@@ -5914,14 +5915,13 @@ export class ProvisionerImpl implements Provisioner {
     // revoking its relay, then construct the complete replacement generation.
     if (!forcePull) await stopAndRemoveExistingContainer(this.opts.docker, sandboxId.containerName);
     await this.opts.projectRelay.stop(sandbox.relaySandbox);
-    const relayActivation = await this.opts.projectRelay.start(
-      await this.relayBinding(
-        project,
-        generation,
-        egress,
-        sandbox.relaySandbox.projectDefault ? undefined : sandbox.relaySandbox,
-      ),
+    const newRelay = await this.relayBinding(
+      project,
+      generation,
+      egress,
+      sandbox.relaySandbox.projectDefault ? undefined : sandbox.relaySandbox,
     );
+    const relayActivation = await this.opts.projectRelay.start(newRelay);
     relayAttempt.started = true;
     const effectiveBrokerUrl = this.opts.projectRelay.brokerUrl(relayActivation);
     const effectiveClaudeGatewayUrl = this.opts.projectRelay.claudeGatewayUrl(relayActivation);
@@ -6710,14 +6710,14 @@ export class ProvisionerImpl implements Provisioner {
       }
       try {
         if (egress !== undefined) {
-          const relayAddress = await egress.startSandbox(relayActivation.identity, containerId);
-          if (
-            !gvisorExtraHosts.length ||
-            gvisorExtraHosts.some((entry) => !entry.endsWith(`:${relayAddress}`))
-          ) {
-            await egress.prepare(relayActivation.identity);
-            throw new Error('Sandbox relay projection differs from host transport binding');
-          }
+          await verifySandboxRelay(
+            egress,
+            relayActivation.identity,
+            containerId,
+            gvisorExtraHosts,
+            this.containerCommand,
+            this.opts,
+          );
         } else await this.opts.docker.startContainer(containerId);
       } catch (cause) {
         if (egress !== undefined || !reusedExisting || !isStaleGvisorFilestore(cause)) throw cause;

@@ -435,3 +435,34 @@ it('does not revoke a newer completed snapshot when an older replacement finishe
   inventory.abort('old');
   expect(inventory.ready()).toBe(true);
 });
+
+it('repopulates an empty restarted controller and resumes normal renewals after downtime', async () => {
+  const operations: string[] = [];
+  let online = false;
+  let ready = false;
+  const sync = createProjectEgressInventorySynchronizer({
+    transaction: (action) => action(),
+    readUrls: async () => ['https://broker.example.org'],
+    command: async (request) => {
+      operations.push(request.operation);
+      if (!online || !('token' in request)) throw new Error('offline');
+      if (request.operation === 'inventory-renew' && !ready) throw new Error('empty');
+      if (request.operation === 'inventory-commit') ready = true;
+      return {
+        state: request.operation === 'inventory-begin' ? 'inventory-denied' : 'inventory-ready',
+        token: request.token,
+      };
+    },
+  });
+  await expect(sync.refresh()).rejects.toThrow();
+  online = true;
+  operations.length = 0;
+  await sync.refresh();
+  await sync.refresh();
+  expect(operations).toEqual([
+    'inventory-renew',
+    'inventory-begin',
+    'inventory-commit',
+    'inventory-renew',
+  ]);
+});

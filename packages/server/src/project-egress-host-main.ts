@@ -34,6 +34,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
   serveProjectEgressHost,
+  hostShutdown,
   verifyProjectEgressServiceManager,
   verifyProjectEgressDockerHost,
 } from './project-egress-host-service.js';
@@ -269,7 +270,12 @@ const hostNetworkDocker = createDockerClient({
   baseUrl: 'unix:///var/run/docker.sock:/v1.47',
   timeoutMs: 3000,
 });
+let signalFatal!: () => void;
+const fatalRegistry = new Promise<void>((resolve) => {
+  signalFatal = resolve;
+});
 const controller = new ProjectEgressHost(await store.load(), {
+  onFatalRegistryError: signalFatal,
   ...createHostProjectNetworks(hostNetworkDocker),
   ...(managedInventory ? { systemInventory } : {}),
   verifyHealth: async () => {
@@ -403,7 +409,7 @@ if (mode === 'restore') {
       networkSweepRunning = false;
     }
   };
-  await sweepNetworks();
+  void sweepNetworks();
   const networkSweep = setInterval(() => void sweepNetworks(), 60_000);
   networkSweep.unref();
   let sweeping = false;
@@ -422,22 +428,18 @@ if (mode === 'restore') {
       }, 1000)
     : undefined;
   buildSweep?.unref();
-  const stop = () => {
-    clearInterval(buildSweep);
-    clearInterval(networkSweep);
-    clearInterval(inventoryTimer);
-    void service.stop().then(
-      async () => {
-        deadline.close();
-        await database?.destroy();
-        process.exit(0);
-      },
-      () => {
-        deadline.close();
-        process.exit(1);
-      },
-    );
-  };
-  process.once('SIGTERM', stop);
-  process.once('SIGINT', stop);
+  const stop = hostShutdown(
+    async () => {
+      clearInterval(buildSweep);
+      clearInterval(networkSweep);
+      clearInterval(inventoryTimer);
+      await service.stop();
+      deadline.close();
+      await database?.destroy();
+    },
+    (code) => process.exit(code),
+  );
+  void fatalRegistry.then(() => stop(true));
+  process.once('SIGTERM', () => stop(false));
+  process.once('SIGINT', () => stop(false));
 }

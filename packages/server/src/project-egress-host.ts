@@ -55,7 +55,11 @@ export const projectEgressHostRequest = z.discriminatedUnion('operation', [
   z.strictObject({ operation: z.literal('register'), binding: networkBinding }),
   z.strictObject({ operation: z.literal('allocate-network'), ...reference }),
   z.strictObject({ operation: z.literal('prepare'), ...reference }),
-  z.strictObject({ operation: z.literal('connect'), ...reference }),
+  z.strictObject({
+    operation: z.literal('connect'),
+    ...reference,
+    restoredOnly: z.literal(true).optional(),
+  }),
   z.strictObject({ operation: z.literal('inspect-start'), ...reference, containerId: objectId }),
   z.strictObject({ operation: z.literal('refresh-direct'), ...reference }),
   z.strictObject({ operation: z.literal('revoke-direct'), ...reference }),
@@ -162,6 +166,7 @@ interface Dependencies {
     renew(hash: string): void;
   };
   /** Read-only checks; must not renew admission or mutate rules. */
+  onFatalRegistryError?(): void;
   verifyHealth?(): Promise<void>;
   bootId?: string;
   enforcement?: ProjectEgressHostEnforcement;
@@ -285,6 +290,7 @@ export class ProjectEgressHost {
   private state: ProjectEgressHostState;
   private queue: Promise<unknown> = Promise.resolve();
   private healthy = true;
+  private readonly restored = new WeakSet<RecordState>();
   private readonly transports = new Map<
     string,
     {
@@ -335,8 +341,10 @@ export class ProjectEgressHost {
     return pending;
   }
   private requireRestart(step: string): void {
-    if (this.healthy) console.error('verity: host registry requires restart', { step });
+    if (!this.healthy) return;
     this.healthy = false;
+    console.error('verity: host registry requires restart', { step });
+    this.deps.onFatalRegistryError?.();
   }
   private async save(): Promise<void> {
     try {
@@ -423,7 +431,15 @@ export class ProjectEgressHost {
             mismatched.push({ id, error });
           }
         }
-        if (!mismatched.length) continue;
+        if (!mismatched.length) {
+          if (
+            record.containers.sandbox &&
+            record.containers.relay &&
+            record.allocationExpiresAt === undefined
+          )
+            this.restored.add(record);
+          continue;
+        }
         // A container or network removed while the controller was down leaves a
         // binding that can never serve again. Any failing role can be the first to
         // notice (a missing network fails the surviving container's check), so the
@@ -557,6 +573,10 @@ export class ProjectEgressHost {
     if (failures.length) throw new AggregateError(failures, 'Project network cleanup deferred');
   }
   execute(input: unknown): Promise<ProjectEgressHostResponse> {
+    if (!this.healthy)
+      return Promise.reject(
+        new ProjectEgressHostRefusal('registry_restart_required', 'Host registry requires restart'),
+      );
     const request = projectEgressHostRequest.parse(input);
     if (request.operation === 'inventory-begin') {
       this.deps.systemInventory?.invalidate();
@@ -633,6 +653,7 @@ export class ProjectEgressHost {
       );
     }
     if (
+      !(request.operation === 'connect' && request.restoredOnly) &&
       request.operation !== 'current' &&
       request.operation !== 'health' &&
       request.operation !== 'inspect-start' &&
@@ -896,6 +917,12 @@ export class ProjectEgressHost {
         };
       }
       if (request.operation === 'connect') {
+        // A delayed recovery must never undo a later prepare, retire or connect.
+        if (request.restoredOnly && !this.restored.has(record))
+          throw new ProjectEgressHostRefusal(
+            'direct_enforcement_not_ready',
+            'No restored transport',
+          );
         await this.prepare(record);
         const transport = await this.connect(record);
         if (!transport) throw new Error('Both transport roles must be running');
@@ -989,6 +1016,7 @@ export class ProjectEgressHost {
     return removed ? absent : undefined;
   }
   private async deny(record: RecordState): Promise<void> {
+    this.restored.delete(record);
     this.transports.delete(key(record.binding));
     try {
       await this.deps.apply(

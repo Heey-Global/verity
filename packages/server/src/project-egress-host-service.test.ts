@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
 import {
   serveProjectEgressHost,
+  hostShutdown,
   verifyProjectEgressDockerHost,
   verifyProjectEgressServiceManager,
 } from './project-egress-host-service.js';
@@ -112,4 +113,29 @@ describe('supported host contract', () => {
     ])
       expect(() => verifyProjectEgressDockerHost(bad)).toThrow();
   });
+});
+
+it.each([true, false])(
+  'drains once and exits with the appropriate status (fatal %s)',
+  async (fatal) => {
+    const drain = vi.fn(async () => {});
+    const exit = vi.fn();
+    const stop = hostShutdown(drain, exit);
+    stop(fatal);
+    stop(true);
+    await Promise.resolve();
+    expect(drain).toHaveBeenCalledOnce();
+    expect(exit).toHaveBeenCalledExactlyOnceWith(fatal ? 1 : 0);
+  },
+);
+it('bounds shutdown even if containment hangs', async () => {
+  vi.useFakeTimers();
+  try {
+    const exit = vi.fn();
+    hostShutdown(() => new Promise<void>(() => {}), exit)(true);
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

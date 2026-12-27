@@ -6,6 +6,7 @@ import { DockerError, type ContainerInspect } from './docker.js';
 import { relayResolverAddress, sandboxResolvConf } from './gvisor-project-network.js';
 import { SIGNING_BROKER_TOKEN_HASH_LABEL } from './git-signer.js';
 import { ProjectEgressHealthError } from './project-egress-health.js';
+import { verifySandboxRelay } from './sandbox-relay-readiness.js';
 import type { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
 import { projectRelayContainerName } from './project-relay-identity.js';
 import { projectDefaultSandboxUser } from './project-sandbox.js';
@@ -210,14 +211,14 @@ export async function resumeRetainedSandbox<T>(
     if (egress !== undefined) {
       const identity = { projectId: project.id, containerGeneration: generation };
       sandboxStartAttempted = true;
-      const address = await egress.startSandbox(identity, inspect.id);
-      if (
-        !inspect.extraHosts?.length ||
-        inspect.extraHosts.some((entry) => !entry.endsWith(`:${address}`))
-      ) {
-        await egress.prepare(identity);
-        throw new Error('Retained relay projection differs from host transport binding');
-      }
+      await verifySandboxRelay(
+        egress,
+        identity,
+        inspect.id,
+        inspect.extraHosts,
+        host.containerCommand,
+        host.opts,
+      );
     } else await host.opts.docker.startContainer(inspect.id);
     const running = await host.opts.docker.inspectContainer(project.containerName);
     if (!running.running) throw new Error('Docker did not report the Sandbox as running');

@@ -432,3 +432,51 @@ it.each(['recover', 'persistent', 'unknown', 'stale', 'retire', 'deadline'] as c
     }
   },
 );
+
+it('recovers two active projects independently and drops a superseded generation', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const restored: string[] = [];
+  let online = true;
+  const life = new ProjectEgressLifecycle(async (input) => {
+    if (!online) throw new ProjectEgressHealthError('service_unreachable');
+    if (input.operation === 'health')
+      return { state: 'health', protocolVersion: 1, packetEnforcement: true };
+    if (input.operation === 'current')
+      return {
+        state: 'current',
+        projectId: input.projectId,
+        binding: {
+          projectId: input.projectId,
+          generation: input.projectId === 'stale' ? 'g2' : 'g1',
+          networkId: 'a'.repeat(64),
+          networkName: 'test',
+          bridge: 'vep0123456789ab',
+        },
+      };
+    if (input.operation === 'connect') {
+      if (input.restoredOnly) restored.push(input.projectId);
+      return {
+        state: 'connected',
+        generation: 'g1',
+        relayAddress: '172.30.0.2',
+        directAuthority: true,
+      };
+    }
+    if (input.operation === 'refresh-direct')
+      return { state: 'direct-refreshed', generation: 'g1' };
+    if (input.operation === 'revoke-direct') return { state: 'direct-revoked', generation: 'g1' };
+    throw new Error('unexpected ' + input.operation);
+  }, {});
+  try {
+    for (const projectId of ['first', 'stale', 'second'])
+      await life.connect({ ...identity, projectId });
+    online = false;
+    await vi.advanceTimersByTimeAsync(500);
+    online = true;
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(restored).toEqual(['first', 'second']);
+  } finally {
+    await life.close();
+    vi.useRealTimers();
+  }
+});
