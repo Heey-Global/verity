@@ -55,3 +55,22 @@ export async function serveProjectEgressHost(deps: {
   }
   return { stop };
 }
+
+// Never await shutdown inside the host queue it drains. If a kernel or Docker
+// operation stalls, systemd still runs the independent ExecStopPost deny fence.
+export function hostShutdown(drain: () => Promise<void>, exit: (code: number) => void) {
+  let stopping = false;
+  return (fatal: boolean) => {
+    if (stopping) return;
+    stopping = true;
+    const deadline = setTimeout(() => exit(1), 8000);
+    const finish = (code: number) => {
+      clearTimeout(deadline);
+      exit(code);
+    };
+    void drain().then(
+      () => finish(fatal ? 1 : 0),
+      () => finish(1),
+    );
+  };
+}

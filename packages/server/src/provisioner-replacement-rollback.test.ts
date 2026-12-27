@@ -458,12 +458,14 @@ it.each([
   { transient: false, registered: true },
   { transient: false, registered: true, late: true },
   { transient: false, registered: false, changed: true },
+  { transient: false, registered: false, relayDown: true },
 ])(
   'protects a cold wake (transient refusal: $transient, existing protection: $registered)',
   async (scenario) => {
     const { transient, registered } = scenario;
     const late = 'late' in scenario;
     const changed = 'changed' in scenario;
+    const relayDown = 'relayDown' in scenario;
     let inspections = 0;
     const id = await seedActiveProject();
     const root = mkdtempSync(join(tmpdir(), 'egress-wake-'));
@@ -528,17 +530,21 @@ it.each([
           };
         case 'start':
           return { state: 'started-denied', generation };
+        case 'prepare':
+          return { state: 'denied', generation };
+        case 'inspect-start':
         case 'connect':
           return {
             state: 'connected',
             generation,
             relayAddress: '172.30.0.2',
             directAuthority: true,
+            codex: true,
           };
         case 'refresh-direct':
           expect(parked).toBe(true);
           expect(removeStoppedContainer).not.toHaveBeenCalled();
-          if (++refreshes === 1)
+          if (++refreshes === 1 && !relayDown)
             throw new ProjectEgressHealthError('host_not_ready', {
               operation: 'refresh-direct',
               httpStatus: 409,
@@ -571,6 +577,12 @@ it.each([
       db: ctx.db,
       docker,
       projectEgress: egress,
+      dockerHostForBuild: 'unix:///var/run/docker.sock',
+      containerCommand: async ({ command }) => {
+        if (relayDown && refreshes === 1 && command.includes('net.connect'))
+          throw new Error('timeout');
+        return { stdout: '', stderr: '' };
+      },
       projectRelay: relay,
       sandboxRuntime: 'runsc-project',
       verifySandboxRuntime: async () => {},
@@ -599,7 +611,9 @@ it.each([
         });
         expect(refreshes).toBeGreaterThanOrEqual(2);
       } else {
-        await expect(wake).rejects.toThrow('direct_refresh_failed');
+        await expect(wake).rejects.toThrow(
+          relayDown ? 'Network protection' : 'direct_refresh_failed',
+        );
         expect(await ctx.store.getProject(id)).toMatchObject({
           state: 'sleeping',
           sleepCompatibilityFingerprint: 'protected-recreation-required',
@@ -607,7 +621,7 @@ it.each([
         expect(provisioner.sandboxUpdateStates().get(id)?.wakeFailure).toEqual({
           trigger: 'sandbox_wake',
           reason: 'network_protection',
-          reference: '11111111-2222-4333-8444-555555555555',
+          ...(relayDown ? {} : { reference: '11111111-2222-4333-8444-555555555555' }),
         });
         expect(provisioner.sandboxUpdateStates().get(id)?.reportedAt).toBe(
           (await ctx.store.getProject(id))!.stateChangedAt.getTime(),

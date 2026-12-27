@@ -909,6 +909,7 @@ describe('ProvisionerImpl (#174)', () => {
       const id = await seedProject();
       const root = mkdtempSync(join(tmpdir(), 'egress-provision-'));
       const events: string[] = [];
+      const record = (event: string) => async () => void events.push(event);
       let networkName = '';
       let sequence = 0;
       const host = new ProjectEgressHost(
@@ -925,9 +926,7 @@ describe('ProvisionerImpl (#174)', () => {
             };
           },
           save: async () => {},
-          apply: async () => {
-            events.push('deny');
-          },
+          apply: record('deny'),
           inspectNetwork: async () => {},
           inspectContainer: async () => {},
           inspectTransport: async () => ({
@@ -945,12 +944,8 @@ describe('ProvisionerImpl (#174)', () => {
             },
             codex: true,
           }),
-          startContainer: async () => {
-            events.push('host.start');
-          },
-          stopContainer: async () => {
-            events.push('host.stop');
-          },
+          startContainer: record('host.start'),
+          stopContainer: record('host.stop'),
         },
       );
       const { client: docker, calls } = fakeDocker({
@@ -967,6 +962,8 @@ describe('ProvisionerImpl (#174)', () => {
         }),
       });
       const egress = new ProjectEgressLifecycle((command) => host.execute(command), docker);
+      // This fixture exercises transport-only Docker ordering without a packet authority.
+      vi.spyOn(egress, 'confirmTransport').mockResolvedValue(true);
       const { runner: git } = fakeGit([{ match: /\bclone\b/ }, { match: /remote set-url/ }]);
       const relay = defaultProjectRelay();
       const original = relay.start.bind(relay);
@@ -1594,6 +1591,7 @@ describe('ProvisionerImpl (#174)', () => {
       if (protectedStart === 'host-down') current.mockRejectedValue(new Error('host unavailable'));
       const hostStart = vi.spyOn(egress, 'start').mockResolvedValue(undefined);
       vi.spyOn(egress, 'connect').mockResolvedValue('172.20.0.2');
+      vi.spyOn(egress, 'confirmTransport').mockResolvedValue(true);
       const provisioner = createProvisioner({
         store: ctx.store,
         db: ctx.db,
@@ -1602,6 +1600,8 @@ describe('ProvisionerImpl (#174)', () => {
         defaultImageRef: 'sandbox:test',
         hostCloneRoot: '/work',
         projectRelay: relay,
+        dockerHostForBuild: 'unix:///var/run/docker.sock',
+        containerCommand: async () => ({ stdout: '', stderr: '' }),
         ...(protectedStart
           ? {
               ...(protectedStart === 'missing-host' ? {} : { projectEgress: egress }),

@@ -1,3 +1,4 @@
+import { ProjectEgressHealthError, ProjectEgressHostRefusal } from './project-egress-health.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { listenProjectEgressHost } from './project-egress-host-control.js';
@@ -525,3 +526,174 @@ it('recovers the first attachment timeout through a contained HTTP 409 without r
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+it.each(['save', 'restore', 'revalidate', 'deny'])(
+  'signals one fatal %s failure and closes admission',
+  async (stage) => {
+    const binding = network;
+    const id = ids.sandbox;
+    const start = {
+      operation: 'start',
+      projectId: 'a',
+      generation: 'g1',
+      role: 'sandbox',
+      containerId: id,
+    };
+    const initial = {
+      version: 1 as const,
+      records: [{ binding, containers: { sandbox: id }, retired: false }],
+    };
+    const noop = () => vi.fn(async () => {});
+    const deps = {
+      save: noop(),
+      apply: noop(),
+      inspectContainer: noop(),
+      inspectNetwork: noop(),
+      startContainer: noop(),
+      stopContainer: noop(),
+    };
+    const fatal = vi.fn();
+    const host = new ProjectEgressHost(initial, { ...deps, onFatalRegistryError: fatal });
+    const failure = new Error('injected');
+    if (stage === 'save') deps.save.mockRejectedValueOnce(failure);
+    else if (stage === 'revalidate') deps.inspectContainer.mockRejectedValueOnce(failure);
+    else deps.apply.mockRejectedValueOnce(failure);
+    const operation =
+      stage === 'restore'
+        ? host.restore()
+        : stage === 'revalidate'
+          ? host.revalidate()
+          : host.execute(start);
+    const queued = host.execute({ operation: 'health' });
+    await expect(operation).rejects.toThrow();
+    await expect(queued).rejects.toMatchObject({ reason: 'registry_restart_required' });
+    await expect(
+      host.execute({ operation: 'current', projectId: binding.projectId }),
+    ).rejects.toMatchObject({ reason: 'registry_restart_required' });
+    expect(fatal).toHaveBeenCalledOnce();
+    expect(deps.startContainer).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['recover', 'prepared', 'retired', 'lost', 'malformed', 'relay-only'])(
+  'restores transport only for an untouched generation (%s)',
+  async (scenario) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const identity = { projectId: 'a', containerGeneration: 'g1' };
+    const startContainer = vi.fn(async () => {});
+    function create() {
+      const f = fixture();
+      const host = new ProjectEgressHost(
+        { version: 1, records: [{ binding: network, containers: ids, retired: false }] },
+        {
+          enforcement: { ...f.enforcement, directAuthority: () => scenario !== 'relay-only' },
+          save: async () => {},
+          apply: async () => {},
+          inspectContainer: async () => {},
+          inspectNetwork: async () => {},
+          inspectTransport: async () => relay.transport,
+          startContainer,
+          stopContainer: async () => {},
+        },
+      );
+      return { host, ...f };
+    }
+    let current = create();
+    let online = true;
+    let attempts = 0;
+    let inspectionTimeout = false;
+    const lifecycle = new ProjectEgressLifecycle(async (input) => {
+      if (!online) throw new ProjectEgressHealthError('service_unreachable');
+      if (inspectionTimeout && input.operation === 'inspect-start') {
+        inspectionTimeout = false;
+        throw new ProjectEgressHealthError('timeout', { operation: 'inspect-start' });
+      }
+      try {
+        const result = await current.host.execute(input);
+        if (input.operation === 'connect' && input.restoredOnly) {
+          attempts++;
+          if (scenario === 'malformed')
+            throw new ProjectEgressHealthError('protocol_mismatch', { operation: 'connect' });
+          if (scenario === 'lost' || scenario === 'relay-only')
+            throw new ProjectEgressHealthError('timeout', { operation: 'connect' });
+        }
+        return result;
+      } catch (error) {
+        if (error instanceof ProjectEgressHostRefusal)
+          throw new ProjectEgressHealthError('host_not_ready', { hostReason: error.reason });
+        throw error;
+      }
+    }, {});
+    try {
+      await lifecycle.connect(identity);
+      await lifecycle.confirmTransport(identity, ids.sandbox, relay.transport.relay.address);
+      if (scenario === 'relay-only') {
+        inspectionTimeout = true;
+        await vi.advanceTimersByTimeAsync(15500);
+        expect(inspectionTimeout).toBe(false);
+        expect(attempts).toBe(0);
+        await lifecycle.confirmTransport(identity, ids.sandbox, relay.transport.relay.address);
+      }
+      online = false;
+      await vi.advanceTimersByTimeAsync(2500);
+      current = create();
+      await current.host.restore();
+      await current.host.revalidate();
+      online = true;
+      if (scenario === 'prepared')
+        await current.host.execute({ operation: 'prepare', projectId: 'a', generation: 'g1' });
+      if (scenario === 'retired') await lifecycle.retire(identity);
+      await vi.advanceTimersByTimeAsync(scenario === 'relay-only' ? 14000 : 11000);
+      expect(startContainer).not.toHaveBeenCalled();
+      const resumed = ['recover', 'lost', 'malformed', 'relay-only'].includes(scenario);
+      expect(current.deadline.configureRelay).toHaveBeenCalledTimes(resumed ? 1 : 0);
+      if (resumed) {
+        expect(attempts).toBe(1);
+        if (scenario === 'relay-only') expect(current.deadline.arm).not.toHaveBeenCalled();
+        else expect(current.deadline.arm.mock.calls.length).toBeGreaterThan(1);
+        await lifecycle.confirmTransport(identity, ids.sandbox, relay.transport.relay.address);
+      } else expect(current.deadline.arm).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      await lifecycle.close();
+    }
+  },
+);
+
+it.each(['relay-only', 'missing-enforcement', 'missing-renewal'] as const)(
+  'checks boot transport independently of direct authority (%s)',
+  async (mode) => {
+    const f = fixture();
+    const host = new ProjectEgressHost(
+      { version: 1, records: [{ binding: network, containers: ids, retired: false }] },
+      {
+        ...(mode === 'missing-enforcement'
+          ? {}
+          : {
+              enforcement: { ...f.enforcement, directAuthority: () => mode === 'missing-renewal' },
+            }),
+        save: async () => {},
+        apply: async () => {},
+        inspectContainer: async () => {},
+        inspectNetwork: async () => {},
+        inspectTransport: async () => relay.transport,
+        startContainer: async () => {},
+        stopContainer: async () => {},
+      },
+    );
+    const lifecycle = new ProjectEgressLifecycle(
+      (command) => host.execute(command),
+      {},
+      mode !== 'missing-renewal',
+    );
+    const identity = { projectId: 'a', containerGeneration: 'g1' };
+    const address = await lifecycle.connect(identity);
+    const check = lifecycle.confirmTransport(identity, ids.sandbox, address);
+    if (mode === 'relay-only') {
+      await expect(check).resolves.toBe(relay.transport.codex);
+      expect(f.deadline.configureRelay).toHaveBeenCalledOnce();
+    } else await expect(check).rejects.toThrow('Protected');
+    expect(f.deadline.arm).not.toHaveBeenCalled();
+    await lifecycle.close();
+  },
+);
