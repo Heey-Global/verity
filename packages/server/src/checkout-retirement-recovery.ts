@@ -2,7 +2,7 @@ import { lstatSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync } f
 import { basename, join } from 'node:path';
 import { RETIRED_NAME } from './checkout-inventory.js';
 import { PURGE_LIST } from './checkout-purge.js';
-import { matchesPointer } from './checkout-retirement.js';
+import { matchesBacklink, matchesPointer } from './checkout-paths.js';
 
 const entry = (path: string) => lstatSync(path, { throwIfNoEntry: false });
 
@@ -52,7 +52,7 @@ function restore(root: string, sessions: string, recovery: string): void {
     pointer &&
     matchesPointer(pointer, original, admin) &&
     entry(admin)?.isDirectory() &&
-    control(join(admin, 'gitdir')) === join(original, '.git') &&
+    matchesBacklink(control(join(admin, 'gitdir')) ?? '', root, original) &&
     !entry(original)
   ) {
     if (detached) renameSync(parked, live);
