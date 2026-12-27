@@ -46,6 +46,8 @@ it.each([
   ['fsck', 0, 126, undefined, 'not-executable'],
   ['fsck', 0, null, 'ENOENT', 'missing'],
   ['fsck', 0, null, 'EACCES', 'not-executable'],
+  ['fsck', 0, 125, undefined, 'process'],
+  ['fsck', 0, 128, undefined, 'process'],
   ['fsck', 0, 1, undefined, 'connectivity'],
 ] as const)(
   'drains verbose %s for %i ms, exit %s / %s reports %s',

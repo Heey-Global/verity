@@ -228,7 +228,8 @@ function gitExit(code: number | null): GitCheckReason {
     case 127:
       return 'missing';
     default:
-      return 'connectivity';
+      // fsck returns a bitmask of object, reachability, pack and reference errors.
+      return code > 0 && code < 64 ? 'connectivity' : 'process';
   }
 }
 

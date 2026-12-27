@@ -1,5 +1,5 @@
 import Fastify, { type FastifyInstance } from 'fastify';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
@@ -306,6 +306,22 @@ describe('the pre-update backup', () => {
         }),
       );
       expect((await status(after)).body).not.toContain('/private/repository');
+      const file = join(dataRoot, 'postgres-upgrade-preparation.json');
+      expect(
+        (JSON.parse(await readFile(file, 'utf8')) as { diagnostic: unknown }).diagnostic,
+      ).toEqual({
+        stage: 'publication',
+        reason: 'incomplete',
+      });
+      await writeFile(file + '.git-check', 'broken');
+      const fallback = routes({ requestPostgresUpgrade }, true, {
+        backup: backup.service,
+        dataRoot,
+      });
+      expect((await preparationOf(fallback)).preparation?.diagnostic).toEqual({
+        stage: 'publication',
+        reason: 'incomplete',
+      });
       expect(requestPostgresUpgrade).not.toHaveBeenCalled();
     } finally {
       await rm(dataRoot, { recursive: true, force: true });

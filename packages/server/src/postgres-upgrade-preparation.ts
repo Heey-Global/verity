@@ -1,3 +1,5 @@
+import { readBounded, writeDurable } from './backup/repository.js';
+import { gitFailure } from './backup/git-diagnostics.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
@@ -396,7 +398,26 @@ export class PostgresUpgradePreparation {
     }
     const parsed = recordSchema.safeParse(json);
     // A damaged record only ever described an earlier attempt; it never blocks a new one.
-    return parsed.success ? parsed.data : null;
+    if (!parsed.success) return null;
+    const record = parsed.data;
+    if (record.diagnostic?.reason === 'incomplete') {
+      try {
+        const bytes = await readBounded(file + '.git-check', 2048);
+        const detail = z
+          .object({
+            idempotencyKey: z.literal(record.idempotencyKey),
+            updatedAt: z.literal(record.updatedAt),
+            toMajor: z.literal(record.toMajor),
+            gitReason: gitFailure,
+          })
+          .strict()
+          .parse(JSON.parse(bytes.toString()));
+        record.diagnostic.gitReason = detail.gitReason;
+      } catch {
+        // Optional diagnostic detail cannot invalidate the upgrade gate.
+      }
+    }
+    return record;
   }
 
   private async write(record: PreparationRecord): Promise<void> {
@@ -404,6 +425,18 @@ export class PostgresUpgradePreparation {
     const file = this.options.file;
     if (file === undefined) return;
     await mkdir(dirname(file), { recursive: true });
+    // Older servers strictly parse the format-1 diagnostic. Keep Git detail
+    // separate and bound to this attempt, even if a write is interrupted.
+    const { idempotencyKey, updatedAt, toMajor, diagnostic } = record;
+    if (diagnostic?.gitReason) {
+      const { gitReason, ...legacy } = diagnostic;
+      await writeDurable(
+        file + '.git-check',
+        Buffer.from(JSON.stringify({ idempotencyKey, updatedAt, toMajor, gitReason })),
+        false,
+      ).catch((error) => this.options.onError?.(error));
+      record = { ...record, diagnostic: legacy };
+    }
     const temp = `${file}.${randomUUID()}.tmp`;
     try {
       const handle = await open(temp, 'wx', 0o600);
