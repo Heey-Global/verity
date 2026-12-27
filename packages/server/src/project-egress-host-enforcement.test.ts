@@ -635,3 +635,41 @@ it.each(['recover', 'prepared', 'retired'])(
     }
   },
 );
+
+it.each(['relay-only', 'missing-enforcement', 'missing-renewal'] as const)(
+  'checks boot transport independently of direct authority (%s)',
+  async (mode) => {
+    const f = fixture();
+    const host = new ProjectEgressHost(
+      { version: 1, records: [{ binding: network, containers: ids, retired: false }] },
+      {
+        ...(mode === 'missing-enforcement'
+          ? {}
+          : {
+              enforcement: { ...f.enforcement, directAuthority: () => mode === 'missing-renewal' },
+            }),
+        save: async () => {},
+        apply: async () => {},
+        inspectContainer: async () => {},
+        inspectNetwork: async () => {},
+        inspectTransport: async () => relay.transport,
+        startContainer: async () => {},
+        stopContainer: async () => {},
+      },
+    );
+    const lifecycle = new ProjectEgressLifecycle(
+      (command) => host.execute(command),
+      {},
+      mode !== 'missing-renewal',
+    );
+    const identity = { projectId: 'a', containerGeneration: 'g1' };
+    const address = await lifecycle.connect(identity);
+    const check = lifecycle.confirmTransport(identity, ids.sandbox, address);
+    if (mode === 'relay-only') {
+      await expect(check).resolves.toBe(relay.transport.codex);
+      expect(f.deadline.configureRelay).toHaveBeenCalledOnce();
+    } else await expect(check).rejects.toThrow('Protected');
+    expect(f.deadline.arm).not.toHaveBeenCalled();
+    await lifecycle.close();
+  },
+);

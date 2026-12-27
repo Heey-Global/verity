@@ -308,7 +308,10 @@ export class ProjectEgressLifecycle {
     address: string,
   ): Promise<boolean> {
     const renewal = this.renewals.get(identity.projectId);
-    if (!renewal?.ready || renewal.identity.containerGeneration !== identity.containerGeneration)
+    if (
+      renewal &&
+      (!renewal.ready || renewal.identity.containerGeneration !== identity.containerGeneration)
+    )
       throw new Error('Protected renewal is not active');
     const result = await this.command(
       {
@@ -323,9 +326,10 @@ export class ProjectEgressLifecycle {
       result.state !== 'connected' ||
       result.generation !== identity.containerGeneration ||
       result.relayAddress !== address ||
-      !result.directAuthority ||
+      result.directAuthority === undefined ||
+      result.directAuthority !== (renewal !== undefined) ||
+      renewal?.ready === false ||
       result.codex === undefined ||
-      !renewal.ready ||
       this.renewals.get(identity.projectId) !== renewal
     )
       throw new Error('Protected transport is not active');

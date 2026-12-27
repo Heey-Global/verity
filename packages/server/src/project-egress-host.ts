@@ -812,13 +812,16 @@ export class ProjectEgressHost {
           : await this.deps.inspectTransport(record.binding, { sandbox, relay });
         if (!transport || JSON.stringify(transport) !== JSON.stringify(admission.transport))
           return { state: 'denied', generation: record.binding.generation };
+        // A relay-only policy still installs packet enforcement. Only an
+        // enforced inspection may explicitly attest that no lease is needed.
+        const directAuthority = this.deps.enforcement?.directAuthority(record.binding);
         return {
           state: 'connected',
           generation: record.binding.generation,
           relayAddress: transport.relay.address,
           ...(request.includePorts ? { codex: transport.codex } : {}),
-          ...(this.deps.enforcement?.directAuthority(record.binding)
-            ? { directAuthority: true }
+          ...(directAuthority || (request.includePorts && directAuthority === false)
+            ? { directAuthority }
             : {}),
         };
       }
