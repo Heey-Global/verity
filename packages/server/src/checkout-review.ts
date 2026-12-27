@@ -1,6 +1,7 @@
 import { checkRemovalLock } from './worktree-removal.js';
 import { serializePurgeList } from './checkout-purge.js';
-import { matchesPointer, retireVerified, verifiedFiles } from './checkout-retirement.js';
+import { retireVerified, verifiedFiles } from './checkout-retirement.js';
+import { matchesBacklink, matchesPointer } from './checkout-paths.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { lstat, realpath, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
@@ -78,7 +79,7 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
   const read = async (p: string) => (await bounded(root, p)).toString().trim();
   const verifyRegistration = async () => {
     if (
-      (await read(join(admin, 'gitdir'))) !== join(path, '.git') ||
+      !matchesBacklink(await read(join(admin, 'gitdir')), root, path) ||
       (await read(join(admin, 'commondir'))) !== '../..'
     )
       throw new Error('Registration mismatch');
@@ -95,8 +96,7 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
   if (
     (await realpath(objects)) !== objects ||
     (await realpath(join(common, 'refs'))) !== join(common, 'refs') ||
-    !(await absent(join(objects, 'info', 'alternates'))) ||
-    !(await absent(join(common, 'shallow')))
+    !(await absent(join(objects, 'info', 'alternates')))
   )
     throw new Error('Incomplete object store');
   const scratch = await mkdtemp(join(tmpdir(), 'checkout-review-'));
@@ -111,6 +111,13 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
       await writeFile(
         join(scratch, 'packed-refs'),
         await bounded(root, join(common, 'packed-refs'), 1024 * 1024),
+      );
+    // A shallow boundary only cuts history off: a commit counts as published when
+    // a remote branch reaches it, and then everything below it is published too.
+    if (!(await absent(join(common, 'shallow'))))
+      await writeFile(
+        join(scratch, 'shallow'),
+        await bounded(root, join(common, 'shallow'), 1024 * 1024),
       );
     const git = async (...args: string[]) => {
       signal.throwIfAborted();
@@ -140,8 +147,9 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
               LC_ALL: 'C',
             },
             signal,
-            timeout: 1500,
-            maxBuffer: 512 * 1024,
+            // Listing 25,000 files takes a few MiB, and a cold cache its time.
+            timeout: 10_000,
+            maxBuffer: 16 * 1024 * 1024,
           },
         )
       ).stdout;

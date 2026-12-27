@@ -180,6 +180,24 @@ it('rechecks ownership and local changes after review before any Git removal', a
     const sha = git('rev-parse', 'HEAD');
     const path = join(root, '.verity-sessions', 'agent-12345678');
     git('worktree', 'add', '-q', '-b', 'test', path);
+    // None of these says anything about the checkout under review. Each of them
+    // used to turn every item of the project into "ownership incomplete".
+    writeFileSync(join(root, '.verity-sessions', 'note.patch'), '');
+    mkdirSync(join(root, '.git', 'worktrees', 'probe'));
+    writeFileSync(join(root, '.git', 'worktrees', 'probe', 'gitdir'), '/tmp/probe/.git\n');
+    const orphan = join(dir, 'removed-project', '.verity-sessions', 'agent-00000000');
+    await ctx.db
+      .insertInto('session_deletions')
+      .values({
+        session_id: 'orphan',
+        worktree: orphan,
+        cleanup_pending: true,
+        payload: JSON.stringify({
+          session: { sessionId: 'orphan', projectId: 'removed', worktree: orphan },
+          reason: 'unknown',
+        }),
+      })
+      .execute();
     const review = createCheckoutReview(ctx.db, dir, vi.fn().mockResolvedValue(sha));
     const request = async () => {
       const report = await review('p', 0);
