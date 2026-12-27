@@ -101,6 +101,9 @@ it('promises a running sandbox only when it runs', () => {
   expect(updatePresentation(failed, 0, true)?.detail).toBe(
     'The new version couldn’t be built. Your current sandbox keeps running.',
   );
+  const ended = flow({ check: { state: 'timed_out', since: 0 } });
+  expect(updatePresentation(ended, 0, true)?.detail).toContain('keeps running');
+  expect(updatePresentation(ended, 0, false)?.detail).not.toContain('running');
   expect(updatePresentation(failed, 0, false)?.detail).toBe('The new version couldn’t be built.');
 });
 

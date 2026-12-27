@@ -31,10 +31,12 @@ async function setup(id: string) {
   const servers = { running: false, unverified: false };
   const updates: { status: SandboxUpdateStatus } = { status: AVAILABLE_SANDBOX_UPDATE };
   const recreateContainer = vi.fn(async () => (await ctx.store.getProject(id))!);
+  const deprovision = vi.fn(async () => (await ctx.store.getProject(id))!);
   const server = buildServer({
     eventStore: ctx.store,
     bus,
     conductor,
+    deprovisioner: { deprovision } as never,
     provisioner: {
       provision: vi.fn(async () => (await ctx.store.getProject(id))!),
       recreateContainer,
@@ -63,7 +65,7 @@ async function setup(id: string) {
       url: `/verity-control/projects/${id}/recreate-container`,
       payload: { interruptServices: true, waitForActivity: true, ...payload },
     });
-  return { server, servers, updates, recreateContainer, lifecycle, update };
+  return { server, deprovision, servers, updates, recreateContainer, lifecycle, update };
 }
 
 // Observed on a project with running dev servers: "activity could not be
@@ -272,6 +274,32 @@ it('drops an unanswered rebuild once the project is repaired', async () => {
     const repair = await t.server.inject({ method: 'POST', url: '/projects/repaired/repair' });
     expect(repair.statusCode).toBe(202);
     expect((await ctx.store.sandboxUpdateState.pending.list()).size).toBe(0);
+  } finally {
+    await t.server.close();
+  }
+});
+
+// Teardown marks the project `failed` before it hides it, a state that otherwise
+// may be updated: the container would come back after the deletion.
+it('does not update a project that is being deleted', async () => {
+  const t = await setup('deleted');
+  try {
+    t.servers.unverified = true;
+    await t.update();
+    let finish!: () => void;
+    t.deprovision.mockImplementationOnce(async () => {
+      await ctx.store.updateProjectState('deleted', 'failed');
+      await new Promise<void>((resolve) => (finish = resolve));
+      return (await ctx.store.getProject('deleted'))!;
+    });
+    const deletion = t.server.inject({ method: 'DELETE', url: '/projects/deleted' });
+    await vi.waitFor(() => expect(t.deprovision).toHaveBeenCalled());
+    t.servers.unverified = false;
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(t.recreateContainer).not.toHaveBeenCalled();
+    expect((await ctx.store.sandboxUpdateState.pending.list()).size).toBe(0);
+    finish();
+    await deletion;
   } finally {
     await t.server.close();
   }

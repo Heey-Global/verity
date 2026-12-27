@@ -695,6 +695,8 @@ export function installProjects(
       return cleared && cancelled && closed;
     };
     projectsBeingDeleted.add(id);
+    // The set already stops a check under way; this ends the waiting itself.
+    void cancelPending(id);
     const quiesced = new Set<string>();
     try {
       // A retry can finish reaping sessions after an interrupted delete. Resource

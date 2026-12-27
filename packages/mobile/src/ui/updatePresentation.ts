@@ -83,11 +83,11 @@ export function updatePresentation(flow: UpdateFlow, now = Date.now(), running =
         return flow.check.state === 'timed_out'
           ? {
               title: 'Couldn’t confirm project activity',
-              detail: `Verity checked for 10 minutes and did not start the ${what}. Your sandbox keeps running as before.`,
+              detail: `Verity checked for 10 minutes and did not start the ${what}.${running ? ' Your sandbox keeps running as before.' : ''}`,
             }
           : {
               title: 'Waiting for activity check…',
-              detail: `Verity is making sure nothing is running. The ${what} then starts on its own, and your sandbox keeps running until then.`,
+              detail: `Verity is making sure nothing is running. The ${what} then starts on its own${running ? ', and your sandbox keeps running until then' : ''}.`,
             };
       return { title: 'Waiting for ' + updateWaitsFor(flow), detail: waitingDetail(flow) };
     case 'queued': {

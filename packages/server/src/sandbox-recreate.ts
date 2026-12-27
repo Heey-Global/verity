@@ -59,7 +59,7 @@ export interface SandboxRecreate {
  */
 export function createSandboxRecreate(
   app: FastifyInstance,
-  ctx: Pick<ServerContext, 'deps' | 'conductor' | 'lifecycle'>,
+  ctx: Pick<ServerContext, 'deps' | 'conductor' | 'lifecycle' | 'projectsBeingDeleted'>,
   wiring: {
     projectActivity: (projectId: string) => Promise<ProjectActivitySnapshot>;
     afterProjectProvision: (projectId: string) => Promise<void>;
@@ -119,6 +119,8 @@ export function createSandboxRecreate(
     const overtaken: PendingUpdateOutcome = request.forceRebuild
       ? { state: 'failed', error: REBUILD_OVERTAKEN }
       : finished;
+    // Teardown leaves the project visible and `failed` for a while.
+    if (ctx.projectsBeingDeleted.has(id)) return finished;
     const project = await deps.eventStore.getProject(id);
     if (!project || project.hiddenAt !== null || project.state === 'absent') return finished;
     // Starting, during another update's switch, or asleep.
@@ -144,7 +146,7 @@ export function createSandboxRecreate(
         ?.state === 'current'
     )
       return finished;
-    if (!(await begin())) return finished;
+    if (!(await begin()) || ctx.projectsBeingDeleted.has(id)) return finished;
     try {
       await replaceSandbox(id, request, request.consent);
       return finished;
