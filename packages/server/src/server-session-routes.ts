@@ -614,7 +614,7 @@ export function installSessionRoutes(
           pullRequest: null,
         };
       }
-      const { current, switchable, previewableRaw } = branchState;
+      const { current, switchable, previewableRaw, ownCommits } = branchState;
       // A branch that's locally switchable here doesn't also need a preview row —
       // dedupe so each pushed branch shows in exactly one section.
       const switchableSet = new Set(switchable);
@@ -821,6 +821,7 @@ export function installSessionRoutes(
         current,
         switchable,
         previewable,
+        ...(ownCommits === undefined ? {} : { ownCommits }),
         ...(currentPr !== undefined ? { currentPr } : {}),
         ...(pullRequest !== undefined ? { pullRequest } : {}),
         ...(pullRequests === undefined

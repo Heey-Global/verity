@@ -344,10 +344,10 @@ export function createSessionRepositoryPullRequests(
 // name is not enough to display it in the session's PR bar.
 export function sessionPullRequestBarStatuses(
   rows: ResolvedPullRequest[],
-): ResolvedPullRequest['status'][] {
+): (ResolvedPullRequest['status'] & { headRef?: string })[] {
   return rows
     .filter(
       ({ status, recorded, observedOpen }) => status.phase === 'open' || recorded || observedOpen,
     )
-    .map(({ status }) => status);
+    .map(({ status, head }) => (head === undefined ? status : { ...status, headRef: head }));
 }

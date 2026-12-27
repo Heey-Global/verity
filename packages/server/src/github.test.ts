@@ -460,10 +460,10 @@ describe('createGitHubPrService', () => {
     );
     const svc = createGitHubPrService({ repoDir: '/r', token: 'tok', git: githubRemote, fetch });
 
-    expect(await svc.prStatusForBranch('fix/conflict')).toBeNull();
+    expect(await svc.prStatusForBranch('fix/conflict')).toMatchObject({ observationFailed: true });
     expect(calls).toHaveLength(4);
-    expect(await svc.prStatusForBranch('fix/conflict')).toBeNull();
-    expect(calls).toHaveLength(4); // mergeability failure activated cooldown
+    expect(await svc.prStatusForBranch('fix/conflict')).toMatchObject({ observationFailed: true });
+    expect(calls).toHaveLength(4); // the pull request waits before it is read again
   });
 
   it('keeps a checkless PR visible when the conflict probe fails', async () => {

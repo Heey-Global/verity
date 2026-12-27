@@ -17,10 +17,10 @@ import {
  * line, so a button never moves between the two depending on what the agent
  * started next.
  *
- * The left part of the lane belongs to the task, the right part to a pull
- * request: one task can open several pull requests and earlier ones keep running
- * after the agent moved on, so the lane shows one pull request (the agent's
- * latest) and the sheet lists all of them, grouped by who has to act.
+ * The lane tells one story, that of one branch: the one under review, else the
+ * one the session has checked out. A task can open several pull requests and
+ * earlier ones keep running after the agent moved on; the sheet lists all of them,
+ * grouped by who has to act. At most one phase is `active` at a time.
  */
 
 export type ProgressPhaseId = 'plan' | 'code' | 'review' | 'ci' | 'merge' | 'release';
@@ -66,6 +66,8 @@ export interface ProgressPullRequest extends PullRequestStatusView {
   title: string;
   url: string;
   headSha?: string | undefined;
+  /** Its branch; absent from an older server or for a row not found by branch. */
+  headRef?: string | undefined;
   updatedAt?: string | undefined;
   completedAt?: string | undefined;
   repository?: { id?: string; name: string; isDefault: boolean } | undefined;
@@ -106,6 +108,8 @@ export interface SessionProgressView<P extends ProgressPullRequest = ProgressPul
   /** Most urgent first; the first one is the line above the bar. */
   needs: ProgressNeed<P>[];
   groups: ProgressGroup<P>[];
+  /** The Server review the lane counts: the one of the branch it follows. */
+  review?: ProgressReview | undefined;
 }
 
 export interface SessionProgressInput<P extends ProgressPullRequest> {
@@ -120,6 +124,10 @@ export interface SessionProgressInput<P extends ProgressPullRequest> {
   todo: PlanView | null;
   /** The open pull request of the branch the session works on, by number. */
   branchPullRequest: number | undefined;
+  /** The branch checked out in the session's worktree. */
+  branch?: string | undefined;
+  /** That branch has commits of its own that no finished pull request covers. */
+  branchWork?: boolean | undefined;
   working: boolean;
   /** The Server's newest code review of the session's branch, when it reviews. */
   review?: ProgressReview | null | undefined;
@@ -132,6 +140,8 @@ export interface ProgressReview {
   roundLimit: number;
   findings: readonly { severity: string }[];
   error: string | null;
+  /** The branch it reviewed. */
+  branch?: string | undefined;
 }
 
 /** "verity #3583", or "#3583" for the project's own repository. */
@@ -212,42 +222,88 @@ function time(pr: ProgressPullRequest): number {
   return Number.isNaN(value) ? 0 : value;
 }
 
-/**
- * The pull request the lane follows: the one of the branch the session works on.
- * Without one, an open task list means the agent works on something new and the
- * lane shows no pull request; otherwise it keeps the newest open one, else the
- * most recently finished one, so a merge stays visible through its release. The
- * choice does not depend on whether the agent is running right now, or the lane
- * would jump each time a turn starts or ends.
- */
-function currentPullRequest<P extends ProgressPullRequest>(
+const isOwn = (pr: ProgressPullRequest) => pr.repository?.isDefault !== false;
+const isFinished = (pr: ProgressPullRequest) => pr.phase !== 'open';
+
+/** The branch's own pull request, an open one before a finished one. */
+function pullRequestOf<P extends ProgressPullRequest>(
   pullRequests: readonly P[],
-  newWork: boolean,
-  branchPullRequest: number | undefined,
+  branch: string | undefined,
 ): P | undefined {
-  if (branchPullRequest !== undefined) {
-    const own = pullRequests.find(
-      (pr) => pr.number === branchPullRequest && pr.repository?.isDefault !== false,
+  if (branch === undefined) return undefined;
+  const own = pullRequests
+    .filter((pr) => isOwn(pr) && pr.headRef === branch)
+    .sort((a, b) => b.number - a.number);
+  return own.find((pr) => pr.phase === 'open') ?? own[0];
+}
+
+/** Running, waiting for the person or failed: the review still decides something. */
+function isOpenReview(review: ProgressReview | null | undefined): review is ProgressReview {
+  return review != null && review.state !== 'passed' && review.state !== 'overridden';
+}
+
+/**
+ * The branch the lane follows and its pull request. An open review names the branch
+ * being worked on, which can differ from the checked-out one; otherwise it is the
+ * checked-out branch. Without a pull request of its own, work on that branch (an
+ * open task list, commits, a review) keeps the lane free of any other pull request:
+ * an earlier one would claim "Released" for work that has only begun. Only a branch
+ * without work falls back to the newest open pull request, else the most recently
+ * finished one, so a merge stays visible through its release. The choice does not
+ * depend on whether the agent is running right now, or the lane would jump each
+ * time a turn starts or ends.
+ */
+function followedWork<P extends ProgressPullRequest>(
+  input: SessionProgressInput<P>,
+): { pullRequest: P | undefined; review: ProgressReview | undefined } {
+  const { pullRequests, branch, branchPullRequest } = input;
+  const review = input.review ?? undefined;
+  const reviewed = pullRequestOf(pullRequests, review?.branch);
+  // A review ends with its pull request.
+  const openReview = isOpenReview(review) && !(reviewed && isFinished(reviewed));
+  const followed = openReview ? (review.branch ?? branch) : branch;
+  const own =
+    pullRequestOf(pullRequests, followed) ??
+    // An older server does not name the branch of a pull request.
+    pullRequests.find(
+      (pr) => pr.headRef === undefined && pr.number === branchPullRequest && isOwn(pr),
     );
-    // A merged or closed branch pull request does not hold the lane once the
-    // agent works through a new task list on that branch.
-    if (own && (own.phase === 'open' || !newWork)) return own;
-  }
-  if (newWork) return undefined;
+  const reviewFor = (pr: P | undefined) => {
+    if (pr && isFinished(pr)) return undefined;
+    const subject = pr?.headRef ?? followed;
+    return review?.branch === undefined || subject === undefined || review.branch === subject
+      ? review
+      : undefined;
+  };
+  const newWork = input.todo !== null;
+  // A finished pull request does not hold the lane once the agent works through a
+  // new task list on its branch.
+  if (own && (!isFinished(own) || !newWork)) return { pullRequest: own, review: reviewFor(own) };
+  if (
+    newWork ||
+    (openReview && review.branch !== undefined) ||
+    (input.branchWork === true && own === undefined)
+  )
+    return { pullRequest: undefined, review: own ? undefined : reviewFor(undefined) };
   // Without repository details a pull request belongs to the project's own one.
-  const foreign = (pr: P) => (pr.repository?.isDefault === false ? 1 : 0);
-  const byNewest = [...pullRequests].sort((a, b) => foreign(a) - foreign(b) || b.number - a.number);
-  const open = byNewest.find((pr) => pr.phase === 'open');
-  if (open) return open;
-  return [...pullRequests].sort((a, b) => foreign(a) - foreign(b) || time(b) - time(a))[0];
+  const foreign = (pr: P) => (isOwn(pr) ? 0 : 1);
+  const other =
+    [...pullRequests]
+      .sort((a, b) => foreign(a) - foreign(b) || b.number - a.number)
+      .find((pr) => pr.phase === 'open') ??
+    [...pullRequests].sort((a, b) => foreign(a) - foreign(b) || time(b) - time(a))[0];
+  return { pullRequest: other, review: reviewFor(other) };
 }
 
 /** Whether the pull request belongs to the branch the session works on. */
 function onBranch(
   pr: ProgressPullRequest,
-  input: { branchPullRequest: number | undefined },
+  input: Pick<SessionProgressInput<ProgressPullRequest>, 'branch' | 'branchPullRequest'>,
 ): boolean {
-  return pr.number === input.branchPullRequest && pr.repository?.isDefault !== false;
+  if (!isOwn(pr)) return false;
+  return pr.headRef !== undefined && input.branch !== undefined
+    ? pr.headRef === input.branch
+    : pr.number === input.branchPullRequest;
 }
 
 function mockupsWaiting(review: MockupReview | undefined): boolean {
@@ -487,27 +543,23 @@ function reviewStatus(
 
 /**
  * The bar's whole state, or null when the session has nothing to show: no pull
- * request, no plan, no mockups and no open task list — a conversation, not a
- * change. Pull requests alone keep the bar, so nothing waiting for the person
+ * request, no plan, no mockups, no open task list and no commits on its branch — a
+ * conversation, not a change. Pull requests alone keep the bar, so nothing waiting for the person
  * disappears while the agent answers a question.
  */
 export function sessionProgress<P extends ProgressPullRequest>(
   input: SessionProgressInput<P>,
 ): SessionProgressView<P> | null {
-  const current = currentPullRequest(
-    input.pullRequests,
-    input.todo !== null,
-    input.branchPullRequest,
-  );
+  const { pullRequest: current, review } = followedWork(input);
   const plan = planPhase(input);
   // A finished plan alone is history, not progress; a review that has not cleared
   // is not — it may wait for the person.
-  const reviewOpen =
-    input.review != null && input.review.state !== 'passed' && input.review.state !== 'overridden';
+  const reviewOpen = isOpenReview(review);
   if (
     current === undefined &&
     (plan === 'skipped' || plan === 'done') &&
     input.todo === null &&
+    input.branchWork !== true &&
     !reviewOpen
   )
     return null;
@@ -530,7 +582,7 @@ export function sessionProgress<P extends ProgressPullRequest>(
   if (current === undefined) {
     state.code = 'active';
     title = input.todo?.current ?? (input.working ? 'Working' : 'Waiting');
-    meta = task ?? '';
+    meta = task ?? (input.branchWork ? 'No pull request yet' : '');
     tone = input.working ? 'busy' : 'muted';
   } else {
     const label = progressPullRequestLabel(current);
@@ -614,14 +666,23 @@ export function sessionProgress<P extends ProgressPullRequest>(
     }
   }
   // The Server's review of the branch, until its pull request is merged or closed.
-  if (input.review && !(current && (current.phase === 'merged' || current.phase === 'closed'))) {
-    const status = reviewStatus(input.review, input.working, input.todo);
+  if (review) {
+    const status = reviewStatus(review, input.working, input.todo);
     // A cleared receipt of an earlier head does not clear the one the PR shows now.
     state.review =
       !status.line && current !== undefined && reviewMissing(current) ? 'waiting' : status.phase;
     if (status.line) {
       state.code = status.reworking ? 'active' : 'done';
       ({ glyph, tone, title, meta } = status.line);
+    } else if (current === undefined && input.todo === null) {
+      // Cleared, and the pull request comes next.
+      state.code = 'done';
+      glyph = 'review';
+      title = review.state === 'passed' ? 'Review passed' : 'Review overridden';
+      meta = 'No pull request yet';
+    } else if (current === undefined) {
+      // The agent works on: the result belongs to the previous round.
+      state.review = 'earlier-done';
     }
   }
   // A plan or mockups waiting decide the status line; the lane keeps showing
@@ -650,6 +711,12 @@ export function sessionProgress<P extends ProgressPullRequest>(
     }
   }
 
+  // One step at a time: the earliest active phase is what the status line names. A
+  // later one, such as CI still running on a head a new review is about to replace,
+  // stays quiet; its details keep saying that it runs.
+  const [, ...later] = PROGRESS_PHASES.filter(({ id }) => state[id] === 'active');
+  for (const { id } of later) state[id] = 'pending';
+
   return {
     phases: PROGRESS_PHASES.map(({ id, label }) => ({ id, label, state: state[id] })),
     glyph,
@@ -659,6 +726,7 @@ export function sessionProgress<P extends ProgressPullRequest>(
     pullRequest: current,
     needs,
     groups,
+    review,
   };
 }
 

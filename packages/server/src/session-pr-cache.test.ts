@@ -296,14 +296,31 @@ describe('shared session PR cache', () => {
     expect(await cache.get(session)).toMatchObject({ pipeline: 'unknown', mergeable: null });
     expect(await cache.get(session)).not.toHaveProperty('mergeState');
     now = 60_000;
-    await cache.get(session);
+    await cache.get(session, { background: true });
     now = 90_000;
-    await cache.get(session);
+    await cache.get(session, { background: true });
     expect(load).toHaveBeenCalledTimes(3);
     now = 120_000;
     load.mockResolvedValue(pr);
-    expect(await cache.get(session)).toBe(pr);
+    expect(await cache.get(session, { background: true })).toBe(pr);
     expect(load).toHaveBeenCalledTimes(4);
+  });
+
+  it('retries a failed read soon for an open session, however often it failed', async () => {
+    let now = 0;
+    const load = vi
+      .fn<(session: SessionRecord) => Promise<PullRequestStatus | null>>()
+      .mockRejectedValue(new Error('offline'));
+    const cache = createSessionPrCache({ load, now: () => now });
+    const sweep = { background: true, viewed: true };
+    for (let reads = 0; reads < 5; reads += 1, now += 15_000) await cache.get(session, sweep);
+    expect(load).toHaveBeenCalledTimes(5);
+    // Nobody looks: the sweep keeps its growing pause.
+    await cache.get(session, { background: true });
+    expect(load).toHaveBeenCalledTimes(5);
+    // A pull request that is back must not wait minutes for its Merge button.
+    load.mockResolvedValue(pr);
+    expect(await cache.get(session, sweep)).toBe(pr);
   });
 
   it('does not restore a result from before a switch or merge', async () => {
@@ -387,7 +404,7 @@ it('keeps explicit observation failures non-actionable and backed off', async ()
   const cache = createSessionPrCache({ load, now: () => now });
   expect(await cache.get(session)).toMatchObject({ pipeline: 'unknown', observationFailed: true });
   expect(await cache.get(session)).not.toHaveProperty('mergeState');
-  now = 15_000;
+  now = 14_999;
   await cache.get(session);
   expect(load).toHaveBeenCalledTimes(1);
 });

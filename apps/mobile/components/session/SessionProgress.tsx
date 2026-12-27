@@ -398,13 +398,16 @@ function needText(need: ProgressNeed<BranchPullRequest>): NeedText {
       };
     case 'mockups':
       return { icon: 'image', tone: 'busy', title: need.title, note: need.subtitle };
-    case 'merge':
+    case 'merge': {
+      // Also held merges: never "Ready to merge" beside Refresh or Blocked.
+      const status = pullRequestProgressStatus(need.pullRequest);
       return {
         icon: 'git-merge',
-        tone: 'success',
-        title: `${progressPullRequestLabel(need.pullRequest)} · Ready to merge`,
+        tone: status.tone,
+        title: `${progressPullRequestLabel(need.pullRequest)} · ${status.text}`,
         note: need.pullRequest.title,
       };
+    }
     case 'review':
       return {
         icon: 'shield',

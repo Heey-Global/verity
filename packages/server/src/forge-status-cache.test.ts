@@ -172,9 +172,15 @@ it('clears actionable fields on explicitly failed provider observations', async 
     checks: { failed: 0 },
   });
   expect(await cache.read(id, 'x', load)).not.toHaveProperty('mergeState');
-  now = 15_000;
+  now = 14_999;
   await cache.read(id, 'x', load);
   expect(load).toHaveBeenCalledTimes(1);
+  // The sweep backs off; a viewer waiting for Merge asks again soon.
+  now = 15_000;
+  await cache.read(id, 'x', load, false, { background: true });
+  expect(load).toHaveBeenCalledTimes(1);
+  await cache.read(id, 'x', load);
+  expect(load).toHaveBeenCalledTimes(2);
 });
 
 describe('branch-scoped invalidation', () => {

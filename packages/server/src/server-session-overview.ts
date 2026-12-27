@@ -59,7 +59,12 @@ import { withoutQuerySandbox } from './query-sandbox-policy.js';
 import { writeSessionProcessReport } from './session-process-report.js';
 import { withGitHubReader } from './github-rate-budget.js';
 
-type BranchMetadata = { current: string; switchable: string[]; previewableRaw: string[] };
+type BranchMetadata = {
+  current: string;
+  switchable: string[];
+  previewableRaw: string[];
+  ownCommits?: boolean;
+};
 
 export interface ServerSessionOverviewOptions {
   conductor: Conductor;
@@ -714,6 +719,7 @@ export function createServerSessionOverview({
     sessionPrCache.get(session, {
       background: true,
       dormant: dormancy.isDormant(session),
+      ...(isSessionOpen?.(session.sessionId) === true ? { viewed: true } : {}),
       load: async () =>
         (await backgroundPr.allows(session))
           ? withGitHubReader('session-background', () => sessionPrStatus(session))

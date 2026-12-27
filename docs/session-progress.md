@@ -31,11 +31,17 @@ a merge that is ready included, which only its bold label sets apart. `action`
 (cyan) stays with what can be tapped, such as the link of an unfolded step. The
 status line keeps its icon neutral unless something failed.
 
-The lane follows the pull request of the branch the session works on. Without
-one, an open task list means the agent works on something new and the lane shows
-no pull request; otherwise it keeps the newest open pull request of the project's
-own repository, else the most recently finished one, so a merge stays visible
-through its release. Starting or ending a turn does not change which pull request
+At most one phase is in progress at a time: the one the status line names. When
+another runs beside it, such as CI on a head that a new review is about to replace,
+its segment stays gray and its details still say *Running*.
+
+The lane follows one branch: the one under review while a review runs, waits or
+failed, else the one checked out in the session's worktree. It shows the pull request
+of that branch. Without one, an open task list, commits on the branch or its review
+mean the agent works on something new, and the lane shows no pull request; the
+earlier ones stay in the list. Only a branch without work of its own keeps the newest
+open pull request of the project's own repository, else the most recently finished
+one, so a merge stays visible through its release. Starting or ending a turn does not change which pull request
 the lane shows. While the agent works through a task list on the pull request of
 its branch again, for example after CI failed, the lane returns to Code, keeps the
 previous round's CI result faint, and withholds that pull request's Merge and Fix;
@@ -43,8 +49,10 @@ when the turn ends, both are offered again.
 
 The status line above the lane names the current step ("Adding filters ·
 Task 2 of 3", "CI running · #3583 · 26/41", "Merge conflict · #3584 · main").
-The task count comes from the agent's latest open task list. A session without a
-pull request, plan, mockups or open task list shows no bar.
+The task count comes from the agent's latest open task list. A branch with commits
+no other pushed branch has shows the bar from the first commit on, with "No pull
+request yet" until there is one. A session without a pull request, plan, mockups,
+open task list or such commits shows no bar.
 
 The lane carries no action. Its phases are tabs: tapping one unfolds the bar
 upwards to that phase's details, and tapping another switches to it, so only one
@@ -89,7 +97,9 @@ rest ("+2"), which open as a list:
 3. **Merge** — every Merge button lives here, including the one for the pull
    request the lane shows. A pull request that only a maintainer may merge,
    that the code host blocks, or whose status cannot be read shows "No merge
-   access", "Blocked" or "Refresh" in the same place. A refused merge stays
+   access", "Blocked" or "Refresh" in the same place, and the line names that
+   state instead of "Ready to merge". While the session is open, a status that
+   could not be read is tried again after about 15 seconds. A refused merge stays
    visible until the pull request changes, on a line of its own under the
    title.
 4. **Review missing** — the code host would merge the pull request, but its
