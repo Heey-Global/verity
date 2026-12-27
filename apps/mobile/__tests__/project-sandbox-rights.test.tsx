@@ -15,6 +15,7 @@ import ProjectSandboxScreen from '../app/project/[id]/settings/sandbox';
 import { healthWithRebuild, makeClient, makeDetail } from './support/projectHarness';
 import {
   mockCreateVerityClient,
+  mockPush,
   resetSettingsHarness,
   setSearchParams,
 } from './support/settingsHarness';
@@ -222,4 +223,34 @@ it('retries a protected wake from its notice and clears it after success', async
   expect(wakeProject).toHaveBeenCalledWith(detail.project.id);
   expect(await screen.findByLabelText(/^Running(,|$)/)).toBeOnTheScreen();
   expect(screen.queryByText('Network protection unavailable')).toBeNull();
+});
+
+const FIREWALL_DOWN = [
+  'docker start failed: Host control start failed (service_unreachable); execution outcome may be unknown',
+  'Network protection service is unreachable. Nothing was changed; try again once it responds. (socket_missing)',
+];
+const failedByFirewall = (error: string, administrator: boolean) => {
+  const detail = project('failed', {
+    ...member({ manage: true }),
+    isAdministrator: administrator,
+  });
+  return { ...detail, project: { ...detail.project, provisionError: error } };
+};
+
+it.each(FIREWALL_DOWN)('names the firewall and offers one retry: %s', async (error) => {
+  await renderSandbox(failedByFirewall(error, true));
+  expect(await screen.findByText('Sandbox couldn’t start')).toBeOnTheScreen();
+  expect(screen.getByText('Unreachable')).toBeOnTheScreen();
+  expect(screen.getByText('Try again')).toBeOnTheScreen();
+  expect(screen.queryByText('Protected')).toBeNull();
+  expect(screen.queryByLabelText(label('Rebuild project image'))).toBeNull();
+  expect(screen.queryByText(/Host control|socket_missing/)).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Firewall, Unreachable'));
+  expect(mockPush).toHaveBeenCalledWith('/settings/network-protection');
+});
+
+it('does not send a member to server settings they cannot open', async () => {
+  await renderSandbox(failedByFirewall(FIREWALL_DOWN[1]!, false));
+  await fireEvent.press(await screen.findByText('Firewall'));
+  expect(mockPush).not.toHaveBeenCalled();
 });

@@ -1,3 +1,4 @@
+import { verifyCandidateProjectEgress } from './project-egress-verification.js';
 import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { archivedIncumbent, rollbackTargetPrefix } from './update-journal.js';
@@ -694,6 +695,14 @@ export async function dockerStandbyPromotion(
       readyStart = await confirmCandidate(state, start);
       const deployment = await readManagedDeployment(options.managedRoot);
       if (!deployment.managed) throw new Error(deployment.reason);
+      await verifyCandidateProjectEgress({
+        docker,
+        spec: deployment.spec,
+        image: journal.targetDigest,
+        updateId: journal.updateId,
+        generation: journal.generation,
+        log,
+      });
       const diagnosticMount = deployment.spec.mounts.find(
         (mount) => mount.target === '/run/verity-host-diagnostics',
       );

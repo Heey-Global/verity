@@ -1,0 +1,174 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { ContainerSpec, DockerClient } from '../docker.js';
+import { sealDeploymentSpec, type ServerDeploymentSpec } from './deployment-spec.js';
+import { runHostRenewalJob } from './host-runtime-renewal.js';
+import { initializeManagedDeployment, PROJECT_EGRESS_MOUNTS } from './managed-deployment.js';
+import {
+  newProjectEgressRecoveryState,
+  recoverProjectEgressController,
+} from './project-egress-recovery.js';
+import {
+  PROJECT_EGRESS_VERIFICATION_LABEL,
+  verifyCandidateProjectEgress,
+} from './project-egress-verification.js';
+
+vi.mock('./host-runtime-renewal.js', () => ({
+  runHostRenewalJob: vi.fn(async (_docker: unknown, spec: ContainerSpec) =>
+    String(spec.labels?.['verity.managed-role']),
+  ),
+}));
+
+const image = `ghcr.io/heey-global/verity/verity-server@sha256:${'a'.repeat(64)}`;
+const MINUTE = 60_000;
+const spec = (mounts = PROJECT_EGRESS_MOUNTS): ServerDeploymentSpec =>
+  sealDeploymentSpec({
+    schemaVersion: 2,
+    deploymentId: 'test',
+    image,
+    environment: [{ name: 'DATABASE_URL', source: { kind: 'env', name: 'DATABASE_URL' } }],
+    mounts: [
+      { source: { kind: 'volume', name: 'verity-data' }, target: '/srv/verity', readOnly: false },
+      {
+        source: { kind: 'volume', name: 'verity-agent-gateway-control' },
+        target: '/run/verity-agent-gateway',
+        readOnly: false,
+      },
+      {
+        source: { kind: 'bind', path: '/var/run/docker.sock' },
+        target: '/var/run/docker.sock',
+        readOnly: false,
+      },
+      {
+        source: { kind: 'bind', path: '/etc/verity' },
+        target: '/run/verity-pairing',
+        readOnly: true,
+      },
+      ...mounts,
+    ],
+    user: { uid: 1000, gid: 1001, supplementaryGids: [65531] },
+    restart: 'unless-stopped',
+    network: 'verity-net',
+    platform: { os: 'linux', architecture: 'amd64' },
+    security: { noNewPrivileges: true, readOnlyRootFilesystem: false, capAdd: [] },
+  });
+
+let root: string;
+beforeEach(async () => {
+  vi.mocked(runHostRenewalJob).mockClear();
+  root = await mkdtemp(join(tmpdir(), 'recovery-'));
+});
+afterEach(() => rm(root, { recursive: true, force: true }));
+
+function daemon(logs: Record<string, string>, label = '1') {
+  const docker = {
+    inspectImageLabels: vi.fn(async () => ({ [PROJECT_EGRESS_VERIFICATION_LABEL]: label })),
+    listContainers: vi.fn(async () => [] as { id: string; names?: string[] }[]),
+    inspectContainer: vi.fn(async () => ({ running: true })),
+    containerLogs: vi.fn(async (id: string) => logs[id] ?? ''),
+    removeContainer: vi.fn(async () => undefined),
+  };
+  return docker as typeof docker & DockerClient;
+}
+const hostStatus = (reason: string) =>
+  JSON.stringify({ version: 1, state: reason === 'ready' ? 'ready' : 'unavailable', reason });
+const jobs = (role: string) =>
+  vi
+    .mocked(runHostRenewalJob)
+    .mock.calls.map((call) => call[1])
+    .filter((job) => job.labels?.['verity.managed-role'] === role);
+
+it('starts a controller that stays down once, then backs off', async () => {
+  const body: Omit<ServerDeploymentSpec, 'checksum'> & { checksum?: string } = { ...spec() };
+  delete body.checksum;
+  await initializeManagedDeployment({ root, deploymentId: 'test', spec: body });
+  const logs: Record<string, string> = {
+    'egress-status-probe': hostStatus('controller_failed'),
+    'egress-recovery': '{"version":1,"outcome":"start_failed"}',
+  };
+  const docker = daemon(logs);
+  const state = newProjectEgressRecoveryState();
+  const check = (now: number) =>
+    recoverProjectEgressController({ docker, managedRoot: root, state, now: () => now });
+  // systemd restarts the unit within seconds; one sighting is not an outage.
+  expect(await check(0)).toBe('observing');
+  expect(await check(2 * MINUTE)).toBe('start_failed');
+  expect(await check(4 * MINUTE)).toBe('deferred');
+  expect(await check(12 * MINUTE)).toBe('start_failed');
+  expect(await check(24 * MINUTE)).toBe('deferred');
+  expect(await check(32 * MINUTE)).toBe('start_failed');
+  expect(jobs('egress-recovery')).toHaveLength(3);
+  // The host manager's socket is the whole authority of this container.
+  expect(jobs('egress-recovery')[0]).toMatchObject({
+    network: 'none',
+    capDrop: ['ALL'],
+    binds: ['/run/systemd:/run/systemd', '/var/lib/verity-egress:/var/lib/verity-egress:ro'],
+  });
+  expect(jobs('egress-recovery')[0]).not.toHaveProperty('capAdd');
+  logs['egress-status-probe'] = hostStatus('ready');
+  expect(await check(33 * MINUTE)).toBe('serving');
+  expect(state).toEqual(newProjectEgressRecoveryState());
+});
+
+it('leaves changed packages, unsupported hosts and unsealed deployments alone', async () => {
+  const state = newProjectEgressRecoveryState();
+  const body: Omit<ServerDeploymentSpec, 'checksum'> & { checksum?: string } = { ...spec() };
+  delete body.checksum;
+  await initializeManagedDeployment({ root, deploymentId: 'test', spec: body });
+  for (const reason of [
+    'native_packages_changed',
+    'runtime_unsupported',
+    'provisioning_in_progress',
+  ])
+    for (let check = 0; check < 3; check++)
+      expect(
+        await recoverProjectEgressController({
+          docker: daemon({ 'egress-status-probe': hostStatus(reason) }),
+          managedRoot: root,
+          state,
+        }),
+      ).toBe('serving');
+  expect(
+    await recoverProjectEgressController({ docker: daemon({}, '0'), managedRoot: root, state }),
+  ).toBe('not-managed');
+  expect(jobs('egress-recovery')).toHaveLength(0);
+});
+
+const verify = (reason: string, options: { label?: string; mounts?: [] } = {}) =>
+  verifyCandidateProjectEgress({
+    docker: daemon({ 'egress-check': JSON.stringify({ version: 1, reason }) }, options.label),
+    spec: spec(options.mounts),
+    image,
+    updateId: 'update',
+    generation: 2,
+    log: () => {},
+  });
+
+it('accepts an update only when the candidate’s own user and mounts reach a ready service', async () => {
+  expect(await verify('ready')).toBe('ready');
+  expect(jobs('egress-check')[0]).toMatchObject({
+    user: '1000:1001',
+    groupAdd: ['65531'],
+    network: 'none',
+    binds: [
+      '/run/verity-egress:/run/verity-egress:ro',
+      '/etc/verity-egress-server:/run/verity-egress-key:ro',
+    ],
+  });
+  for (const reason of [
+    'socket_missing',
+    'controller_failed',
+    'authentication_failed',
+    'mandatory_inventory_incomplete',
+    'private error',
+  ])
+    await expect(verify(reason), reason).rejects.toThrow('cannot use the network protection');
+});
+
+it('neither blocks unsupported hosts nor probes unprotected deployments', async () => {
+  expect(await verify('runtime_unsupported')).toBe('unavailable');
+  expect(await verify('ready', { label: '0' })).toBe('unverifiable');
+  expect(await verify('ready', { mounts: [] })).toBe('unconfigured');
+});

@@ -15,7 +15,7 @@ import {
 } from './project-egress-provisioning.js';
 import { readUpdateJournal, withUpdateJournalLease } from './update-journal.js';
 
-type DriftDocker = Pick<
+export type DriftDocker = Pick<
   DockerClient,
   | 'createContainer'
   | 'startContainer'
@@ -51,7 +51,7 @@ export type ProjectEgressDriftOutcome =
  * directory. Only the fixed reason code leaves it; anything else is `unknown`,
  * and `busy` while an earlier probe is still running.
  */
-async function readHostEgressReason(
+export async function readHostEgressReason(
   docker: DriftDocker,
   image: string,
   deploymentId: string,

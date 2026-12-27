@@ -159,16 +159,78 @@ export function projectEgressStatusReader(socketPath: string | undefined): () =>
       : undefined;
 }
 
+/** Failures to reach or be admitted by the host service, as opposed to its refusals. */
+const unreachableReasons: readonly ProjectEgressHealthReason[] = [
+  'socket_missing',
+  'service_unreachable',
+  'timeout',
+  'permission_denied',
+  'authentication_failed',
+  'key_unreadable',
+];
+
+export function projectEgressUnreachable(error: unknown): error is ProjectEgressHealthError {
+  return error instanceof ProjectEgressHealthError && unreachableReasons.includes(error.reason);
+}
+
+/** States a restarting controller passes through on its own. Credential, permission
+ * and configuration failures are not among them: waiting cannot repair those. */
+const restartingReasons: readonly ProjectEgressHealthReason[] = [
+  'socket_missing',
+  'service_unreachable',
+  'timeout',
+  'host_not_ready',
+  'mandatory_inventory_incomplete',
+];
+
+/** Shown to people and recognized by the app; keep `packages/mobile`'s
+ * `sandboxNotice` in step when changing it. */
+export const PROJECT_EGRESS_UNREACHABLE_MESSAGE =
+  'Network protection service is unreachable. Nothing was changed; try again once it responds.';
+
+export class ProjectEgressUnavailableError extends Error {
+  constructor(readonly reason: ProjectEgressHealthReason) {
+    super(`${PROJECT_EGRESS_UNREACHABLE_MESSAGE} (${reason})`);
+  }
+}
+
+/** Waits out one ordinary controller restart, then fails before the caller has
+ * stopped or removed anything. Read-only: it never repeats a host command. */
+export async function awaitProjectEgressReady(
+  health: () => Promise<ProjectEgressHealth>,
+  options: {
+    timeoutMs?: number;
+    intervalMs?: number;
+    sleep?: (ms: number) => Promise<void>;
+    now?: () => number;
+  } = {},
+): Promise<void> {
+  const now = options.now ?? (() => performance.now());
+  const sleep =
+    options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const deadline = now() + (options.timeoutMs ?? 30_000);
+  for (;;) {
+    const { available, reason } = await health();
+    // Hosts without packet enforcement keep their existing start behavior.
+    if (available || reason === 'packet_enforcement_unavailable') return;
+    if (!restartingReasons.includes(reason) || now() >= deadline)
+      throw new ProjectEgressUnavailableError(reason);
+    await sleep(options.intervalMs ?? 1000);
+  }
+}
+
 /** Host egress availability for Settings, cached for ten seconds so a hung host service
- * cannot stall every settings read. Enabling always bypasses this display cache. */
+ * cannot stall every settings read. Enabling always bypasses this display cache.
+ * `invalidate` drops the cache when any host command could not reach the service, and
+ * keeps a probe that was already running from restoring an older success. */
 export function projectEgressAvailability(
   lifecycle: () => { health(): Promise<ProjectEgressHealth> } | undefined,
   installationStatus?: () => unknown,
   provisioningPending: () => boolean = () => false,
-): (fresh?: boolean) => Promise<ProjectEgressHealth> {
+): ProjectEgressAvailability {
   let cached: { value: ProjectEgressHealth; at: number } | undefined;
-  return async (fresh = false) => {
-    if (!fresh && cached && Date.now() - cached.at < 10_000) return cached.value;
+  let epoch = 0;
+  const probe = async (): Promise<ProjectEgressHealth> => {
     let value = (await lifecycle()?.health()) ?? {
       available: false,
       reason: 'not_configured' as const,
@@ -185,10 +247,31 @@ export function projectEgressAvailability(
     }
     if (value.reason === 'not_configured' && provisioningPending())
       value = { available: false, reason: 'provisioning_pending' };
-    cached = { value, at: Date.now() };
     return value;
   };
+  const read = async (fresh = false): Promise<ProjectEgressHealth> => {
+    if (!fresh && cached && Date.now() - cached.at < 10_000) return cached.value;
+    let started = ++epoch;
+    let value = await probe();
+    if (value.available && started !== epoch) {
+      // Something newer was observed meanwhile; this success may predate it.
+      started = ++epoch;
+      value = await probe();
+    }
+    if (started === epoch) cached = { value, at: Date.now() };
+    return value;
+  };
+  return Object.assign(read, {
+    invalidate: () => {
+      epoch++;
+      cached = undefined;
+    },
+  });
 }
+
+export type ProjectEgressAvailability = ((fresh?: boolean) => Promise<ProjectEgressHealth>) & {
+  invalidate(): void;
+};
 
 export function hostReference(value: unknown): string | undefined {
   return typeof value === 'string' &&

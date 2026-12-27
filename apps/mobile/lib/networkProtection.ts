@@ -4,8 +4,33 @@ export function networkProtectionStatus(settings: VeritySettings | null): string
   if (settings === null) return 'Loading…';
   if (settings.projectEgressEnabled === undefined || settings.projectEgressAvailable === undefined)
     return 'Server update required';
-  if (!settings.projectEgressAvailable) return 'Host service unavailable';
+  if (!settings.projectEgressAvailable) return 'Firewall unavailable';
   return settings.projectEgressEnabled ? 'On' : 'Off';
+}
+
+const UNREACHABLE = new Set([
+  'socket_missing',
+  'service_unreachable',
+  'timeout',
+  'controller_failed',
+  'host_not_ready',
+]);
+
+/** What is wrong with the firewall right now, or nothing while it answers. A service
+ *  that merely does not respond comes back by itself; every other cause is named. */
+export function firewallProblem(
+  settings: VeritySettings | null,
+): { title: string; detail: string } | undefined {
+  if (settings?.projectEgressEnabled === undefined || settings.projectEgressAvailable !== false)
+    return undefined;
+  if (UNREACHABLE.has(settings.projectEgressStatus?.reason ?? ''))
+    return {
+      title: 'Firewall unreachable',
+      detail: settings.projectEgressEnabled
+        ? 'Sandboxes can’t start. Verity keeps trying.'
+        : 'You can turn this on once it responds.',
+    };
+  return { title: 'Firewall unavailable', detail: networkProtectionUnavailableReason(settings) };
 }
 
 /** Unknown codes and older servers retain a useful generic message. */

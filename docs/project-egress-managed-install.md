@@ -182,6 +182,34 @@ Related contracts: [host controller](project-egress-host.md),
 [enforcement](project-egress-enforcement.md), and
 [managed update authority](adr/0008-verity-server-self-update.md).
 
+## Verification during updates and recovery from an outage
+
+An active systemd unit does not prove that the Server can use the service. Before
+traffic moves to an updated Server, the Updater runs a one-shot check with exactly
+that Server's user, groups and read-only control mounts. It authenticates to the
+service and waits up to 90 seconds for the Server's first inventory
+synchronization. If the service stays unusable, the update fails its readiness step
+and rolls back to the retained Server. A host whose recorded status says that it
+cannot run protection passes this check; protected starts stay refused there. The
+check needs an installed Updater and a target image that both carry
+`org.verity.project-egress-verification=1`, so it first applies to the update after
+the one that introduces it.
+
+When the controller stays down after systemd's own restarts, the Updater starts it
+again. It checks the recorded status every two minutes, acts only on the second
+consecutive `controller_failed` and backs off from ten minutes to six hours. The
+recovery job has no network and no capabilities; it can reach only the host service
+manager's socket and read the installation locks. It leaves the unit alone while
+provisioning runs, after an interrupted activation, and when somebody stopped the
+unit on purpose. It never changes policy, installs a release or repeats a container
+start.
+
+The Server asks for a fresh, authenticated answer before it stops, retires or
+replaces anything for a protected start, and waits up to 30 seconds for an ordinary
+controller restart. Without an answer the operation fails with "Network protection
+service is unreachable" and the previous Sandbox and relay stay as they were. Any
+command that cannot reach the service also discards the displayed readiness.
+
 ## Retrofitting installations that crossed the compatibility release
 
 An update from an image without `org.verity.project-egress-deployment=1` cannot

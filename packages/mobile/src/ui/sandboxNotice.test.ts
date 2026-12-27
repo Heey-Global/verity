@@ -1,5 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import {
+  networkProtectionUnreachable,
   parseStorageShortfall,
   sandboxNotice,
   sandboxNoticeSubtitle,
@@ -224,4 +226,24 @@ it('matches busy only after session on the same line', () => {
   expect(summary('SESSION x is BUSY')).toContain('A session is still running');
   expect(summary('session x\nbusy')).not.toContain('A session is still running');
   expect(summary('busy ' + 'session '.repeat(5000))).not.toContain('A session is still running');
+});
+
+describe('unreachable network protection', () => {
+  it('recognizes the server message and the raw command older servers stored', async () => {
+    // Read from the server: a reworded message would silently become a generic failure.
+    const source = await readFile(
+      new URL('../../../server/src/project-egress-health.ts', import.meta.url),
+      'utf8',
+    );
+    const message = /PROJECT_EGRESS_UNREACHABLE_MESSAGE =\s+'([^']+)'/u.exec(source)?.[1];
+    expect(message).toBeDefined();
+    expect(networkProtectionUnreachable(message)).toBe(true);
+    expect(
+      networkProtectionUnreachable(
+        'docker start failed: Host control start failed (service_unreachable); execution outcome may be unknown',
+      ),
+    ).toBe(true);
+    expect(networkProtectionUnreachable('docker start failed: no such image')).toBe(false);
+    expect(networkProtectionUnreachable(null)).toBe(false);
+  });
 });

@@ -1,8 +1,9 @@
+import { ProjectDeadlineOperationError } from './project-egress-deadline-channel.js';
 import { ProjectEgressHostRefusal } from './project-egress-health.js';
 import { EgressDockerReadTimeoutError } from './project-egress-docker-read.js';
 import { expect, it } from 'vitest';
 import { DockerError } from './docker.js';
-import { refreshDiagnostic } from './project-egress-refresh-diagnostic.js';
+import { hostFailureDiagnostic, refreshDiagnostic } from './project-egress-refresh-diagnostic.js';
 import { refreshStep } from './project-egress-refresh-step.js';
 
 it('classifies a failed Docker attachment read without projecting daemon output', async () => {
@@ -57,4 +58,16 @@ it('preserves the stage of a transport error nested inside a containment refusal
     detail: 'inspection-timeout',
     recovery: [{ step: 'recovery', failure: 'error' }],
   });
+});
+
+it('names a packet deadline refusal but never forwards text that could carry data', () => {
+  const failed = (reply: string) =>
+    hostFailureDiagnostic(new AggregateError([new ProjectDeadlineOperationError(reply)]));
+  expect(failed('Unexpected existing deadline qdisc')).toEqual({
+    step: 'host-operation',
+    failure: 'packet-deadline',
+    detail: 'Unexpected existing deadline qdisc',
+  });
+  for (const reply of ["Command '['tc', 'x']' failed", 'Deadline hook 10.0.0.1', '{"a":1}'])
+    expect(failed(reply)).toEqual({ step: 'host-operation', failure: 'packet-deadline' });
 });

@@ -1,3 +1,4 @@
+import { ProjectEgressUnavailableError } from './project-egress-health.js';
 import {
   isLocalProject,
   LOCAL_PROJECT_OWNER,
@@ -1049,6 +1050,12 @@ export function installProjects(
         };
       } catch (error) {
         request.log.error({ err: error, projectId: id }, 'verity: project wake failed');
+        // Nothing was changed yet, and the reader can act on this cause.
+        if (
+          error instanceof ProvisioningError &&
+          error.cause instanceof ProjectEgressUnavailableError
+        )
+          return { code: 409, error: error.message };
         throw error;
       }
     },

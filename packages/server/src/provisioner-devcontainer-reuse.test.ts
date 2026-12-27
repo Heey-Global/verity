@@ -133,7 +133,10 @@ async function fixture(
     devcontainerBuild: build,
     projectEgressEnabled: async () => protectedBuild,
     ...(protectedBuild
-      ? { protectedDevcontainerBuild: build, projectEgress: {} as ProjectEgressLifecycle }
+      ? {
+          protectedDevcontainerBuild: build,
+          projectEgress: { awaitReady: async () => {} } as ProjectEgressLifecycle,
+        }
       : {}),
     dockerHostForBuild: 'unix:///var/run/docker.sock',
     devcontainerFeature: { ref: '/opt/toolkit', version: '1', identity: 'sha256:toolkit' },

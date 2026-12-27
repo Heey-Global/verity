@@ -10,7 +10,7 @@ import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
-import { Button, Card, CardHero, Group, Row, Sheet, StatusTag, Text } from '../ui';
+import { Button, Card, CardHero, Group, Row, Sheet, StatusDot, StatusTag, Text } from '../ui';
 import { Disclosure } from '../ui/Disclosure';
 import type { IconName } from '../Icon';
 import type { StatusIntent } from '../ui/Status';
@@ -124,6 +124,7 @@ export function SandboxCard({
   status,
   needsRepair,
   localNetworkOpen = false,
+  firewallDown,
   notices,
   update,
   actions,
@@ -136,6 +137,9 @@ export function SandboxCard({
   needsRepair: boolean;
   /** The server could not close the local network, so the badge must not promise it. */
   localNetworkOpen?: boolean;
+  /** The sandbox could not start because the firewall does not answer. The card then
+   *  says only that; the row leads to its settings for whoever may open them. */
+  firewallDown?: { onOpen?: (() => void) | undefined } | undefined;
   notices: SandboxCardNotice[];
   update?: SandboxCardUpdate | undefined;
   actions: SandboxCardAction[];
@@ -155,7 +159,16 @@ export function SandboxCard({
   const unverified = notices.some(
     ({ notice }) => notice.kind === 'warning' || notice.kind === 'verification',
   );
-  const sections: ReactNode[] = [
+  const hero = firewallDown ? (
+    <CardHero
+      key="hero"
+      testID="sandbox-hero"
+      icon="lock"
+      tone="neutral"
+      title="Sandbox couldn’t start"
+      detail="It can start again once the firewall responds."
+    />
+  ) : (
     <CardHero
       key="hero"
       testID="sandbox-hero"
@@ -168,7 +181,22 @@ export function SandboxCard({
           : 'Agents work in here. They cannot reach your server or other projects.'
       }
       status={<StatusTag intent={status.intent} label={status.label} tag />}
-    />,
+    />
+  );
+  const sections: ReactNode[] = [
+    hero,
+    ...(firewallDown
+      ? [
+          <Row
+            key="firewall"
+            title="Firewall"
+            leading={{ icon: 'shield' }}
+            trailing={<StatusDot intent="needsSetup" label="Unreachable" />}
+            accessibilityLabel="Firewall, Unreachable"
+            {...(firewallDown.onOpen ? { navigates: true, onPress: firewallDown.onOpen } : {})}
+          />,
+        ]
+      : []),
     ...notices.map(({ notice }) => (
       <Row
         key={`notice-${noticeKey(notice)}`}
