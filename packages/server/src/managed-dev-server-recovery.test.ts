@@ -62,10 +62,20 @@ describe('refreshing a late liveness check', () => {
 
   it('verifies running servers at once, and only what was found', async () => {
     const liveness = late();
-    await refreshLiveness(liveness, servers, async () => new Set(['a', 'b']), 'p');
+    await refreshLiveness(
+      liveness,
+      servers,
+      { verifyRecoveryInstances: async () => new Set(['a', 'b']) },
+      'p',
+    );
     expect(liveness.unverified('p')).toBe(false);
     const partly = late();
-    await refreshLiveness(partly, servers, async () => new Set(['a']), 'p');
+    await refreshLiveness(
+      partly,
+      servers,
+      { verifyRecoveryInstances: async () => new Set(['a']) },
+      'p',
+    );
     expect(partly.running('p')).toBe(true);
     expect(partly.unverified('p')).toBe(true);
   });
@@ -74,8 +84,8 @@ describe('refreshing a late liveness check', () => {
     const liveness = late();
     const verify = vi.fn(async () => Promise.reject(new Error('sandbox did not answer')));
     await Promise.all([
-      refreshLiveness(liveness, servers, verify, 'p'),
-      refreshLiveness(liveness, servers, verify, 'p'),
+      refreshLiveness(liveness, servers, { verifyRecoveryInstances: verify }, 'p'),
+      refreshLiveness(liveness, servers, { verifyRecoveryInstances: verify }, 'p'),
     ]);
     expect(verify).toHaveBeenCalledTimes(1);
     expect(liveness.unverified('p')).toBe(true);

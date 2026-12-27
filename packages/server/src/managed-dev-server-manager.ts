@@ -146,13 +146,7 @@ export class ManagedDevServerManager {
   }
 
   /** Looks now at servers whose last check is late, instead of at the next pass. */
-  refreshLiveness = (projectId: string): Promise<void> =>
-    refreshLiveness(
-      this.liveness,
-      this.servers,
-      (ids) => this.verifyRecoveryInstances(ids),
-      projectId,
-    );
+  refreshLiveness = (id: string) => refreshLiveness(this.liveness, this.servers, this, id);
 
   hasUnverifiedServers(projectId: string): boolean {
     return this.liveness.unverified(projectId);

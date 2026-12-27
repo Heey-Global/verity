@@ -47,7 +47,7 @@ const refreshes = new WeakMap<ManagedDevServerLiveness, Map<string, Promise<void
 export function refreshLiveness(
   liveness: ManagedDevServerLiveness,
   servers: Pick<EventStore['managedDevServers'], 'listInstances'>,
-  verify: (ids: readonly string[]) => Promise<ReadonlySet<string>>,
+  verifier: { verifyRecoveryInstances(ids: readonly string[]): Promise<ReadonlySet<string>> },
   projectId: string,
 ): Promise<void> {
   if (!liveness.unverified(projectId)) return Promise.resolve();
@@ -60,7 +60,7 @@ export function refreshLiveness(
     const late = (await servers.listInstances({ projectId, desired: 'running' })).filter(
       (instance) => instance.state === 'running' && !liveness.verified(instance.id),
     );
-    const found = await verify(late.map((instance) => instance.id));
+    const found = await verifier.verifyRecoveryInstances(late.map((instance) => instance.id));
     for (const id of found) liveness.verify(id);
   })().catch(() => undefined);
   const bounded = Promise.race([
