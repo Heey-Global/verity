@@ -241,7 +241,7 @@ it.each(FIREWALL_DOWN)('names the firewall and offers one retry: %s', async (err
   await renderSandbox(failedByFirewall(error, true));
   expect(await screen.findByText('Sandbox couldn’t start')).toBeOnTheScreen();
   expect(screen.getByText('Unreachable')).toBeOnTheScreen();
-  expect(screen.getByText('Try again')).toBeOnTheScreen();
+  expect(screen.getByLabelText(label('Try again'))).toBeOnTheScreen();
   expect(screen.queryByText('Protected')).toBeNull();
   expect(screen.queryByLabelText(label('Rebuild project image'))).toBeNull();
   expect(screen.queryByText(/Host control|socket_missing/)).toBeNull();

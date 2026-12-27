@@ -34,7 +34,7 @@ export function firewallProblem(
 }
 
 /** Unknown codes and older servers retain a useful generic message. */
-export function networkProtectionUnavailableReason(settings: VeritySettings | null): string {
+function networkProtectionUnavailableReason(settings: VeritySettings | null): string {
   const reasons: Record<string, string> = {
     runtime_unsupported:
       'This host does not have a validated runtime profile for network protection.',

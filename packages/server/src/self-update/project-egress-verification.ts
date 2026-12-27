@@ -33,7 +33,7 @@ export function hasProjectEgressMounts(spec: Pick<ServerDeploymentSpec, 'mounts'
   );
 }
 
-export function parseProjectEgressProbe(
+function parseProjectEgressProbe(
   output: string,
 ): { reason: ProjectEgressHealthReason; required: boolean } | undefined {
   if (output.length > 1024) return undefined;

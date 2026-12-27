@@ -763,7 +763,7 @@ function SandboxSection({
           : primary.label === 'Repair'
             ? 'tool'
             : 'play',
-      accessibilityLabel: `${primary.label} project`,
+      accessibilityLabel: firewallDown ? 'Try again' : `${primary.label} project`,
       primary: firewallDown || primary.label === 'Repair',
       loading: primary.busy,
       disabled: !primary.enabled || (!canOverride && working !== undefined && !primary.busy),
