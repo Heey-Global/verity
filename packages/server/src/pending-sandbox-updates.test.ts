@@ -119,3 +119,23 @@ it('keeps a failed attempt visible with its message', async () => {
   await vi.advanceTimersByTimeAsync(1_000);
   expect(updates.get('p')).toMatchObject({ state: 'failed', error: 'image build failed' });
 });
+
+it('does not begin when it is cancelled while the record is being removed', async () => {
+  const store = memoryStore();
+  const updates: PendingSandboxUpdates = new PendingSandboxUpdates({
+    store: {
+      ...store,
+      clear: async (id) => {
+        store.rows.delete(id);
+        if (updates.get(id) === undefined) await updates.cancel(id);
+      },
+    },
+    run: async (_id, _request, begin) => {
+      expect(await begin()).toBe(false);
+      return { state: 'finished' };
+    },
+  });
+  await updates.add('p', request);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect.assertions(1);
+});

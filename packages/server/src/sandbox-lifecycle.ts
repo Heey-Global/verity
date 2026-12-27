@@ -127,10 +127,12 @@ export function lifecycleFor(
       ? {
           state:
             pending?.state === 'timed_out' ||
-            (!pending && now - since >= ACTIVITY_CHECK_DEADLINE_MS)
+            (!pending &&
+              saved?.unknownSince !== undefined &&
+              now - saved.unknownSince >= ACTIVITY_CHECK_DEADLINE_MS)
               ? 'timed_out'
               : 'checking',
-          since,
+          since: pending?.since ?? saved?.unknownSince ?? since,
           ...(pending ? { attempt: pending.attempts + 1 } : {}),
         }
       : undefined;
@@ -140,7 +142,8 @@ export function lifecycleFor(
     (waiting &&
       // Tonight's window restarts dev servers by itself, so nobody has to act.
       (!tonight || !!status.overdue) &&
-      (!!status.overdue || (since === undefined ? status.turnBlocked : now - since >= 3600000)) &&
+      (!!status.overdue ||
+        (since === undefined ? status.turnBlocked : now - (check?.since ?? since) >= 3600000)) &&
       (check?.state === 'timed_out' ||
         blockers.some((b) => ['turn', 'dev_server', 'preview'].includes(b))));
   const failureMessage = pending?.error ?? status.lastRepairFailure?.message ?? '';

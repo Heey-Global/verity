@@ -233,3 +233,28 @@ it.each([
     await t.server.close();
   }
 });
+
+// The provisioner asks once more right before it retires the running sandbox.
+it('never agrees to a switch while activity is unverified', async () => {
+  const t = await setup('last-look');
+  try {
+    let agreed: boolean | undefined;
+    t.recreateContainer.mockImplementationOnce((async (
+      _id: string,
+      options: { checkActivity: () => Promise<boolean> },
+    ) => {
+      t.servers.unverified = true;
+      agreed = await options.checkActivity();
+      throw new ProvisioningError(
+        'Project activity changed. Review the sandbox and confirm again.',
+      );
+    }) as never);
+    const { confirmation } = await t.lifecycle();
+    expect((await t.update({ confirmation, interruptServices: false })).json()).toMatchObject({
+      waiting: true,
+    });
+    expect(agreed).toBe(false);
+  } finally {
+    await t.server.close();
+  }
+});

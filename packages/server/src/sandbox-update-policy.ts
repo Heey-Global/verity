@@ -28,6 +28,8 @@ export interface SandboxUpdateState {
   wakeFailure?: { trigger: 'sandbox_wake'; reason: 'network_protection'; reference?: string };
   attempt?: { id: string; target: string; revision: number };
   since: number;
+  /** Since when unverified activity is the only reason, whatever came before. */
+  unknownSince?: number;
   reasons: string[];
   reportedAt: number;
   recovery?: { state: 'checking' | 'ready' | 'failed'; at: number; detail: string };
@@ -90,6 +92,9 @@ export class SandboxUpdateTracker {
           canInterruptSandboxServices(ordered)
           ? previous.since
           : now,
+      ...(ordered.length > 0 && ordered.every((reason) => reason === 'unknown')
+        ? { unknownSince: previous?.unknownSince ?? now }
+        : {}),
       reasons: ordered,
       reportedAt: report ? now : previous.reportedAt,
     };

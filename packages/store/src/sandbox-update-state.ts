@@ -4,6 +4,7 @@ import type { Database } from './schema.js';
 
 export interface SandboxUpdateState {
   since: number;
+  unknownSince?: number;
   reasons: string[];
   reportedAt: number;
   recovery?: { state: 'checking' | 'ready' | 'failed'; at: number; detail: string };

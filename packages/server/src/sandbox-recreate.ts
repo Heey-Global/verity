@@ -92,7 +92,11 @@ export function createSandboxRecreate(
         ? {
             checkActivity: async () => {
               const current = await projectActivity(id);
-              return withinConsent(current, await serviceNames(id, current), consent);
+              // Unverified activity is not agreed to either: refuse, then wait for it.
+              return (
+                blockersOf(current, request).length === 0 &&
+                withinConsent(current, await serviceNames(id, current), consent)
+              );
             },
           }
         : {}),

@@ -153,7 +153,8 @@ export class PendingSandboxUpdates {
         // From here on the provisioner owns the attempt. A restart must not run
         // it a second time from this record.
         await this.options.store?.clear(projectId);
-        return true;
+        // Someone may have paused or asked anew while the record was removed.
+        return !this.closed && this.entries.get(projectId) === entry;
       });
     } catch (error) {
       this.options.onError?.(projectId, error);

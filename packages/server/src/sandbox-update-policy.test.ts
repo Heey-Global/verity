@@ -224,3 +224,13 @@ it('does not parse arbitrary failure text or forward malformed support reference
     reason: 'network_protection',
   });
 });
+
+it('starts the unverified clock when nothing else holds the update, and keeps it', async () => {
+  const tracker = new SandboxUpdateTracker();
+  await tracker.defer(undefined, 'p', ['turn'], 1_000);
+  await tracker.defer(undefined, 'p', ['unknown'], 9_000);
+  await tracker.defer(undefined, 'p', ['unknown'], 12_000);
+  expect(tracker.states.get('p')).toMatchObject({ since: 1_000, unknownSince: 9_000 });
+  await tracker.defer(undefined, 'p', ['unknown', 'turn'], 15_000);
+  expect(tracker.states.get('p')?.unknownSince).toBeUndefined();
+});

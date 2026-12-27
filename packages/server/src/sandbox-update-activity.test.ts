@@ -121,7 +121,7 @@ describe('the lifecycle a person sees', () => {
         'p',
         { ...status, blockedBy: ['unknown'] },
         undefined,
-        { since: 0, reportedAt: 0, reasons: ['unknown'] },
+        { since: 0, unknownSince: 0, reportedAt: 0, reasons: ['unknown'] },
         now,
       );
     expect(at(1_000)).toMatchObject({ phase: 'waiting', check: { state: 'checking' } });
@@ -132,6 +132,19 @@ describe('the lifecycle a person sees', () => {
       attention: { required: false },
     });
     expect(at(HOUR).attention.required).toBe(true);
+  });
+
+  // One late probe after a long turn is not ten minutes of checking.
+  it('counts the check from when it became the only reason', () => {
+    const flow = lifecycleFor(
+      {},
+      'p',
+      { ...status, blockedBy: ['unknown'] },
+      undefined,
+      { since: 0, unknownSince: 5 * HOUR, reportedAt: 0, reasons: ['unknown'] },
+      5 * HOUR + 1_000,
+    );
+    expect(flow).toMatchObject({ check: { state: 'checking' }, attention: { required: false } });
   });
 
   const pending = {
