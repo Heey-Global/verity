@@ -323,6 +323,19 @@ describe('shared session PR cache', () => {
     expect(await cache.get(session, sweep)).toBe(pr);
   });
 
+  it('does not let tool activity shorten the growing pause of a failing forge', async () => {
+    let now = 0;
+    const load = vi.fn(async () => Promise.reject(new Error('offline')));
+    const cache = createSessionPrCache({ load, now: () => now });
+    await cache.get(session, { background: true });
+    now = 30_000;
+    await cache.get(session, { background: true });
+    now = 89_999;
+    expect(cache.invalidate(session.worktree, true)).toBe(false);
+    now = 90_000;
+    expect(cache.invalidate(session.worktree, true)).toBe(true);
+  });
+
   it('keeps the growing pause for a finished pull request, open session or not', async () => {
     let now = 0;
     const load = vi.fn(async () => ({

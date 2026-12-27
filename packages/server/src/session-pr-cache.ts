@@ -283,7 +283,12 @@ export function createSessionPrCache(options: {
   const invalidate = (worktree: string, retainStatus = false): boolean => {
     const entry = entries.get(worktree);
     // Tool activity must not turn a failing API into an unbounded retry loop.
-    if (retainStatus && entry && entry.failures > 0 && now() - entry.at < interval(entry, false))
+    if (
+      retainStatus &&
+      entry &&
+      entry.failures > 0 &&
+      now() - entry.at < interval(entry, false, false, false)
+    )
       return false;
     if (retainStatus && entry) entries.set(worktree, { ...entry, at: -Infinity });
     else entries.delete(worktree);
