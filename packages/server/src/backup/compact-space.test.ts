@@ -162,6 +162,22 @@ it('rechecks mid-stream and before signing off, and measures only new repository
       }
       return total;
     }
+    // The host index has no room left, although the destination still has.
+    const full = Object.assign(new Error('database or disk is full'), { errcode: 13 });
+    await expect(
+      store.write(
+        { ...info, sequence: 1 },
+        (async function* () {
+          yield* records();
+          throw full;
+        })(),
+        undefined,
+        guard,
+      ),
+    ).rejects.toBe(full);
+    expect(
+      (await readdir(repo, { recursive: true })).filter((path) => /[0-9a-f]{64}$/.test(path)),
+    ).toEqual([]);
     for (const sequence of [1, 2]) {
       const before = await actual();
       const current = store.spaceGuard(dest, root);

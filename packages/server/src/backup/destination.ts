@@ -73,13 +73,15 @@ export class BackupDestination {
     return capacity;
   }
 
-  async capacity(): Promise<{ availableBytes: bigint; nearlyFull: boolean }> {
+  async capacity(): Promise<{ availableBytes: bigint; totalBytes: bigint; nearlyFull: boolean }> {
     await this.assertPresent();
     const filesystem = await statfs(`/proc/self/fd/${this.directory.fd}/.`, { bigint: true });
     const availableBytes = filesystem.bavail * filesystem.bsize;
+    const totalBytes = filesystem.blocks * filesystem.bsize;
     return {
       availableBytes,
-      nearlyFull: availableBytes < (filesystem.blocks * filesystem.bsize) / 10n,
+      totalBytes,
+      nearlyFull: availableBytes < totalBytes / 10n,
     };
   }
 

@@ -56,9 +56,22 @@ async function directory<T>(
   }
 }
 
+const SQLITE_FULL = 13;
 function outOfSpace(error: unknown) {
-  const code = (error as NodeJS.ErrnoException | null)?.code;
-  return error instanceof BackupSpaceError || code === 'ENOSPC' || code === 'EDQUOT';
+  const { code, errcode } = (error ?? {}) as { code?: unknown; errcode?: unknown };
+  return (
+    error instanceof BackupSpaceError ||
+    code === 'ENOSPC' ||
+    code === 'EDQUOT' ||
+    errcode === SQLITE_FULL
+  );
+}
+/** Whatever cannot be told counts as existing. */
+async function exists(path: string) {
+  return lstat(path).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => error.code !== 'ENOENT',
+  );
 }
 
 async function object(
@@ -392,7 +405,6 @@ export class CompactStore {
       );
       const remember = db.prepare('INSERT OR IGNORE INTO created VALUES(?)');
       const created = (id: string) => void remember.run(id);
-      let publishing = false;
       const blocks: string[] = [];
       let ids: Buffer[] = [];
       let pages = 0;
@@ -458,7 +470,6 @@ export class CompactStore {
         const prior = await this.expected(complete);
         if (manifest.sequence < prior) throw new Error('V2 sequence regression');
         const publication = join(root, 'snapshot-' + manifest.sequence);
-        publishing = true;
         // Partial captures may never recur. Require their directory before
         // linking, but advance the partial sequence only after durable publication.
         if (complete) await this.checkpoint(true, manifest.sequence);
@@ -490,9 +501,9 @@ export class CompactStore {
         }
         return manifest;
       } catch (error) {
-        // Nothing refers to these yet, and the next run would find even less room: normal
-        // collection leaves them for a day and does not run after a failure.
-        if (!publishing && outOfSpace(error))
+        // Without a root nothing refers to these, and the next run would find even less room:
+        // normal collection leaves them for a day and does not run after a failure.
+        if (outOfSpace(error) && !(await exists(join(root, 'snapshot-' + info.sequence))))
           for (const row of db.prepare('SELECT id FROM created').iterate()) {
             const id = String(row.id);
             await directory(root, id.slice(0, 2), false, (shard) => unlink(join(shard, id))).catch(

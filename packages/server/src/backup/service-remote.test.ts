@@ -251,8 +251,11 @@ it('keeps the newest backup, those that undo an update and whatever has no newer
   service.retryRemote();
   await eventually(async () => expect(await uploaded()).toBeGreaterThan(before));
   await capture();
-  // The second one was taken before a server update, which only it can undo.
-  await eventually(async () => expect(await local()).toEqual([2, 5, 6]));
+  // The second one was taken before a server update, which only it can undo. The fifth goes
+  // as soon as the sixth is uploaded, which may or may not have happened by now.
+  await eventually(async () =>
+    expect((await local()).filter((sequence) => sequence !== 5)).toEqual([2, 6]),
+  );
   // What is left still restores.
   expect((await contents(destination, name!, 2, recoveryKey)).length).toBeGreaterThan(0);
 });
