@@ -39,8 +39,6 @@ export interface ProgressDetailsInput<
 > extends SessionProgressInput<P> {
   /** The title of the session's plan, when it has one. */
   planTitle?: string | undefined;
-  /** The branch checked out in the session's worktree. */
-  branch?: string | undefined;
 }
 
 const plural = (n: number, one: string, many: string) => `${String(n)} ${n === 1 ? one : many}`;
@@ -125,7 +123,7 @@ const REVIEW_STATUS: Record<ProgressReview['state'], string> = {
 };
 
 function reviewDetail(
-  input: ProgressDetailsInput<ProgressPullRequest>,
+  review: ProgressReview | undefined,
   state: ProgressPhaseState,
   current: ProgressPullRequest | undefined,
 ): ProgressDetail {
@@ -145,10 +143,7 @@ function reviewDetail(
       ],
     };
   }
-  const review = input.review;
-  // The bar ignores a review once the pull request is merged or closed.
-  const shown = review && !(current && current.phase !== 'open');
-  if (!shown) {
+  if (!review) {
     return {
       status: STATE_STATUS[state],
       items: [],
@@ -195,8 +190,10 @@ function ciDetail(state: ProgressPhaseState, pr: ProgressPullRequest | undefined
     facts.push({ label: 'Commit', value: pr.headSha.slice(0, 7) });
   if (state === 'earlier-done' || state === 'earlier-failed')
     facts.push({ label: 'Note', value: 'Result of the previous round' });
+  // The lane marks one step at a time; this one may run beside it.
+  const running = pr.phase === 'open' && (pr.pipeline === 'running' || pr.pipeline === 'pending');
   const status =
-    state === 'active'
+    state === 'active' || running
       ? 'Running'
       : state === 'failed'
         ? 'Failed'
@@ -253,7 +250,8 @@ function releaseDetail(
       facts: [{ label: 'Workflows', value: 'None ran after the merge' }],
       link: openLink(pr),
     };
-  const status = state === 'active' ? 'Running' : state === 'failed' ? 'Failed' : 'Passed';
+  const running = pr.pipeline === 'running' || pr.pipeline === 'pending';
+  const status = running ? 'Running' : state === 'failed' ? 'Failed' : 'Passed';
   return {
     status,
     items: [],
@@ -272,7 +270,7 @@ export function sessionProgressDetails<P extends ProgressPullRequest>(
   return {
     plan: planDetail(input, state('plan')),
     code: codeDetail(input, state('code'), pr),
-    review: reviewDetail(input, state('review'), pr),
+    review: reviewDetail(view.review, state('review'), pr),
     ci: ciDetail(state('ci'), pr),
     merge: mergeDetail(state('merge'), pr),
     release: releaseDetail(state('release'), pr),

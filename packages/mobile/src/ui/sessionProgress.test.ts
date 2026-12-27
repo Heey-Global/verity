@@ -11,6 +11,7 @@ import {
   sessionProgress,
   type ProgressPhaseId,
   type ProgressPullRequest,
+  type ProgressReview,
   type SessionProgressInput,
 } from './sessionProgress.js';
 
@@ -625,5 +626,149 @@ describe('a head without a Verity review', () => {
     expect(prompt).toContain('#3583');
     expect(prompt).toContain('d6e900ca3');
     expect(prompt).toContain('verity review run');
+  });
+});
+
+describe('the lane follows one branch', () => {
+  const review = (over: Partial<ProgressReview> = {}): ProgressReview => ({
+    state: 'running',
+    round: 1,
+    roundLimit: 3,
+    findings: [],
+    error: null,
+    branch: 'feat/second',
+    ...over,
+  });
+  const running = pr({
+    number: 1,
+    headRef: 'feat/first',
+    pipeline: 'running',
+    mergeable: null,
+    checks: checks(3, 9),
+  });
+  const active = (view: ReturnType<typeof sessionProgress>) =>
+    view!.phases.filter((phase) => phase.state === 'active').map((phase) => phase.id);
+
+  it('marks only the review while CI of the same pull request still runs', () => {
+    const view = sessionProgress(
+      input({
+        pullRequests: [running],
+        branchPullRequest: 1,
+        branch: 'feat/first',
+        review: review({ branch: 'feat/first' }),
+        working: true,
+      }),
+    );
+    expect(view!.title).toBe('Reviewing');
+    expect(view!.pullRequest).toBe(running);
+    expect(active(view)).toEqual(['review']);
+  });
+
+  it('never marks two steps, whatever runs at once', () => {
+    const merged = pr({ ...running, phase: 'merged' });
+    for (const pullRequests of [[], [running], [merged]])
+      for (const planning of [undefined, 'active' as const, 'implemented' as const])
+        for (const state of ['running', 'changes_requested', 'passed'] as const)
+          for (const branch of ['feat/first', 'feat/second'])
+            for (const list of [null, todo]) {
+              const view = sessionProgress(
+                input({
+                  pullRequests,
+                  planning,
+                  review: review({ state }),
+                  branch,
+                  todo: list,
+                  working: true,
+                  branchWork: true,
+                }),
+              );
+              expect(active(view).length).toBeLessThanOrEqual(1);
+            }
+  });
+
+  it('keeps the first pull request out of the review of a second branch', () => {
+    const view = sessionProgress(
+      input({
+        pullRequests: [running],
+        // The Server names the session's newest open pull request, on any branch.
+        branchPullRequest: 1,
+        branch: 'feat/second',
+        review: review(),
+      }),
+    )!;
+    expect(view.pullRequest).toBeUndefined();
+    expect(lane(view)).toMatchObject({ review: 'active', ci: 'pending' });
+    expect(view.groups.map((group) => group.id)).toEqual(['running']);
+  });
+
+  it('does not claim Released for a branch whose pull request is not known yet', () => {
+    const released = pr({ number: 1, headRef: 'feat/first', phase: 'merged' });
+    const view = sessionProgress(
+      input({ pullRequests: [released], branch: 'feat/second', branchWork: true, working: true }),
+    )!;
+    expect(view.pullRequest).toBeUndefined();
+    expect(view.meta).toBe('No pull request yet');
+    expect(lane(view)).toMatchObject({ code: 'active', release: 'pending' });
+    // Back on a branch without work, the last release stays visible.
+    expect(sessionProgress(input({ pullRequests: [released], branch: 'main' }))!.title).toBe(
+      'Released',
+    );
+  });
+
+  it('shows the bar from the first commit through the review to the pull request', () => {
+    const base = { branch: 'feat/second', branchWork: true, working: true };
+    expect(active(sessionProgress(input(base)))).toEqual(['code']);
+    const passed = sessionProgress(input({ ...base, review: review({ state: 'passed' }) }))!;
+    expect(passed).toMatchObject({ title: 'Review passed', meta: 'No pull request yet' });
+    expect(lane(passed)).toMatchObject({ code: 'done', review: 'done' });
+  });
+
+  it('keeps the review of new work on a branch whose pull request is finished', () => {
+    const base = {
+      pullRequests: [pr({ number: 1, headRef: 'feat/first', phase: 'merged' })],
+      branch: 'feat/first',
+    };
+    const shown = (state: ProgressReview['state'], list: typeof todo | null) =>
+      sessionProgress(
+        input({ ...base, todo: list, review: review({ state, branch: 'feat/first' }) }),
+      )!;
+    expect(shown('running', null).title).toBe('Reviewing');
+    expect(shown('running', todo).title).toBe('Reviewing');
+    expect(shown('disputed', todo).title).toBe('Review dispute');
+    expect(shown('disputed', todo).pullRequest).toBeUndefined();
+    // Left open when its pull request was merged: over.
+    expect(shown('disputed', null).title).toBe('Released');
+    // An older server does not name the pull request's branch.
+    const unnamed = sessionProgress(
+      input({
+        pullRequests: [pr({ number: 1, phase: 'merged' })],
+        branchPullRequest: 1,
+        branch: 'feat/first',
+        review: review({ state: 'disputed', branch: 'feat/first' }),
+      }),
+    )!;
+    expect(unnamed.title).toBe('Released');
+    const second = sessionProgress(
+      input({
+        pullRequests: [pr({ number: 1 })],
+        branchPullRequest: 1,
+        branch: 'feat/first',
+        review: review(),
+      }),
+    )!;
+    expect([second.title, second.pullRequest]).toEqual(['Reviewing', undefined]);
+  });
+
+  it('ignores a review of another branch than the one it follows', () => {
+    const own = pr({ number: 2, headRef: 'feat/first' });
+    const view = sessionProgress(
+      input({
+        pullRequests: [own],
+        branch: 'feat/first',
+        review: review({ state: 'passed', branch: 'feat/old' }),
+      }),
+    )!;
+    expect(view.review).toBeUndefined();
+    expect(view.title).toBe('Ready to merge');
   });
 });

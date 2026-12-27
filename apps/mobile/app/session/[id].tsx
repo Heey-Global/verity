@@ -3267,7 +3267,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
   const progress = useSessionProgress(
     loadedTranscriptData,
     visiblePullRequests,
-    { pullRequest: branches.pullRequest?.number, name: effectiveBranch },
+    { branches, name: effectiveBranch },
     { planning, planningPlan, answeredPlan, mockupReview, working, review: codeReview.review },
   );
   // Home's Review opens the session with its review in front, once, as soon as

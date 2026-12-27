@@ -61,6 +61,9 @@ export function settledMerge(status: PullRequestStatus): boolean {
   );
 }
 
+/** How long a failed read waits before a viewer's read asks the forge again. */
+export const VIEWED_RETRY_MS = 15_000;
+
 /** How long a background read keeps finished CI on a head that has not moved. */
 const SETTLED_HEAD_MS = 600_000;
 
@@ -79,6 +82,10 @@ const SETTLED_HEAD_MS = 600_000;
  */
 function freshFor(entry: Entry, background: boolean, headSha?: string): number {
   const { value, failures } = entry;
+  // Someone waits for this pull request's Merge: a growing pause would keep it from
+  // them for minutes after the forge recovered. The forge's own cooldowns still apply.
+  // A finished one has no Merge to wait for and keeps the growing pause.
+  if (failures && !background && (value === null || value.phase === 'open')) return VIEWED_RETRY_MS;
   if (failures) return Math.min(300_000, 30_000 * 2 ** Math.min(failures - 1, 4));
   if (!value) return background ? 120_000 : 5_000;
   if (value.phase !== 'open')

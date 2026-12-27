@@ -141,7 +141,8 @@ export function createSessionRepositoryPullRequests(
                 // (unlisted or incomplete) reads every branch as before.
                 // Recorded pull requests were read by number above, and a
                 // branch whose pull request was open at the last read is read
-                // once more, so the sweep sees it merged or closed. One opened
+                // once more, so the sweep sees it merged or closed, as is one whose
+                // status could not be read then. One opened
                 // and closed between two listings without reported activity
                 // is seen only by a viewer's read.
                 // The first background read of a repository reads every branch:
@@ -157,7 +158,9 @@ export function createSessionRepositoryPullRequests(
                     : null;
                 const wasOpen = new Set(
                   (previous.get(key) ?? []).flatMap((row) =>
-                    row.status.phase === 'open' && row.head ? [row.head] : [],
+                    (row.status.phase === 'open' || row.status.observationFailed) && row.head
+                      ? [row.head]
+                      : [],
                   ),
                 );
                 let branchReadFailure: { error: unknown } | undefined;
@@ -309,7 +312,7 @@ export function createSessionRepositoryPullRequests(
     );
     return results.flat();
   };
-  return async (
+  const read = async (
     session: SessionRecord,
     legacy?: PullRequestStatus | null,
     signal?: AbortSignal,
@@ -338,16 +341,22 @@ export function createSessionRepositoryPullRequests(
       clearTimeout(timer);
     }
   };
+  return Object.assign(read, {
+    /** Whether the last read missed a branch of one of the session's repositories: an
+     * empty list then does not mean that there is no pull request. */
+    isIncomplete: (sessionId: string): boolean =>
+      [...incomplete].some((key) => (JSON.parse(key) as string[])[0] === sessionId),
+  });
 }
 
 // A branch name can be reused. A completed PR discovered only by branch
 // name is not enough to display it in the session's PR bar.
 export function sessionPullRequestBarStatuses(
   rows: ResolvedPullRequest[],
-): ResolvedPullRequest['status'][] {
+): (ResolvedPullRequest['status'] & { headRef?: string })[] {
   return rows
     .filter(
       ({ status, recorded, observedOpen }) => status.phase === 'open' || recorded || observedOpen,
     )
-    .map(({ status }) => status);
+    .map(({ status, head }) => (head === undefined ? status : { ...status, headRef: head }));
 }

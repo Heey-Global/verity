@@ -86,6 +86,8 @@ function withKnownCodeHost(raw: unknown): unknown {
 
 const sessionPullRequestStatusSchema = pullRequestSchema.unwrap().extend({
   observationFailed: z.boolean().optional(),
+  // The pull request's branch. ABSENT = older server, or a row not found by branch.
+  headRef: z.string().min(1).optional(),
   repository: z.object({
     id: z.string().min(1),
     name: z.string().min(1),
@@ -131,6 +133,9 @@ export const branchListSchema = z.preprocess(
     current: z.string(),
     switchable: z.array(z.string()),
     previewable: z.array(z.string()).optional(),
+    // Whether `current` has commits no other pushed branch has: work of its own, with
+    // or without a pull request. ABSENT = older server, detached, or no remote.
+    ownCommits: z.boolean().optional(),
     // True when the session record/history still exists but its workspace was
     // intentionally cleaned up after merge/archive. Branch controls should go inert
     // without surfacing a transport error.

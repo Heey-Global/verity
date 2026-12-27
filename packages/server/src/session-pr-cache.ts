@@ -1,6 +1,6 @@
 import type { SessionRecord } from '@verity/store';
 import type { PullRequestStatus } from './forge-provider.js';
-import { SETTLED_MERGED_READ_MS, settledMerge } from './forge-status-cache.js';
+import { SETTLED_MERGED_READ_MS, settledMerge, VIEWED_RETRY_MS } from './forge-status-cache.js';
 
 interface Entry {
   status: PullRequestStatus | null;
@@ -41,13 +41,15 @@ function noChecksSince(
 
 interface ReadOptions {
   background?: boolean;
+  /** Someone has the session open: a failed read is tried again soon. */
+  viewed?: boolean;
   priority?: boolean;
   /** No activity for days and nobody has it open: background reads space
    * out to {@link DORMANT_READ_MS}. */
   dormant?: boolean;
   /** Someone opened the session: read the forge now unless a read finished
    * within {@link FRESH_MIN_MS}. Reads already on their way are shared, a
-   * failing forge keeps its backoff, and a merged PR, which no longer changes,
+   * failing forge keeps its short pause, and a merged PR, which no longer changes,
    * keeps its slow cadence. */
   fresh?: boolean;
   load?: () => Promise<PullRequestStatus | null>;
@@ -84,7 +86,14 @@ function foregroundInterval(entry: Entry): number {
  * unless CI is running there. */
 export const DORMANT_READ_MS = 30 * 60_000;
 
-function interval(entry: Entry, background: boolean, dormant = false): number {
+function interval(
+  entry: Entry,
+  background: boolean,
+  dormant = false,
+  viewed = !background,
+): number {
+  const finished = entry.status !== null && entry.status.phase !== 'open';
+  if (entry.failures > 0 && viewed && !finished) return VIEWED_RETRY_MS;
   const base = activeInterval(entry, background);
   const running = entry.status?.pipeline === 'running' || entry.status?.pipeline === 'pending';
   // A failing forge keeps its own, shorter backoff: the next read is a retry.
@@ -165,9 +174,14 @@ export function createSessionPrCache(options: {
       });
   };
 
-  const isDue = (session: SessionRecord, background = false, dormant = false): boolean => {
+  const isDue = (
+    session: SessionRecord,
+    background = false,
+    dormant = false,
+    viewed = !background,
+  ): boolean => {
     const entry = entries.get(session.worktree);
-    return entry === undefined || now() - entry.at >= interval(entry, background, dormant);
+    return entry === undefined || now() - entry.at >= interval(entry, background, dormant, viewed);
   };
   const get = (session: SessionRecord, readOptions: ReadOptions = {}) => {
     const key = session.worktree;
@@ -181,7 +195,7 @@ export function createSessionPrCache(options: {
       readOptions.fresh === true &&
       (previous === undefined || (previous.failures === 0 && previous.status?.phase !== 'merged'))
         ? previous === undefined || now() - previous.at >= FRESH_MIN_MS
-        : isDue(session, readOptions.background, readOptions.dormant);
+        : isDue(session, readOptions.background, readOptions.dormant, readOptions.viewed);
     if (!due) return Promise.resolve(previous?.status ?? null);
     let resolve!: (status: PullRequestStatus | null) => void;
     const token: PendingRead = {
@@ -269,7 +283,12 @@ export function createSessionPrCache(options: {
   const invalidate = (worktree: string, retainStatus = false): boolean => {
     const entry = entries.get(worktree);
     // Tool activity must not turn a failing API into an unbounded retry loop.
-    if (retainStatus && entry && entry.failures > 0 && now() - entry.at < interval(entry, false))
+    if (
+      retainStatus &&
+      entry &&
+      entry.failures > 0 &&
+      now() - entry.at < interval(entry, false, false, false)
+    )
       return false;
     if (retainStatus && entry) entries.set(worktree, { ...entry, at: -Infinity });
     else entries.delete(worktree);
