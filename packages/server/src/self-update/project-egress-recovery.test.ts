@@ -239,3 +239,19 @@ it('does not count a check that found systemd still at work as an attempt', asyn
   logs['egress-recovery'] = '{"version":1,"outcome":"started"}';
   expect(await check(4 * MINUTE)).toBe('started');
 });
+
+it('backs off after a recovery job that could not run at all', async () => {
+  const body: Omit<ServerDeploymentSpec, 'checksum'> & { checksum?: string } = { ...spec() };
+  delete body.checksum;
+  await initializeManagedDeployment({ root, deploymentId: 'test', spec: body });
+  const docker = daemon({ 'egress-status-probe': hostStatus('controller_failed') });
+  const state = newProjectEgressRecoveryState();
+  const check = (now: number) =>
+    recoverProjectEgressController({ docker, managedRoot: root, state, now: () => now });
+  expect(await check(0)).toBe('observing');
+  vi.mocked(runHostRenewalJob)
+    .mockResolvedValueOnce('egress-status-probe')
+    .mockRejectedValueOnce(new Error('manager unavailable'));
+  await expect(check(2 * MINUTE)).rejects.toThrow('could not be restarted');
+  expect(await check(4 * MINUTE)).toBe('deferred');
+});
