@@ -51,6 +51,8 @@ export interface UseBranches {
   currentPr: number | null;
   pullRequest: NonNullable<BranchList['pullRequest']> | null;
   pullRequests: BranchPullRequest[];
+  /** False until the session's pull requests were read: an empty list then says nothing. */
+  pullRequestsKnown: boolean;
   /** The project repo's GitHub `owner`/`repo` (#161), from the server's `origin`-remote
    * parse — used to build tappable Issue/PR chip URLs. Both undefined when the server
    * is older OR there's no GitHub remote, in which case the chips stay non-tappable. */
@@ -680,6 +682,7 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
           !shownRows?.some((row) => row.repository.isDefault && row.number === shownPr.number)))
         ? [shownPr, ...(shownRows ?? [])]
         : (shownRows ?? []),
+    pullRequestsKnown: repositoryPullRequests != null,
     owner,
     repo,
     codeHost,

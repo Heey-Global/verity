@@ -33,11 +33,21 @@ export function useSessionProgress(
   const todo = useMemo(() => openTaskList(rows), [rows]);
   const { planning, planningPlan, answeredPlan, mockupReview, working, review } = session;
   const branchPullRequest = branches.pullRequest?.number;
+  // The session's own status can be there before its row names the branch.
+  const primary = branches.pullRequest;
+  const primaryBranch = branches.pullRequests.find((pr) => pr.number === primary?.number)?.headRef;
+  const finishedPrimary =
+    primary !== null &&
+    primary.phase !== 'open' &&
+    (primaryBranch === undefined || primaryBranch === branchName);
   // Commits a merge already took stay on the branch until the worktree leaves it, so
   // a finished pull request of the branch covers them, hidden from the bar or not.
   const branchWork =
     branches.ownCommits === true &&
     branches.current === branchName &&
+    // Before the first read finished, "No pull request yet" would be a guess.
+    branches.pullRequestsKnown &&
+    !finishedPrimary &&
     !branches.pullRequests.some((pr) => pr.phase !== 'open' && pr.headRef === branchName);
   // The same condition that pins the plan card above the composer.
   const planWaiting = planning === 'active' && planningPlan != null && !answeredPlan;
