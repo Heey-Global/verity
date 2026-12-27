@@ -122,15 +122,21 @@ export async function inspectRegenerable(
     if (!folder.isDirectory()) continue;
     // Packages come without their history, and an install replaces them whole.
     // Tools keep caches next to them, in folders that start with a dot.
-    const packages = basename(path) === 'node_modules';
+    const packages =
+      basename(path) === 'node_modules' ||
+      (basename(path).startsWith('@') && basename(dirname(path)) === 'node_modules');
     for await (const entry of await opendir(path)) {
       signal.throwIfAborted();
       if (--remaining < 0) throw new Error('Directory budget');
       if (entry.name === '.git') throw new Error('Nested repository');
       const child = join(path, entry.name);
-      if (entry.isDirectory() && (!packages || entry.name.startsWith('.'))) {
-        pending.push(child);
-        continue;
+      if (entry.isDirectory()) {
+        if (!packages || /^[.@]/.test(entry.name)) {
+          pending.push(child);
+          continue;
+        }
+        // Someone may have cloned a package here to work on it.
+        if (!(await absent(join(child, '.git')))) throw new Error('Nested repository');
       }
       const stat = await lstat(child);
       changedAt = Math.max(changedAt, stat.mtimeMs, stat.ctimeMs);

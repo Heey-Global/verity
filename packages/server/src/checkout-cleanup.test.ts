@@ -187,6 +187,13 @@ const blockers: [string, string, (path: string) => void][] = [
     },
   ],
   [
+    'a cloned package',
+    'nested_repository',
+    (p) => {
+      mkdirSync(join(p, 'node_modules', '@scope', 'pkg', '.git'), { recursive: true });
+    },
+  ],
+  [
     'a foreign lock',
     'not_checkable',
     () => writeFileSync(join(root, '.git', 'worktrees', 'agent-a', 'locked'), 'manual'),

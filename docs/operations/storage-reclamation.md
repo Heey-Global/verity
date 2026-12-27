@@ -700,8 +700,7 @@ A checkout is removed only if all of this holds:
   default branch or a merged pull request contains it. An unreachable host confirms
   nothing. Forgejo can only confirm the branch.
 - It has no ignored files except regenerable output, links named `node_modules` and
-  Verity's own push markers in `.agents`. A repository inside a regenerable folder
-  keeps the checkout.
+  Verity's own push markers in `.agents`. A repository inside a regenerable folder keeps the checkout; inside an installed package, only the package's own directory is checked.
 
 A folder without Git is removed under the same age rule if it contains only
 regenerable folders and `.verity-worktree.json`.
@@ -715,8 +714,7 @@ sizes and reasons (`checkoutCleanup`), never paths.
 Removal is a retirement as described above, and deletes the regenerable folders
 right away. The remaining copy is deleted after 14 days. Its commits are on the code
 host anyway, so the copy only covers a mistake in these checks: 14 days are long
-enough to notice one after an absence and short enough to return the space. A copy
-that was modified after the move is kept, and looked at again every day. Copies of manually approved removals are
+enough to notice one after an absence and short enough to return the space. A copy of a Git checkout that was modified after the move is kept, and looked at again every day. Copies of manually approved removals are
 never deleted automatically. The branch always stays.
 
 ## Containers and release images
