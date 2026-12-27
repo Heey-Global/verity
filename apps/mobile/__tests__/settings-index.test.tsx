@@ -131,6 +131,7 @@ describe('settings index — destinations', () => {
         'Updates',
         'Network protection',
         'Backup',
+        'Leftover session files',
         'Server address',
         'Servers',
         'Devices & Web Browsers',

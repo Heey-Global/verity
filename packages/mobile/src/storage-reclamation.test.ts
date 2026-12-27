@@ -34,3 +34,28 @@ it('uses authenticated parameter-free maintenance requests and validates results
   fetch.mockResolvedValueOnce(new Response('{}'));
   await expect(api.getStorageReclamation()).rejects.toThrow();
 });
+
+it('reads and changes the checkout cleanup mode', async () => {
+  const none = { count: 0, bytes: 0, unmeasured: 0 };
+  const status = {
+    mode: 'remove',
+    observedAt: null,
+    complete: false,
+    eligible: none,
+    kept: [{ ...none, reason: 'recent' }],
+    removed: { ...none, lastAt: null },
+    copies: { count: 0, nextDeletionAt: null },
+    unchangedDays: 30,
+    copyDays: 14,
+  };
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockImplementation(async () => new Response(JSON.stringify(status)));
+  const api = new VerityClient({ baseUrl: 'https://core.example', fetch });
+  await expect(api.getCheckoutCleanup()).resolves.toEqual(status);
+  await expect(api.setCheckoutCleanup('remove')).resolves.toEqual(status);
+  expect(fetch.mock.calls.map(([, init]) => [init?.method, init?.body])).toEqual([
+    ['GET', undefined],
+    ['PUT', '{"mode":"remove"}'],
+  ]);
+});

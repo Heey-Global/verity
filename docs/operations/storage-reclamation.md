@@ -679,6 +679,46 @@ ignored file, such as an `.env`, still blocks it. The remaining copy is not
 purged automatically. If the server stops in the middle of a retirement, its next
 start puts the checkout back; an interrupted deletion is resumed.
 
+### Automatic cleanup of unowned checkouts
+
+Administrators choose the mode under Settings → Leftover session files:
+
+- **Report only** (default) checks every checkout and removes nothing.
+- **Remove automatically** also removes the checkouts that meet all conditions.
+- **Off** neither checks nor removes, and leaves existing copies in place.
+
+A checkout is removed only if all of this holds:
+
+- No session, pending deletion, reservation, session move or other claim owns it.
+  A worktree whose name starts with the full name of an existing session's checkout
+  belongs to that session.
+- Nothing in it changed for 30 days: its files and folders, `HEAD`, the index and
+  the reflog. The dates come from the file system, so a restart does not reset them.
+- It has no staged, unstaged or untracked changes, no unfinished Git operation and
+  no stash taken from its branch.
+- The code host confirms its last commit: the branch still points at it, or the
+  default branch or a merged pull request contains it. An unreachable host confirms
+  nothing. Forgejo can only confirm the branch.
+- It has no ignored files except regenerable output, links named `node_modules` and
+  Verity's own push markers in `.agents`. A repository inside a regenerable folder
+  keeps the checkout.
+
+A folder without Git is removed under the same age rule if it contains only
+regenerable folders and `.verity-worktree.json`.
+
+The checks run again immediately before each removal, under the same lock that
+session creation takes, and never while a backup of the project is running. A pass
+runs every 30 minutes, starts no new check after one minute, and checks each kept
+checkout again after a day. Control diagnostics and the log report the mode, counts,
+sizes and reasons (`checkoutCleanup`), never paths.
+
+Removal is a retirement as described above, and deletes the regenerable folders
+right away. The remaining copy is deleted after 14 days. Its commits are on the code
+host anyway, so the copy only covers a mistake in these checks: 14 days are long
+enough to notice one after an absence and short enough to return the space. A copy
+that was modified after the move is kept. Copies of manually approved removals are
+never deleted automatically. The branch always stays.
+
 ## Containers and release images
 
 Outdated project sandboxes stopped for at least 24 hours and eligible stopped

@@ -121,7 +121,7 @@ import { createSessionCollaborationClient } from './sessionCollaboration.js';
 import { serverMonitoringClient } from './server-monitoring-api.js';
 export type { PendingPermissionRequest } from './secretApprovals.js';
 import { createProjectEgressClient, networkSettingsShape } from './projectEgress.js';
-import { storageReclamationActionSchema, type StorageReclamationAction } from '@verity/events';
+import { storageClient } from './storage-api.js';
 import { buildDiagnosticResponseSchema, systemLogResponseSchema } from './logs.js';
 import {
   auditHealthSchema,
@@ -2323,6 +2323,11 @@ export class VerityClient {
     this.request(path, init, this.uploadFetchImpl);
   readonly sessionCollaboration = createSessionCollaborationClient(this.send);
   // Team and personal connection calls (people-api.ts); set before the fields below.
+  private readonly storage = storageClient(this.send);
+  readonly getStorageReclamation = this.storage.getStorageReclamation;
+  readonly reclaimStorage = this.storage.reclaimStorage;
+  readonly getCheckoutCleanup = this.storage.getCheckoutCleanup;
+  readonly setCheckoutCleanup = this.storage.setCheckoutCleanup;
   readonly people = peopleClient((path, init) => this.request(path, init));
   private readonly network = createProjectEgressClient((path, init) => this.request(path, init));
   readonly projectNetworkActivity = this.network.projectNetworkActivity;
@@ -4032,16 +4037,6 @@ export class VerityClient {
   /** Pre-auth liveness probe carrying the server's own release version — used to
    *  show which server build the app is talking to. Re-read whenever the settings
    *  screen gains focus so a server update (restart) is reflected without polling. */
-  async getStorageReclamation(): Promise<StorageReclamationAction> {
-    return storageReclamationActionSchema.parse(
-      await (await this.request('/settings/storage/reclamation', { method: 'GET' })).json(),
-    );
-  }
-  async reclaimStorage(): Promise<StorageReclamationAction> {
-    return storageReclamationActionSchema.parse(
-      await (await this.request('/settings/storage/reclamation', { method: 'POST' })).json(),
-    );
-  }
   async getHealth(): Promise<Health> {
     const res = await this.request('/healthz', { method: 'GET' });
     return healthSchema.parse(await res.json());

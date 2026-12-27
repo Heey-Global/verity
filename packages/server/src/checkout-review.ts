@@ -4,7 +4,7 @@ import { retireVerified, verifiedFiles } from './checkout-retirement.js';
 import { matchesBacklink, matchesPointer } from './checkout-paths.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { lstat, realpath, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, opendir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, basename, dirname, relative } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -13,7 +13,10 @@ import { regenerableOutput, sampleUsage } from './session-storage-usage.js';
 import type { SessionStorageReport } from './session-storage.js';
 
 export type Candidate = { root: string; path: string; project: string; id: string };
-export type RemoteHead = (project: string, branch: string) => Promise<string | undefined>;
+export type RemoteHead = ((project: string, branch: string) => Promise<string | undefined>) & {
+  /** Whether a commit outlives its branch, through the default branch or a merged pull request. */
+  published?: (project: string, sha: string) => Promise<boolean>;
+};
 export function changes(status: string) {
   const counts = { staged: 0, unstaged: 0, untracked: 0, ignored: 0 };
   for (const item of status.split('\0')) {
@@ -65,6 +68,57 @@ async function assertIdle(admin: string) {
   }
 }
 
+// Stashes belong to the clone, but each one names the branch it was taken from.
+async function assertNoStash(root: string, common: string, branch: string | undefined) {
+  if (await absent(join(common, 'logs', 'refs', 'stash'))) return;
+  const log = await bounded(root, join(common, 'logs', 'refs', 'stash'), 1024 * 1024);
+  const source = (branch ?? '(no branch)') + ':';
+  for (const line of log.toString().split('\n')) {
+    const message = line.slice(line.indexOf('\t') + 1);
+    if (message.startsWith('WIP on ' + source) || message.startsWith('On ' + source))
+      throw new Error('Stash present');
+  }
+}
+
+// Written by Verity's own push gate; `agent-seed/hooks/pre-push` recreates them.
+const PUSH_MARKERS = new Set([
+  '.last-code-review-sha',
+  '.last-code-review-run',
+  '.last-server-review',
+  '.local-checks-skip',
+]);
+
+/**
+ * Ignored entries that hold no work although no build recreates them: a link to
+ * another checkout's packages, and the push markers. They are never deleted.
+ */
+async function insignificant(root: string, name: string): Promise<boolean> {
+  const path = join(root, name);
+  if (basename(name) === 'node_modules' && !name.endsWith('/'))
+    return (await lstat(path)).isSymbolicLink();
+  if (dirname(name) === '.agents') return PUSH_MARKERS.has(basename(name));
+  if (name !== '.agents/' || !(await lstat(path)).isDirectory()) return false;
+  for await (const entry of await opendir(path))
+    if (!entry.isFile() || !PUSH_MARKERS.has(entry.name)) return false;
+  return true;
+}
+
+/** Regenerable folders are deleted unseen, so a clone or worktree inside one keeps the checkout. */
+export async function assertNoNestedRepository(paths: Iterable<string>, signal: AbortSignal) {
+  let remaining = 50_000;
+  const pending = [...paths];
+  for (let path = pending.pop(); path !== undefined; path = pending.pop()) {
+    // Packages are installed without their history.
+    if (basename(path) === 'node_modules' || !(await lstat(path)).isDirectory()) continue;
+    for await (const entry of await opendir(path)) {
+      signal.throwIfAborted();
+      if (--remaining < 0) throw new Error('Directory budget');
+      if (entry.name === '.git') throw new Error('Nested repository');
+      if (entry.isDirectory()) pending.push(join(path, entry.name));
+    }
+  }
+}
+
 export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal: AbortSignal) {
   const { root, path } = c;
   const stats = await lstat(path, { bigint: true });
@@ -89,9 +143,15 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
   await verifyRegistration();
   await assertIdle(admin);
   const head = await read(join(admin, 'HEAD'));
-  if (!/^ref: refs\/heads\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(head) || head.includes('..'))
+  // An agent's extra worktree often has no branch of its own.
+  const detached = /^[a-f0-9]{40}$/.test(head);
+  if (
+    !detached &&
+    (!/^ref: refs\/heads\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(head) || head.includes('..'))
+  )
     throw new Error('Unsupported branch');
-  const branch = head.slice('ref: refs/heads/'.length);
+  const branch = detached ? undefined : head.slice('ref: refs/heads/'.length);
+  await assertNoStash(root, common, branch);
   const objects = join(common, 'objects');
   if (
     (await realpath(objects)) !== objects ||
@@ -185,16 +245,20 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
       )
         sidecar = text;
     }
+    // What does not count as work. Only the regenerable part of it is ever deleted.
     const regenerable = new Set<string>();
+    for (const line of raw.split('\0')) {
+      if (!line.startsWith('!! ')) continue;
+      const name = line.slice(3);
+      if (regenerableOutput(name) || (await insignificant(path, name))) regenerable.add(name);
+    }
     const status = changes(
       raw
         .split('\0')
         .filter((v) => {
           if (sidecar !== undefined && (v === '?? ' + metadata || v === '!! ' + metadata))
             return false;
-          if (!v.startsWith('!! ') || !regenerableOutput(v.slice(3))) return true;
-          regenerable.add(v.slice(3));
-          return false;
+          return !v.startsWith('!! ') || !regenerable.has(v.slice(3));
         })
         .join('\0'),
     );
@@ -203,15 +267,19 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
     if (!Number.isSafeInteger(outside) || outside < 0) throw new Error('Invalid history');
     const dirty = Object.values(status).some((n) => n > 0);
     signal.throwIfAborted();
-    const confirmed =
-      !dirty &&
-      (await new Promise<string | undefined>((resolve) => {
+    // An unreachable host confirms nothing, and must not outlast the inspection.
+    const ask = <T>(work: () => Promise<T>) =>
+      new Promise<T | undefined>((resolve) => {
         const abort = () => resolve(undefined);
         signal.addEventListener('abort', abort, { once: true });
-        void remote(c.project, branch)
+        void work()
           .then(resolve, abort)
           .finally(() => signal.removeEventListener('abort', abort));
-      })) === sha;
+      });
+    const confirmed =
+      !dirty &&
+      ((branch !== undefined && (await ask(() => remote(c.project, branch))) === sha) ||
+        (!!remote.published && (await ask(() => remote.published!(c.project, sha))) === true));
     signal.throwIfAborted();
     const after = await lstat(path, { bigint: true });
     if (
@@ -223,6 +291,12 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
       throw new Error('Changed checkout');
     const verifyMetadata = async () => {
       signal.throwIfAborted();
+      if (detached) {
+        if ((await read(join(admin, 'HEAD'))) !== head) throw new Error('Branch changed');
+        if (!(await bounded(root, join(admin, 'index'), 8 * 1024 * 1024)).equals(index))
+          throw new Error('Index changed');
+        return;
+      }
       const ref = head.slice(5);
       const loose = join(common, ref);
       let current: string | undefined;
@@ -242,10 +316,15 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
       signal.throwIfAborted();
     };
     const tree = confirmed ? await git('ls-tree', '-rz', sha) : '';
+    let changedAt = 0;
     if (confirmed) {
       // Only what could be retired; local work is reported whatever lies next to it.
       serializePurgeList([...regenerable]);
-      await verifiedFiles(path, tree, admin, signal, sidecar, regenerable);
+      await assertNoNestedRepository(
+        [...regenerable].map((name) => join(path, name)),
+        signal,
+      );
+      changedAt = await verifiedFiles(path, tree, admin, signal, sidecar, regenerable);
       await verifyMetadata();
       if (
         (await git('rev-parse', '--verify', 'HEAD^{commit}')).trim() !== sha ||
@@ -271,7 +350,8 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
       .update(index)
       .digest('hex');
     return {
-      retire: (authorize?: () => Promise<void>) =>
+      changedAt,
+      retire: (authorize?: () => Promise<void>, copy?: string) =>
         retireVerified(
           c,
           tree,
@@ -286,6 +366,7 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
           sidecar,
           regenerable,
           signal,
+          copy,
         ),
       fingerprint,
       regenerable: regenerable.size,

@@ -144,6 +144,42 @@ export function createGitHubRepositoryOperations(options: {
         throw new ForgeOperationError('branch: GitHub returned no commit', 502);
       return sha;
     },
+    commitPublished: async (sha) => {
+      if (!/^[0-9a-f]{40}$/u.test(sha)) return false;
+      // Whether `head` contains `base`. An unknown commit is contained nowhere.
+      const contains = async (base: string, head: string) => {
+        const row = await orNull(
+          request<{ status?: string }>(
+            'compare commits',
+            `${repoPath}/compare/${base}...${encodeURIComponent(head)}?per_page=1`,
+          ),
+        );
+        return row?.status === 'ahead' || row?.status === 'identical';
+      };
+      const repo = await request<{ default_branch?: string }>(
+        'repository',
+        repoPath,
+        {},
+        options.metadataToken,
+      );
+      if (repo.default_branch && (await contains(sha, repo.default_branch))) return true;
+      // A squash merge leaves the commits only in the pull request itself.
+      let pulls: (GitHubPullRow & { head: { sha?: string } })[] | null;
+      try {
+        pulls = await orNull(
+          request('pull requests of a commit', `${repoPath}/commits/${sha}/pulls?per_page=20`),
+        );
+      } catch (error) {
+        // GitHub answers 422 for a commit that was never pushed.
+        if (error instanceof ForgeOperationError && error.status === 422) return false;
+        throw error;
+      }
+      for (const pull of pulls ?? []) {
+        if (!pull.merged_at || !pull.head.sha) continue;
+        if (pull.head.sha === sha || (await contains(sha, pull.head.sha))) return true;
+      }
+      return false;
+    },
     createPullRequest: async (input) => {
       if (input.title.trim() === '')
         throw new ForgeOperationError('a pull request needs a title', 422);

@@ -16,13 +16,13 @@ const purgeList = z.array(z.string().min(1)).max(5000);
 
 /** Throws for a list no retirement could store, so that a review can refuse it first. */
 export function serializePurgeList(paths: readonly string[]): string {
-  const content = JSON.stringify(purgeList.parse(paths));
+  const content = JSON.stringify(purgeList.parse(paths.filter(regenerableOutput)));
   if (Buffer.byteLength(content) > maximumList) throw new Error('Purge list too large');
   return content;
 }
 
 export async function writePurgeList(recovery: string, paths: readonly string[]): Promise<void> {
-  if (!paths.length) return;
+  if (!paths.some(regenerableOutput)) return;
   const content = serializePurgeList(paths);
   await writeFile(join(recovery, PURGE_LIST), content, { flag: 'wx', mode: 0o600 });
 }
@@ -150,4 +150,25 @@ export async function purgeRetired(
     }
   }
   return unfinished;
+}
+
+/**
+ * Delete a whole recovery copy in short slices. The registration goes last: a
+ * copy without one looks like an interrupted retirement to the next start.
+ */
+export async function deleteCopy(cloneRoot: string, path: string, projectId: string) {
+  const recovery = await openBackupPath(cloneRoot, path, true).catch(gone);
+  if (!recovery) return;
+  try {
+    const names = await readdir(`/proc/self/fd/${recovery.fd}`);
+    for (const name of [...names.filter((n) => n !== 'admin'), 'admin'])
+      while (
+        !(await backupLifecycle.mutate([projectId], () =>
+          removeEntry(recovery, name, Date.now() + PURGE_SLICE_MS),
+        ))
+      );
+  } finally {
+    await recovery.close();
+  }
+  await backupLifecycle.mutate([projectId], () => rmdir(join(cloneRoot, path)).catch(gone));
 }
