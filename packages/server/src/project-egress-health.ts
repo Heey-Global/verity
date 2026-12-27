@@ -31,6 +31,7 @@ export const projectEgressHealthReasons = [
 export type ProjectEgressHealthReason = (typeof projectEgressHealthReasons)[number];
 const hostRefusalReasons = [
   ...projectEgressHealthReasons,
+  'relay_only',
   'operation_failed',
   'invalid_request',
   'host_busy',
@@ -66,6 +67,9 @@ export class ProjectEgressHostRefusal extends Error {
 export interface ProjectEgressHealth {
   available: boolean;
   reason: ProjectEgressHealthReason;
+  /** The service answers but was installed without direct access. Settings must not
+   * offer the switch on it, yet its relay-only generations start and keep running. */
+  relayOnly?: true;
 }
 /** Which host-control command failed, for logs. Only the fixed operation name and
  *  the project it concerned: never a binding, address, token or host detail. */
@@ -123,6 +127,9 @@ export function projectEgressFailure(error: unknown): ProjectEgressHealth {
   return {
     available: false,
     reason: error instanceof ProjectEgressHealthError ? error.reason : 'host_not_ready',
+    ...(error instanceof ProjectEgressHealthError && error.hostReason === 'relay_only'
+      ? { relayOnly: true as const }
+      : {}),
   };
 }
 
@@ -210,9 +217,9 @@ export async function awaitProjectEgressReady(
     options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const deadline = now() + (options.timeoutMs ?? 30_000);
   for (;;) {
-    const { available, reason } = await health();
-    // Hosts without packet enforcement keep their existing start behavior.
-    if (available || reason === 'packet_enforcement_unavailable') return;
+    const { available, reason, relayOnly } = await health();
+    // Hosts without packet enforcement or direct access keep their existing start behavior.
+    if (available || relayOnly || reason === 'packet_enforcement_unavailable') return;
     if (!restartingReasons.includes(reason) || now() >= deadline)
       throw new ProjectEgressUnavailableError(reason);
     await sleep(options.intervalMs ?? 1000);

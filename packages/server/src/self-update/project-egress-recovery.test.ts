@@ -221,3 +221,21 @@ it('leaves the update slot free while it only watches', async () => {
   );
   expect(slotFree).toBe(false);
 });
+
+it('does not count a check that found systemd still at work as an attempt', async () => {
+  const body: Omit<ServerDeploymentSpec, 'checksum'> & { checksum?: string } = { ...spec() };
+  delete body.checksum;
+  await initializeManagedDeployment({ root, deploymentId: 'test', spec: body });
+  const logs = {
+    'egress-status-probe': hostStatus('controller_failed'),
+    'egress-recovery': '{"version":1,"outcome":"busy"}',
+  };
+  const docker = daemon(logs);
+  const state = newProjectEgressRecoveryState();
+  const check = (now: number) =>
+    recoverProjectEgressController({ docker, managedRoot: root, state, now: () => now });
+  expect(await check(0)).toBe('observing');
+  expect(await check(2 * MINUTE)).toBe('busy');
+  logs['egress-recovery'] = '{"version":1,"outcome":"started"}';
+  expect(await check(4 * MINUTE)).toBe('started');
+});

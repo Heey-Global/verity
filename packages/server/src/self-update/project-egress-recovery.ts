@@ -91,9 +91,13 @@ export async function recoverProjectEgressController(options: {
     const current = await recoverableDeployment(options);
     if (typeof current === 'string') return current;
     if (current.image !== target.image) return 'operation-pending';
-    state.lastAttemptAt = now;
-    state.attempts++;
-    return startController(docker, current.image, current.deploymentId);
+    const outcome = await startController(docker, current.image, current.deploymentId);
+    // Another owner was at work and nothing was tried, so the next check may.
+    if (outcome !== 'busy') {
+      state.lastAttemptAt = now;
+      state.attempts++;
+    }
+    return outcome;
   });
 }
 

@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { ProjectEgressHealthError } from './project-egress-health.js';
+import { ProjectEgressHealthError, ProjectEgressHostRefusal } from './project-egress-health.js';
 import { open, lstat, realpath } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { isIP } from 'node:net';
@@ -168,7 +168,9 @@ export function egressHostDirectChecks(
 export function verifyEgressHostAuthorityReady(
   authority: z.infer<typeof egressHostAuthority> | undefined,
 ): void {
-  if (authority === undefined || authority.managedInventoryComplete === false)
+  if (authority === undefined)
+    throw new ProjectEgressHostRefusal('relay_only', 'Direct authority is not configured');
+  if (authority.managedInventoryComplete === false)
     throw new ProjectEgressHealthError('mandatory_inventory_incomplete');
 }
 

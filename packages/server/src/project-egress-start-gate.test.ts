@@ -36,7 +36,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 /** A host service answering `health`; anything else drops its connection unanswered. */
-async function hostService(directory = root, expected = token) {
+async function hostService(directory = root, expected = token, refusal?: string) {
   const server = createServer((request, response) => {
     let body = '';
     request.on('data', (chunk: Buffer) => (body += chunk.toString()));
@@ -44,6 +44,8 @@ async function hostService(directory = root, expected = token) {
       if (request.headers.authorization !== `Bearer ${expected}`) response.writeHead(401).end();
       else if ((JSON.parse(body) as { operation: string }).operation !== 'health')
         request.socket.destroy();
+      else if (refusal)
+        response.writeHead(409).end(JSON.stringify({ error: 'refused', reason: refusal }));
       else
         response.end(
           JSON.stringify({ state: 'health', protocolVersion: 1, packetEnforcement: true }),
@@ -176,4 +178,24 @@ it('waits in the probe for a restarting service', async () => {
   await new Promise((resolve) => setTimeout(resolve, 60));
   await hostService();
   expect(await pending).toBe('ready');
+});
+
+it('starts relay-only installations although their direct inventory never completes', async () => {
+  // The silent failure: these hosts always report an incomplete inventory, so waiting
+  // for it refused every start and would have rolled back every update.
+  await hostService(root, token, 'relay_only');
+  const egress = embedded();
+  expect(await egress.health()).toEqual({
+    available: false,
+    reason: 'mandatory_inventory_incomplete',
+    relayOnly: true,
+  });
+  await egress.awaitReady();
+  expect(
+    await probeProjectEgress({
+      socketPath: join(root, 'control.sock'),
+      keyPath: join(root, 'key'),
+      timeoutMs: 0,
+    }),
+  ).toBe('ready');
 });

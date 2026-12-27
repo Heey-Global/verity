@@ -40,7 +40,8 @@ export async function probeProjectEgress(options: {
   );
   const deadline = performance.now() + options.timeoutMs;
   for (;;) {
-    const { reason } = await status(true);
+    const { reason, relayOnly } = await status(true);
+    if (relayOnly) return 'ready';
     if (!settling.includes(reason) || performance.now() >= deadline) return reason;
     await new Promise<void>((resolve) => setTimeout(resolve, options.intervalMs ?? 1000));
   }
