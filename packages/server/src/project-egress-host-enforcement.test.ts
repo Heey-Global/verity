@@ -575,7 +575,7 @@ it.each(['save', 'restore', 'revalidate', 'deny'])(
   },
 );
 
-it.each(['recover', 'prepared', 'retired'])(
+it.each(['recover', 'prepared', 'retired', 'lost', 'relay-only'])(
   'restores transport only for an untouched generation (%s)',
   async (scenario) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
@@ -586,7 +586,7 @@ it.each(['recover', 'prepared', 'retired'])(
       const host = new ProjectEgressHost(
         { version: 1, records: [{ binding: network, containers: ids, retired: false }] },
         {
-          enforcement: f.enforcement,
+          enforcement: { ...f.enforcement, directAuthority: () => scenario !== 'relay-only' },
           save: async () => {},
           apply: async () => {},
           inspectContainer: async () => {},
@@ -600,10 +600,17 @@ it.each(['recover', 'prepared', 'retired'])(
     }
     let current = create();
     let online = true;
+    let attempts = 0;
     const lifecycle = new ProjectEgressLifecycle(async (input) => {
       if (!online) throw new ProjectEgressHealthError('service_unreachable');
       try {
-        return await current.host.execute(input);
+        const result = await current.host.execute(input);
+        if (input.operation === 'connect' && input.restoredOnly) {
+          attempts++;
+          if (scenario === 'lost' || scenario === 'relay-only')
+            throw new ProjectEgressHealthError('timeout', { operation: 'connect' });
+        }
+        return result;
       } catch (error) {
         if (error instanceof ProjectEgressHostRefusal)
           throw new ProjectEgressHealthError('host_not_ready', { hostReason: error.reason });
@@ -622,11 +629,14 @@ it.each(['recover', 'prepared', 'retired'])(
       if (scenario === 'prepared')
         await current.host.execute({ operation: 'prepare', projectId: 'a', generation: 'g1' });
       if (scenario === 'retired') await lifecycle.retire(identity);
-      await vi.advanceTimersByTimeAsync(5500);
+      await vi.advanceTimersByTimeAsync(scenario === 'relay-only' ? 14000 : 10500);
       expect(startContainer).not.toHaveBeenCalled();
-      expect(current.deadline.configureRelay).toHaveBeenCalledTimes(scenario === 'recover' ? 1 : 0);
-      if (scenario === 'recover') {
-        expect(current.deadline.arm.mock.calls.length).toBeGreaterThan(1);
+      const resumed = ['recover', 'lost', 'relay-only'].includes(scenario);
+      expect(current.deadline.configureRelay).toHaveBeenCalledTimes(resumed ? 1 : 0);
+      if (resumed) {
+        expect(attempts).toBe(1);
+        if (scenario === 'relay-only') expect(current.deadline.arm).not.toHaveBeenCalled();
+        else expect(current.deadline.arm.mock.calls.length).toBeGreaterThan(1);
         await lifecycle.confirmTransport(identity, ids.sandbox, relay.transport.relay.address);
       } else expect(current.deadline.arm).not.toHaveBeenCalled();
     } finally {

@@ -928,7 +928,7 @@ export class ProjectEgressHost {
       }
       if (request.operation === 'connect') {
         // A delayed recovery must never undo a later prepare, retire or connect.
-        if (request.restoredOnly && !this.restored.has(record))
+        if (request.restoredOnly && (!this.deps.enforcement || !this.restored.has(record)))
           throw new ProjectEgressHostRefusal(
             'direct_enforcement_not_ready',
             'No restored transport',

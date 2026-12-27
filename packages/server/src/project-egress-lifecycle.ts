@@ -11,15 +11,20 @@ import type {
   ProjectEgressNetworkBinding,
 } from './project-egress-host.js';
 
+interface TransportWatch {
+  identity: SandboxGenerationRef;
+  ready: boolean;
+  relayOnly: boolean;
+  containerId?: string;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
 /** Experimental, fixed relay-transport integration. Not installed by production configuration.
  * Every selected generation must be registered with the authoritative host; no
  * labels, missing host state or transport errors permit a legacy network fallback.
  */
 export class ProjectEgressLifecycle {
-  private readonly renewals = new Map<
-    string,
-    { identity: SandboxGenerationRef; ready: boolean; timer?: ReturnType<typeof setTimeout> }
-  >();
+  private readonly renewals = new Map<string, TransportWatch>();
   private closed = false;
   private stopRenewal(identity: SandboxGenerationRef): void {
     const pending = this.renewals.get(identity.projectId);
@@ -27,16 +32,18 @@ export class ProjectEgressLifecycle {
     clearTimeout(pending.timer);
     this.renewals.delete(identity.projectId);
   }
-  private async renew(identity: SandboxGenerationRef, address: string): Promise<void> {
+  private async renew(
+    identity: SandboxGenerationRef,
+    address: string,
+    relayContainer?: string,
+  ): Promise<void> {
     this.stopRenewal(identity);
     if (this.closed) throw new Error('Project egress lifecycle is closed');
-    const state: {
-      identity: SandboxGenerationRef;
-      ready: boolean;
-      timer?: ReturnType<typeof setTimeout>;
-    } = {
+    const state: TransportWatch = {
       identity: { ...identity },
-      ready: false,
+      ready: relayContainer !== undefined,
+      relayOnly: relayContainer !== undefined,
+      ...(relayContainer ? { containerId: relayContainer } : {}),
     };
     this.renewals.set(identity.projectId, state);
     const active = () => this.renewals.get(identity.projectId) === state && !this.closed;
@@ -47,30 +54,74 @@ export class ProjectEgressLifecycle {
       }, delay);
       state.timer.unref();
     };
+    const inspect = async () => {
+      if (!state.containerId) return false;
+      const result = await this.command({
+        operation: 'inspect-start',
+        ...this.reference(identity),
+        containerId: state.containerId,
+        includePorts: true,
+      });
+      return (
+        result.state === 'connected' &&
+        result.generation === identity.containerGeneration &&
+        result.relayAddress === address &&
+        result.directAuthority === !state.relayOnly
+      );
+    };
+    // Relay-only installations have no direct lease or inventory authority.
+    // Periodically check their existing admission without refreshing grants.
+    const checkRelay = async () => {
+      if (!active()) return;
+      try {
+        if (await inspect()) {
+          state.ready = true;
+          return schedule(checkRelay, 10000);
+        }
+      } catch (error) {
+        if (!active()) return;
+        if (!hostInterrupted(error)) return this.stopRenewal(identity);
+      }
+      state.ready = false;
+      await recover();
+    };
     // A restart drops all transports. Only the host can distinguish a restored
     // binding from a deliberate prepare or revocation of this same generation.
+    let uncertain = false;
     const recover = async (): Promise<void> => {
       if (!active()) return;
-      if (!(await this.available())) return schedule(recover, 5000);
+      if (!state.relayOnly && !(await this.available())) return schedule(recover, 5000);
       if (!active()) return;
       try {
         const binding = await this.current(identity.projectId);
         if (!active()) return;
         if (binding?.generation !== identity.containerGeneration) return this.stopRenewal(identity);
-        const reply = await this.command({
-          operation: 'connect',
-          ...this.reference(identity),
-          restoredOnly: true,
-        });
+        // A successful connect consumes restoredOnly even when the response
+        // is lost. Inspect the exact admitted pair before another attempt.
+        const observed = uncertain && (await inspect());
         if (!active()) return;
-        if (
-          reply.state !== 'connected' ||
-          reply.generation !== identity.containerGeneration ||
-          reply.relayAddress !== address ||
-          !reply.directAuthority
-        ) {
-          await this.prepare(identity);
-          return;
+        if (!observed) {
+          uncertain = true;
+          const reply = await this.command({
+            operation: 'connect',
+            ...this.reference(identity),
+            restoredOnly: true,
+          });
+          if (!active()) return;
+          if (
+            reply.state !== 'connected' ||
+            reply.generation !== identity.containerGeneration ||
+            reply.relayAddress !== address ||
+            (reply.directAuthority === true) === state.relayOnly
+          ) {
+            await this.prepare(identity);
+            return;
+          }
+        }
+        uncertain = false;
+        if (state.relayOnly) {
+          state.ready = true;
+          return schedule(checkRelay, 10000);
         }
         await tick('recovery');
       } catch (error) {
@@ -110,6 +161,7 @@ export class ProjectEgressLifecycle {
       }
       schedule(tick, Math.max(0, 250 - (performance.now() - started)));
     };
+    if (state.relayOnly) return schedule(checkRelay, 10000);
     await tick('startup');
   }
   private async initialRefresh(
@@ -178,10 +230,12 @@ export class ProjectEgressLifecycle {
   }
   async close(): Promise<void> {
     this.closed = true;
-    const identities = [...this.renewals.values()].map((item) => item.identity);
+    const watches = [...this.renewals.values()];
+    const identities = watches.map((item) => item.identity);
     for (const identity of identities) this.stopRenewal(identity);
     const errors: unknown[] = [];
-    for (const identity of identities) {
+    for (const { identity, relayOnly } of watches) {
+      if (relayOnly) continue;
       try {
         await this.revokeDirect(identity);
       } catch (error) {
@@ -327,12 +381,15 @@ export class ProjectEgressLifecycle {
       result.generation !== identity.containerGeneration ||
       result.relayAddress !== address ||
       result.directAuthority === undefined ||
-      result.directAuthority !== (renewal !== undefined) ||
+      result.directAuthority !== (renewal?.relayOnly === false) ||
+      (renewal?.containerId !== undefined && renewal.containerId !== containerId) ||
       renewal?.ready === false ||
       result.codex === undefined ||
       this.renewals.get(identity.projectId) !== renewal
     )
       throw new Error('Protected transport is not active');
+    if (renewal) renewal.containerId = containerId;
+    else await this.renew(identity, address, containerId);
     return result.codex;
   }
   async refreshDirect(identity: SandboxGenerationRef, deadline?: number): Promise<void> {
