@@ -293,6 +293,7 @@ export function DatabaseUpdateSection({ client }: { client: VerityClient }) {
             <Button
               label={
                 preparation?.state === 'failed' &&
+                preparation.toMajor === offer.toMajor &&
                 preparation.diagnostic?.reason === 'incomplete' &&
                 database.backup
                   ? 'Retry with backup'
