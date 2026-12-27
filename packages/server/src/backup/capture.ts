@@ -1,5 +1,6 @@
 import { CompactProgress } from './compact-progress.js';
 import { CompactEstimate } from './compact-space.js';
+import { trackedBytes } from './compact-index.js';
 import { CheckoutIssues } from './compact-issues.js';
 import { publishCompact, type CompactOutput } from './compact-capture.js';
 import type { CompactRoot } from './compact-format.js';
@@ -229,7 +230,7 @@ async function captureInRun(
       estimate += databaseBytes;
       if (output && size && space) {
         options.onStage?.('destination');
-        output.metrics = await space.start(size, databaseBytes, options.onEstimate, options.root);
+        await space.start(size, databaseBytes, options.onEstimate, options.root);
       }
       options.onStage?.('git');
       for (const [gitPath, kind] of discoveries) {
@@ -286,8 +287,12 @@ async function captureInRun(
         frozen.push({ path: gitPath, projectId: project.id, repoKey, copy });
       }
       options.onStage?.('destination');
-      if (space) await space.check();
-      else {
+      if (output && size && space) {
+        size.reference(
+          await trackedBytes(options.root, frozen, (path) => discoveries.has(path), signal),
+        );
+        output.metrics = await space.plan(size, databaseBytes, options.onEstimate);
+      } else {
         await options.onEstimate?.(estimate);
         await options.destination.assertWritable(estimate);
       }
