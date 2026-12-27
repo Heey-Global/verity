@@ -110,6 +110,7 @@ it('waits for a scheduled capture instead of failing beside it', async () => {
   captureCompactInstallation.mockImplementationOnce(async (input) => {
     order.push(`start:${input.kind}`);
     await new Promise<void>((resolve) => (release = resolve));
+    await input.onEstimate?.(123n);
     order.push(`end:${input.kind}`);
     return undefined as never;
   });
@@ -126,6 +127,7 @@ it('waits for a scheduled capture instead of failing beside it', async () => {
   release();
   await scheduled;
   await preUpdate;
+  expect((await backup.status()).manual?.estimate).toMatchObject({ bytes: '123', stale: true });
   expect(captureCompactInstallation.mock.calls.map((call) => call[1].sequence)).toEqual([1, 2]);
   expect(order).toEqual(['start:scheduled', 'end:scheduled', 'start:pre-update']);
 });

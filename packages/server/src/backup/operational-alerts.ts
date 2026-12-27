@@ -59,6 +59,9 @@ export class BackupOperationalAlerts {
   // A prior process may have used a different estimator. The old timestamp
   // remains useful for display but cannot justify a capacity warning.
   private measuredHere = false;
+  beginCapture() {
+    this.measuredHere = false;
+  }
   currentEstimate(startedAt: number): boolean {
     const at = this.measuredAt;
     const now = Date.now();

@@ -543,6 +543,8 @@ export class BackupService {
     deadline: number,
     onGitCheck: GitDiagnostics['observe'],
   ): Promise<void> {
+    // A queued pre-update request can predate the preceding run’s estimate.
+    this.alerts.beginCapture();
     await this.resumeReplacement();
     // Before the database is read, so the snapshot holds the escrow of the current key.
     await this.escrowSafeKey();
