@@ -161,26 +161,36 @@ export async function purgeRetired(
 /**
  * Delete a whole recovery copy in short slices. The registration goes last: a
  * copy without one looks like an interrupted retirement to the next start.
+ *
+ * @param confirm - asked right before the first slice. Waiting for a backup can
+ * take long, and what was true before it may not hold any more.
+ * @returns whether the copy is gone.
  */
 export async function deleteCopy(
   cloneRoot: string,
   path: string,
   projectId: string,
   signal: AbortSignal,
-) {
+  confirm: () => Promise<boolean>,
+): Promise<boolean> {
   const recovery = await openBackupPath(cloneRoot, path, true).catch(gone);
-  if (!recovery) return;
+  if (!recovery) return true;
+  let confirmed = false;
   try {
     const names = await readdir(`/proc/self/fd/${recovery.fd}`);
-    for (const name of [...names.filter((n) => n !== 'admin'), 'admin'])
-      do signal.throwIfAborted();
-      while (
-        !(await backupLifecycle.mutate([projectId], () =>
-          removeEntry(recovery, name, Date.now() + PURGE_SLICE_MS),
-        ))
-      );
+    for (const name of [...names.filter((n) => n !== 'admin'), 'admin']) {
+      for (let done = false; !done;) {
+        signal.throwIfAborted();
+        done = await backupLifecycle.mutate([projectId], async () => {
+          confirmed ||= await confirm();
+          return !confirmed || removeEntry(recovery, name, Date.now() + PURGE_SLICE_MS);
+        });
+        if (!confirmed) return false;
+      }
+    }
   } finally {
     await recovery.close();
   }
   await backupLifecycle.mutate([projectId], () => rmdir(join(cloneRoot, path)).catch(gone));
+  return true;
 }

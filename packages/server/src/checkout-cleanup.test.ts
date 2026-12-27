@@ -490,6 +490,51 @@ it('survives a restart: records of moves that never happened go, foreign and use
   expect(left.map((row) => row.copy)).toEqual(['.retired-broken', '.retired-inuse1']);
 });
 
+it('asks again after waiting for a backup before it deletes a copy', async () => {
+  const sessions = join(root, '.verity-sessions');
+  const copy = '.retired-waited';
+  for (const part of ['admin', 'checkout'])
+    mkdirSync(join(sessions, copy, part), { recursive: true });
+  const due = () =>
+    ctx.db
+      .updateTable('checkout_copies')
+      .set({ delete_after: new Date(0) })
+      .execute();
+  await ctx.db
+    .insertInto('checkout_copies')
+    .values({
+      clone: 'local-review',
+      copy,
+      project_id: 'p',
+      kind: 'checkout',
+      created_at: new Date(realNow() - COPY_MS),
+      delete_after: new Date(0),
+    })
+    .execute();
+  const during = async (change: () => Promise<unknown> | void) => {
+    const capture = await backupLifecycle.beginCapture(() =>
+      Promise.resolve({ projectIds: ['p'], value: undefined }),
+    );
+    const waiting = vi.spyOn(backupLifecycle, 'mutate');
+    const deleting = deleteDueCopies(ctx.db, dir, live);
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalled());
+    await change();
+    capture.release();
+    waiting.mockRestore();
+    return deleting;
+  };
+  await mode('remove');
+  expect(await during(() => mode('off'))).toBe(0);
+  await mode('remove');
+  const work = join(sessions, copy, 'checkout', 'work');
+  expect(await during(() => writeFileSync(work, 'x'))).toBe(0);
+  expect(existsSync(work)).toBe(true);
+  rmSync(work);
+  await due();
+  expect(await during(() => undefined)).toBe(1);
+  expect(copies()).toEqual([]);
+});
+
 it('lets only administrators read and change the mode', async () => {
   const app = Fastify();
   let user: string | null = 'member';

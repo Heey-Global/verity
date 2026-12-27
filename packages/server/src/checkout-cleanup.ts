@@ -308,18 +308,27 @@ export async function deleteDueCopies(
         await forget();
         continue;
       }
-      // A leftover never had a registration, and nothing in it can be work.
-      if (
-        !RETIRED_NAME.test(row.copy) ||
-        (row.kind === 'checkout' &&
-          (!(await entry('admin')) ||
-            ((await entry('checkout')) &&
-              (await usedSince(join(path, 'checkout'), row.created_at.getTime() + 60_000)))))
-      ) {
+      if (!RETIRED_NAME.test(row.copy)) {
         await postpone();
         continue;
       }
-      await deleteCopy(root, relative, row.project_id, signal);
+      let on = true;
+      const gone = await deleteCopy(root, relative, row.project_id, signal, async () => {
+        on = (await read(db)).mode === 'remove';
+        if (!on) return false;
+        // A leftover never had a registration, and nothing in it can be work.
+        if (row.kind === 'leftover') return true;
+        return (
+          (await entry('admin')) &&
+          (!(await entry('checkout')) ||
+            !(await usedSince(join(path, 'checkout'), row.created_at.getTime() + 60_000)))
+        );
+      });
+      if (!on) break;
+      if (!gone) {
+        await postpone();
+        continue;
+      }
       await forget();
       deleted++;
     } catch {
