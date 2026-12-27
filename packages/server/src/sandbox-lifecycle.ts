@@ -243,7 +243,10 @@ export function observedLifecycle(
   if (flow.check?.attempt !== undefined) return viewed;
   if (flow.phase !== 'scheduled' && flow.phase !== 'waiting') return viewed;
   const known = reasons.filter((reason) => reason !== 'unknown');
-  const { schedule: _schedule, check: _check, primaryAction: _action, ...rest } = viewed;
+  const rest = { ...viewed };
+  delete rest.schedule;
+  delete rest.check;
+  delete rest.primaryAction;
   if (known.length > 0)
     return {
       ...rest,

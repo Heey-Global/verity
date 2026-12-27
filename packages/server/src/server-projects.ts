@@ -20,20 +20,12 @@ import { registerProjectGitHubIssueRoutes } from './project-github-issues.js';
 import { registerProjectGitHubLinkRoute } from './project-github-link-route.js';
 import { registerProjectReplacedRepositoryRoutes } from './project-replaced-repository-routes.js';
 import { describeGitHubProjectTokenMintFailure } from './github-app-token.js';
-import {
-  activityReasons,
-  recreateRefusalMessage,
-  type ProjectActivitySnapshot,
-} from './project-idle-sleep.js';
+import { type ProjectActivitySnapshot } from './project-idle-sleep.js';
 import { registerProjectLifecycleRoutes } from './project-lifecycle-routes.js';
-import {
-  parseRecreateContainerBody,
-  registerProjectVerityControlRoutes,
-} from './project-verity-control-routes.js';
+import { registerProjectVerityControlRoutes } from './project-verity-control-routes.js';
 import {
   AmbiguousGitPushError,
   ProvisioningError,
-  ProvisioningWarning,
   type LinkCloneToGitHubResult,
 } from './provisioner.js';
 import { cachedTrustedToolkitIdentity } from './runner-boundary-attestation.js';
@@ -54,9 +46,7 @@ import { createProjectViewerRights } from './project-viewer-rights.js';
 import {
   alreadyProvisioning,
   sandboxChangeInProgressMessage,
-  describeRecreateFailure,
   projectLabel,
-  runningDevServerNames,
 } from './project-recreate-errors.js';
 import { reportedToolkitDrift } from './toolkit-drift.js';
 import { personalProjectOrder } from './personal-overview.js';
