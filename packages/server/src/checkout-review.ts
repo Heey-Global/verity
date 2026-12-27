@@ -116,7 +116,8 @@ export async function inspectRegenerable(
   paths: Iterable<string>,
   signal: AbortSignal,
 ): Promise<number> {
-  let remaining = 50_000;
+  // Build output can be large. The caller's time limit is what usually ends this.
+  let remaining = 1_000_000;
   let changedAt = 0;
   const pending = [...paths];
   for (let path = pending.pop(); path !== undefined; path = pending.pop()) {
