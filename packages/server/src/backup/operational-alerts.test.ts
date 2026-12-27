@@ -11,12 +11,15 @@ it('persists sanitized alert episodes, retries delivery and clears resolved cond
     const notify = vi.fn(async () => true);
     alerts.setNotifier(notify);
     await alerts.estimate(1000n);
+    expect(alerts.currentEstimate(0)).toBe(true);
+    expect(alerts.currentEstimate(Date.now() + 1)).toBe(false);
     await alerts.refresh(['insufficient-space']);
     await alerts.refresh(['insufficient-space']);
     expect(notify).toHaveBeenCalledTimes(1);
     alerts = await BackupOperationalAlerts.open(root);
     alerts.setNotifier(notify);
     expect(alerts.requiredBytes()).toBe(1000n);
+    expect(alerts.currentEstimate(0)).toBe(false);
     expect(alerts.estimateTime()).toBeGreaterThan(0);
     expect(alerts.status()).toEqual(['insufficient-space']);
     await alerts.refresh(['insufficient-space']);

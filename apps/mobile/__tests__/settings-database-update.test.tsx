@@ -24,6 +24,7 @@ import { POSTGRES_UPGRADE_GUIDE_PATH } from '../components/settings/PostgresUpgr
 import {
   makeClient,
   mockCreateVerityClient,
+  mockPush,
   refocus,
   resetSettingsHarness,
 } from './support/settingsHarness';
@@ -96,6 +97,23 @@ async function open(overrides: Parameters<typeof makeClient>[1]) {
 }
 
 describe('the Database group', () => {
+  it('explains why Git prevented an upgrade and links to backup details', async () => {
+    await open({
+      getServerDatabase: jest.fn().mockResolvedValue({
+        ...on18,
+        preparation: preparation({
+          state: 'failed',
+          failure: 'backup-failed',
+          diagnostic: { stage: 'git', reason: 'incomplete', gitReason: 'missing' },
+        }),
+      }),
+    });
+    expect(await screen.findByText(/Git is missing on the server/)).toBeOnTheScreen();
+    expect(screen.getByText('Retry with backup')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByText('View backup details'));
+    expect(mockPush).toHaveBeenCalledWith('/settings/backup');
+  });
+
   it('is absent on a server without an Updater', async () => {
     const client = await open({});
     await waitFor(() => expect(client.getServerDatabase).toHaveBeenCalled());

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import pg from 'pg';
@@ -236,6 +236,8 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     expect(kinds.get('workspaces/project/pipe')).toBe('excluded');
     await chmod(join(project, 'session/.git'), 0o444);
     await captureCompactInstallation(options, { store, sequence: 2 });
+    const pointer = await readFile(join(project, 'session/.git'));
+    const reverse = await readFile(join(project, '.git/worktrees/session/gitdir'));
     await chmod(join(project, 'session/.git'), 0o600);
     await writeFile(join(project, 'session/.git'), 'gitdir: /outside\n');
     const failed: CompactOutput = { store, sequence: 3 };
@@ -315,6 +317,46 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
       await chmod(join(source, 'knowledge'), 0o700);
     }
     expect((await store.listPartial()).map((p) => p.sequence)).toEqual([5, 4, 3]);
+    // A real fsck failure must preserve raw work and Git files, with no retry
+    // of a stable freeze and no loss of deduplication in the healthy project.
+    await writeFile(join(project, 'session/.git'), pointer);
+    await writeFile(join(project, '.git/worktrees/session/gitdir'), reverse);
+    const paused = join(source, 'workspaces/paused');
+    await exec('git', ['init', paused], { env });
+    await exec('git', ['-C', paused, 'add', 'keep'], { env });
+    await exec('git', ['-C', paused, 'commit', '-m', 'healthy'], { env });
+    await writeFile(join(project, '.git/refs/heads/broken'), 'a'.repeat(40) + '\n');
+    const onGitCheck = vi.fn();
+    const pausedKey = randomUUID();
+    await expect(
+      captureCompactInstallation(
+        { ...options, onGitCheck, repoKey: async (id) => (id === 'paused' ? pausedKey : repoKey) },
+        { store, sequence: 7 },
+      ),
+    ).rejects.toMatchObject({ name: 'IncompleteBackupError', sequence: 7 });
+    expect(onGitCheck).toHaveBeenCalledTimes(2);
+    expect(onGitCheck).toHaveBeenCalledWith('project', 'connectivity', false);
+    expect(onGitCheck).toHaveBeenCalledWith('paused', 'ok', false);
+    const mixed = { ...partial, sequence: 7 };
+    const raw = new Map<string, string>();
+    const affected: string[] = [];
+    const blobs: string[] = [];
+    await exportPartialCompact(mixed, async (item) => {
+      if (item.type === 'file') raw.set(item.path, item.digest);
+      if (item.type === 'incomplete') affected.push(item.id);
+      if (item.type === 'blob') blobs.push(item.path);
+    });
+    expect(affected).toEqual(['project']);
+    expect(blobs).toContain('workspaces/paused/keep');
+    expect(raw.get('workspaces/project/file')).toBe(
+      createHash('sha256').update('local history').digest('hex'),
+    );
+    expect(raw.get('git/' + repoKey + '/git/index')).toBe(
+      createHash('sha256').update(index).digest('hex'),
+    );
+    await expect(probeCompact(mixed, async () => {})).rejects.toThrow(
+      'Incomplete compact snapshot',
+    );
     await rm(source, { recursive: true });
     await rm(state, { recursive: true });
     await probeCompact(

@@ -5,7 +5,8 @@ import { useUnistyles } from 'react-native-unistyles';
 
 import { formatBytes } from '../../../lib/auditLabels';
 import { Button, Card, CardHead, HintBox, StatusTag, Text } from '../../ui';
-import { formatBackupTime } from './backupText';
+import { formatBackupTime, outdatedEstimate } from './backupText';
+import { GitChecks } from './GitChecks';
 import { diagnosticText } from './diagnosticText';
 
 type Available = Extract<BackupStatus, { available: true }>;
@@ -37,11 +38,13 @@ function startError(error: unknown) {
 
 export function ManualBackupCard({
   status,
+  projectName,
   manual,
   client,
   reload,
 }: {
   status: Available;
+  projectName: (ref: string) => string;
   manual: Manual;
   client: VerityClient;
   reload: () => Promise<void>;
@@ -133,7 +136,13 @@ export function ManualBackupCard({
       </Card>
     );
 
-  const failure = attempt?.failure ? diagnosticText(attempt.failure) : undefined;
+  const failure = attempt?.failure
+    ? diagnosticText(
+        attempt.gitChecks?.some((check) => check.reason !== 'ok')
+          ? { reason: attempt.failure.reason, stage: attempt.failure.stage }
+          : attempt.failure,
+      )
+    : undefined;
   const requestError =
     error && (!error.space || awaitingSpace) && error.previous === attempt?.startedAt
       ? error.message
@@ -146,7 +155,11 @@ export function ManualBackupCard({
     (accepted ? attempt.startedAt === accepted.startedAt : attempt.startedAt !== previousAttempt);
   const unknown =
     !busy && accepted != null && !done && (!attempt || attempt.startedAt !== accepted.startedAt);
-  const low = manual.blocked || manual.insufficient;
+  const partial = attempt?.failure?.reason === 'incomplete';
+  const outdated = outdatedEstimate(status);
+  const low =
+    manual.blocked ||
+    (manual.insufficient && !outdated && (!failure || attempt?.failure?.reason === 'space'));
   const heading = failure
     ? status.alerts.includes('consecutive-failures')
       ? 'Backups keep failing'
@@ -163,8 +176,16 @@ export function ManualBackupCard({
   return (
     <Card stacked attention={!!failure || low || unknown}>
       <CardHead
-        title={heading}
-        trailing={done && !low ? <StatusTag intent="ready" label="Saved" /> : undefined}
+        title={
+          partial && !status.alerts.includes('consecutive-failures') ? 'Backup incomplete' : heading
+        }
+        trailing={
+          partial ? (
+            <StatusTag intent="needsSetup" label="Partial" />
+          ) : done && !low ? (
+            <StatusTag intent="ready" label="Saved" />
+          ) : undefined
+        }
       />
       {unknown ? (
         <HintBox
@@ -177,13 +198,20 @@ export function ManualBackupCard({
           <Text variant="bodySmall" tone="muted">
             Last attempt started {inline(attempt.startedAt)}.
           </Text>
-          <HintBox title={failure.title} message={failure.message} />
+          <HintBox title={failure.title} message={failure.message}>
+            {attempt.gitChecks?.length ? (
+              <GitChecks attempt={attempt} projectName={projectName} />
+            ) : null}
+          </HintBox>
         </>
       ) : done && status.lastSuccess != null ? (
         <Text variant="bodySmall" tone="muted">
           Finished {inline(status.lastSuccess)}.
           {!status.lastProbe ? ' Check your recovery key with a restore test.' : ''}
         </Text>
+      ) : null}
+      {attempt && !failure && attempt.gitChecks?.length ? (
+        <GitChecks attempt={attempt} projectName={projectName} />
       ) : null}
       {status.paused ? (
         <Text variant="bodySmall" tone="muted">
@@ -199,7 +227,10 @@ export function ManualBackupCard({
       ) : null}
       <Text variant="bodySmall" tone="muted">
         {manual.estimate
-          ? 'Estimated ' + inline(manual.estimate.at) + ' · ' + size(manual.estimate.bytes)
+          ? (outdated ? 'Outdated estimate · ' : 'Estimated ') +
+            inline(manual.estimate.at) +
+            ' · ' +
+            size(manual.estimate.bytes)
           : 'No size estimate yet'}
         {'\n'}
         {!awaitingSpace && manual.availableBytes != null

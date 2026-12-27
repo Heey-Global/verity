@@ -21,6 +21,7 @@ import {
   RemoteCopyRow,
   RemoteProblemCard,
 } from '../../components/settings/backup/BackupLocations';
+import { GitChecks, useBackupProjectNames } from '../../components/settings/backup/GitChecks';
 import { ManualBackupCard } from '../../components/settings/backup/ManualBackupCard';
 import { diagnosticText } from '../../components/settings/backup/diagnosticText';
 import { Confetti } from '../../components/premium/Confetti';
@@ -28,6 +29,7 @@ import { RecoveryKeyStep, removeKeyFile } from '../../components/settings/backup
 import {
   KEY_OUTCOME_UNKNOWN,
   backupAlertText,
+  outdatedEstimate,
   backupStatusRows,
   formatBackupTime,
   formatInterval,
@@ -258,9 +260,6 @@ function BackupView({ client }: { client: VerityClient }) {
           message="Showing the last known status. The current backup result is unknown. We’ll keep checking."
         />
       ) : null}
-      {status.manual ? (
-        <ManualBackupCard status={status} manual={status.manual} client={client} reload={reload} />
-      ) : null}
       <BackupStatusView status={status} client={client} reload={reload} />
     </SettingsScaffold>
   );
@@ -354,14 +353,18 @@ function SetupSuccess({ status }: { status: BackupStatus | undefined }) {
 function CompactDetails({
   data,
   running,
+  gitChecked,
+  projectName,
 }: {
+  gitChecked: boolean;
+  projectName: (ref: string) => string;
   data: NonNullable<Available['compact']>;
   running: boolean;
 }) {
   const size = (value: string) =>
     Number(value) < 1000 ? value + ' B' : formatBytes(Number(value));
   const reasons = {
-    'invalid-git': 'Invalid Git data',
+    'invalid-git': gitChecked ? 'Git verification incomplete' : 'Invalid Git data',
     unstable: 'Changed during backup',
     unreadable: 'Access denied',
   };
@@ -407,7 +410,7 @@ function CompactDetails({
             title={'Incomplete projects · ' + String(data.affected)}
             subtitle={[
               data.reasons.map((reason) => reasons[reason]).join(', '),
-              ...data.projectRefs,
+              ...data.projectRefs.map(projectName),
               ...(data.affected > data.projectRefs.length ? ['…'] : []),
             ].join(' · ')}
           />
@@ -426,6 +429,10 @@ function BackupStatusView({
   client: VerityClient;
   reload: () => Promise<void>;
 }) {
+  const projectName = useBackupProjectNames(client, [
+    ...(status.attempt?.gitChecks?.map((check) => check.projectRef) ?? []),
+    ...(status.compact?.projectRefs ?? []),
+  ]);
   const [last, ...rows] = backupStatusRows(status);
   const remote = status.remote;
   const replaced = secretsKeyReplacedNotice(status);
@@ -433,9 +440,11 @@ function BackupStatusView({
   const alerts =
     status.manual && !status.capturing
       ? status.alerts.filter((code) => {
+          if (code === 'incomplete-backup' && status.attempt?.failure?.reason === 'incomplete')
+            return false;
           if (
             code === 'insufficient-space' &&
-            (status.manual?.blocked || status.manual?.insufficient)
+            (status.manual?.blocked || status.manual?.insufficient || outdatedEstimate(status))
           )
             return false;
           return (
@@ -449,6 +458,17 @@ function BackupStatusView({
       : status.alerts;
   return (
     <>
+      {status.manual ? (
+        <ManualBackupCard
+          projectName={projectName}
+          status={status}
+          manual={status.manual}
+          client={client}
+          reload={reload}
+        />
+      ) : status.attempt?.gitChecks?.length && !status.capturing ? (
+        <GitChecks attempt={status.attempt} projectName={projectName} />
+      ) : null}
       {alerts.length > 0 || (!status.manual && status.attempt?.failure) ? (
         <ProblemCard status={status.manual ? { ...status, alerts, attempt: undefined } : status} />
       ) : !status.manual &&
@@ -482,7 +502,14 @@ function BackupStatusView({
         </Group>
       </SettingsGroup>
       {status.compact ? (
-        <CompactDetails data={status.compact} running={!!status.capturing} />
+        <CompactDetails
+          projectName={projectName}
+          gitChecked={
+            !!status.attempt?.gitChecks?.some((check) => check.reason !== 'ok') && !status.capturing
+          }
+          data={status.compact}
+          running={!!status.capturing}
+        />
       ) : null}
       <SettingsGroup title="Status">
         <Group>
@@ -502,6 +529,14 @@ function BackupStatusView({
             <Row
               key={row.title}
               title={row.title}
+              subtitle={
+                row.title === 'Restore test' &&
+                status.lastProbe?.capturedAt != null &&
+                row.intent === 'ready'
+                  ? 'Backup from ' +
+                    formatBackupTime(status.lastProbe.capturedAt, Date.now(), { inline: true })
+                  : undefined
+              }
               trailing={
                 row.title === 'Next backup' ? (
                   <Text variant="body" tone="muted">

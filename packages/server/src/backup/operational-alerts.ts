@@ -4,7 +4,7 @@ import { readBounded, writeDurable } from './repository.js';
 
 export const backupAlertMessages = {
   'incomplete-backup':
-    'Backup incomplete. Some project data could not be captured. A complete backup is still required.',
+    'Backup incomplete. Some project data could not be saved or verified. A complete backup is still required.',
   'stale-backup': 'No recent backup. Open Backup in Settings to check the last attempt.',
   'consecutive-failures':
     'Backups failed repeatedly. Open Backup in Settings to check the last attempt.',
@@ -56,6 +56,20 @@ export class BackupOperationalAlerts {
   };
   // Keep the timestamp outside the strict v1 alerts record for older servers.
   private measuredAt: number | null = null;
+  // A prior process may have used a different estimator. The old timestamp
+  // remains useful for display but cannot justify a capacity warning.
+  private measuredHere = false;
+  currentEstimate(startedAt: number): boolean {
+    const at = this.measuredAt;
+    const now = Date.now();
+    return (
+      this.measuredHere &&
+      at !== null &&
+      at >= startedAt &&
+      at <= now &&
+      now - at <= 24 * 60 * 60 * 1000
+    );
+  }
   estimateTime(): number | null {
     return this.measuredAt;
   }
@@ -114,6 +128,7 @@ export class BackupOperationalAlerts {
     await this.serialized(async () => {
       this.state.requiredBytes = schema.shape.requiredBytes.parse(String(bytes));
       this.measuredAt = Date.now();
+      this.measuredHere = true;
       await this.save();
       await writeDurable(
         this.path + '-estimate',

@@ -11,6 +11,7 @@ import {
 import type { UpdateOperation } from './self-update/update-operation.js';
 import type { PostgresUpgradeView } from './self-update/updater-postgres.js';
 import { UpdaterRequestError } from './self-update/updater-status.js';
+import { PreUpdateFailure } from './backup/diagnostics.js';
 import type { PreUpdateBackup } from './postgres-upgrade-preparation.js';
 import { registerServerPostgresRoutes } from './server-postgres-routes.js';
 import type { ServerDeps } from './server-deps.js';
@@ -281,6 +282,34 @@ describe('the pre-update backup', () => {
       preparation: { state: 'handed-over', backup: 'skipped' },
     });
     expect(backup.service.capturePreUpdate).toHaveBeenCalledOnce();
+  });
+
+  it('persists a partial Git diagnostic across restart without starting the upgrade', async () => {
+    const dataRoot = await mkdtemp(join(tmpdir(), 'pg-preparation-'));
+    try {
+      const backup = backupService();
+      const requestPostgresUpgrade = vi.fn(async () => operation);
+      const app = routes({ requestPostgresUpgrade }, true, { backup: backup.service, dataRoot });
+      await upgrade(app, body);
+      const diagnostic = {
+        stage: 'publication',
+        reason: 'incomplete',
+        gitReason: 'timeout',
+      } as const;
+      backup.finish(new PreUpdateFailure(diagnostic, new Error('/private/repository')));
+      const after = routes({ requestPostgresUpgrade }, true, { backup: backup.service, dataRoot });
+      await vi.waitFor(async () =>
+        expect((await preparationOf(after)).preparation).toMatchObject({
+          state: 'failed',
+          failure: 'backup-failed',
+          diagnostic,
+        }),
+      );
+      expect((await status(after)).body).not.toContain('/private/repository');
+      expect(requestPostgresUpgrade).not.toHaveBeenCalled();
+    } finally {
+      await rm(dataRoot, { recursive: true, force: true });
+    }
   });
 
   it('uses a backup service that appears after the routes were registered', async () => {

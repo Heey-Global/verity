@@ -36,6 +36,11 @@ export interface CaptureInventory {
   activeTurns: string[];
 }
 export interface CompleteCaptureOptions {
+  onGitCheck?: (
+    projectId: string,
+    reason: import('./git.js').GitCheckReason,
+    outputTruncated: boolean,
+  ) => void;
   onCompact?: (progress: CompactProgress) => void;
   onStage?: (stage: import('./diagnostics.js').CaptureStage) => void;
   root: string;
@@ -324,6 +329,8 @@ async function captureInRun(
         }
         await rm(old.directory, { recursive: true, force: true });
       }
+      if (git.copy.check)
+        options.onGitCheck?.(git.projectId, git.copy.check.reason, git.copy.check.outputTruncated);
       if (output && git.copy.status !== 'validated')
         issues.add(git.path, git.copy.status === 'unstable' ? 'unstable' : 'invalid-git');
       metadata.git.push({

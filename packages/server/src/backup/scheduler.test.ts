@@ -334,3 +334,28 @@ it('preserves the incomplete alert during a retry reservation and clears it on s
   f.change({ failures: 0, attempt: undefined, lastSuccess: f.dependencies.now() });
   expect(backupScheduleAlerts(f.state(), f.dependencies.now(), 0, true)).toEqual([]);
 });
+
+it('keeps bounded Git failures ahead of output notices and drops untrusted references', async () => {
+  const f = fixture();
+  const projectRef = '7b208dc8-3b55-4c64-b206-62ea7dacaaae';
+  const scheduler = new BackupScheduler({
+    ...f.dependencies,
+    capture: async (_signal, _stage, _kind, _deadline, observe) => {
+      for (let i = 0; i < 10; i++) observe(projectRef.slice(0, -1) + i, 'ok', true);
+      observe('/private/path', 'signal', false);
+      observe(projectRef, 'missing', false);
+      throw new IncompleteBackupError(3);
+    },
+  });
+  await scheduler.tick();
+  const attempt = f.state().attempt;
+  expect(attempt?.failure?.reason).toBe('incomplete');
+  expect(attempt?.gitChecks).toHaveLength(10);
+  expect(attempt?.gitChecks).toContainEqual({
+    projectRef,
+    reason: 'missing',
+    outputTruncated: false,
+  });
+  expect(JSON.stringify(attempt)).not.toContain('private');
+  expect(f.state().lastSuccess).toBeNull();
+});

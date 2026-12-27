@@ -16,7 +16,10 @@ import { captureTree } from './filesystem.js';
 import { validateBackupPath } from './format.js';
 import { BackupFileChangedError } from './capture-errors.js';
 
+export type GitCheckReason =
+  'timeout' | 'signal' | 'missing' | 'not-executable' | 'connectivity' | 'process' | 'ok';
 export interface FrozenGit {
+  check?: { reason: GitCheckReason; outputTruncated: boolean };
   directory: string;
   git: string;
   userFiles: string;
@@ -128,7 +131,7 @@ export async function runBackupGit(
   workTree?: string,
   worktrees: readonly string[] = [],
   signal?: AbortSignal,
-  strictProcess = false,
+  report?: (reason: GitCheckReason, outputTruncated: boolean) => void,
 ): Promise<boolean> {
   signal?.throwIfAborted();
   const hooks = join(privateRoot, 'empty-hooks');
@@ -150,7 +153,7 @@ export async function runBackupGit(
     'core.multiPackIndex=false',
     'pack.useBitmaps=false',
   ];
-  return new Promise<boolean>((done, reject) => {
+  return new Promise<boolean>((done) => {
     const [commandPath, commandArgs] = backupCommand('/usr/bin/git', [
       ...settings.flatMap((setting) => ['-c', setting]),
       ...(command === 'fsck'
@@ -179,44 +182,54 @@ export async function runBackupGit(
     const abort = () => child.kill('SIGKILL');
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
+    // Drain both streams without retaining repository-controlled text. A verbose
+    // fsck (e.g. dangling commits) is successful if Git exits successfully.
+    const limit = 1024 * 1024;
     let output = 0;
-    let exceeded = false;
-    const limit = (bytes: Buffer): void => {
-      output += bytes.length;
-      if (output > 1024 * 1024) {
-        exceeded = true;
-        child.kill('SIGKILL');
-      }
+    const drain = (bytes: Buffer) => {
+      output = Math.min(limit + 1, output + bytes.length);
     };
-    child.stdout.on('data', limit);
-    child.stderr.on('data', limit);
+    child.stdout.on('data', drain);
+    child.stderr.on('data', drain);
+    let failure: GitCheckReason | undefined;
+    // The caller's signal enforces the earlier capture, restore or probe deadline.
     const timeout = setTimeout(() => {
-      exceeded = true;
+      failure = 'timeout';
       child.kill('SIGKILL');
-    }, 60_000);
-    child.on('error', (error) => {
-      clearTimeout(timeout);
-      signal?.removeEventListener('abort', abort);
-      if (strictProcess) reject(error);
-      else done(false);
+    }, 300_000);
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      failure ??=
+        error.code === 'ENOENT'
+          ? 'missing'
+          : error.code === 'EACCES'
+            ? 'not-executable'
+            : 'process';
     });
+    // Even after a failed spawn or kill, wait for stdio to close before cleanup.
     child.on('close', (code) => {
       clearTimeout(timeout);
       signal?.removeEventListener('abort', abort);
-      if (strictProcess && (exceeded || code === null || code === 126 || code === 127))
-        reject(new Error('Git verification process failed'));
-      else done(code === 0 && !exceeded);
+      if (signal?.aborted) return done(false);
+      const reason = failure ?? gitExit(code);
+      report?.(reason, output > limit);
+      done(reason === 'ok');
     });
   });
 }
 
-async function checkFrozenGit(
-  git: string,
-  privateRoot: string,
-  signal?: AbortSignal,
-  strictProcess = false,
-): Promise<boolean> {
-  return runBackupGit(git, privateRoot, 'fsck', undefined, [], signal, strictProcess);
+function gitExit(code: number | null): GitCheckReason {
+  switch (code) {
+    case 0:
+      return 'ok';
+    case null:
+      return 'signal';
+    case 126:
+      return 'not-executable';
+    case 127:
+      return 'missing';
+    default:
+      return 'connectivity';
+  }
 }
 
 const userContent = (path: string): boolean =>
@@ -404,9 +417,21 @@ export async function freezeGitDirectory(
     }
     if (
       (result.status === 'validated' || result.status === 'alternates-dropped') &&
-      !(await checkFrozenGit(result.git, directory, signal, compact))
+      !(await runBackupGit(
+        result.git,
+        directory,
+        'fsck',
+        undefined,
+        [],
+        signal,
+        (reason, outputTruncated) => {
+          result.check = { reason, outputTruncated };
+        },
+      ))
     ) {
-      result.status = result.status === 'alternates-dropped' ? 'not-validated' : 'unstable';
+      signal?.throwIfAborted();
+      result.status =
+        compact || result.status === 'alternates-dropped' ? 'not-validated' : 'unstable';
       result.findings.push('connectivity');
     }
     return result;
