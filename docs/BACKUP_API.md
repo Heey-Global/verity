@@ -255,7 +255,8 @@ Keep the recovery key separately.
 Before setup, estimate the sum of database size, retained workspace, session
 and knowledge files and Git data, counting Git once. Exclude regenerable
 dependency and cache trees. Leave room for encryption, retention and growth.
-The destination check uses this estimate plus 64 MiB. Database COPY text can
+The destination check expects less, because backups are compressed and refer to
+Git for tracked files, and adds the reserve described above. Database COPY text can
 expand binary data and omits indexes, so on-disk database size is only a proxy.
 Allow separate local space for frozen Git trees, an overlapping retry copy
 and the host index. A restore test also stages all plaintext plus a 64 MiB
