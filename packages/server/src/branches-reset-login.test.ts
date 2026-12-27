@@ -22,9 +22,17 @@ it('fetches the merged base with the configured login', async () => {
   });
   await new Promise<void>((resolve) => remote.listen(0, '127.0.0.1', resolve));
   const repo = mkdtempSync(join(tmpdir(), 'reset-login-'));
+  // A helper of the machine running the test must not answer first.
+  const env = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_SYSTEM: '/dev/null',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_ASKPASS: '',
+  };
   try {
     const run = (...args: string[]) =>
-      execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+      execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', env });
     run('init', '-q', '-b', 'feat/x');
     run(
       ...['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'],
@@ -34,11 +42,7 @@ it('fetches the merged base with the configured login', async () => {
     run('remote', 'add', 'origin', `http://127.0.0.1:${String(port)}/team/site.git`);
     run('config', 'credential.helper', '!echo username=agent; echo password=token; :');
     const git = async (args: readonly string[]) =>
-      (
-        await promisify(execFile)('git', [...args], {
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '' },
-        })
-      ).stdout;
+      (await promisify(execFile)('git', [...args], { env })).stdout;
     // The server has no repository to offer; what counts is that git logged in.
     await expect(createGitBranchService({ git }).resetToMergedBase(repo)).rejects.toThrow();
     expect(logins).toContain(`Basic ${Buffer.from('agent:token').toString('base64')}`);
