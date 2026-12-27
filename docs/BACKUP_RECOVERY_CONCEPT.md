@@ -1326,6 +1326,13 @@ explicit sequence can be used for verified record salvage. Never select one for
 normal recovery or a restore test. Resolve access, Git or concurrent write
 problems and retry until a full capture succeeds.
 
+### Releases without page compression
+
+A release that does not know compressed pages refuses such a snapshot as
+invalid. Recover it with the release that wrote it or a later one. After a
+rollback to an earlier release, its new snapshots do not refer to compressed
+pages, and snapshots from before the update stay usable.
+
 ### Move the repository to another volume
 
 1. Verify a complete restore point and recovery key. Stop all repository users,
