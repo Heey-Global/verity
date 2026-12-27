@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { lstat, opendir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, opendir, readlink } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import {
   checkoutCleanupModeSchema,
   checkoutKeepReasonSchema,
@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { backupLifecycle } from './backup/lifecycle.js';
 import { cloneName, listUnowned, lockUnowned } from './checkout-diagnostics.js';
 import { inspectLeftover, isLeftover, retireLeftover } from './checkout-leftover.js';
+import { clonePath } from './checkout-paths.js';
 import { RETIRED_NAME, RETIRED_PREFIX } from './checkout-inventory.js';
 import { deleteCopy, purgeRetired } from './checkout-purge.js';
 import { inspectCandidate, type Candidate, type RemoteHead } from './checkout-review.js';
@@ -142,6 +143,32 @@ async function touchedAt(c: Candidate): Promise<number> {
   return latest;
 }
 
+/**
+ * Whether another checkout, possibly of a running session, links its packages
+ * into this one. Reading through such a link leaves no trace in any date.
+ */
+async function packagesInUse(c: Candidate): Promise<boolean> {
+  const sessions = join(c.root, '.verity-sessions');
+  const linked = async (directory: string) => {
+    const link = join(directory, 'node_modules');
+    const target = await readlink(link).catch((error: NodeJS.ErrnoException) => {
+      // No packages, or packages of its own.
+      if (['ENOENT', 'ENOTDIR', 'EINVAL'].includes(error.code ?? '')) return undefined;
+      throw error;
+    });
+    if (target === undefined) return false;
+    const path = clonePath(c.root, resolve(directory, target));
+    return path === c.path || path.startsWith(c.path + '/');
+  };
+  if (await linked(c.root)) return true;
+  for await (const entry of await opendir(sessions)) {
+    const directory = join(sessions, entry.name);
+    if (!entry.isDirectory() || RETIRED_NAME.test(entry.name) || directory === c.path) continue;
+    if (await linked(directory)) return true;
+  }
+  return false;
+}
+
 export async function judge(
   c: Candidate,
   remote: RemoteHead,
@@ -151,6 +178,7 @@ export async function judge(
   const recent = (changedAt: number) => changedAt > now - UNCHANGED_MS;
   try {
     if (recent(await touchedAt(c))) return { reason: 'recent' };
+    if (await packagesInUse(c)) return { reason: 'in_use' };
     if (await isLeftover(c)) {
       const changedAt = await inspectLeftover(c, signal);
       if (recent(changedAt)) return { reason: 'recent' };

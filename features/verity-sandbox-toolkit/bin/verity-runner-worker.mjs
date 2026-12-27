@@ -26097,6 +26097,7 @@ var checkoutCleanupModeSchema = import_zod21.z.enum(["off", "report", "remove"])
 var checkoutKeepReasonSchema = import_zod21.z.enum([
   "ownership_incomplete",
   "recent",
+  "in_use",
   "changes",
   "ignored_files",
   "stash",

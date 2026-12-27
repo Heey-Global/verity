@@ -393,6 +393,30 @@ it('leaves live sessions, their extra worktrees and other projects alone', async
   expect(existsSync(foreign)).toBe(true);
 });
 
+it.each([
+  ['a sandbox path', '/work/.verity-sessions/agent-a/node_modules'],
+  ['a relative path', '../agent-a/node_modules'],
+])('keeps the packages another checkout links to by %s', async (_name, target) => {
+  const path = checkout('agent-a');
+  mkdirSync(join(path, 'node_modules', 'dep'), { recursive: true });
+  const session = checkout('agent-topic-12345678');
+  await ctx.store.reserveCheckout(session, 's', 'p');
+  symlinkSync(target, join(session, 'node_modules'));
+  await mode('remove');
+  expect(await pass()).toMatchObject({ removed: 0 });
+  expect(await keptReasons()).toEqual({ in_use: 1 });
+  expect(existsSync(join(path, 'node_modules', 'dep'))).toBe(true);
+  rmSync(join(session, 'node_modules'));
+  offset += 2 * 24 * 60 * 60_000;
+  // Only a session keeps its claim for longer than a day.
+  await ctx.db
+    .updateTable('checkout_reservations')
+    .set({ created_at: new Date(Date.now()) })
+    .execute();
+  expect(await pass()).toMatchObject({ removed: 1 });
+  expect(existsSync(session)).toBe(true);
+});
+
 it('removes leftovers without Git only when a build recreates all of them', async () => {
   const sessions = join(root, '.verity-sessions');
   const make = (name: string, ...folders: string[]) => {

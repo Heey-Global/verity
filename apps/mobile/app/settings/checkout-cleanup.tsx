@@ -26,6 +26,7 @@ const MODES: { mode: CheckoutCleanupMode; title: string; subtitle: string }[] = 
 
 const REASONS: Record<CheckoutKeepReason, string> = {
   recent: 'Changed recently',
+  in_use: 'Packages used by another folder',
   changes: 'Unsaved changes',
   not_published: 'Commits not on the code host',
   stash: 'Stashed changes',

@@ -10,6 +10,7 @@ export type CheckoutCleanupMode = z.infer<typeof checkoutCleanupModeSchema>;
 export const checkoutKeepReasonSchema = z.enum([
   'ownership_incomplete',
   'recent',
+  'in_use',
   'changes',
   'ignored_files',
   'stash',

@@ -693,6 +693,7 @@ A checkout is removed only if all of this holds:
   belongs to that session.
 - Nothing in it changed for 30 days: its files and folders, `HEAD`, the index and
   the reflog. The dates come from the file system, so a restart does not reset them.
+- No other checkout in the clone links its `node_modules` into it.
 - It has no staged, unstaged or untracked changes, no unfinished Git operation and
   no stash taken from its branch.
 - The code host confirms its last commit: the branch still points at it, or the
