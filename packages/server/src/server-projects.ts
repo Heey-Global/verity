@@ -1,3 +1,4 @@
+import { ProjectEgressUnavailableError } from './project-egress-health.js';
 import {
   isLocalProject,
   LOCAL_PROJECT_OWNER,
@@ -100,6 +101,10 @@ export interface InstalledProjects {
   advancedModeEnabled: () => Promise<boolean>;
   ensureVerityControlProject: () => Promise<ProjectRecord>;
 }
+
+/** The host service did not answer: a cause the reader can act on, unlike an internal error. */
+const networkProtectionDown = (error: unknown): error is ProvisioningError =>
+  error instanceof ProvisioningError && error.cause instanceof ProjectEgressUnavailableError;
 
 /**
  * Project routes: the collection, details, lifecycle and deletion, GitHub
@@ -1009,6 +1014,7 @@ export function installProjects(
             project: presentProject(awake, null, UNKNOWN_SANDBOX_UPDATE, null),
           };
         } catch (error) {
+          if (networkProtectionDown(error)) return { code: 409, error: error.message };
           // A row left in `waking` without a wake in flight (after a restart) stays a conflict.
           if (project.state === 'waking' && error instanceof ProvisioningError)
             return { code: 409, error: `project ${id} is ${project.state}` };
@@ -1027,6 +1033,7 @@ export function installProjects(
         };
       } catch (error) {
         request.log.error({ err: error, projectId: id }, 'verity: project wake failed');
+        if (networkProtectionDown(error)) return { code: 409, error: error.message };
         throw error;
       }
     },

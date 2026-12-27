@@ -1,5 +1,9 @@
 import { ProtectedRelayUnavailable } from './sandbox-relay-readiness.js';
-import { hostReference, ProjectEgressHealthError } from './project-egress-health.js';
+import {
+  hostReference,
+  ProjectEgressHealthError,
+  ProjectEgressUnavailableError,
+} from './project-egress-health.js';
 import type { ProjectActivityReason } from './project-idle-sleep.js';
 
 /** A fixed quiet window avoids another setting; use the server's local clock. */
@@ -195,6 +199,7 @@ export class SandboxUpdateTracker {
     while (cause instanceof Error && !seen.has(cause)) {
       if (
         cause instanceof ProtectedRelayUnavailable ||
+        cause instanceof ProjectEgressUnavailableError ||
         (cause instanceof ProjectEgressHealthError &&
           (cause.hostReason === 'registry_restart_required' ||
             (cause.operation === 'refresh-direct' &&

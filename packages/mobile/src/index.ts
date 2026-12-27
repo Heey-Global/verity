@@ -91,6 +91,7 @@ export {
 } from './ui/projectCardState.js';
 export { projectDisplayName, projectRepoRef, projectTitle } from './ui/projectName.js';
 export {
+  networkProtectionUnreachable,
   parseStorageShortfall,
   sandboxNotice,
   sandboxNoticeSubtitle,

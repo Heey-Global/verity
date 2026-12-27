@@ -697,3 +697,57 @@ it.each(['relay-only', 'missing-enforcement', 'missing-renewal'] as const)(
     await lifecycle.close();
   },
 );
+
+function hostWith(f: ReturnType<typeof fixture>, onFatalRegistryError = vi.fn()) {
+  const stopContainer = vi.fn(async () => {});
+  const host = new ProjectEgressHost(
+    { version: 1, records: [{ binding: network, retired: false, containers: {} }] },
+    {
+      save: async () => {},
+      apply: async () => {},
+      inspectNetwork: async () => {},
+      inspectContainer: async () => {},
+      inspectTransport: async () => relay.transport,
+      startContainer: async () => {},
+      stopContainer,
+      enforcement: f.enforcement,
+      onFatalRegistryError,
+    },
+  );
+  const start = (role: 'sandbox' | 'relay') =>
+    host.execute({
+      operation: 'start',
+      projectId: 'a',
+      generation: 'g1',
+      role,
+      containerId: ids[role],
+    });
+  return { host, start, stopContainer, onFatalRegistryError };
+}
+
+it('refuses one start instead of ending the controller when its first packet admission fails', async () => {
+  // The silent failure: containment revoked a fence that was never activated, that
+  // refusal counted as a broken registry, and every start took the controller down
+  // for all projects while health probes between restarts still answered `ready`.
+  const f = fixture();
+  f.deadline.prepare.mockRejectedValueOnce(new Error('Missing sandbox interface'));
+  f.deadline.clearRelay.mockRejectedValue(new Error('No such file'));
+  const { host, start, stopContainer, onFatalRegistryError } = hostWith(f);
+  await start('relay');
+  await expect(start('sandbox')).rejects.toMatchObject({ containmentConfirmed: true });
+  expect(onFatalRegistryError).not.toHaveBeenCalled();
+  expect(stopContainer).toHaveBeenCalledWith(ids.sandbox);
+  expect(await host.execute({ operation: 'current', projectId: 'a' })).toMatchObject({
+    state: 'current',
+  });
+});
+
+it('still restarts when the packet deadline helper itself is gone', async () => {
+  const f = fixture();
+  f.deadline.prepare.mockRejectedValueOnce(new Error('Host deadline operation timed out'));
+  f.deadline.clock.mockRejectedValue(new Error('Host deadline channel closed'));
+  const { start, onFatalRegistryError } = hostWith(f);
+  await start('relay');
+  await expect(start('sandbox')).rejects.toMatchObject({ containmentConfirmed: false });
+  expect(onFatalRegistryError).toHaveBeenCalledOnce();
+});

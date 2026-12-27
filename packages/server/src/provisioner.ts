@@ -91,6 +91,7 @@ import {
 } from './local-clone-config.js';
 import { verifySandboxRelay } from './sandbox-relay-readiness.js';
 import type { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
+import { requireProjectEgress } from './project-egress-start-gate.js';
 import {
   isBuildStorageCapacityRefusal,
   type BuildStorage,
@@ -2197,7 +2198,7 @@ export class ProvisionerImpl implements Provisioner {
       failure: (message, cause) => new ProvisioningError(message, cause),
       describe: failureMessage,
       egressIdle: async (projectId) =>
-        (await this.egressFor()) === undefined &&
+        !(await this.projectEgressEnabled()) &&
         (await this.opts.projectEgress?.current(projectId)) === undefined,
       fingerprint: sandboxSleepCompatibilityFingerprint,
       quiesce: (project) => this.sandboxSleep.quiesce(project),
@@ -3522,17 +3523,13 @@ export class ProvisionerImpl implements Provisioner {
       : this.opts.projectEgress !== undefined;
   }
 
-  /** Network protection for a new generation: the host lifecycle while the switch is on.
-   * A switched-on server without a host egress service fails closed. */
+  /** The host lifecycle for a new generation while protection is on; see requireProjectEgress. */
   private async egressFor(): Promise<ProjectEgressLifecycle | undefined> {
     if (!(await this.projectEgressEnabled())) return undefined;
-    if (this.opts.projectEgress === undefined)
-      throw new ProvisioningError('Network protection is on, but this host has no egress service');
-    if (this.opts.sandboxCapAdd?.length || this.opts.sandboxAllowPrivilegeEscalation === true)
-      throw new ProvisioningError(
-        'Network protection requires the isolated runtime without added privileges',
-      );
-    return this.opts.projectEgress;
+    return requireProjectEgress(
+      this.opts,
+      (message, cause) => new ProvisioningError(message, cause),
+    );
   }
 
   /** The lifecycle when this existing generation is registered with the host, so it keeps
@@ -5870,7 +5867,10 @@ export class ProvisionerImpl implements Provisioner {
     const canonicalClaudeGatewayUrl = claudeGateway.href;
     const canonicalCodexGatewayUrl = codexGateway.href;
     const generation = opts[protectedWake]?.candidate ?? randomUUID();
-    const egress = await this.egressFor();
+    const egress = await this.egressFor().catch(async (cause: unknown) => {
+      await sandbox.setState('failed', failureMessage(cause));
+      throw cause;
+    });
     if (opts[protectedWake] && !egress)
       throw new ProvisioningError('Network protection changed during Sandbox wake');
     const sandboxRuntime =
