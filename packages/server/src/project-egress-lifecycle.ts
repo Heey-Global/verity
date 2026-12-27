@@ -18,7 +18,7 @@ import type {
 export class ProjectEgressLifecycle {
   private readonly renewals = new Map<
     string,
-    { identity: SandboxGenerationRef; timer?: ReturnType<typeof setTimeout> }
+    { identity: SandboxGenerationRef; ready: boolean; timer?: ReturnType<typeof setTimeout> }
   >();
   private closed = false;
   private stopRenewal(identity: SandboxGenerationRef): void {
@@ -30,8 +30,13 @@ export class ProjectEgressLifecycle {
   private async renew(identity: SandboxGenerationRef, address: string): Promise<void> {
     this.stopRenewal(identity);
     if (this.closed) throw new Error('Project egress lifecycle is closed');
-    const state: { identity: SandboxGenerationRef; timer?: ReturnType<typeof setTimeout> } = {
+    const state: {
+      identity: SandboxGenerationRef;
+      ready: boolean;
+      timer?: ReturnType<typeof setTimeout>;
+    } = {
       identity: { ...identity },
+      ready: false,
     };
     this.renewals.set(identity.projectId, state);
     const active = () => this.renewals.get(identity.projectId) === state && !this.closed;
@@ -67,7 +72,7 @@ export class ProjectEgressLifecycle {
           await this.prepare(identity);
           return;
         }
-        await tick(true);
+        await tick('recovery');
       } catch (error) {
         if (!active()) return;
         if (
@@ -81,21 +86,23 @@ export class ProjectEgressLifecycle {
         this.stopRenewal(identity);
       }
     };
-    const tick = async (initial = false) => {
+    const tick = async (phase: 'startup' | 'recovery' | 'renewal' = 'renewal') => {
       if (!active()) return;
       const started = performance.now();
       try {
-        if (initial) await this.initialRefresh(identity, active);
+        if (phase !== 'renewal') await this.initialRefresh(identity, active);
         else await this.refreshDirect(identity);
+        state.ready = true;
       } catch (error) {
         if (active()) {
+          state.ready = false;
           const failure: unknown = await this.command({
             operation: 'revoke-direct',
             ...this.reference(identity),
           }).catch((cause: unknown) => cause);
           if (active()) {
-            if (!initial && (hostInterrupted(error) || hostInterrupted(failure)))
-              schedule(recover, 2000);
+            if (phase !== 'startup' && (hostInterrupted(error) || hostInterrupted(failure)))
+              return schedule(recover, 2000);
             else this.stopRenewal(identity);
           }
         }
@@ -103,7 +110,7 @@ export class ProjectEgressLifecycle {
       }
       schedule(tick, Math.max(0, 250 - (performance.now() - started)));
     };
-    await tick(true);
+    await tick('startup');
   }
   private async initialRefresh(
     identity: SandboxGenerationRef,
@@ -299,21 +306,30 @@ export class ProjectEgressLifecycle {
     identity: SandboxGenerationRef,
     containerId: string,
     address: string,
-  ): Promise<void> {
-    const result = await this.command({
-      operation: 'inspect-start',
-      ...this.reference(identity),
-      containerId,
-    });
+  ): Promise<boolean> {
+    const renewal = this.renewals.get(identity.projectId);
+    if (!renewal?.ready || renewal.identity.containerGeneration !== identity.containerGeneration)
+      throw new Error('Protected renewal is not active');
+    const result = await this.command(
+      {
+        operation: 'inspect-start',
+        ...this.reference(identity),
+        containerId,
+        includePorts: true,
+      },
+      performance.now() + 5000,
+    );
     if (
       result.state !== 'connected' ||
       result.generation !== identity.containerGeneration ||
       result.relayAddress !== address ||
       !result.directAuthority ||
-      this.renewals.get(identity.projectId)?.identity.containerGeneration !==
-        identity.containerGeneration
+      result.codex === undefined ||
+      !renewal.ready ||
+      this.renewals.get(identity.projectId) !== renewal
     )
       throw new Error('Protected transport is not active');
+    return result.codex;
   }
   async refreshDirect(identity: SandboxGenerationRef, deadline?: number): Promise<void> {
     const reply = await this.command(

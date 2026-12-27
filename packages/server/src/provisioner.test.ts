@@ -963,7 +963,7 @@ describe('ProvisionerImpl (#174)', () => {
       });
       const egress = new ProjectEgressLifecycle((command) => host.execute(command), docker);
       // This fixture exercises transport-only Docker ordering without a packet authority.
-      vi.spyOn(egress, 'confirmTransport').mockResolvedValue(undefined);
+      vi.spyOn(egress, 'confirmTransport').mockResolvedValue(true);
       const { runner: git } = fakeGit([{ match: /\bclone\b/ }, { match: /remote set-url/ }]);
       const relay = defaultProjectRelay();
       const original = relay.start.bind(relay);
@@ -1591,7 +1591,7 @@ describe('ProvisionerImpl (#174)', () => {
       if (protectedStart === 'host-down') current.mockRejectedValue(new Error('host unavailable'));
       const hostStart = vi.spyOn(egress, 'start').mockResolvedValue(undefined);
       vi.spyOn(egress, 'connect').mockResolvedValue('172.20.0.2');
-      vi.spyOn(egress, 'confirmTransport').mockResolvedValue(undefined);
+      vi.spyOn(egress, 'confirmTransport').mockResolvedValue(true);
       const provisioner = createProvisioner({
         store: ctx.store,
         db: ctx.db,

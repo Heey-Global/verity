@@ -1,3 +1,4 @@
+import { relayProbe } from './sandbox-relay-readiness.js';
 import { generationNetworkIdentity } from './project-network-cleanup.js';
 import { expect, it, vi } from 'vitest';
 import { ProjectEgressHost, type ProjectEgressHostState } from './project-egress-host.js';
@@ -479,4 +480,71 @@ it('recovers two active projects independently and drops a superseded generation
     await life.close();
     vi.useRealTimers();
   }
+});
+
+it('withholds readiness across two host outages including one during restored refresh', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  let attempts = 0;
+  let recovered = 0;
+  const address = '172.30.0.2';
+  const lifecycle = new ProjectEgressLifecycle(async (input) => {
+    if (input.operation === 'health')
+      return { state: 'health', protocolVersion: 1, packetEnforcement: true };
+    if (input.operation === 'current')
+      return {
+        state: 'current',
+        projectId: 'p1',
+        binding: {
+          projectId: 'p1',
+          generation: 'g1',
+          networkId: 'a'.repeat(64),
+          networkName: 'test',
+          bridge: 'vep0123456789ab',
+        },
+      };
+    if (input.operation === 'connect' || input.operation === 'inspect-start') {
+      if (input.operation === 'connect' && input.restoredOnly) recovered++;
+      return {
+        state: 'connected',
+        generation: 'g1',
+        relayAddress: address,
+        directAuthority: true,
+        codex: false,
+      };
+    }
+    if (input.operation === 'refresh-direct') {
+      attempts++;
+      if (attempts === 2 || attempts === 3)
+        throw new ProjectEgressHealthError('service_unreachable');
+      return { state: 'direct-refreshed', generation: 'g1' };
+    }
+    return { state: 'direct-revoked', generation: 'g1' };
+  }, {});
+  try {
+    await lifecycle.connect(identity);
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(lifecycle.confirmTransport(identity, 'b'.repeat(64), address)).rejects.toThrow(
+      'renewal',
+    );
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(recovered).toBe(1);
+    await expect(lifecycle.confirmTransport(identity, 'b'.repeat(64), address)).rejects.toThrow(
+      'renewal',
+    );
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(recovered).toBe(2);
+    expect(attempts).toBeGreaterThan(4);
+    await expect(lifecycle.confirmTransport(identity, 'b'.repeat(64), address)).resolves.toBe(
+      false,
+    );
+  } finally {
+    await lifecycle.close();
+    vi.useRealTimers();
+  }
+});
+
+it('probes only ports admitted for this relay', () => {
+  expect(relayProbe('172.30.0.2', false)).not.toContain('8444');
+  expect(relayProbe('172.30.0.2', true)).toContain('[8080,8443,8444]');
+  expect(() => relayProbe('not an address', true)).toThrow('Invalid');
 });

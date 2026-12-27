@@ -60,7 +60,12 @@ export const projectEgressHostRequest = z.discriminatedUnion('operation', [
     ...reference,
     restoredOnly: z.literal(true).optional(),
   }),
-  z.strictObject({ operation: z.literal('inspect-start'), ...reference, containerId: objectId }),
+  z.strictObject({
+    operation: z.literal('inspect-start'),
+    ...reference,
+    containerId: objectId,
+    includePorts: z.literal(true).optional(),
+  }),
   z.strictObject({ operation: z.literal('refresh-direct'), ...reference }),
   z.strictObject({ operation: z.literal('revoke-direct'), ...reference }),
   z.strictObject({
@@ -112,6 +117,7 @@ export const projectEgressHostResponse = z.discriminatedUnion('state', [
     generation: identity,
     relayAddress: z.ipv4(),
     directAuthority: z.boolean().optional(),
+    codex: z.boolean().optional(),
   }),
 ]);
 export type ProjectEgressHostResponse = z.infer<typeof projectEgressHostResponse>;
@@ -810,6 +816,7 @@ export class ProjectEgressHost {
           state: 'connected',
           generation: record.binding.generation,
           relayAddress: transport.relay.address,
+          ...(request.includePorts ? { codex: transport.codex } : {}),
           ...(this.deps.enforcement?.directAuthority(record.binding)
             ? { directAuthority: true }
             : {}),

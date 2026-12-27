@@ -539,6 +539,7 @@ it.each([
             generation,
             relayAddress: '172.30.0.2',
             directAuthority: true,
+            codex: true,
           };
         case 'refresh-direct':
           expect(parked).toBe(true);
