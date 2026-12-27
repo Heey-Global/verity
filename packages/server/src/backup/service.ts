@@ -13,7 +13,7 @@ import type { PoolClient } from 'pg';
 import { CompactStore } from './compact-store.js';
 import { captureCompactInstallation } from './capture.js';
 import type { BackupKind } from './format.js';
-import { manualCapacity, sharesServerDisk } from './manual-capacity.js';
+import { captureReserve, manualCapacity, sharesServerDisk } from './manual-capacity.js';
 import { BackupDestination, BackupSpaceError } from './destination.js';
 import { readCaptureInventory, UNASSIGNED_BACKUP_SCOPE } from './inventory.js';
 import { backupHelperSupportsHybrid, requestBackupIdentity } from './identity-request.js';
@@ -906,8 +906,13 @@ export class BackupService {
     }
     if (present) {
       try {
-        const capacity = await this.destination.assertWritable(this.alerts.requiredBytes());
-        if (capacity.nearlyFull) codes.push('insufficient-space');
+        const required = this.alerts.requiredBytes();
+        const capacity = await this.destination.assertWritable(required);
+        if (
+          capacity.nearlyFull ||
+          capacity.availableBytes < required + captureReserve(capacity, this.sharedDisk)
+        )
+          codes.push('insufficient-space');
         await this.destination.checkWritable();
       } catch (error) {
         codes.push(

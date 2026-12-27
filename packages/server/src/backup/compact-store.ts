@@ -1,5 +1,5 @@
 import { CompactSpace } from './compact-space.js';
-import type { BackupDestination } from './destination.js';
+import { BackupSpaceError, type BackupDestination } from './destination.js';
 import { createHmac } from 'node:crypto';
 import { mkdir, opendir, lstat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -56,7 +56,31 @@ async function directory<T>(
   }
 }
 
-async function object(root: string, id: string, bytes?: Buffer, space?: CompactSpace) {
+const SQLITE_FULL = 13;
+function outOfSpace(error: unknown) {
+  const { code, errcode } = (error ?? {}) as { code?: unknown; errcode?: unknown };
+  return (
+    error instanceof BackupSpaceError ||
+    code === 'ENOSPC' ||
+    code === 'EDQUOT' ||
+    errcode === SQLITE_FULL
+  );
+}
+/** Whatever cannot be told counts as existing. */
+async function exists(path: string) {
+  return lstat(path).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => error.code !== 'ENOENT',
+  );
+}
+
+async function object(
+  root: string,
+  id: string,
+  bytes?: Buffer,
+  space?: CompactSpace,
+  created?: (id: string) => void,
+) {
   if (!objectName.test(id)) throw new Error('Invalid V2 object ID');
   return directory(root, id.slice(0, 2), !!bytes, async (shard) => {
     const path = join(shard, id);
@@ -64,6 +88,7 @@ async function object(root: string, id: string, bytes?: Buffer, space?: CompactS
       try {
         await space?.charge(bytes.length + 4096);
         await writeDurable(path, bytes, true);
+        created?.(id);
         if (space) space.added += BigInt(bytes.length);
         return bytes;
       } catch (error) {
@@ -375,13 +400,18 @@ export class CompactStore {
           .digest('hex');
       const lookup = db.prepare('SELECT id,mac FROM pages WHERE key=?');
       const save = db.prepare('INSERT OR REPLACE INTO pages VALUES(?,?,?)');
+      db.exec(
+        'PRAGMA temp_store=FILE; DROP TABLE IF EXISTS temp.created; CREATE TEMP TABLE created(id TEXT PRIMARY KEY) WITHOUT ROWID',
+      );
+      const remember = db.prepare('INSERT OR IGNORE INTO created VALUES(?)');
+      const created = (id: string) => void remember.run(id);
       const blocks: string[] = [];
       let ids: Buffer[] = [];
       let pages = 0;
       async function flush() {
         const block = Buffer.concat(ids);
         const id = digest(block);
-        await object(root, id, block, space);
+        await object(root, id, block, space, created);
         blocks.push(id);
         ids = [];
       }
@@ -392,79 +422,96 @@ export class CompactStore {
           yield record;
         }
       }
-      for await (const page of pack(tracked(), () => info.complete ?? complete)) {
-        signal?.throwIfAborted();
-        if (++pages > blockSize * 16384) throw new Error('V2 page limit');
-        const key = mac(page);
-        const cached = lookup.get(key);
-        let id: string | undefined;
-        if (cached && typeof cached.id === 'string' && cached.mac === mac(key + ':' + cached.id)) {
-          try {
-            await object(root, cached.id);
-            id = cached.id;
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-          }
-        }
-        if (!id) {
-          const bytes = await sealMetadata(this.host, await encodePage(page));
-          id = digest(bytes);
-          await object(root, id, bytes, space);
-          save.run(key, id, mac(key + ':' + id));
-        }
-        ids.push(Buffer.from(id, 'hex'));
-        if (ids.length === blockSize) await flush();
-      }
-      if (ids.length) await flush();
-      const manifest: CompactRoot = {
-        ...info,
-        complete,
-        format: 2,
-        repository: this.name,
-        blocks,
-        pages,
-      };
-      const envelope = signRoot(this.host, manifest);
-      signal?.throwIfAborted();
-      const previous = complete ? [] : await this.partialRoots(root, signal);
-      if (previous.some((p) => p.sequence >= manifest.sequence))
-        throw new Error('Out of order partial snapshot');
-      signal?.throwIfAborted();
-      await space?.check(root);
-      signal?.throwIfAborted();
-      const prior = await this.expected(complete);
-      if (manifest.sequence < prior) throw new Error('V2 sequence regression');
-      const publication = join(root, 'snapshot-' + manifest.sequence);
-      // Partial captures may never recur. Require their directory before
-      // linking, but advance the partial sequence only after durable publication.
-      if (complete) await this.checkpoint(true, manifest.sequence);
-      else if (!prior) await this.checkpoint(false, 0);
       try {
-        await writeDurable(publication, envelope, true);
+        for await (const page of pack(tracked(), () => info.complete ?? complete)) {
+          signal?.throwIfAborted();
+          if (++pages > blockSize * 16384) throw new Error('V2 page limit');
+          const key = mac(page);
+          const cached = lookup.get(key);
+          let id: string | undefined;
+          if (
+            cached &&
+            typeof cached.id === 'string' &&
+            cached.mac === mac(key + ':' + cached.id)
+          ) {
+            try {
+              await object(root, cached.id);
+              id = cached.id;
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+            }
+          }
+          if (!id) {
+            const bytes = await sealMetadata(this.host, await encodePage(page));
+            id = digest(bytes);
+            await object(root, id, bytes, space, created);
+            save.run(key, id, mac(key + ':' + id));
+          }
+          ids.push(Buffer.from(id, 'hex'));
+          if (ids.length === blockSize) await flush();
+        }
+        if (ids.length) await flush();
+        const manifest: CompactRoot = {
+          ...info,
+          complete,
+          format: 2,
+          repository: this.name,
+          blocks,
+          pages,
+        };
+        const envelope = signRoot(this.host, manifest);
+        signal?.throwIfAborted();
+        const previous = complete ? [] : await this.partialRoots(root, signal);
+        if (previous.some((p) => p.sequence >= manifest.sequence))
+          throw new Error('Out of order partial snapshot');
+        signal?.throwIfAborted();
+        await space?.check(root);
+        signal?.throwIfAborted();
+        const prior = await this.expected(complete);
+        if (manifest.sequence < prior) throw new Error('V2 sequence regression');
+        const publication = join(root, 'snapshot-' + manifest.sequence);
+        // Partial captures may never recur. Require their directory before
+        // linking, but advance the partial sequence only after durable publication.
+        if (complete) await this.checkpoint(true, manifest.sequence);
+        else if (!prior) await this.checkpoint(false, 0);
+        try {
+          await writeDurable(publication, envelope, true);
+        } catch (error) {
+          // A directory sync can fail after publication. Only undo a reservation
+          // when this pinned directory proves the root was never linked.
+          await lstat(publication).catch(async (failure: NodeJS.ErrnoException) => {
+            if (complete && failure.code === 'ENOENT') await this.checkpoint(true, prior);
+          });
+          throw error;
+        }
+        if (!complete) await this.checkpoint(false, manifest.sequence);
+        if (space) space.added += BigInt(envelope.length);
+        // The scheduler skips normal maintenance on failure. Keep the latest
+        // three rescue roots here. Shared pages remain subject to normal GC.
+        for (const old of previous.slice(2)) {
+          const path = join(root, 'snapshot-' + old.sequence);
+          const snapshot = readRoot(
+            this.host.verificationKey,
+            await readBounded(path, pageBytes),
+            this.name,
+            old.sequence,
+          );
+          if (snapshot.complete) throw new Error('Changed partial snapshot');
+          await unlink(path);
+        }
+        return manifest;
       } catch (error) {
-        // A directory sync can fail after publication. Only undo a reservation
-        // when this pinned directory proves the root was never linked.
-        await lstat(publication).catch(async (failure: NodeJS.ErrnoException) => {
-          if (complete && failure.code === 'ENOENT') await this.checkpoint(true, prior);
-        });
+        // Without a root nothing refers to these, and the next run would find even less room:
+        // normal collection leaves them for a day and does not run after a failure.
+        if (outOfSpace(error) && !(await exists(join(root, 'snapshot-' + info.sequence))))
+          for (const row of db.prepare('SELECT id FROM created').iterate()) {
+            const id = String(row.id);
+            await directory(root, id.slice(0, 2), false, (shard) => unlink(join(shard, id))).catch(
+              () => undefined,
+            );
+          }
         throw error;
       }
-      if (!complete) await this.checkpoint(false, manifest.sequence);
-      if (space) space.added += BigInt(envelope.length);
-      // The scheduler skips normal maintenance on failure. Keep the latest
-      // three rescue roots here. Shared pages remain subject to normal GC.
-      for (const old of previous.slice(2)) {
-        const path = join(root, 'snapshot-' + old.sequence);
-        const snapshot = readRoot(
-          this.host.verificationKey,
-          await readBounded(path, pageBytes),
-          this.name,
-          old.sequence,
-        );
-        if (snapshot.complete) throw new Error('Changed partial snapshot');
-        await unlink(path);
-      }
-      return manifest;
     });
   }
 

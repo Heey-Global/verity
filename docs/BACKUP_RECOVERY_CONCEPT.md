@@ -1314,6 +1314,13 @@ available inodes for the destination, temporary staging and cache, combining
 demand on shared filesystems. A second copy on the source disk cannot protect
 against disk loss.
 
+The estimate is what a capture is likely to need. Files that Git tracks count a
+tenth, because the snapshot refers to the frozen repository. Other content and
+the database export count half for compression, packs in full. The check runs
+twice, before and after the repositories are copied. Free space is checked again
+while writing, and on the server's own disk a twentieth, at most 10 GiB, always
+stays free. A capture that stops for lack of space removes what it wrote.
+
 A verified frozen Git blob can supply matching file bytes during reconstruction.
 Direct storage covers other retained files, including large ignored files outside
 regenerable exclusions. After recovery, reinstall omitted dependencies from the

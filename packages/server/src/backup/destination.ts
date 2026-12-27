@@ -63,9 +63,7 @@ export class BackupDestination {
     }
   }
 
-  async assertWritable(
-    estimateBytes = 0n,
-  ): Promise<{ availableBytes: bigint; nearlyFull: boolean }> {
+  async assertWritable(estimateBytes = 0n): ReturnType<BackupDestination['capacity']> {
     if (estimateBytes < 0n) throw new Error('Invalid backup space estimate');
     const capacity = await this.capacity();
     if (capacity.availableBytes < estimateBytes + BACKUP_RESERVE)
@@ -73,13 +71,15 @@ export class BackupDestination {
     return capacity;
   }
 
-  async capacity(): Promise<{ availableBytes: bigint; nearlyFull: boolean }> {
+  async capacity(): Promise<{ availableBytes: bigint; totalBytes: bigint; nearlyFull: boolean }> {
     await this.assertPresent();
     const filesystem = await statfs(`/proc/self/fd/${this.directory.fd}/.`, { bigint: true });
     const availableBytes = filesystem.bavail * filesystem.bsize;
+    const totalBytes = filesystem.blocks * filesystem.bsize;
     return {
       availableBytes,
-      nearlyFull: availableBytes < (filesystem.blocks * filesystem.bsize) / 10n,
+      totalBytes,
+      nearlyFull: availableBytes < totalBytes / 10n,
     };
   }
 

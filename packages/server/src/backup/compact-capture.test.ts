@@ -10,6 +10,7 @@ import { type CompleteCaptureOptions } from './capture.js';
 import { writeBackupIdentityFixture } from './testing.js';
 import { generateBackupKeys } from './crypto.js';
 import type { CompactOutput } from './compact-capture.js';
+import { CompactEstimate } from './compact-space.js';
 import { BackupSpaceError, BackupDestination } from './destination.js';
 import { BackupRepository } from './repository.js';
 import { BackupLifecycleCoordinator } from './lifecycle.js';
@@ -205,6 +206,7 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     await expect(
       readFile(join(base, 'compact-v2', repositoryName, 'snapshot-1')),
     ).rejects.toMatchObject({ code: 'ENOENT' });
+    const reference = vi.spyOn(CompactEstimate.prototype, 'reference');
     await captureCompactInstallation(options, output);
     expect(output.progress?.read()).toMatchObject({
       affected: 0,
@@ -212,6 +214,12 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
       estimate: String(output.metrics?.targetRequiredBytes),
     });
     expect(output.progress?.read().rebuilt).toBeGreaterThan(0);
+    // Both checkouts hold these files and Git holds them once.
+    expect(reference).toHaveBeenCalledOnce();
+    expect(reference.mock.calls[0]![0]).toBe(
+      2n * BigInt('local history'.length + 'original'.length) +
+        BigInt('index-only-content'.length + 'icon'.length),
+    );
     expect(output.metrics?.sharedFilesystem).toBe(true);
     expect(output.metrics?.addedBytes).toBeGreaterThan(0n);
     const warnings: string[] = [];
