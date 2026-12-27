@@ -2321,13 +2321,13 @@ export class VerityClient {
   readonly requestPostgresUpgrade = this.database.requestPostgresUpgrade;
   private readonly uploadSend = (path: string, init: TransportRequestInit) =>
     this.request(path, init, this.uploadFetchImpl);
-  readonly sessionCollaboration = createSessionCollaborationClient(this.send);
-  // Team and personal connection calls (people-api.ts); set before the fields below.
   private readonly storage = storageClient(this.send);
   readonly getStorageReclamation = this.storage.getStorageReclamation;
   readonly reclaimStorage = this.storage.reclaimStorage;
   readonly getCheckoutCleanup = this.storage.getCheckoutCleanup;
   readonly setCheckoutCleanup = this.storage.setCheckoutCleanup;
+  readonly sessionCollaboration = createSessionCollaborationClient(this.send);
+  // Team and personal connection calls (people-api.ts); set before the fields below.
   readonly people = peopleClient((path, init) => this.request(path, init));
   private readonly network = createProjectEgressClient((path, init) => this.request(path, init));
   readonly projectNetworkActivity = this.network.projectNetworkActivity;

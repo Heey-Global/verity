@@ -405,12 +405,7 @@ export async function cleanupPass(
     }
     items[c.id] = { reason, bytes, checkedAt: Date.now() };
   }
-  const deleted = mode === 'remove' ? await deleteDueCopies(db, root, stopped) : 0;
-  if (removed.count > before) {
-    const clones = new Map<string, string[]>();
-    for (const p of projects) clones.set(cloneName(p), [...(clones.get(cloneName(p)) ?? []), p.id]);
-    await purgeRetired(root, clones, stopped);
-  }
+  // Saved first: deleting may wait for a backup, and a restart must not lose the count.
   const next: Stored = {
     observedAt: Date.now(),
     complete: complete && open.every((c) => gone.has(c.id) || !!items[c.id]),
@@ -422,6 +417,12 @@ export async function cleanupPass(
     .values({ id: 'global', report: JSON.stringify(next) })
     .onConflict((c) => c.column('id').doUpdateSet({ report: JSON.stringify(next) }))
     .execute();
+  const deleted = mode === 'remove' ? await deleteDueCopies(db, root, stopped) : 0;
+  if (removed.count > before) {
+    const clones = new Map<string, string[]>();
+    for (const p of projects) clones.set(cloneName(p), [...(clones.get(cloneName(p)) ?? []), p.id]);
+    await purgeRetired(root, clones, stopped);
+  }
   return { removed: removed.count - before, deleted };
 }
 
