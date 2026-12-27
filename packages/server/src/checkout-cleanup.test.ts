@@ -254,6 +254,39 @@ it('keeps a worktree without a branch while only its reflog names a commit', asy
   expect(await pass()).toMatchObject({ removed: 1 });
 });
 
+it('tells an abandoned commit from the steps of a rebase and earlier versions', async () => {
+  const path = checkout('agent-a');
+  writeFileSync(join(path, 'more'), 'a');
+  git(path, 'add', '.');
+  git(path, 'commit', '-qm', 'first');
+  git(path, 'commit', '-q', '--amend', '-m', 'second');
+  git(root, 'commit', '-q', '--allow-empty', '-m', 'main moved');
+  git(path, 'rebase', '-q', 'main');
+  const at = Date.now();
+  const candidate = { root, path, project: 'p', id: 'a' };
+  expect((await judge(candidate, host(), live, at)).reason).toBeNull();
+  git(path, 'checkout', '-q', '--detach');
+  git(path, 'commit', '-q', '--allow-empty', '-m', 'experiment');
+  git(path, 'checkout', '-q', 'agent-a');
+  expect((await judge(candidate, host(), live, at)).reason).toBe('not_published');
+});
+
+it('checks again as soon as the owner of a checkout is clear', async () => {
+  const path = checkout('agent-a');
+  await mode('remove');
+  // A link could hide a checkout, so nothing in this clone counts as unowned.
+  const link = join(root, '.verity-sessions', 'link');
+  symlinkSync('elsewhere', link);
+  expect(await pass()).toMatchObject({ removed: 0 });
+  expect(await readCheckoutCleanup(ctx.db)).toMatchObject({
+    complete: false,
+    kept: [{ reason: 'ownership_incomplete', count: 1 }],
+  });
+  rmSync(link);
+  expect(await pass()).toMatchObject({ removed: 1 });
+  expect(existsSync(path)).toBe(false);
+});
+
 // Directory dates alone miss both: neither touches the checkout's own directory.
 it('counts commits and edits deep inside as use', async () => {
   offset = 0;

@@ -48,3 +48,12 @@ it('switches off without a question', async () => {
   await fireEvent.press(await screen.findByLabelText('Off'));
   await waitFor(() => expect(mockSet).toHaveBeenCalledWith('off'));
 });
+
+it('keeps the message after a failed change, until one succeeds', async () => {
+  mockSet.mockRejectedValueOnce(new Error('offline'));
+  const screen = await render(<CheckoutCleanupScreen />);
+  await fireEvent.press(await screen.findByLabelText('Off'));
+  expect(await screen.findByText('The setting was not changed. Try again.')).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText('Off'));
+  await waitFor(() => expect(screen.queryByText(/not changed/)).toBeNull());
+});

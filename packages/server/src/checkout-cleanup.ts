@@ -376,7 +376,9 @@ export async function cleanupPass(
     if (
       previous &&
       Date.now() - previous.checkedAt < RECHECK_MS &&
+      // Neither says anything about the checkout itself.
       previous.reason !== 'backup_running' &&
+      previous.reason !== 'ownership_incomplete' &&
       !(mode === 'remove' && previous.reason === null)
     )
       continue;

@@ -50,6 +50,8 @@ async function absent(path: string) {
   );
 }
 async function assertIdle(admin: string) {
+  // Not AUTO_MERGE: Git leaves it behind after a finished rebase. While a merge
+  // is unresolved, one of these exists or the index shows the conflict.
   for (const marker of [
     'MERGE_HEAD',
     'MERGE_AUTOSTASH',
@@ -62,7 +64,6 @@ async function assertIdle(admin: string) {
     'sequencer',
     'index.lock',
     'HEAD.lock',
-    'AUTO_MERGE',
   ]) {
     if (!(await absent(join(admin, marker)))) throw new Error('Git operation in progress');
   }
@@ -243,6 +244,16 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
       ).stdout;
     };
     const sha = (await git('rev-parse', '--verify', 'HEAD^{commit}')).trim();
+    const reflogCommits = async (path: string) => {
+      const commits = new Set<string>();
+      if (await absent(path)) return commits;
+      for (const line of (await bounded(root, path, 1024 * 1024)).toString().split('\n')) {
+        const [, commit, message] = /^[a-f0-9]{40} ([a-f0-9]{40}) [^\t]*\t?(.*)$/.exec(line) ?? [];
+        // Each step of a rebase is a copy of a commit the branch had before it.
+        if (commit && !message?.startsWith('rebase')) commits.add(commit);
+      }
+      return commits;
+    };
     const flags = await git('ls-files', '-v', '--stage', '-z');
     if (flags.split('\0').some((s) => s && !/^H (?:100644|100755|120000) [a-f0-9]+ 0\t/.test(s)))
       throw new Error('Unsupported index');
@@ -296,15 +307,14 @@ export async function inspectCandidate(c: Candidate, remote: RemoteHead, signal:
     const outside = Number((await git('rev-list', '--count', 'HEAD', '--not', '--remotes')).trim());
     if (!Number.isSafeInteger(outside) || outside < 0) throw new Error('Invalid history');
     const dirty = Object.values(status).some((n) => n > 0);
-    // A branch keeps its own reflog in the clone. Without one, commits HEAD has
-    // left behind are named only here, and go with the registration.
-    if (detached && !(await absent(join(admin, 'logs', 'HEAD')))) {
-      const log = (await bounded(root, join(admin, 'logs', 'HEAD'), 1024 * 1024)).toString();
-      const visited = new Set(
-        log.match(/^[a-f0-9]{40} [a-f0-9]{40}/gm)?.flatMap((l) => l.split(' ')),
-      );
-      visited.delete('0'.repeat(40));
-      if (visited.size > 1000) throw new Error('Reflog limit');
+    // The branch and its reflog stay in the clone. Commits made without a branch,
+    // or on one deleted since, may be named only here and go with the registration.
+    const visited = await reflogCommits(join(admin, 'logs', 'HEAD'));
+    if (branch !== undefined)
+      for (const commit of await reflogCommits(join(common, 'logs', 'refs', 'heads', branch)))
+        visited.delete(commit);
+    if (visited.size > 1000) throw new Error('Reflog limit');
+    if (visited.size) {
       const lost = await git(
         ...['rev-list', '--count', '--ignore-missing', ...visited],
         ...['--not', 'HEAD', '--branches', '--tags', '--remotes'],

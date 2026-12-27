@@ -698,7 +698,7 @@ A checkout is removed only if all of this holds:
   no stash taken from its branch.
 - The code host confirms its last commit: the branch still points at it, or the
   default branch or a merged pull request contains it. An unreachable host confirms
-  nothing. Forgejo can only confirm the branch. Without a branch of its own, every other commit in its reflog must be reachable from a branch or tag.
+  nothing. Forgejo can only confirm the branch. Commits that only its own reflog still names, such as those made without a branch, keep it.
 - It has no ignored files except regenerable output, links named `node_modules` and
   Verity's own push markers in `.agents`. A repository inside a regenerable folder keeps the checkout; inside an installed package, only the package's own directory is checked.
 

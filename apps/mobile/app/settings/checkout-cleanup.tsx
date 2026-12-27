@@ -86,11 +86,24 @@ function CheckoutCleanupView({ client }: { client: VerityClient }) {
     setSaving(true);
     client
       .setCheckoutCleanup(mode)
-      .then(setStatus, async () => {
-        // The answer can be lost after the change was stored: show what counts.
-        load();
-        setProblem('The change could not be confirmed. Check the selection.');
-      })
+      .then(
+        (value) => {
+          setStatus(value);
+          setProblem(undefined);
+        },
+        async () => {
+          // The answer can be lost after the change was stored: show what counts.
+          const current = await client.getCheckoutCleanup().catch(() => undefined);
+          if (current) setStatus(current);
+          setProblem(
+            current?.mode === mode
+              ? undefined
+              : current
+                ? 'The setting was not changed. Try again.'
+                : 'The change could not be confirmed. Check your connection.',
+          );
+        },
+      )
       .finally(() => setSaving(false));
   };
 
