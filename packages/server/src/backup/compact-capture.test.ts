@@ -94,13 +94,41 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     await writeFile(join(central, 'module'), 'original');
     await chmod(join(central, 'module'), 0o444);
     await utimes(join(central, 'module'), 1, 1);
-    const receipt = JSON.stringify({ identity });
+    const receipt = JSON.stringify({ identity, generation: randomUUID() });
     await writeFile(join(central, '.verity-install.json'), receipt);
     for (const dir of [redundant, edited, unknown, 'verity-dependencies-preserved']) {
       await mkdir(join(project, dir), { recursive: true });
       if (dir !== unknown) await writeFile(join(project, dir, '.verity-install.json'), receipt);
       if (dir === edited) await writeFile(join(project, dir, 'module'), 'modified');
       else await link(join(central, 'module'), join(project, dir, 'module'));
+    }
+    const inventory = join(central, '..');
+    const retired = '.git/verity-dependencies/.retired-' + identity;
+    await mkdir(join(project, retired));
+    await writeFile(join(project, retired, 'notes'), 'recovery');
+    const receiptMode = (await stat(join(central, '.verity-install.json'))).mode & 0o555;
+    await chmod(join(central, '.verity-install.json'), receiptMode);
+    for (const [name, value] of Object.entries({
+      'package.json': '{}',
+      'package-lock.json': '{}',
+      sealed: 'v1',
+      '.verity-inputs.sha256': '1ebe66ad2ccd6c07de2e7675d09fd5cea4f985ffbf8b47c33aeca0e5a8e076b6',
+      'receipt.json': identity,
+    })) {
+      await writeFile(join(inventory, name), value);
+    }
+    // A package can change through a hard link. Reissued input markers do
+    // not authenticate the resulting installed bytes.
+    const modulePath = join(central, 'module');
+    await chmod(modulePath, 0o644);
+    await writeFile(modulePath, 'personal');
+    await chmod(modulePath, 0o444);
+    await utimes(modulePath, 1, 1);
+    for (const name of ['.verity-inputs.sha256', 'receipt.json']) {
+      const file = join(inventory, name);
+      const contents = await readFile(file);
+      await rm(file);
+      await writeFile(file, contents);
     }
     await writeFile(join(project, '.env'), 'uncommitted private value');
     // Preserve objects reachable only from the index, stash or reflog, not just HEAD.
@@ -261,6 +289,9 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     expect(kinds.get('workspaces/project/session/file')).toBe('file');
     expect(kinds.get('workspaces/project/index-only')).toBe('deleted');
     expect(kinds.get('workspaces/project/node_modules')).toBe('excluded');
+    expect(
+      kinds.get('git/' + repoKey + '/git/verity-dependencies/' + identity + '/node_modules/module'),
+    ).toBe('file');
     expect(kinds.get('workspaces/project/' + redundant)).toBe('excluded');
     expect(kinds.has('git/' + repoKey + '/git/' + redundant.slice(5) + '/module')).toBe(false);
     expect(kinds.get('workspaces/project/pipe')).toBe('excluded');
@@ -397,10 +428,17 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
         expect(await readFile(join(work, 'session/.git'), 'utf8')).toContain(
           join(work, '.git/worktrees/session'),
         );
+        expect(
+          await readFile(
+            join(work, '.git/verity-dependencies', identity, 'node_modules/module'),
+            'utf8',
+          ),
+        ).toBe('personal');
+        expect(await readFile(join(work, retired, 'notes'), 'utf8')).toBe('recovery');
         await expect(stat(join(work, redundant))).rejects.toMatchObject({ code: 'ENOENT' });
         for (const dir of [edited, unknown, 'verity-dependencies-preserved']) {
           expect(await readFile(join(work, dir, 'module'), 'utf8')).toBe(
-            dir === edited ? 'modified' : 'original',
+            dir === edited ? 'modified' : 'personal',
           );
         }
         expect(await readFile(join(work, 'replaced'), 'utf8')).toBe('replacement');

@@ -244,6 +244,27 @@ list is excluded, and version one has no user-defined exclusions. Rebuilding
 dependencies may need credentials and network access; restore reports what it
 could not rebuild.
 
+### Compact capture of managed dependencies
+
+Compact capture applies the fixed dependency and cache directory rules above
+when walking ordinary files in workspaces and sessions. Ignored files outside
+these exclusions remain eligible. The rules do not extend to knowledge,
+archives or the separate Git metadata walk. Runner package caches and build
+storage outside the captured roots never enter the estimate or snapshot.
+
+Inside a project's Git directory:
+
+- Keep `verity-dependencies/<identity>`, including its installed packages.
+  The input digest covers installation inputs. A read-only mode, seal and
+  matching publication receipts cannot establish that installed bytes are
+  unchanged. Even a backdated edit can precede freshly issued receipts.
+- Keep `.retired-*` recovery data, activation journals and unknown entries.
+  Do not apply a blanket exclusion to a directory named `node_modules` here.
+- Only omit verified redundant copies under
+  `worktrees/<name>/verity-dependencies-preserved/<id>`. Compare with the
+  retained installation and check again against staging. Record exclusions
+  in the snapshot. Keep divergent copies and those with insufficient proof.
+
 ### Not included, warned per project
 
 - Writable container layers. ADR 0020 keeps them as reusable cache with a full
