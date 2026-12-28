@@ -1,8 +1,10 @@
+import type { SecurityEvidence } from './npm-security-update.js';
 import { randomUUID } from 'node:crypto';
 
 export interface NpmInstallPolicy {
   minimumAgeDays: number;
   packages: ReadonlySet<string>;
+  securityUpdates?: ReadonlyMap<string, SecurityEvidence>;
   exceptions: ReadonlySet<string>;
 }
 interface InstallGrant {

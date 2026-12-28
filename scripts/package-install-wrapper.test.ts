@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
@@ -261,6 +262,11 @@ describe('package install wrapper', () => {
         if (body.action === 'verify') {
           expect(body.packages).toEqual([{ name: 'example', version: '1.0.0' }]);
           expect(body.minimumAgeDays).toBe(7);
+          expect(body.lockHash).toBe(
+            createHash('sha256')
+              .update(readFileSync(join(f.root, 'package-lock.json')))
+              .digest('hex'),
+          );
           expect(existsSync(f.marker)).toBe(false);
           answer(reply, 'cancel');
         } else answer(reply, 'continue');

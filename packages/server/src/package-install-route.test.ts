@@ -109,6 +109,7 @@ function fixture(
   initial: 'undecided' | 'protected' | 'skipped' = 'undecided',
   internal = true,
   packageTransport?: BrokeredHttpStreamTransport,
+  securityUpdates?: Parameters<typeof registerPackageInstallRoute>[1]['securityUpdates'],
 ) {
   const app = Fastify();
   apps.push(app);
@@ -140,6 +141,7 @@ function fixture(
     } as unknown as EventStore,
     conductor: { requestExternalPermission: prompt },
     appendNotice: notice,
+    ...(securityUpdates ? { securityUpdates } : {}),
     ...(packageTransport ? { packageTransport } : {}),
   });
   const post = (body: Record<string, unknown> = input, token = 'good') =>
@@ -673,4 +675,37 @@ describe('package install broker', () => {
     expect((await f.post(confirmation)).statusCode).toBe(200);
     expect((await f.post(confirmation)).statusCode).toBe(409);
   });
+});
+
+it('keeps other young releases on the card and never relaxes a stronger policy', async () => {
+  const id = 'example@1.0.0';
+  const proof = { base: 'old', target: 'new', integrity: 'digest', advisory: 'fixture' };
+  const verify = vi.fn(async () => new Map([[id, proof]]));
+  const f = fixture(
+    'protected',
+    true,
+    namedMetadata(() => new Date().toISOString()),
+    verify,
+  );
+  f.prompt.mockResolvedValue(allow('install'));
+  const body = {
+    ...verifyInput,
+    lockHash: 'a'.repeat(64),
+    packages: [...verifyInput.packages, { name: 'other', version: '1.0.0' }],
+  };
+  const result = (await f.post(body)).json<{ installToken: string }>();
+  const policy = npmInstallGrant(result.installToken)?.policy;
+  expect(policy?.securityUpdates?.get(id)).toEqual(proof);
+  expect(policy?.exceptions).toEqual(new Set(['other@1.0.0']));
+  expect(f.prompt.mock.calls[0]?.[0].input.packages).toEqual(['other@1.0.0']);
+  await f.post({ ...body, minimumAgeDays: 7 });
+  expect(verify).toHaveBeenCalledTimes(1);
+  expect(f.prompt.mock.calls[1]?.[0].input.packages).toEqual([id, 'other@1.0.0']);
+});
+it('keeps repository failures on the existing approval path', async () => {
+  const f = fixture('protected', true, packageMetadata(new Date().toISOString()), async () => {
+    throw new Error('offline');
+  });
+  await f.post({ ...verifyInput, lockHash: 'a'.repeat(64) });
+  expect(f.prompt).toHaveBeenCalledOnce();
 });

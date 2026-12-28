@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { error as reportError } from 'node:console';
 import {
@@ -431,11 +432,16 @@ async function main() {
         action: 'verify',
         ...installInput,
         packages: lock.packages,
+        ...(lock.path === resolve(npmPlan.root, 'package-lock.json')
+          ? { lockHash: createHash('sha256').update(lock.source).digest('hex') }
+          : {}),
         minimumAgeDays,
         ...(approvalToken ? { approvalToken } : {}),
         // Requested by the dependency helper; ordinary installs mint no follow-up token.
         ...(approvalFile ? { issueApprovalToken: true } : {}),
       });
+      if (checked.action === 'cancel' && Array.isArray(checked.violations))
+        reportError('verity: ' + checked.violations.join('\n'));
       if (checked.action === 'cancel')
         throw new Error(
           'npm release-age exception was cancelled in the Verity app or the session lost its authorization; installation remains blocked.',
