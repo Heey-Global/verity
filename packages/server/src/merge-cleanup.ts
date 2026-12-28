@@ -18,7 +18,7 @@ export function cleanupFailure(error: unknown) {
   if (
     code === 'EACCES' ||
     code === 'EPERM' ||
-    /permission denied|access denied|authentication failed|authorization failed|returned error: (401|403)/i.test(
+    /permission denied|access denied|authentication failed|authorization failed|could not read (username|password)|returned error: (401|403)/i.test(
       stderr,
     )
   )
@@ -37,7 +37,11 @@ export function cleanupFailure(error: unknown) {
   if (code === 'ETIMEDOUT' || code === 'ESOCKETTIMEDOUT') return 'timeout';
   if (code === 'ECONNRESET' || code === 'EAI_AGAIN') return 'connection';
   if (/connection timed out|operation timed out/i.test(stderr)) return 'timeout';
-  if (/connection reset by peer|temporary failure in name resolution/i.test(stderr))
+  if (
+    /connection reset by peer|temporary failure in name resolution|could not resolve (host|proxy)|proxy connect aborted|empty reply from server|unexpected disconnect/i.test(
+      stderr,
+    )
+  )
     return 'connection';
   return 'unknown';
 }
