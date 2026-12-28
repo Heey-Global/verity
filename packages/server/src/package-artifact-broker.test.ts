@@ -511,3 +511,25 @@ it('stops waiting for a metadata slot when the request is aborted', async () => 
   releases.splice(0).forEach((release) => release());
   await Promise.all([...held, live]);
 });
+
+it('checks the security fix digest against fresh registry metadata', async () => {
+  const f = fixture();
+  f.transport.mockImplementation(async ({ path }) =>
+    response(
+      metadataPath(path) ? { ...manifest(), time: { '1.0.0': new Date().toISOString() } } : bytes,
+    ),
+  );
+  const path = await selector(f);
+  const proof = { base: 'old', target: 'new', integrity: 'sha512-' + digest, advisory: 'fixture' };
+  const policy = {
+    minimumAgeDays: 3,
+    packages: new Set(['example@1.0.0']),
+    exceptions: new Set<string>(),
+    securityUpdates: new Map([['example@1.0.0', proof]]),
+  };
+  const serve = () =>
+    f.broker.serve(path, f.signal, f.authorized, PACKAGE_ARTIFACT_BASE_URL, policy);
+  expect((await serve()).body).toEqual(bytes);
+  proof.integrity = 'wrong';
+  await expect(serve()).rejects.toMatchObject({ status: 409 });
+});

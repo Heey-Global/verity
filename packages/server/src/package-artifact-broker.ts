@@ -436,7 +436,14 @@ export function createPackageArtifactBroker(
               npmPolicy?.minimumAgeDays ?? 3,
             );
             if (!eligibility.availableAt) reject(409);
-            if (!eligibility.eligible && !npmPolicy?.exceptions.has(selected.npmIdentity))
+            const proof = npmPolicy?.securityUpdates?.get(selected.npmIdentity);
+            if (
+              proof &&
+              (npmPolicy?.minimumAgeDays !== 3 ||
+                proof.integrity !== selected.algorithm + '-' + selected.digest)
+            )
+              reject(409);
+            if (!eligibility.eligible && !proof && !npmPolicy?.exceptions.has(selected.npmIdentity))
               reject(409);
           }
           const body = await fetch(

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
@@ -261,6 +262,11 @@ describe('package install wrapper', () => {
         if (body.action === 'verify') {
           expect(body.packages).toEqual([{ name: 'example', version: '1.0.0' }]);
           expect(body.minimumAgeDays).toBe(7);
+          expect(body.lockHash).toBe(
+            createHash('sha256')
+              .update(readFileSync(join(f.root, 'package-lock.json')))
+              .digest('hex'),
+          );
           expect(existsSync(f.marker)).toBe(false);
           answer(reply, 'cancel');
         } else answer(reply, 'continue');
@@ -280,27 +286,30 @@ describe('package install wrapper', () => {
     expect(existsSync(join(f.root, 'resolved.json'))).toBe(false);
   });
 
-  it('revokes the one-command token and refuses a changed lockfile after verification', async () => {
-    const f = await fixture(
-      (body, reply) => {
-        if (body.action === 'verify') {
-          writeFileSync(join(f.root, 'package-lock.json'), '{"lockfileVersion":3,"packages":{}}');
-          reply.setHeader('content-type', 'application/json');
-          reply.end(JSON.stringify({ action: 'continue', installToken: 'one-install' }));
-        } else answer(reply, body.action === 'complete' ? 'complete' : 'continue');
-      },
-      'npm',
-      '11.19.0',
-      '3',
-      true,
-    );
-    const result = await f.start(['ci']).exited;
-    expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain('lockfile changed');
-    expect(existsSync(f.marker)).toBe(false);
-    expect(f.calls.map((call) => call.action)).toEqual(['check', 'verify', 'complete']);
-    expect(f.calls.at(-1)?.installToken).toBe('one-install');
-  });
+  it.each(['package-lock.json', 'npm-shrinkwrap.json'])(
+    'revokes the token when %s changes lock selection or content',
+    async (file) => {
+      const f = await fixture(
+        (body, reply) => {
+          if (body.action === 'verify') {
+            writeFileSync(join(f.root, file), '{"lockfileVersion":3,"packages":{}}');
+            reply.setHeader('content-type', 'application/json');
+            reply.end(JSON.stringify({ action: 'continue', installToken: 'one-install' }));
+          } else answer(reply, body.action === 'complete' ? 'complete' : 'continue');
+        },
+        'npm',
+        '11.19.0',
+        '3',
+        true,
+      );
+      const result = await f.start(['ci']).exited;
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain('lockfile changed');
+      expect(existsSync(f.marker)).toBe(false);
+      expect(f.calls.map((call) => call.action)).toEqual(['check', 'verify', 'complete']);
+      expect(f.calls.at(-1)?.installToken).toBe('one-install');
+    },
+  );
 
   it('resolves with scripts disabled, verifies, then installs the frozen tree', async () => {
     const f = await fixture((_body, reply) => answer(reply, 'continue'), 'npm', '11.19.0', '3');

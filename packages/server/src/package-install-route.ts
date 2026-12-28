@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { SecurityEvidence, SecurityUpdateRequest } from './npm-security-update.js';
 import { basename } from 'node:path';
 import type { Conductor } from '@verity/session';
 import type { EventStore } from '@verity/store';
@@ -60,6 +61,10 @@ const inputSchema = z.object({
   protected: z.boolean(),
   configFile: z.string().min(1).max(4096),
   setupToken: z.string().uuid().optional(),
+  lockHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/u)
+    .optional(),
   packages: npmPackages.optional(),
   minimumAgeDays: z.number().finite().min(3).max(3650).optional(),
   installToken: z.string().uuid().optional(),
@@ -96,6 +101,7 @@ export function registerPackageInstallRoute(
     >;
     conductor: Pick<Conductor, 'requestExternalPermission'>;
     appendNotice: (sessionId: string, text: string) => Promise<void>;
+    securityUpdates?: (input: SecurityUpdateRequest) => Promise<Map<string, SecurityEvidence>>;
     packageTransport?: BrokeredHttpStreamTransport;
   },
 ): void {
@@ -215,7 +221,7 @@ export function registerPackageInstallRoute(
         if (body.approvalToken) approvals.delete(body.approvalToken);
         const identities = new Set<string>();
         const exceptions = new Set<string>();
-        const violations: string[] = [];
+        const pending = new Map<string, string>();
         // One bounded provider response at a time; never trust client publication dates.
         const byName = new Map<string, string[]>();
         for (const pkg of body.packages) {
@@ -318,7 +324,7 @@ export function registerPackageInstallRoute(
               identities.add(identity);
               if (!eligibility.eligible) {
                 exceptions.add(identity);
-                violations.push(`${identity}: available ${eligibility.availableAt}`);
+                pending.set(identity, `${identity}: available ${eligibility.availableAt}`);
               }
             }
           }
@@ -328,16 +334,47 @@ export function registerPackageInstallRoute(
             error: `Cannot verify ${failed ?? 'npm release'} metadata; installation remains blocked.`,
           });
         }
+        let securityUpdates = new Map<string, SecurityEvidence>();
+        if (
+          minimumAgeDays === 3 &&
+          exceptions.size &&
+          body.lockHash &&
+          deps.securityUpdates &&
+          !binding.forgeConnectionId
+        ) {
+          try {
+            securityUpdates = await deps.securityUpdates({
+              projectId,
+              owner: binding.owner,
+              repo: binding.repo,
+              lockHash: body.lockHash,
+              packages: identities,
+              young: exceptions,
+              signal: controller.signal,
+            });
+          } catch {
+            // Repository or advisory failure cannot authorize an exception.
+          }
+          if (controller.signal.aborted || !(await authorized())) return { action: 'cancel' };
+          for (const id of securityUpdates.keys()) exceptions.delete(id);
+        }
+        const violations = [...exceptions].map((id) => pending.get(id)!);
         let approvalToken: string | undefined;
         let followUp = false;
         if (violations.length > 0) {
           if (violations.length > 40)
             return reply.code(409).send({
-              error: `Installation contains ${violations.length} young releases; wait for the release-age window instead of approving a bulk exception.`,
+              error: `Installation contains ${violations.length} young releases; wait for the release-age window instead of approving a bulk exception. First releases: ${violations.slice(0, 5).join(', ')}`,
             });
           const scope = createHash('sha256')
             .update(
-              JSON.stringify([minimumAgeDays, [...identities].sort(), [...exceptions].sort()]),
+              JSON.stringify([
+                minimumAgeDays,
+                body.lockHash,
+                [...securityUpdates],
+                [...identities].sort(),
+                [...exceptions].sort(),
+              ]),
             )
             .digest('hex');
           followUp =
@@ -371,7 +408,7 @@ export function registerPackageInstallRoute(
               answer.decision.behavior !== 'allow' ||
               answer.decision.updatedInput?.action !== 'install'
             )
-              return { action: 'cancel' };
+              return { action: 'cancel', ...(body.lockHash ? { violations } : {}) };
             await deps.appendNotice(
               body.sessionId,
               `Release-age exception approved for this installation only · ${[...exceptions].join(', ')}`,
@@ -402,6 +439,7 @@ export function registerPackageInstallRoute(
           policy: {
             minimumAgeDays,
             packages: identities,
+            securityUpdates: followUp ? new Map() : securityUpdates,
             exceptions: followUp ? new Set<string>() : exceptions,
           },
         });

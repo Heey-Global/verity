@@ -8,6 +8,14 @@ When an agent first installs dependencies in a project, Verity pauses the comman
 
 When a managed npm installation requests a release-age exception, **Skip wait once** allows only the listed versions for that installation. **Cancel** stops it. Neither answer changes the project setting.
 
+## Verified npm security updates
+
+For the three-day policy only, the managed npm wrapper sends a SHA-256 digest of the selected package-lock.json and its package identities. The server uses the project's GitHub binding and checks the repository ID. It follows up to eight first-parent edges from the GitHub default branch tip to find the latest root lockfile change. Both the entire target digest and the registry package set must match. A release must replace an older version at one unambiguous path with canonical npm registry URLs and SHA-512 integrity. Local edits, a different lockfile, a new dependency or a later unrelated lockfile change can therefore leave a fix on the ordinary approval path.
+
+The server checks [GitHub global security advisories](https://docs.github.com/en/rest/security-advisories/global-advisories) for the npm package. A reviewed, active record must include the old version in its affected range and name the exact new version as the first patch. Conflicting records, unsupported range syntax, incomplete results, unavailable credentials and lookup failures keep the approval requirement. The lookup accepts stable numeric versions with explicit comparisons, checks at most ten candidates, and has a twelve-second GitHub request budget. PR titles, authors and labels have no role.
+
+Only that artifact digest can use the installation's exception. Other young releases still require approval. Central preparation, reuse and pre-push use the same wrapper and repeat verification. The wrapper checks the lockfile again before installation. Native resolution settings and longer waits remain unchanged.
+
 ## Supported package managers
 
 | Manager | Minimum version | Project configuration | Three-day setting |

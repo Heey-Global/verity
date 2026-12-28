@@ -1,3 +1,4 @@
+import { verifySecurityUpdates } from './npm-security-update.js';
 import type { FastifyInstance } from 'fastify';
 import type { ServerContext } from './server-context.js';
 import { emitSessionEvent } from './session-event-writer.js';
@@ -40,6 +41,20 @@ export function installRepositoryTools(
   registerPackageInstallRoute(app, {
     store: deps.eventStore,
     conductor,
+    securityUpdates: async (input) => {
+      const project = await deps.eventStore.getProject(input.projectId);
+      if (
+        !deps.ghTokenMint ||
+        !project?.githubRepositoryId ||
+        project.forgeConnectionId ||
+        (project.kind && project.kind !== 'github') ||
+        project.owner !== input.owner ||
+        project.repo !== input.repo
+      )
+        return new Map();
+      const token = await deps.ghTokenMint(project);
+      return token ? verifySecurityUpdates(input, token, project.githubRepositoryId) : new Map();
+    },
     appendNotice: async (sessionId, text) => {
       await emitSessionEvent(deps.eventStore, deps.bus, sessionId, {
         t: 'notice',
