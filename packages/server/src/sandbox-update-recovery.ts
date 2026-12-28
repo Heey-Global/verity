@@ -44,12 +44,11 @@ export function createSandboxUpdateRecovery(input: {
       projectId: string,
     ): Promise<() => Promise<SandboxUpdateRecoveryResult>> {
       const capture = async (): Promise<() => Promise<SandboxUpdateRecoveryResult>> => {
+        // Every running server counts, also one whose liveness check is late: the
+        // authorization that follows may verify it, and it must then come back too.
         const instances = (
           await input.store.managedDevServers.listInstances({ projectId, desired: 'running' })
-        ).filter(
-          (instance) =>
-            instance.state === 'running' && input.devServers()?.hasVerifiedInstance(instance.id),
-        );
+        ).filter((instance) => instance.state === 'running');
         const names = new Map<string, string>();
         for (const instance of instances)
           names.set(

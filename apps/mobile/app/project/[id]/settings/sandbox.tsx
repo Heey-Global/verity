@@ -14,6 +14,9 @@ import {
   sandboxUpdateLastFailure,
   sandboxUpdateProgress,
   sandboxUpdateSummary,
+  updateActionLabel,
+  updateConfirmation,
+  updatePresentation,
   usesDevcontainerImage,
   type ProjectEgressPolicy,
   type ProjectRecord,
@@ -37,6 +40,7 @@ import { projectAccess, type ProjectAccess } from '../../../../lib/projectAccess
 import { repairProject } from '../../../../lib/projectRepair';
 import { toolkitDriftNotice } from '../../../../lib/projectSetup';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
+import { RunningNow } from '../../../../components/settings/RunningNow';
 import { useConfirm } from '../../../../components/ui';
 import type { StatusIntent } from '../../../../components/ui/Status';
 
@@ -228,19 +232,19 @@ function SandboxSection({
   const starting = project.state === 'container_starting';
   const update = project.sandboxUpdate;
   const flow = update?.lifecycle;
+  const hasFlow = flow !== undefined;
   const wakeFailure =
     failed || project.lifecycleState === 'sleeping' ? update?.wakeFailure : undefined;
   const retryWake = !!wakeFailure && project.lifecycleState === 'sleeping';
   const running = project.state === 'active' && !retryWake;
   const live = flow && ['queued', 'building', 'switching'].includes(flow.phase) ? flow : undefined;
   const interrupt =
-    live?.phase === 'switching'
-      ? 'The switch will finish first. '
-      : live?.phase === 'queued'
-        ? 'You’ll lose your place in the update queue. '
-        : live
-          ? 'This stops the current build. '
-          : '';
+    live?.phase === 'queued'
+      ? 'You’ll lose your place in the update queue. '
+      : live
+        ? 'This stops the current build. '
+        : '';
+  const checking = flow?.check?.state === 'checking';
   const affected = flow?.names?.length ? 'Affected activity: ' + flow.names.join(', ') + '. ' : '';
   const canOverride =
     !!live && (working === undefined || working === 'update' || working === 'rebuild');
@@ -269,9 +273,12 @@ function SandboxSection({
       flow?.phase !== 'scheduled'
     )
       return;
-    const timer = setInterval(() => reloadRef.current(), live || working ? 5000 : 30000);
+    const timer = setInterval(
+      () => reloadRef.current(),
+      live || working || checking ? 5000 : 30000,
+    );
     return () => clearInterval(timer);
-  }, [live?.phase, working, flow?.phase]);
+  }, [live?.phase, working, flow?.phase, checking]);
   // Null exactly when there is no pending update, so it gates the update row as
   // well as labelling it — one source of truth instead of a boolean that has to
   // stay in agreement with the summary next to it.
@@ -281,7 +288,9 @@ function SandboxSection({
   // names its own situation, and a sentence about the queue would contradict it.
   const progressDetail =
     updateSummary !== null && sandboxUpdateProgress(update)?.title === updateSummary
-      ? sandboxUpdateProgress(update)?.detail
+      ? flow
+        ? updatePresentation(flow, undefined, running)?.detail
+        : sandboxUpdateProgress(update)?.detail
       : undefined;
   const driftNotice = toolkitDriftNotice(project);
 
@@ -409,6 +418,7 @@ function SandboxSection({
           forceRebuild,
           interruptServices,
           cancelTurns,
+          waitForActivity: true,
           ...(flow?.confirmation ? { confirmation: flow.confirmation } : {}),
           ...(forceRebuild && live ? { overrideAttempt: live.attemptId } : {}),
         })
@@ -416,6 +426,22 @@ function SandboxSection({
           if (recoveryGeneration.current === generation) onReload();
         })
         .catch(async (caught) => {
+          // Something started or stopped since the page was read. That is no failure:
+          // the refreshed page names it and offers the action that fits.
+          if (
+            caught instanceof VerityApiError &&
+            (caught.code === 'update_changed' || caught.code === 'project_active') &&
+            hasFlow
+          ) {
+            if (recoveryGeneration.current === generation) {
+              onReload();
+              Alert.alert(
+                'Project activity changed',
+                'Review what is running now, then choose again.',
+              );
+            }
+            return;
+          }
           if (!(caught instanceof VerityApiError)) {
             try {
               // A cacheless build can outlive the HTTP request. Keep the action
@@ -479,6 +505,7 @@ function SandboxSection({
     [
       client,
       flow?.confirmation,
+      hasFlow,
       live,
       onReload,
       onUpdated,
@@ -543,33 +570,27 @@ function SandboxSection({
       onReload();
       return;
     }
+    if (flow) {
+      confirm({
+        ...updateConfirmation(flow),
+        destructive: flow.primaryAction === 'stop' || cancelTurns,
+        onConfirm: () =>
+          void recreate(false, 'Could not update project', interruptionSupported, cancelTurns),
+      });
+      return;
+    }
     confirm({
-      title:
-        flow && cancelTurns
-          ? 'Stop & update now?'
-          : cancelTurns
-            ? 'Stop turn and update now?'
-            : 'Update sandbox now?',
-      message: flow
-        ? affected +
-          (cancelTurns ? 'This stops the current turn. Its response may be incomplete. ' : '') +
-          'Dev servers and previews may briefly go offline during the restart.'
-        : cancelTurns
-          ? 'This cancels the running turns in this project. Their current responses may be incomplete. Dev servers and previews will also be briefly interrupted. Dev servers restart automatically; share URLs and PINs stay the same. Verity checks recovery after the update.'
-          : 'Dev servers and previews will be briefly interrupted. Dev servers restart automatically; share URLs and PINs stay the same. Verity checks that services recover after the update.',
-      confirmLabel:
-        flow && cancelTurns
-          ? 'Stop & update now'
-          : cancelTurns
-            ? 'Stop turn and update'
-            : 'Update now',
+      title: cancelTurns ? 'Stop turn and update now?' : 'Update sandbox now?',
+      message: cancelTurns
+        ? 'This cancels the running turns in this project. Their current responses may be incomplete. Dev servers and previews will also be briefly interrupted. Dev servers restart automatically; share URLs and PINs stay the same. Verity checks recovery after the update.'
+        : 'Dev servers and previews will be briefly interrupted. Dev servers restart automatically; share URLs and PINs stay the same. Verity checks that services recover after the update.',
+      confirmLabel: cancelTurns ? 'Stop turn and update' : 'Update now',
       destructive: cancelTurns,
       onConfirm: () =>
         void recreate(false, 'Could not update project', interruptionSupported, cancelTurns),
     });
   }, [
     reviewActivity,
-    affected,
     client,
     flow,
     live,
@@ -748,10 +769,12 @@ function SandboxSection({
   const canUpdate =
     access.administrator &&
     (flow
-      ? !!flow.primaryAction
+      ? updateActionLabel(flow) !== undefined
       : update?.state === 'available' || update?.selfRepair === 'stalled');
   const cancelsTurn = interruptionSupported && update?.blockedBy.includes('turn') === true;
 
+  // The switch cannot be interrupted safely, so nothing offers to.
+  const switching = live?.phase === 'switching';
   const actions: SandboxCardAction[] = [];
   if (primary.allowed)
     actions.push({
@@ -766,7 +789,8 @@ function SandboxSection({
       accessibilityLabel: firewallDown ? 'Try again' : `${primary.label} project`,
       primary: firewallDown || primary.label === 'Repair',
       loading: primary.busy,
-      disabled: !primary.enabled || (!canOverride && working !== undefined && !primary.busy),
+      disabled:
+        switching || !primary.enabled || (!canOverride && working !== undefined && !primary.busy),
       onPress: primary.run,
     });
   if (canRebuild && !firewallDown)
@@ -776,7 +800,7 @@ function SandboxSection({
       accessibilityLabel: 'Rebuild project image',
       loading: working === 'rebuild' && !canOverride,
       // Also a rebuild another device started: the server would only refuse it.
-      disabled: !canOverride && (working !== undefined || rebuilding),
+      disabled: switching || (!canOverride && (working !== undefined || rebuilding)),
       onPress: rebuild,
     });
 
@@ -808,10 +832,25 @@ function SandboxSection({
                     ? [
                         versions.join(' → '),
                         new Date(lastFailure?.at ?? flow.phaseSince).toLocaleString(),
+                        // Internal identifiers help nobody here.
+                        lastFailure?.message.replace(
+                          /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/giu,
+                          'this project',
+                        ),
                       ]
                         .filter(Boolean)
                         .join(' · ')
-                    : undefined,
+                    : flow?.check
+                      ? [
+                          flow.check.attempt === undefined
+                            ? undefined
+                            : `Check ${String(flow.check.attempt)}`,
+                          `Checking since ${new Date(flow.check.since).toLocaleTimeString()}`,
+                          'The sandbox was not replaced',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : undefined,
                 detail:
                   [
                     progressDetail,
@@ -823,25 +862,19 @@ function SandboxSection({
                 action: canUpdate
                   ? {
                       label: flow
-                        ? flow.primaryAction === 'stop'
-                          ? 'Stop & update now'
-                          : flow.primaryAction === 'storage'
-                            ? 'Manage storage'
-                            : flow.primaryAction === 'diagnostics'
-                              ? 'View diagnostics'
-                              : flow.primaryAction === 'services'
-                                ? 'Check services'
-                                : flow.primaryAction === 'retry'
-                                  ? 'Retry update'
-                                  : 'Update now'
+                        ? updateActionLabel(flow)!
                         : cancelsTurn
                           ? 'Stop turn and update now'
                           : 'Update',
                       // The long label gets its own row instead of squeezing the text.
                       below: !!flow || cancelsTurn,
                       loading: working === 'update',
-                      disabled: working !== undefined,
-                      onPress: runUpdate,
+                      disabled: working !== undefined || checking,
+                      // A rebuild that did not happen is retried as one, without the cache.
+                      onPress:
+                        flow?.request === 'rebuild' && flow.primaryAction === 'retry'
+                          ? rebuild
+                          : runUpdate,
                     }
                   : undefined,
               }
@@ -851,7 +884,7 @@ function SandboxSection({
         progress={
           progress ??
           (live?.phase === 'switching'
-            ? 'Choose Pause or Rebuild now. It will take effect as soon as the switch finishes.'
+            ? 'Pause and Rebuild are available again after the switch.'
             : live
               ? 'Pause or Rebuild replaces this update after you confirm.'
               : undefined)
@@ -862,6 +895,9 @@ function SandboxSection({
             : undefined
         }
       />
+      {flow?.phase === 'waiting' && flow.activity?.length ? (
+        <RunningNow activity={flow.activity} />
+      ) : null}
       {confirmSheet}
     </>
   );

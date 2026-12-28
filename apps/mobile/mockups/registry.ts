@@ -7,6 +7,7 @@ import { permissionOverviewSpec } from './permission-overview';
 import { nativeMcpAppsSpec } from './native-mcp-apps';
 import { teamJoinRecoverySpec } from './team-join-recovery';
 import { sandboxUpdatesSpec } from './sandbox-updates';
+import { updateBlockersSpec } from './update-blockers';
 import { updateFlowSpec } from './update-flow';
 import { serverMonitoringSpec } from './server-monitoring';
 import { approvalCardsSpec } from './approval-cards';
@@ -88,6 +89,7 @@ export const MOCKUP_SPECS: readonly MockupSpec[] = [
   nativeMcpAppsSpec,
   teamJoinRecoverySpec,
   sandboxUpdatesSpec,
+  updateBlockersSpec,
   updateFlowSpec,
   serverMonitoringSpec,
   diagnosticsReworkSpec,
