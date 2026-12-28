@@ -519,7 +519,7 @@ describe('Verity website publication smoke', () => {
     expect(smoke).toContain('did not become ready within 90 seconds');
     expect(smoke).toContain('--network none');
     expect(smoke).toContain('docker exec "$TEST_CONTAINER" wget -T 2 -t 1');
-    expect(smoke.match(/wget -T 2 -t 1/g)).toHaveLength(4);
+    expect(smoke.match(/wget -T 2 -t 1/g)).toHaveLength(6);
     expect(smoke).not.toContain('-p 127.0.0.1:');
     expect(smoke).not.toContain('docker port');
     expect(smoke).toContain('Last health response:');
