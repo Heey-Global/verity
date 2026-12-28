@@ -1,3 +1,4 @@
+import { preservedCopies } from './preserved.js';
 import { backupCommand, backupWork } from './priority.js';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
@@ -19,6 +20,7 @@ import { BackupFileChangedError } from './capture-errors.js';
 export type GitCheckReason =
   'timeout' | 'signal' | 'missing' | 'not-executable' | 'connectivity' | 'process' | 'ok';
 export interface FrozenGit {
+  omitted?: { path: string; size: bigint; proof: string }[];
   check?: { reason: GitCheckReason; outputTruncated: boolean };
   directory: string;
   git: string;
@@ -264,6 +266,7 @@ export async function freezeGitDirectory(
   signal?: AbortSignal,
   compact = false,
   charge?: (bytes: number) => Promise<void> | undefined,
+  allowOmission = true,
 ): Promise<FrozenGit> {
   if (charge) await charge(5 * 4096);
   const directory = await mkdtemp(join(stagingParent, 'git-'));
@@ -290,6 +293,13 @@ export async function freezeGitDirectory(
     for await (const entry of gitSource(
       captureTree(`/proc/self/fd/${source.fd}/.`, {
         prefix: 'git',
+        ...(allowOmission && compact && signal && gitPath.endsWith('/.git')
+          ? {
+              preserved: preservedCopies(source, signal, (path, size, proof) => {
+                (result.omitted ??= []).push({ path: gitPath + '/' + path, size, proof });
+              }),
+            }
+          : {}),
         compactRestore: compact,
         signal,
         excludeRegenerable: false,
@@ -410,6 +420,47 @@ export async function freezeGitDirectory(
         } finally {
           await control.close();
         }
+      }
+    }
+    // Enumeration can stage the inventory on either side of the comparison.
+    // Prove the bytes against the private copy before committing an omission.
+    // If the inventory moved, was sanitized, or differs, repeat without skips.
+    if (result.omitted && signal) {
+      const staged = await openBackupPath(directory, 'git', true);
+      let matched = true;
+      try {
+        for (const entry of result.omitted) {
+          const verify = preservedCopies(staged, signal, () => {}, entry.proof);
+          const copy = await openBackupPath(projectRoot, entry.path, true).catch(() => {
+            signal.throwIfAborted();
+            return undefined;
+          });
+          if (!copy) {
+            matched = false;
+            break;
+          }
+          try {
+            matched = await verify(entry.path.slice(gitPath.length + 1), copy);
+          } finally {
+            await copy.close();
+          }
+          if (!matched) break;
+        }
+      } finally {
+        await staged.close();
+      }
+      if (!matched) {
+        await rm(directory, { recursive: true, force: true });
+        return await freezeGitDirectory(
+          projectRoot,
+          gitPath,
+          stagingParent,
+          allowedPaths,
+          signal,
+          compact,
+          charge,
+          false,
+        );
       }
     }
     if (changed) {

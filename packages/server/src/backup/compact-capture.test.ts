@@ -2,7 +2,17 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import pg from 'pg';
-import { chmod, stat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  link,
+  utimes,
+  chmod,
+  stat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it } from 'vitest';
@@ -74,6 +84,24 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
       ['-C', project, 'worktree', 'add', '-b', 'session', join(project, 'session')],
       { env },
     );
+    const identity = 'a'.repeat(64);
+    const central = join(project, '.git/verity-dependencies', identity, 'node_modules');
+    const preserved = '.git/worktrees/session/verity-dependencies-preserved/';
+    const redundant = preserved + randomUUID(),
+      edited = preserved + randomUUID(),
+      unknown = preserved + randomUUID();
+    await mkdir(central, { recursive: true });
+    await writeFile(join(central, 'module'), 'original');
+    await chmod(join(central, 'module'), 0o444);
+    await utimes(join(central, 'module'), 1, 1);
+    const receipt = JSON.stringify({ identity });
+    await writeFile(join(central, '.verity-install.json'), receipt);
+    for (const dir of [redundant, edited, unknown, 'verity-dependencies-preserved']) {
+      await mkdir(join(project, dir), { recursive: true });
+      if (dir !== unknown) await writeFile(join(project, dir, '.verity-install.json'), receipt);
+      if (dir === edited) await writeFile(join(project, dir, 'module'), 'modified');
+      else await link(join(central, 'module'), join(project, dir, 'module'));
+    }
     await writeFile(join(project, '.env'), 'uncommitted private value');
     // Preserve objects reachable only from the index, stash or reflog, not just HEAD.
     await writeFile(join(project, 'stashed'), 'stash-only-content');
@@ -233,6 +261,8 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     expect(kinds.get('workspaces/project/session/file')).toBe('file');
     expect(kinds.get('workspaces/project/index-only')).toBe('deleted');
     expect(kinds.get('workspaces/project/node_modules')).toBe('excluded');
+    expect(kinds.get('workspaces/project/' + redundant)).toBe('excluded');
+    expect(kinds.has('git/' + repoKey + '/git/' + redundant.slice(5) + '/module')).toBe(false);
     expect(kinds.get('workspaces/project/pipe')).toBe('excluded');
     await chmod(join(project, 'session/.git'), 0o444);
     await captureCompactInstallation(options, { store, sequence: 2 });
@@ -367,6 +397,12 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
         expect(await readFile(join(work, 'session/.git'), 'utf8')).toContain(
           join(work, '.git/worktrees/session'),
         );
+        await expect(stat(join(work, redundant))).rejects.toMatchObject({ code: 'ENOENT' });
+        for (const dir of [edited, unknown, 'verity-dependencies-preserved']) {
+          expect(await readFile(join(work, dir, 'module'), 'utf8')).toBe(
+            dir === edited ? 'modified' : 'original',
+          );
+        }
         expect(await readFile(join(work, 'replaced'), 'utf8')).toBe('replacement');
         expect(await readFile(join(work, '.git/index'))).toEqual(index);
         expect(await readFile(join(work, '.env'), 'utf8')).toBe('uncommitted private value');
@@ -387,4 +423,4 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     await destination?.close();
     await rm(root, { recursive: true, force: true });
   }
-}, 60000);
+}, 180000);

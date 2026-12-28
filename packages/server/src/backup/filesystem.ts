@@ -19,6 +19,8 @@ export interface CaptureTreeOptions {
   skipExcludedSize?: boolean;
   onExcludedSizeLimit?: () => void;
   excludeRegenerable: boolean;
+  preserved?: (relative: string, child: FileHandle) => Promise<boolean>;
+
   onExcluded: (path: string, bytes: bigint) => void;
   /** A frozen Git copy must report any replacement since directory enumeration. */
   requireStableIdentity?: boolean;
@@ -144,6 +146,20 @@ export async function* captureTree(
             const actual = await child.stat({ bigint: true });
             if (actual.ino !== info.ino || actual.dev !== info.dev)
               throw new BackupFileChangedError();
+            if (
+              depth === 3 &&
+              options.preserved &&
+              (await options.preserved(path.slice(options.prefix.length + 1), child))
+            ) {
+              const final = await lstat(fdPath, { bigint: true });
+              if (
+                final.dev !== actual.dev ||
+                final.ino !== actual.ino ||
+                final.ctimeNs !== actual.ctimeNs
+              )
+                throw new BackupFileChangedError();
+              continue;
+            }
             yield { kind: 'directory', path, mode: Number(actual.mode & 0o777n) };
             yield* walk(child, path, depth + 1);
           } finally {
