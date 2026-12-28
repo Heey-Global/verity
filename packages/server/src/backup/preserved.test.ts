@@ -1,3 +1,4 @@
+import { freezeGitDirectory } from './git.js';
 import { it, expect, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import {
@@ -115,6 +116,29 @@ it.each(['edit', 'replace'])('retains data after a concurrent %s', async (mutati
     expect(visits).toBeGreaterThanOrEqual(2);
   } finally {
     vi.mocked(opendir).mockReset();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('matches link text without following it or requiring links in the private Git tree', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'git-links-'));
+  try {
+    const identity = 'd'.repeat(64);
+    const central = join(root, 'repo/.git/verity-dependencies', identity, 'node_modules');
+    const path = 'repo/.git/worktrees/w/verity-dependencies-preserved/' + randomUUID();
+    const copy = join(root, path);
+    for (const dir of [central, copy]) {
+      await mkdir(join(dir, '.bin'), { recursive: true });
+      await writeFile(join(dir, '.verity-install.json'), JSON.stringify({ identity }));
+      await symlink('../missing', join(dir, '.bin/command'));
+    }
+    const freeze = () =>
+      freezeGitDirectory(root, 'repo/.git', root, undefined, new AbortController().signal, true);
+    expect((await freeze()).omitted).toMatchObject([{ path }]);
+    await rm(join(copy, '.bin/command'));
+    await symlink('../other', join(copy, '.bin/command'));
+    expect((await freeze()).omitted).toBeUndefined();
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });

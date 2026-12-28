@@ -37,6 +37,8 @@ async function compare(
   stamps: Hash,
   verify: boolean,
   staged: boolean,
+  links: Hash,
+  prefix = '',
   depth = 0,
 ): Promise<bigint> {
   if (depth > 128) throw new Error('Dependency nesting limit');
@@ -55,11 +57,33 @@ async function compare(
   for await (const entry of await opendir(fd(local))) {
     signal.throwIfAborted();
     if (entry.name.includes('\uFFFD')) throw new Error('Invalid dependency name');
+    const path = prefix + '/' + entry.name;
+    // Git control files may be moved to user-files or rewritten in staging.
+    if (
+      /\/(hooks|config|config\.worktree|gitdir|commondir)$|\/objects\/info\/alternates$|\/objects\/pack\/[^/]+\.bitmap$/u.test(
+        path,
+      )
+    )
+      throw new Error('Git control path');
     count++;
     const left = fd(local) + '/' + entry.name,
       right = fd(central) + '/' + entry.name;
-    const x = await lstat(left, { bigint: true }),
-      y = await lstat(right, { bigint: true });
+    const x = await lstat(left, { bigint: true });
+    // The safe Git tree never contains symlinks. Bind every link to the
+    // exact path and raw target proven against the live installation.
+    if (x.isSymbolicLink()) {
+      const target = await readlink(left, 'buffer');
+      links.update(JSON.stringify([path, target.toString('base64')]));
+      stamps.update(JSON.stringify(entry.name));
+      stamp(x);
+      if (staged) {
+        count--;
+        continue;
+      }
+      if (!target.equals(await readlink(right, 'buffer')))
+        throw new Error('Dependency link differs');
+    }
+    const y = await lstat(right, { bigint: true });
     stamps.update(JSON.stringify(entry.name));
     stamp(x);
     stamp(y);
@@ -70,17 +94,25 @@ async function compare(
         try {
           unchanged(x, await child.stat({ bigint: true }));
           unchanged(y, await reference.stat({ bigint: true }));
-          bytes += await compare(child, reference, time, signal, stamps, verify, staged, depth + 1);
+          bytes += await compare(
+            child,
+            reference,
+            time,
+            signal,
+            stamps,
+            verify,
+            staged,
+            links,
+            path,
+            depth + 1,
+          );
         } finally {
           await reference.close();
         }
       } finally {
         await child.close();
       }
-    } else if (x.isSymbolicLink() && y.isSymbolicLink()) {
-      if (!(await readlink(left, 'buffer')).equals(await readlink(right, 'buffer')))
-        throw new Error('Dependency link differs');
-    } else {
+    } else if (!(x.isSymbolicLink() && y.isSymbolicLink())) {
       checkDependencyFile(x, y, true, time);
       if (
         !verify &&
@@ -106,8 +138,8 @@ async function compare(
 export function preservedCopies(
   git: FileHandle,
   signal: AbortSignal,
-  onSkip: (path: string, size: bigint) => void,
-  staged = false,
+  onSkip: (path: string, size: bigint, links: string) => void,
+  expectedLinks?: string,
 ) {
   return async (path: string, copy: FileHandle) => {
     const parts = path.split('/');
@@ -120,6 +152,10 @@ export function preservedCopies(
       return false;
     const handles: FileHandle[] = [];
     let bytes: bigint;
+    const staged = expectedLinks !== undefined;
+    const first = createHash('sha256'),
+      second = createHash('sha256');
+    let links: string;
     try {
       const local = (await readBoundedJson(fd(copy) + receipt, 4096)) as
         { identity?: unknown } | undefined;
@@ -139,8 +175,10 @@ export function preservedCopies(
       // Keep constant memory. A different enumeration order conservatively retains the copy.
       const before = createHash('sha256'),
         after = createHash('sha256');
-      bytes = await compare(copy, current, stamp.mtimeNs, signal, before, false, staged);
-      await compare(copy, current, stamp.mtimeNs, signal, after, true, staged);
+      bytes = await compare(copy, current, stamp.mtimeNs, signal, before, false, staged, first);
+      await compare(copy, current, stamp.mtimeNs, signal, after, true, staged, second);
+      links = first.digest('hex');
+      if (second.digest('hex') !== links || (staged && expectedLinks !== links)) return false;
       if (!before.digest().equals(after.digest())) return false;
       unchanged(stamp, await lstat(file, { bigint: true }));
       // Check the names as well as the pinned descriptors after comparison.
@@ -156,7 +194,7 @@ export function preservedCopies(
     } finally {
       for (const handle of handles.reverse()) await handle.close();
     }
-    onSkip(path, bytes);
+    onSkip(path, bytes, links);
     return true;
   };
 }
