@@ -460,7 +460,8 @@ async function main() {
           reportError(`verity: could not record the release-age approval: ${error.message}`);
         }
       environment.VERITY_PACKAGE_INSTALL_TOKEN = installToken;
-      if (readFileSync(lock.path, 'utf8') !== lock.source)
+      const selectedLock = npmLockedPackages(npmPlan.root);
+      if (selectedLock.path !== lock.path || selectedLock.source !== lock.source)
         throw new Error(
           'npm lockfile changed during verification; retry with the current lockfile.',
         );

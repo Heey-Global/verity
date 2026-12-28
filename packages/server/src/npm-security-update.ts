@@ -156,20 +156,29 @@ export async function verifySecurityUpdates(
     JSON.parse(await github(path, token, signal));
   const repo = z.object({ id: z.number().int().positive() }).parse(await json(root));
   if (String(repo.id) !== repositoryId) return result;
-  // GitHub selects the default branch. Never accept a ref, path or old version
-  // from the sandbox. First parent is the pre-merge state for merge commits.
-  const [change] = z
+  // Start at the default branch tip. A path-filtered history can follow a
+  // merged topic branch and invent an upgrade never made on the mainline.
+  const [tip] = z
     .array(commit)
     .length(1)
-    .parse(await json(root + '/commits?path=package-lock.json&per_page=1'));
-  const target = change!.sha;
-  const base = change!.parents[0]!.sha;
+    .parse(await json(root + '/commits?per_page=1'));
+  let target = tip!.sha;
+  let base = tip!.parents[0]!.sha;
   const read = (ref: string) =>
     github(root + '/contents/package-lock.json?ref=' + ref, token, signal, true);
   const source = await read(target);
   if (createHash('sha256').update(source).digest('hex') !== input.lockHash) return result;
   const current = lock.parse(JSON.parse(source)).packages;
-  const previous = lock.parse(JSON.parse(await read(base))).packages;
+  let priorSource = await read(base);
+  for (let depth = 1; priorSource === source; depth++) {
+    if (depth >= 8) return result;
+    const parent = commit.parse(await json(root + '/git/commits/' + base));
+    if (parent.sha !== base) return result;
+    target = base;
+    base = parent.parents[0]!.sha;
+    priorSource = await read(base);
+  }
+  const previous = lock.parse(JSON.parse(priorSource)).packages;
   const seen = new Set<string>();
   const candidates = new Map<
     string,

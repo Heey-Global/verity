@@ -122,3 +122,21 @@ it('does not extend the exception to a different version of the same package', a
   f.input.young.add('example@1.4.6');
   expect([...(await f.run()).keys()]).toEqual([id]);
 });
+
+it('walks only the first parent past unrelated commits and merges', async () => {
+  const tip = 'c'.repeat(40);
+  const topic = 'd'.repeat(40);
+  const f = setup();
+  f.request
+    .mockReset()
+    .mockResolvedValueOnce(Response.json({ id: 42 }))
+    .mockResolvedValueOnce(Response.json([{ sha: tip, parents: [{ sha: target }] }]))
+    .mockResolvedValueOnce(new Response(source('1.5.0')))
+    .mockResolvedValueOnce(new Response(source('1.5.0')))
+    .mockResolvedValueOnce(Response.json({ sha: target, parents: [{ sha: base }, { sha: topic }] }))
+    .mockResolvedValueOnce(new Response(source('1.4.5')))
+    .mockResolvedValueOnce(Response.json([record]));
+  expect((await f.run()).get(id)).toMatchObject({ base, target });
+  expect(f.request.mock.calls[1]?.[0]).toMatch(/\/commits\?per_page=1$/u);
+  expect(f.request.mock.calls[5]?.[0]).toContain('ref=' + base);
+});
