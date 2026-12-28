@@ -16,13 +16,13 @@ const purgeList = z.array(z.string().min(1)).max(5000);
 
 /** Throws for a list no retirement could store, so that a review can refuse it first. */
 export function serializePurgeList(paths: readonly string[]): string {
-  const content = JSON.stringify(purgeList.parse(paths));
+  const content = JSON.stringify(purgeList.parse(paths.filter(regenerableOutput)));
   if (Buffer.byteLength(content) > maximumList) throw new Error('Purge list too large');
   return content;
 }
 
 export async function writePurgeList(recovery: string, paths: readonly string[]): Promise<void> {
-  if (!paths.length) return;
+  if (!paths.some(regenerableOutput)) return;
   const content = serializePurgeList(paths);
   await writeFile(join(recovery, PURGE_LIST), content, { flag: 'wx', mode: 0o600 });
 }
@@ -73,7 +73,11 @@ async function removeEntry(
 }
 
 /** @returns whether nothing is left to delete. */
-async function purge(recovery: string, projectIds: string[]): Promise<boolean> {
+async function purge(
+  recovery: string,
+  projectIds: string[],
+  signal?: AbortSignal,
+): Promise<boolean> {
   const list = join(recovery, PURGE_LIST);
   // The registration moves last. Before that, startup may still put this back.
   for (const path of [list, join(recovery, 'admin')])
@@ -91,6 +95,7 @@ async function purge(recovery: string, projectIds: string[]): Promise<boolean> {
     try {
       // A capture walks these folders too, and the barrier is shared by all
       // projects: hold it briefly, however large the folder is.
+      do signal?.throwIfAborted();
       while (!(await backupLifecycle.mutate(projectIds, () => purgeListed(recovery, listed))));
     } catch {
       // Retried on the next run, without holding up the entries after it.
@@ -126,6 +131,7 @@ async function purgeListed(recovery: string, listed: string): Promise<boolean> {
 export async function purgeRetired(
   cloneRoot: string,
   clones: ReadonlyMap<string, string[]>,
+  signal?: AbortSignal,
 ): Promise<number> {
   let unfinished = 0;
   for (const [clone, projectIds] of clones) {
@@ -140,7 +146,7 @@ export async function purgeRetired(
       try {
         const recovery = await openBackupPath(cloneRoot, `${sessions}/${name}`, true);
         try {
-          if (!(await purge(`/proc/self/fd/${recovery.fd}/.`, projectIds))) unfinished++;
+          if (!(await purge(`/proc/self/fd/${recovery.fd}/.`, projectIds, signal))) unfinished++;
         } finally {
           await recovery.close();
         }
@@ -150,4 +156,41 @@ export async function purgeRetired(
     }
   }
   return unfinished;
+}
+
+/**
+ * Delete a whole recovery copy in short slices. The registration goes last: a
+ * copy without one looks like an interrupted retirement to the next start.
+ *
+ * @param confirm - asked right before the first slice. Waiting for a backup can
+ * take long, and what was true before it may not hold any more.
+ * @returns whether the copy is gone.
+ */
+export async function deleteCopy(
+  cloneRoot: string,
+  path: string,
+  projectId: string,
+  signal: AbortSignal,
+  confirm: () => Promise<boolean>,
+): Promise<boolean> {
+  const recovery = await openBackupPath(cloneRoot, path, true).catch(gone);
+  if (!recovery) return true;
+  let confirmed = false;
+  try {
+    const names = await readdir(`/proc/self/fd/${recovery.fd}`);
+    for (const name of [...names.filter((n) => n !== 'admin'), 'admin']) {
+      for (let done = false; !done;) {
+        signal.throwIfAborted();
+        done = await backupLifecycle.mutate([projectId], async () => {
+          confirmed ||= await confirm();
+          return !confirmed || removeEntry(recovery, name, Date.now() + PURGE_SLICE_MS);
+        });
+        if (!confirmed) return false;
+      }
+    }
+  } finally {
+    await recovery.close();
+  }
+  await backupLifecycle.mutate([projectId], () => rmdir(join(cloneRoot, path)).catch(gone));
+  return true;
 }

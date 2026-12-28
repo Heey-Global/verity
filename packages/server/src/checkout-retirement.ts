@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, type Stats } from 'node:fs';
 import {
   lstat,
+  mkdir,
   mkdtemp,
   open,
   opendir,
@@ -13,7 +14,7 @@ import {
   type FileHandle,
 } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { RETIRED_PREFIX } from './checkout-inventory.js';
+import { RETIRED_NAME, RETIRED_PREFIX } from './checkout-inventory.js';
 import { matchesPointer } from './checkout-paths.js';
 import { assertRegistrationAbsent, checkRemovalLock } from './worktree-removal.js';
 import { PURGE_LIST, writePurgeList } from './checkout-purge.js';
@@ -36,7 +37,7 @@ export async function verifiedFiles(
   sidecar: string | undefined,
   regenerable: ReadonlySet<string>,
   original = root,
-) {
+): Promise<number> {
   const files = new Map<string, { mode: string; hash: string }>();
   for (const line of tree.split('\0')) {
     if (!line) continue;
@@ -46,17 +47,26 @@ export async function verifiedFiles(
   }
   let directories = 0;
   let remaining = MAX_BYTES;
+  // Status changes count as well: a file can be moved in with an old date.
+  let changedAt = 0;
+  const seen = (stat: Stats) => {
+    changedAt = Math.max(changedAt, stat.mtimeMs, stat.ctimeMs);
+  };
   // Every step starts from an open directory, so no parent can be swapped for a
   // link meanwhile, and a deep tree is not walked from its root for each file.
   async function visit(dir: FileHandle, prefix: string, depth: number) {
     if (++directories > MAX_FILES || depth > 256) throw new Error('Directory budget');
     const pinned = `/proc/self/fd/${dir.fd}`;
+    seen(await dir.stat());
     for await (const entry of await opendir(pinned)) {
       signal.throwIfAborted();
       const path = join(pinned, entry.name);
       const name = prefix + entry.name;
       // A tracked file below a skipped folder stays in `files` and fails below.
-      if (regenerable.has(name + (entry.isDirectory() ? '/' : ''))) continue;
+      if (regenerable.has(name + (entry.isDirectory() ? '/' : ''))) {
+        seen(await lstat(path));
+        continue;
+      }
       if (entry.isDirectory()) {
         const child = await open(path, DIRECTORY);
         try {
@@ -69,6 +79,7 @@ export async function verifiedFiles(
       const expected = files.get(name);
       if (expected?.mode === '120000') {
         if (!entry.isSymbolicLink()) throw new Error('Symlink replaced');
+        seen(await lstat(path));
         const link = await readlink(path, { encoding: 'buffer' });
         if (blobHash(link) !== expected.hash) throw new Error('Symlink changed');
         files.delete(name);
@@ -84,6 +95,7 @@ export async function verifiedFiles(
       try {
         const stat = await file.stat();
         if (!stat.isFile()) throw new Error('Unexpected file');
+        seen(stat);
         remaining -= stat.size;
         if (remaining < 0 || (!recovery && stat.nlink !== 1)) throw new Error('File budget');
         const bytes = Buffer.alloc(stat.size + 1);
@@ -113,6 +125,16 @@ export async function verifiedFiles(
     await top.close();
   }
   if (files.size) throw new Error('Missing tracked files');
+  return changedAt;
+}
+
+/** @param copy - a name the caller has already recorded; a new one otherwise. */
+export async function recoveryDirectory(checkout: string, copy?: string): Promise<string> {
+  if (copy === undefined) return mkdtemp(join(dirname(checkout), RETIRED_PREFIX));
+  if (!RETIRED_NAME.test(copy)) throw new Error('Invalid copy name');
+  const path = join(dirname(checkout), copy);
+  await mkdir(path, { mode: 0o700 });
+  return path;
 }
 
 export async function retireVerified(
@@ -123,6 +145,7 @@ export async function retireVerified(
   sidecar: string | undefined,
   regenerable: ReadonlySet<string>,
   signal: AbortSignal,
+  copy?: string,
 ) {
   const name = basename(c.path);
   const admin = checkRemovalLock(c.root, name);
@@ -135,7 +158,7 @@ export async function retireVerified(
   // Keep the registration and reflog for recovery, but outside `.git`: a backup
   // accepts neither tracked links nor stale worktree pointers in there, and one
   // such copy would make every later backup unrestorable.
-  const recovery = await mkdtemp(join(dirname(c.path), RETIRED_PREFIX));
+  const recovery = await recoveryDirectory(c.path, copy);
   const path = join(recovery, 'checkout');
   const discard = async () => {
     await rm(join(recovery, PURGE_LIST), { force: true });

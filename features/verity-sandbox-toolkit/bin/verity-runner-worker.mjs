@@ -671,14 +671,14 @@ var require_util = __commonJS({
       const units = str.length;
       if (!highSurrogate.test(str))
         return units;
-      let count3 = units;
+      let count4 = units;
       for (let i = 0; i < units - 1; i++) {
         if ((str.charCodeAt(i) & 64512) === 55296 && (str.charCodeAt(i + 1) & 64512) === 56320) {
-          count3--;
+          count4--;
           i++;
         }
       }
-      return count3;
+      return count4;
     }
     function getLengthableOrigin(input) {
       if (Array.isArray(input))
@@ -2835,13 +2835,13 @@ var require_schemas = __commonJS({
     function isLuhnAlgo(digits) {
       let length = digits.length;
       let bit = 1;
-      let sum = 0;
+      let sum2 = 0;
       while (length) {
         const value = digits.charCodeAt(--length) - 48;
         bit ^= 1;
-        sum += bit ? [0, 2, 4, 6, 8, 1, 3, 5, 7, 9][value] : value;
+        sum2 += bit ? [0, 2, 4, 6, 8, 1, 3, 5, 7, 9][value] : value;
       }
-      return sum % 10 === 0;
+      return sum2 % 10 === 0;
     }
     function isValidCreditCard(input) {
       if (!regexes.creditCard.test(input))
@@ -5493,8 +5493,8 @@ var require_be = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.default = default_1;
     var util = __importStar(require_util());
-    function getBelarusianPlural(count3, one, few, many) {
-      const absCount = Math.abs(count3);
+    function getBelarusianPlural(count4, one, few, many) {
+      const absCount = Math.abs(count4);
       const lastDigit = absCount % 10;
       const lastTwoDigits = absCount % 100;
       if (lastTwoDigits >= 11 && lastTwoDigits <= 19) {
@@ -8897,8 +8897,8 @@ var require_hy = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.default = default_1;
     var util = __importStar(require_util());
-    function getArmenianPlural(count3, one, many) {
-      return Math.abs(count3) === 1 ? one : many;
+    function getArmenianPlural(count4, one, many) {
+      return Math.abs(count4) === 1 ? one : many;
     }
     function withDefiniteArticle(word) {
       if (!word)
@@ -12440,8 +12440,8 @@ var require_ru = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.default = default_1;
     var util = __importStar(require_util());
-    function getRussianPlural(count3, one, few, many) {
-      const absCount = Math.abs(count3);
+    function getRussianPlural(count4, one, few, many) {
+      const absCount = Math.abs(count4);
       const lastDigit = absCount % 10;
       const lastTwoDigits = absCount % 100;
       if (lastTwoDigits >= 11 && lastTwoDigits <= 19) {
@@ -21886,7 +21886,7 @@ var require_from_json_schema = __commonJS({
     var _checks = __importStar(require_checks2());
     var _iso = __importStar(require_iso());
     var _schemas = __importStar(require_schemas2());
-    var z25 = {
+    var z26 = {
       ..._schemas,
       ..._checks,
       iso: _iso
@@ -22000,7 +22000,7 @@ var require_from_json_schema = __commonJS({
       throw new Error(`Reference not found: ${ref}`);
     }
     function checkObjectGuards(objectSchema, guards) {
-      const guard = z25.transform((value) => value).check((payload) => {
+      const guard = z26.transform((value) => value).check((payload) => {
         const value = payload.value;
         if (typeof value !== "object" || value === null || Array.isArray(value))
           return;
@@ -22129,7 +22129,7 @@ var require_from_json_schema = __commonJS({
       return n === 1 ? "element" : "elements";
     }
     function checkArrayGuards(arraySchema, guards) {
-      const guard = z25.transform((value) => value).check((payload) => {
+      const guard = z26.transform((value) => value).check((payload) => {
         const items = payload.value;
         if (!Array.isArray(items))
           return;
@@ -22186,7 +22186,7 @@ var require_from_json_schema = __commonJS({
         return void 0;
       }
       if (restSchema === void 0 || restSchema === true) {
-        return z25.any();
+        return z26.any();
       }
       return convertSchema(restSchema, ctx);
     }
@@ -22194,7 +22194,7 @@ var require_from_json_schema = __commonJS({
     function convertBaseSchema(schema, ctx) {
       if (schema.not !== void 0) {
         if (typeof schema.not === "object" && Object.keys(schema.not).length === 0) {
-          return z25.never();
+          return z26.never();
         }
         throw new Error("not is not supported in Zod (except { not: {} } for never)");
       }
@@ -22216,7 +22216,7 @@ var require_from_json_schema = __commonJS({
           return ctx.refs.get(refPath);
         }
         if (ctx.processing.has(refPath)) {
-          return z25.lazy(() => {
+          return z26.lazy(() => {
             if (!ctx.refs.has(refPath)) {
               throw new Error(`Circular reference not resolved: ${refPath}`);
             }
@@ -22233,25 +22233,25 @@ var require_from_json_schema = __commonJS({
       if (schema.enum !== void 0) {
         const enumValues = schema.enum;
         if (ctx.version === "openapi-3.0" && schema.nullable === true && enumValues.length === 1 && enumValues[0] === null) {
-          return z25.null();
+          return z26.null();
         }
         if (enumValues.length === 0) {
-          return z25.never();
+          return z26.never();
         }
         if (enumValues.length === 1) {
-          return z25.literal(enumValues[0]);
+          return z26.literal(enumValues[0]);
         }
         if (enumValues.every((v) => typeof v === "string")) {
-          return z25.enum(enumValues);
+          return z26.enum(enumValues);
         }
-        const literalSchemas = enumValues.map((v) => z25.literal(v));
+        const literalSchemas = enumValues.map((v) => z26.literal(v));
         if (literalSchemas.length < 2) {
           return literalSchemas[0];
         }
-        return z25.union([literalSchemas[0], literalSchemas[1], ...literalSchemas.slice(2)]);
+        return z26.union([literalSchemas[0], literalSchemas[1], ...literalSchemas.slice(2)]);
       }
       if (schema.const !== void 0) {
-        return z25.literal(schema.const);
+        return z26.literal(schema.const);
       }
       const type = schema.type;
       if (Array.isArray(type)) {
@@ -22260,74 +22260,74 @@ var require_from_json_schema = __commonJS({
           return convertBaseSchema(typeSchema, ctx);
         });
         if (typeSchemas.length === 0) {
-          return z25.never();
+          return z26.never();
         }
         if (typeSchemas.length === 1) {
           return typeSchemas[0];
         }
-        return z25.union(typeSchemas);
+        return z26.union(typeSchemas);
       }
       if (!type) {
-        return z25.any();
+        return z26.any();
       }
       let zodSchema;
       switch (type) {
         case "string": {
-          let stringSchema = z25.string();
+          let stringSchema = z26.string();
           if (schema.format) {
             const format = schema.format;
             if (format === "email") {
-              stringSchema = stringSchema.check(z25.email());
+              stringSchema = stringSchema.check(z26.email());
             } else if (format === "uri" || format === "uri-reference") {
-              stringSchema = stringSchema.check(z25.url());
+              stringSchema = stringSchema.check(z26.url());
             } else if (format === "uuid" || format === "guid") {
-              stringSchema = stringSchema.check(z25.uuid());
+              stringSchema = stringSchema.check(z26.uuid());
             } else if (format === "date-time") {
-              stringSchema = stringSchema.check(z25.iso.datetime({ offset: true }));
+              stringSchema = stringSchema.check(z26.iso.datetime({ offset: true }));
             } else if (format === "date") {
-              stringSchema = stringSchema.check(z25.iso.date());
+              stringSchema = stringSchema.check(z26.iso.date());
             } else if (format === "time") {
-              stringSchema = stringSchema.check(z25.regex(fullTime));
+              stringSchema = stringSchema.check(z26.regex(fullTime));
             } else if (format === "duration") {
-              stringSchema = stringSchema.check(z25.iso.duration());
+              stringSchema = stringSchema.check(z26.iso.duration());
             } else if (format === "hostname") {
-              stringSchema = stringSchema.check(z25.hostname());
+              stringSchema = stringSchema.check(z26.hostname());
             } else if (format === "ipv4") {
-              stringSchema = stringSchema.check(z25.ipv4());
+              stringSchema = stringSchema.check(z26.ipv4());
             } else if (format === "ipv6") {
-              stringSchema = stringSchema.check(z25.ipv6());
+              stringSchema = stringSchema.check(z26.ipv6());
             } else if (format === "mac") {
-              stringSchema = stringSchema.check(z25.mac());
+              stringSchema = stringSchema.check(z26.mac());
             } else if (format === "cidr") {
-              stringSchema = stringSchema.check(z25.cidrv4());
+              stringSchema = stringSchema.check(z26.cidrv4());
             } else if (format === "cidr-v6") {
-              stringSchema = stringSchema.check(z25.cidrv6());
+              stringSchema = stringSchema.check(z26.cidrv6());
             } else if (format === "base64") {
-              stringSchema = stringSchema.check(z25.base64());
+              stringSchema = stringSchema.check(z26.base64());
             } else if (format === "base64url") {
-              stringSchema = stringSchema.check(z25.base64url());
+              stringSchema = stringSchema.check(z26.base64url());
             } else if (format === "e164") {
-              stringSchema = stringSchema.check(z25.e164());
+              stringSchema = stringSchema.check(z26.e164());
             } else if (format === "credit_card") {
-              stringSchema = stringSchema.check(z25.creditCard());
+              stringSchema = stringSchema.check(z26.creditCard());
             } else if (format === "iban") {
-              stringSchema = stringSchema.check(z25.iban());
+              stringSchema = stringSchema.check(z26.iban());
             } else if (format === "jwt") {
-              stringSchema = stringSchema.check(z25.jwt());
+              stringSchema = stringSchema.check(z26.jwt());
             } else if (format === "emoji") {
-              stringSchema = stringSchema.check(z25.emoji());
+              stringSchema = stringSchema.check(z26.emoji());
             } else if (format === "nanoid") {
-              stringSchema = stringSchema.check(z25.nanoid());
+              stringSchema = stringSchema.check(z26.nanoid());
             } else if (format === "cuid") {
-              stringSchema = stringSchema.check(z25.cuid());
+              stringSchema = stringSchema.check(z26.cuid());
             } else if (format === "cuid2") {
-              stringSchema = stringSchema.check(z25.cuid2());
+              stringSchema = stringSchema.check(z26.cuid2());
             } else if (format === "ulid") {
-              stringSchema = stringSchema.check(z25.ulid());
+              stringSchema = stringSchema.check(z26.ulid());
             } else if (format === "xid") {
-              stringSchema = stringSchema.check(z25.xid());
+              stringSchema = stringSchema.check(z26.xid());
             } else if (format === "ksuid") {
-              stringSchema = stringSchema.check(z25.ksuid());
+              stringSchema = stringSchema.check(z26.ksuid());
             }
           }
           if (typeof schema.minLength === "number") {
@@ -22344,7 +22344,7 @@ var require_from_json_schema = __commonJS({
         }
         case "number":
         case "integer": {
-          let numberSchema = type === "integer" ? z25.number().int() : z25.number();
+          let numberSchema = type === "integer" ? z26.number().int() : z26.number();
           if (typeof schema.minimum === "number" && schema.exclusiveMinimum !== true) {
             numberSchema = numberSchema.min(schema.minimum);
           }
@@ -22368,11 +22368,11 @@ var require_from_json_schema = __commonJS({
           break;
         }
         case "boolean": {
-          zodSchema = z25.boolean();
+          zodSchema = z26.boolean();
           break;
         }
         case "null": {
-          zodSchema = z25.null();
+          zodSchema = z26.null();
           break;
         }
         case "object": {
@@ -22390,22 +22390,22 @@ var require_from_json_schema = __commonJS({
             const looseRecords = [];
             for (const pattern of patternKeys) {
               const patternValue = convertSchema(patternProps[pattern], ctx);
-              const keySchema = z25.string().regex(new RegExp(pattern));
-              looseRecords.push(z25.looseRecord(keySchema, patternValue));
+              const keySchema = z26.string().regex(new RegExp(pattern));
+              looseRecords.push(z26.looseRecord(keySchema, patternValue));
             }
             const schemasToIntersect = [];
             if (Object.keys(shape).length > 0) {
-              schemasToIntersect.push(z25.object(shape).passthrough());
+              schemasToIntersect.push(z26.object(shape).passthrough());
             }
             schemasToIntersect.push(...looseRecords);
             if (schemasToIntersect.length === 0) {
-              zodSchema = z25.object({}).passthrough();
+              zodSchema = z26.object({}).passthrough();
             } else if (schemasToIntersect.length === 1) {
               zodSchema = schemasToIntersect[0];
             } else {
-              let result3 = z25.intersection(schemasToIntersect[0], schemasToIntersect[1]);
+              let result3 = z26.intersection(schemasToIntersect[0], schemasToIntersect[1]);
               for (let i = 2; i < schemasToIntersect.length; i++) {
-                result3 = z25.intersection(result3, schemasToIntersect[i]);
+                result3 = z26.intersection(result3, schemasToIntersect[i]);
               }
               zodSchema = result3;
             }
@@ -22435,7 +22435,7 @@ var require_from_json_schema = __commonJS({
               });
             }
           } else {
-            const objectSchema = z25.object(shape);
+            const objectSchema = z26.object(shape);
             if (schema.additionalProperties === false) {
               zodSchema = objectSchema.strict();
             } else if (additionalSchema) {
@@ -22465,30 +22465,30 @@ var require_from_json_schema = __commonJS({
             const tupleItems = prefixItems.map((item) => convertSchema(item, ctx));
             const positionalItems = applyMinItems(tupleItems, minItems);
             const rest = !Array.isArray(items) ? getTupleRest(items, ctx) : void 0;
-            const tupleSchema = z25.tuple(positionalItems);
+            const tupleSchema = z26.tuple(positionalItems);
             zodSchema = rest ? tupleSchema.rest(rest) : tupleSchema;
             if (typeof schema.minItems === "number") {
-              zodSchema = zodSchema.check(z25.minLength(schema.minItems));
+              zodSchema = zodSchema.check(z26.minLength(schema.minItems));
             }
             if (typeof schema.maxItems === "number") {
-              zodSchema = zodSchema.check(z25.maxLength(schema.maxItems));
+              zodSchema = zodSchema.check(z26.maxLength(schema.maxItems));
             }
           } else if (Array.isArray(items)) {
             const minItems = typeof schema.minItems === "number" ? schema.minItems : 0;
             const tupleItems = items.map((item) => convertSchema(item, ctx));
             const positionalItems = applyMinItems(tupleItems, minItems);
             const rest = getTupleRest(schema.additionalItems, ctx);
-            const tupleSchema = z25.tuple(positionalItems);
+            const tupleSchema = z26.tuple(positionalItems);
             zodSchema = rest ? tupleSchema.rest(rest) : tupleSchema;
             if (typeof schema.minItems === "number") {
-              zodSchema = zodSchema.check(z25.minLength(schema.minItems));
+              zodSchema = zodSchema.check(z26.minLength(schema.minItems));
             }
             if (typeof schema.maxItems === "number") {
-              zodSchema = zodSchema.check(z25.maxLength(schema.maxItems));
+              zodSchema = zodSchema.check(z26.maxLength(schema.maxItems));
             }
           } else if (items !== void 0) {
             const element = convertSchema(items, ctx);
-            let arraySchema = z25.array(element);
+            let arraySchema = z26.array(element);
             if (typeof schema.minItems === "number") {
               arraySchema = arraySchema.min(schema.minItems);
             }
@@ -22497,7 +22497,7 @@ var require_from_json_schema = __commonJS({
             }
             zodSchema = arraySchema;
           } else {
-            zodSchema = z25.array(z25.any());
+            zodSchema = z26.array(z26.any());
           }
           if (schema.uniqueItems === true || schema.contains !== void 0) {
             zodSchema = checkArrayGuards(zodSchema, {
@@ -22516,37 +22516,37 @@ var require_from_json_schema = __commonJS({
     }
     function convertSchema(schema, ctx) {
       if (typeof schema === "boolean") {
-        return schema ? z25.any() : z25.never();
+        return schema ? z26.any() : z26.never();
       }
       let baseSchema = convertBaseSchema(schema, ctx);
       const hasExplicitType = schema.type || schema.enum !== void 0 || schema.const !== void 0;
       if (schema.anyOf && Array.isArray(schema.anyOf)) {
         const options = schema.anyOf.map((s) => convertSchema(s, ctx));
-        const anyOfUnion = z25.union(options);
-        baseSchema = hasExplicitType ? z25.intersection(baseSchema, anyOfUnion) : anyOfUnion;
+        const anyOfUnion = z26.union(options);
+        baseSchema = hasExplicitType ? z26.intersection(baseSchema, anyOfUnion) : anyOfUnion;
       }
       if (schema.oneOf && Array.isArray(schema.oneOf)) {
         const options = schema.oneOf.map((s) => convertSchema(s, ctx));
-        const oneOfUnion = z25.xor(options);
-        baseSchema = hasExplicitType ? z25.intersection(baseSchema, oneOfUnion) : oneOfUnion;
+        const oneOfUnion = z26.xor(options);
+        baseSchema = hasExplicitType ? z26.intersection(baseSchema, oneOfUnion) : oneOfUnion;
       }
       if (schema.allOf && Array.isArray(schema.allOf)) {
         if (schema.allOf.length === 0) {
-          baseSchema = hasExplicitType ? baseSchema : z25.any();
+          baseSchema = hasExplicitType ? baseSchema : z26.any();
         } else {
           let result3 = hasExplicitType ? baseSchema : convertSchema(schema.allOf[0], ctx);
           const startIdx = hasExplicitType ? 0 : 1;
           for (let i = startIdx; i < schema.allOf.length; i++) {
-            result3 = z25.intersection(result3, convertSchema(schema.allOf[i], ctx));
+            result3 = z26.intersection(result3, convertSchema(schema.allOf[i], ctx));
           }
           baseSchema = result3;
         }
       }
       if (schema.nullable === true && ctx.version === "openapi-3.0") {
-        baseSchema = z25.nullable(baseSchema);
+        baseSchema = z26.nullable(baseSchema);
       }
       if (schema.readOnly === true) {
-        baseSchema = z25.readonly(baseSchema);
+        baseSchema = z26.readonly(baseSchema);
       }
       if (schema.default !== void 0) {
         baseSchema = baseSchema.default(schema.default);
@@ -22597,7 +22597,7 @@ var require_from_json_schema = __commonJS({
     }
     function fromJSONSchema(schema, params) {
       if (typeof schema === "boolean") {
-        return schema ? z25.any() : z25.never();
+        return schema ? z26.any() : z26.never();
       }
       let normalized;
       try {
@@ -23266,9 +23266,9 @@ var require_zod = __commonJS({
     };
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.default = exports.z = void 0;
-    var z25 = __importStar(require_external());
-    exports.z = z25;
-    exports.default = z25;
+    var z26 = __importStar(require_external());
+    exports.z = z26;
+    exports.default = z26;
     __exportStar(require_external(), exports);
     (function() {
       var keys = Object.getOwnPropertyNames(exports);
@@ -23325,9 +23325,9 @@ var require_classic = __commonJS({
     };
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.default = exports.z = void 0;
-    var z25 = __importStar(require_external());
-    exports.z = z25;
-    exports.default = z25;
+    var z26 = __importStar(require_external());
+    exports.z = z26;
+    exports.default = z26;
     __exportStar(require_external(), exports);
     (function() {
       var keys = Object.getOwnPropertyNames(exports);
@@ -23925,8 +23925,8 @@ function insertBeforeLastWhitespace(text, textToInsert) {
   }
   return text.substring(0, index) + textToInsert + text.substring(index);
 }
-function removeAtIndex(text, start, count3) {
-  return text.substring(0, start) + text.substring(start + count3);
+function removeAtIndex(text, start, count4) {
+  return text.substring(0, start) + text.substring(start + count4);
 }
 function endsWithCommaOrNewline(text) {
   return /[,\n][ \t\r]*$/.test(text);
@@ -23978,13 +23978,13 @@ function isSingleQuoteEntity(match) {
   return match !== null && match.char === "'";
 }
 function countOccurrences(text, char) {
-  let count3 = 0;
+  let count4 = 0;
   for (let i = 0; i < text.length; i++) {
     if (text.charAt(i) === char) {
-      count3++;
+      count4++;
     }
   }
-  return count3;
+  return count4;
 }
 function isInsideUnclosedBracket(text, closeChar) {
   switch (closeChar) {
@@ -26090,19 +26090,51 @@ var managedServerProviderSnapshotSchema = import_zod20.z.object({
   sources: import_zod20.z.array(managedServerProviderSourceSchema).min(1).max(16).optional()
 });
 
+// node_modules/@verity/events/dist/checkout-cleanup.js
+var import_zod21 = __toESM(require_zod(), 1);
+var count3 = import_zod21.z.number().int().nonnegative();
+var checkoutCleanupModeSchema = import_zod21.z.enum(["off", "report", "remove"]);
+var checkoutKeepReasonSchema = import_zod21.z.enum([
+  "ownership_incomplete",
+  "recent",
+  "in_use",
+  "changes",
+  "ignored_files",
+  "stash",
+  "git_operation",
+  "nested_repository",
+  "not_published",
+  "not_regenerable",
+  "not_checkable",
+  "backup_running"
+]);
+var sum = import_zod21.z.object({ count: count3, bytes: count3, unmeasured: count3 });
+var checkoutCleanupSchema = import_zod21.z.object({
+  mode: checkoutCleanupModeSchema,
+  observedAt: count3.nullable(),
+  /** Whether every checkout has been looked at and every project could be read. */
+  complete: import_zod21.z.boolean(),
+  eligible: sum,
+  kept: import_zod21.z.array(sum.extend({ reason: checkoutKeepReasonSchema })),
+  removed: sum.extend({ lastAt: count3.nullable() }),
+  copies: import_zod21.z.object({ count: count3, nextDeletionAt: count3.nullable() }),
+  unchangedDays: count3,
+  copyDays: count3
+});
+
 // packages/session/dist/image-references.js
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
-var import_zod21 = __toESM(require_zod(), 1);
+var import_zod22 = __toESM(require_zod(), 1);
 var MAX_REFERENCED_IMAGE_BYTES = 75e5;
-var imageReferenceSchema = import_zod21.z.strictObject({
-  kind: import_zod21.z.literal("image"),
+var imageReferenceSchema = import_zod22.z.strictObject({
+  kind: import_zod22.z.literal("image"),
   mediaType: imageMediaTypeSchema,
-  filePath: import_zod21.z.string().min(1).max(4096).refine((path) => path.startsWith("/")),
-  byteSize: import_zod21.z.number().int().min(1).max(MAX_REFERENCED_IMAGE_BYTES),
-  sha256: import_zod21.z.string().regex(/^[a-f0-9]{64}$/u)
+  filePath: import_zod22.z.string().min(1).max(4096).refine((path) => path.startsWith("/")),
+  byteSize: import_zod22.z.number().int().min(1).max(MAX_REFERENCED_IMAGE_BYTES),
+  sha256: import_zod22.z.string().regex(/^[a-f0-9]{64}$/u)
 });
 async function loadImage(cwd, turnId, reference) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(turnId))
@@ -26167,7 +26199,7 @@ async function hydrateImageAttachments(cwd, turnId, attachments) {
 }
 
 // packages/session/dist/runner-worker-entry.js
-var import_zod22 = __toESM(require_zod(), 1);
+var import_zod23 = __toESM(require_zod(), 1);
 
 // packages/session/dist/backend-contract.js
 function isUsageLimitError(message) {
@@ -27465,7 +27497,7 @@ var PROTOCOL_METHODS = {
 var PROTOCOL_VERSION = 1;
 
 // node_modules/@agentclientprotocol/sdk/dist/core/schema-deserialize.js
-var z22 = __toESM(require_v4(), 1);
+var z23 = __toESM(require_v4(), 1);
 var skippedItem = /* @__PURE__ */ Symbol("skippedItem");
 function parseNested(schema, value, context) {
   const result3 = schema["~standard"].validate(value);
@@ -27479,21 +27511,21 @@ function parseNested(schema, value, context) {
   for (const issue of result3.issues) {
     context.addIssue({ ...issue, input: value });
   }
-  return z22.NEVER;
+  return z23.NEVER;
 }
 function defaultOnError(schema, fallback) {
   return schema.catch(fallback);
 }
 function requiredDefaultOnError(schema, fallback) {
   const schemaWithCatch = schema.catch(fallback);
-  return z22.unknown().transform((value, context) => {
+  return z23.unknown().transform((value, context) => {
     if (value !== void 0)
       return schemaWithCatch.parse(value);
     context.addIssue({
       code: "custom",
       message: "Required value is missing"
     });
-    return z22.NEVER;
+    return z23.NEVER;
   });
 }
 function stringTag(value, key) {
@@ -27516,22 +27548,22 @@ function excludeKnownTags(schema, key, knownTags) {
   });
 }
 function literalTag(option, key) {
-  if (option instanceof z22.ZodIntersection) {
+  if (option instanceof z23.ZodIntersection) {
     return literalTag(option.def.left, key) ?? literalTag(option.def.right, key);
   }
-  if (option instanceof z22.ZodObject) {
+  if (option instanceof z23.ZodObject) {
     const field = option.shape[key];
-    if (field instanceof z22.ZodLiteral)
+    if (field instanceof z23.ZodLiteral)
       return field.value;
   }
   return void 0;
 }
 function selectOptionsByTag(schema, key) {
-  if (!(schema instanceof z22.ZodUnion))
+  if (!(schema instanceof z23.ZodUnion))
     return () => schema;
   const { options } = schema;
   const tags = options.map((option) => literalTag(option, key));
-  const optionsFor = (tag) => z22.union(options.filter((_, index) => tags[index] === void 0 || tags[index] === tag));
+  const optionsFor = (tag) => z23.union(options.filter((_, index) => tags[index] === void 0 || tags[index] === tag));
   const byTag = /* @__PURE__ */ new Map();
   for (const tag of tags) {
     if (tag !== void 0)
@@ -27542,11 +27574,11 @@ function selectOptionsByTag(schema, key) {
 }
 function preserveCustomPayload(schema, key, knownTags) {
   const selectOptions = selectOptionsByTag(schema, key);
-  return z22.unknown().transform((value, context) => {
+  return z23.unknown().transform((value, context) => {
     const tag = stringTag(value, key);
     const parsed = parseNested(selectOptions(tag), value, context);
-    if (parsed === z22.NEVER)
-      return z22.NEVER;
+    if (parsed === z23.NEVER)
+      return z23.NEVER;
     const output = parsed;
     if (tag !== void 0 && !knownTags.includes(tag)) {
       const raw = value;
@@ -27561,7 +27593,7 @@ function preserveCustomPayload(schema, key, knownTags) {
   });
 }
 function defaultOnErrorOptionalStringTag(schema, key) {
-  return z22.preprocess((value) => {
+  return z23.preprocess((value) => {
     if (value === null || typeof value !== "object" || Array.isArray(value)) {
       return value;
     }
@@ -27576,18 +27608,18 @@ function defaultOnErrorOptionalStringTag(schema, key) {
   }, schema);
 }
 function vecSkipError(itemSchema) {
-  return z22.array(itemSchema.catch(skippedItem)).transform((items) => items.filter((item) => item !== skippedItem));
+  return z23.array(itemSchema.catch(skippedItem)).transform((items) => items.filter((item) => item !== skippedItem));
 }
 function defaultOnNull(schema, empty) {
-  return z22.preprocess((value) => value === null ? empty() : value, schema);
+  return z23.preprocess((value) => value === null ? empty() : value, schema);
 }
 function wideInt() {
-  return z22.number().refine(Number.isInteger, {
+  return z23.number().refine(Number.isInteger, {
     error: "Invalid input: expected int, received number"
   });
 }
 function untaggedFallback(schema, key, rule) {
-  return z22.unknown().transform((value, context) => {
+  return z23.unknown().transform((value, context) => {
     if (value !== null && typeof value === "object" && !Array.isArray(value)) {
       const tag = value[key];
       const rejected = "reserved" in rule ? typeof tag === "string" && rule.reserved.includes(tag) : tag !== void 0 && !(typeof tag === "string" && rule.allowed.includes(tag));
@@ -27597,7 +27629,7 @@ function untaggedFallback(schema, key, rule) {
           path: [key],
           message: "reserved" in rule ? `${key} ${JSON.stringify(tag)} is reserved by another variant, but the value does not match that variant's schema` : `${key} ${JSON.stringify(tag)} does not select this variant: omit it or use one of ${JSON.stringify(rule.allowed)}`
         });
-        return z22.NEVER;
+        return z23.NEVER;
       }
     }
     return parseNested(schema, value, context);
@@ -27618,373 +27650,373 @@ function requireCompanionKey(schema, key, companion) {
 }
 
 // node_modules/@agentclientprotocol/sdk/dist/v1/unstable/schema/zod.gen.js
-var z23 = __toESM(require_v4(), 1);
-var zRequestId = z23.union([wideInt(), z23.string()]).nullable();
-var zSessionId = z23.string();
-var zWriteTextFileRequest = z23.object({
+var z24 = __toESM(require_v4(), 1);
+var zRequestId = z24.union([wideInt(), z24.string()]).nullable();
+var zSessionId = z24.string();
+var zWriteTextFileRequest = z24.object({
   sessionId: zSessionId,
-  path: z23.string(),
-  content: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  path: z24.string(),
+  content: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zReadTextFileRequest = z23.object({
+var zReadTextFileRequest = z24.object({
   sessionId: zSessionId,
-  path: z23.string(),
-  line: z23.int().gte(0).max(4294967295, {
+  path: z24.string(),
+  line: z24.int().gte(0).max(4294967295, {
     error: "Invalid value: Expected uint32 to be <= 4294967295"
   }).nullish(),
-  limit: z23.int().gte(0).max(4294967295, {
+  limit: z24.int().gte(0).max(4294967295, {
     error: "Invalid value: Expected uint32 to be <= 4294967295"
   }).nullish(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zToolCallId = z23.string();
-var zToolKind = z23.union([
-  z23.literal("read"),
-  z23.literal("edit"),
-  z23.literal("delete"),
-  z23.literal("move"),
-  z23.literal("search"),
-  z23.literal("execute"),
-  z23.literal("think"),
-  z23.literal("fetch"),
-  z23.literal("switch_mode"),
-  z23.literal("other")
+var zToolCallId = z24.string();
+var zToolKind = z24.union([
+  z24.literal("read"),
+  z24.literal("edit"),
+  z24.literal("delete"),
+  z24.literal("move"),
+  z24.literal("search"),
+  z24.literal("execute"),
+  z24.literal("think"),
+  z24.literal("fetch"),
+  z24.literal("switch_mode"),
+  z24.literal("other")
 ]);
-var zToolCallStatus = z23.union([
-  z23.literal("pending"),
-  z23.literal("in_progress"),
-  z23.literal("completed"),
-  z23.literal("failed")
+var zToolCallStatus = z24.union([
+  z24.literal("pending"),
+  z24.literal("in_progress"),
+  z24.literal("completed"),
+  z24.literal("failed")
 ]);
-var zRole = z23.union([z23.literal("assistant"), z23.literal("user")]);
-var zAnnotations = z23.object({
+var zRole = z24.union([z24.literal("assistant"), z24.literal("user")]);
+var zAnnotations = z24.object({
   audience: defaultOnError(vecSkipError(zRole).nullish(), () => void 0),
-  lastModified: defaultOnError(z23.string().nullish(), () => void 0),
-  priority: defaultOnError(z23.number().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  lastModified: defaultOnError(z24.string().nullish(), () => void 0),
+  priority: defaultOnError(z24.number().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zTextContent = z23.object({
+var zTextContent = z24.object({
   annotations: defaultOnError(zAnnotations.nullish(), () => void 0),
-  text: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  text: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zImageContent = z23.object({
+var zImageContent = z24.object({
   annotations: defaultOnError(zAnnotations.nullish(), () => void 0),
-  data: z23.string(),
-  mimeType: z23.string(),
-  uri: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  data: z24.string(),
+  mimeType: z24.string(),
+  uri: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAudioContent = z23.object({
+var zAudioContent = z24.object({
   annotations: defaultOnError(zAnnotations.nullish(), () => void 0),
-  data: z23.string(),
-  mimeType: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  data: z24.string(),
+  mimeType: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zResourceLink = z23.object({
+var zResourceLink = z24.object({
   annotations: defaultOnError(zAnnotations.nullish(), () => void 0),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
-  mimeType: defaultOnError(z23.string().nullish(), () => void 0),
-  name: z23.string(),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
+  mimeType: defaultOnError(z24.string().nullish(), () => void 0),
+  name: z24.string(),
   size: defaultOnError(wideInt().nullish(), () => void 0),
-  title: defaultOnError(z23.string().nullish(), () => void 0),
-  uri: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  title: defaultOnError(z24.string().nullish(), () => void 0),
+  uri: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zTextResourceContents = z23.object({
-  mimeType: defaultOnError(z23.string().nullish(), () => void 0),
-  text: z23.string(),
-  uri: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zTextResourceContents = z24.object({
+  mimeType: defaultOnError(z24.string().nullish(), () => void 0),
+  text: z24.string(),
+  uri: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zBlobResourceContents = z23.object({
-  blob: z23.string(),
-  mimeType: defaultOnError(z23.string().nullish(), () => void 0),
-  uri: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zBlobResourceContents = z24.object({
+  blob: z24.string(),
+  mimeType: defaultOnError(z24.string().nullish(), () => void 0),
+  uri: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zEmbeddedResourceResource = z23.union([
+var zEmbeddedResourceResource = z24.union([
   zTextResourceContents,
   zBlobResourceContents
 ]);
-var zEmbeddedResource = z23.object({
+var zEmbeddedResource = z24.object({
   annotations: defaultOnError(zAnnotations.nullish(), () => void 0),
   resource: zEmbeddedResourceResource,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zContentBlock = z23.union([
-  zTextContent.and(z23.object({
-    type: z23.literal("text")
+var zContentBlock = z24.union([
+  zTextContent.and(z24.object({
+    type: z24.literal("text")
   })),
-  zImageContent.and(z23.object({
-    type: z23.literal("image")
+  zImageContent.and(z24.object({
+    type: z24.literal("image")
   })),
-  zAudioContent.and(z23.object({
-    type: z23.literal("audio")
+  zAudioContent.and(z24.object({
+    type: z24.literal("audio")
   })),
-  zResourceLink.and(z23.object({
-    type: z23.literal("resource_link")
+  zResourceLink.and(z24.object({
+    type: z24.literal("resource_link")
   })),
-  zEmbeddedResource.and(z23.object({
-    type: z23.literal("resource")
+  zEmbeddedResource.and(z24.object({
+    type: z24.literal("resource")
   }))
 ]);
-var zContent = z23.object({
+var zContent = z24.object({
   content: zContentBlock,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zDiff = z23.object({
-  path: z23.string(),
-  oldText: defaultOnError(z23.string().nullish(), () => void 0),
-  newText: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zDiff = z24.object({
+  path: z24.string(),
+  oldText: defaultOnError(z24.string().nullish(), () => void 0),
+  newText: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zTerminalId = z23.string();
-var zTerminal = z23.object({
+var zTerminalId = z24.string();
+var zTerminal = z24.object({
   terminalId: zTerminalId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionReference = z23.object({
+var zSessionReference = z24.object({
   sessionId: zSessionId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zToolCallContent = z23.union([
-  zContent.and(z23.object({
-    type: z23.literal("content")
+var zToolCallContent = z24.union([
+  zContent.and(z24.object({
+    type: z24.literal("content")
   })),
-  zDiff.and(z23.object({
-    type: z23.literal("diff")
+  zDiff.and(z24.object({
+    type: z24.literal("diff")
   })),
-  zTerminal.and(z23.object({
-    type: z23.literal("terminal")
+  zTerminal.and(z24.object({
+    type: z24.literal("terminal")
   })),
-  zSessionReference.and(z23.object({
-    type: z23.literal("session")
+  zSessionReference.and(z24.object({
+    type: z24.literal("session")
   }))
 ]);
-var zToolCallLocation = z23.object({
-  path: z23.string(),
-  line: defaultOnError(z23.int().gte(0).max(4294967295, {
+var zToolCallLocation = z24.object({
+  path: z24.string(),
+  line: defaultOnError(z24.int().gte(0).max(4294967295, {
     error: "Invalid value: Expected uint32 to be <= 4294967295"
   }).nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zToolCallUpdate = z23.object({
+var zToolCallUpdate = z24.object({
   toolCallId: zToolCallId,
   kind: defaultOnError(zToolKind.nullish(), () => void 0),
   status: defaultOnError(zToolCallStatus.nullish(), () => void 0),
-  title: defaultOnError(z23.string().nullish(), () => void 0),
-  name: defaultOnError(z23.string().nullish(), () => void 0),
+  title: defaultOnError(z24.string().nullish(), () => void 0),
+  name: defaultOnError(z24.string().nullish(), () => void 0),
   content: defaultOnError(vecSkipError(zToolCallContent).nullish(), () => void 0),
   locations: defaultOnError(vecSkipError(zToolCallLocation).nullish(), () => void 0),
-  rawInput: defaultOnError(z23.unknown().optional(), () => void 0),
-  rawOutput: defaultOnError(z23.unknown().optional(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  rawInput: defaultOnError(z24.unknown().optional(), () => void 0),
+  rawOutput: defaultOnError(z24.unknown().optional(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zPermissionOptionId = z23.string();
-var zPermissionOptionKind = z23.union([
-  z23.literal("allow_once"),
-  z23.literal("allow_always"),
-  z23.literal("reject_once"),
-  z23.literal("reject_always")
+var zPermissionOptionId = z24.string();
+var zPermissionOptionKind = z24.union([
+  z24.literal("allow_once"),
+  z24.literal("allow_always"),
+  z24.literal("reject_once"),
+  z24.literal("reject_always")
 ]);
-var zPermissionOption = z23.object({
+var zPermissionOption = z24.object({
   optionId: zPermissionOptionId,
-  name: z23.string(),
+  name: z24.string(),
   kind: zPermissionOptionKind,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zRequestPermissionRequest = z23.object({
+var zRequestPermissionRequest = z24.object({
   sessionId: zSessionId,
   toolCall: zToolCallUpdate,
-  options: z23.array(zPermissionOption),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  options: z24.array(zPermissionOption),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zEnvVariable = z23.object({
-  name: z23.string(),
-  value: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zEnvVariable = z24.object({
+  name: z24.string(),
+  value: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCreateTerminalRequest = z23.object({
+var zCreateTerminalRequest = z24.object({
   sessionId: zSessionId,
-  command: z23.string(),
-  args: defaultOnNull(z23.array(z23.string()), () => []).optional(),
-  env: defaultOnNull(z23.array(zEnvVariable), () => []).optional(),
-  cwd: z23.string().nullish(),
+  command: z24.string(),
+  args: defaultOnNull(z24.array(z24.string()), () => []).optional(),
+  env: defaultOnNull(z24.array(zEnvVariable), () => []).optional(),
+  cwd: z24.string().nullish(),
   outputByteLimit: wideInt().gte(0).nullish(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zTerminalOutputRequest = z23.object({
+var zTerminalOutputRequest = z24.object({
   sessionId: zSessionId,
   terminalId: zTerminalId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zReleaseTerminalRequest = z23.object({
+var zReleaseTerminalRequest = z24.object({
   sessionId: zSessionId,
   terminalId: zTerminalId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zWaitForTerminalExitRequest = z23.object({
+var zWaitForTerminalExitRequest = z24.object({
   sessionId: zSessionId,
   terminalId: zTerminalId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zKillTerminalRequest = z23.object({
+var zKillTerminalRequest = z24.object({
   sessionId: zSessionId,
   terminalId: zTerminalId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zElicitationSessionScope = z23.object({
+var zElicitationSessionScope = z24.object({
   sessionId: zSessionId,
   toolCallId: defaultOnError(zToolCallId.nullish(), () => void 0)
 });
-var zElicitationRequestScope = z23.object({
+var zElicitationRequestScope = z24.object({
   requestId: zRequestId
 });
-var zElicitationSchemaType = z23.literal("object");
-var zStringFormat = z23.union([
-  z23.literal("email"),
-  z23.literal("uri"),
-  z23.literal("date"),
-  z23.literal("date-time")
+var zElicitationSchemaType = z24.literal("object");
+var zStringFormat = z24.union([
+  z24.literal("email"),
+  z24.literal("uri"),
+  z24.literal("date"),
+  z24.literal("date-time")
 ]);
-var zEnumOption = z23.object({
-  const: z23.string(),
-  title: z23.string(),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zEnumOption = z24.object({
+  const: z24.string(),
+  title: z24.string(),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zStringPropertySchema = z23.object({
-  title: defaultOnError(z23.string().nullish(), () => void 0),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
-  minLength: z23.int().gte(0).max(4294967295, {
+var zStringPropertySchema = z24.object({
+  title: defaultOnError(z24.string().nullish(), () => void 0),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
+  minLength: z24.int().gte(0).max(4294967295, {
     error: "Invalid value: Expected uint32 to be <= 4294967295"
   }).nullish(),
-  maxLength: z23.int().gte(0).max(4294967295, {
+  maxLength: z24.int().gte(0).max(4294967295, {
     error: "Invalid value: Expected uint32 to be <= 4294967295"
   }).nullish(),
-  pattern: z23.string().nullish(),
+  pattern: z24.string().nullish(),
   format: zStringFormat.nullish(),
-  default: defaultOnError(z23.string().nullish(), () => void 0),
-  enum: z23.array(z23.string()).nullish(),
-  oneOf: z23.array(zEnumOption).nullish(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  default: defaultOnError(z24.string().nullish(), () => void 0),
+  enum: z24.array(z24.string()).nullish(),
+  oneOf: z24.array(zEnumOption).nullish(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zNumberPropertySchema = z23.object({
-  title: defaultOnError(z23.string().nullish(), () => void 0),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
-  minimum: z23.number().nullish(),
-  maximum: z23.number().nullish(),
-  default: defaultOnError(z23.number().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zNumberPropertySchema = z24.object({
+  title: defaultOnError(z24.string().nullish(), () => void 0),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
+  minimum: z24.number().nullish(),
+  maximum: z24.number().nullish(),
+  default: defaultOnError(z24.number().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zIntegerPropertySchema = z23.object({
-  title: defaultOnError(z23.string().nullish(), () => void 0),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
+var zIntegerPropertySchema = z24.object({
+  title: defaultOnError(z24.string().nullish(), () => void 0),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
   minimum: wideInt().nullish(),
   maximum: wideInt().nullish(),
   default: defaultOnError(wideInt().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zBooleanPropertySchema = z23.object({
-  title: defaultOnError(z23.string().nullish(), () => void 0),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
-  default: defaultOnError(z23.boolean().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zBooleanPropertySchema = z24.object({
+  title: defaultOnError(z24.string().nullish(), () => void 0),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
+  default: defaultOnError(z24.boolean().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zStringMultiSelectItems = z23.object({
-  enum: z23.array(z23.string()),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zStringMultiSelectItems = z24.object({
+  enum: z24.array(z24.string()),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zTitledMultiSelectItems = z23.object({
-  anyOf: z23.array(zEnumOption),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zTitledMultiSelectItems = z24.object({
+  anyOf: z24.array(zEnumOption),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zMultiSelectItems = preserveCustomPayload(z23.union([
-  zStringMultiSelectItems.and(z23.object({
-    type: z23.literal("string")
+var zMultiSelectItems = preserveCustomPayload(z24.union([
+  zStringMultiSelectItems.and(z24.object({
+    type: z24.literal("string")
   })),
-  excludeKnownTags(z23.object({
-    type: z23.string()
+  excludeKnownTags(z24.object({
+    type: z24.string()
   }), "type", ["string"]),
   zTitledMultiSelectItems
 ]), "type", ["string"]);
-var zMultiSelectPropertySchema = z23.object({
-  title: defaultOnError(z23.string().nullish(), () => void 0),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
+var zMultiSelectPropertySchema = z24.object({
+  title: defaultOnError(z24.string().nullish(), () => void 0),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
   minItems: wideInt().gte(0).nullish(),
   maxItems: wideInt().gte(0).nullish(),
   items: zMultiSelectItems,
-  default: defaultOnError(vecSkipError(z23.string()).nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  default: defaultOnError(vecSkipError(z24.string()).nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zElicitationPropertySchema = preserveCustomPayload(z23.union([
-  zStringPropertySchema.and(z23.object({
-    type: z23.literal("string")
+var zElicitationPropertySchema = preserveCustomPayload(z24.union([
+  zStringPropertySchema.and(z24.object({
+    type: z24.literal("string")
   })),
-  zNumberPropertySchema.and(z23.object({
-    type: z23.literal("number")
+  zNumberPropertySchema.and(z24.object({
+    type: z24.literal("number")
   })),
-  zIntegerPropertySchema.and(z23.object({
-    type: z23.literal("integer")
+  zIntegerPropertySchema.and(z24.object({
+    type: z24.literal("integer")
   })),
-  zBooleanPropertySchema.and(z23.object({
-    type: z23.literal("boolean")
+  zBooleanPropertySchema.and(z24.object({
+    type: z24.literal("boolean")
   })),
-  zMultiSelectPropertySchema.and(z23.object({
-    type: z23.literal("array")
+  zMultiSelectPropertySchema.and(z24.object({
+    type: z24.literal("array")
   })),
-  excludeKnownTags(z23.object({
-    type: z23.string()
+  excludeKnownTags(z24.object({
+    type: z24.string()
   }), "type", ["array", "boolean", "integer", "number", "string"])
 ]), "type", ["array", "boolean", "integer", "number", "string"]);
-var zElicitationSchema = z23.object({
+var zElicitationSchema = z24.object({
   type: defaultOnError(zElicitationSchemaType.optional().default("object"), () => "object"),
-  title: defaultOnError(z23.string().nullish(), () => void 0),
-  properties: z23.record(z23.string(), zElicitationPropertySchema).optional().default({}),
-  required: z23.array(z23.string()).nullish(),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  title: defaultOnError(z24.string().nullish(), () => void 0),
+  properties: z24.record(z24.string(), zElicitationPropertySchema).optional().default({}),
+  required: z24.array(z24.string()).nullish(),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zElicitationFormMode = z23.intersection(z23.union([zElicitationSessionScope, zElicitationRequestScope]), z23.object({
+var zElicitationFormMode = z24.intersection(z24.union([zElicitationSessionScope, zElicitationRequestScope]), z24.object({
   requestedSchema: zElicitationSchema
 }));
-var zElicitationId = z23.string();
-var zElicitationUrlMode = z23.intersection(z23.union([zElicitationSessionScope, zElicitationRequestScope]), z23.object({
+var zElicitationId = z24.string();
+var zElicitationUrlMode = z24.intersection(z24.union([zElicitationSessionScope, zElicitationRequestScope]), z24.object({
   elicitationId: zElicitationId,
-  url: z23.url()
+  url: z24.url()
 }));
-var zCreateElicitationRequest = preserveCustomPayload(z23.intersection(z23.union([
-  zElicitationFormMode.and(z23.object({
-    mode: z23.literal("form")
+var zCreateElicitationRequest = preserveCustomPayload(z24.intersection(z24.union([
+  zElicitationFormMode.and(z24.object({
+    mode: z24.literal("form")
   })),
-  zElicitationUrlMode.and(z23.object({
-    mode: z23.literal("url")
+  zElicitationUrlMode.and(z24.object({
+    mode: z24.literal("url")
   })),
-  excludeKnownTags(z23.intersection(z23.union([zElicitationSessionScope, zElicitationRequestScope]), z23.object({
-    mode: z23.string()
+  excludeKnownTags(z24.intersection(z24.union([zElicitationSessionScope, zElicitationRequestScope]), z24.object({
+    mode: z24.string()
   })), "mode", ["form", "url"])
-]), z23.object({
-  message: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+]), z24.object({
+  message: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 })), "mode", ["form", "url"]);
-var zMcpServerAcpId = z23.string();
-var zMcpRequestId = z23.string();
-var zMessageMcpRequest = requireCompanionKey(z23.object({
+var zMcpServerAcpId = z24.string();
+var zMcpRequestId = z24.string();
+var zMessageMcpRequest = requireCompanionKey(z24.object({
   serverId: zMcpServerAcpId,
   requestId: zMcpRequestId,
-  method: z23.string(),
-  params: z23.record(z23.string(), z23.unknown()).nullish(),
+  method: z24.string(),
+  params: z24.record(z24.string(), z24.unknown()).nullish(),
   sessionId: zSessionId.nullish(),
   toolCallId: defaultOnError(zToolCallId.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 }), "toolCallId", "sessionId");
-var zExtRequest = z23.unknown();
-var zAgentRequest = z23.object({
+var zExtRequest = z24.unknown();
+var zAgentRequest = z24.object({
   id: zRequestId,
-  method: z23.string(),
-  params: z23.union([
+  method: z24.string(),
+  params: z24.union([
     zWriteTextFileRequest,
     zReadTextFileRequest,
     zRequestPermissionRequest,
@@ -27998,61 +28030,61 @@ var zAgentRequest = z23.object({
     zExtRequest
   ]).nullish()
 });
-var zProtocolVersion = z23.int().gte(0).lte(65535);
-var zPromptCapabilities = z23.object({
-  image: defaultOnError(z23.boolean().optional().default(false), () => false),
-  audio: defaultOnError(z23.boolean().optional().default(false), () => false),
-  embeddedContext: defaultOnError(z23.boolean().optional().default(false), () => false),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zProtocolVersion = z24.int().gte(0).lte(65535);
+var zPromptCapabilities = z24.object({
+  image: defaultOnError(z24.boolean().optional().default(false), () => false),
+  audio: defaultOnError(z24.boolean().optional().default(false), () => false),
+  embeddedContext: defaultOnError(z24.boolean().optional().default(false), () => false),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zMcpCapabilities = z23.object({
-  http: defaultOnError(z23.boolean().optional().default(false), () => false),
-  sse: defaultOnError(z23.boolean().optional().default(false), () => false),
-  acp: defaultOnError(z23.boolean().optional().default(false), () => false),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zMcpCapabilities = z24.object({
+  http: defaultOnError(z24.boolean().optional().default(false), () => false),
+  sse: defaultOnError(z24.boolean().optional().default(false), () => false),
+  acp: defaultOnError(z24.boolean().optional().default(false), () => false),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionListCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSessionListCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionDeleteCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSessionDeleteCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionAdditionalDirectoriesCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSessionAdditionalDirectoriesCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionSystemPromptOverrideCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSessionSystemPromptOverrideCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionSystemPromptModeCapabilities = z23.object({
+var zSessionSystemPromptModeCapabilities = z24.object({
   override: defaultOnError(zSessionSystemPromptOverrideCapabilities.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionSystemPromptCapabilities = z23.object({
+var zSessionSystemPromptCapabilities = z24.object({
   mode: defaultOnError(zSessionSystemPromptModeCapabilities.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionForkCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSessionForkCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionArchiveCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSessionArchiveCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionStatusCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSessionStatusCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionOptionsCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSessionOptionsCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionTitleCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSessionTitleCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionResumeCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSessionResumeCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionCloseCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSessionCloseCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionCapabilities = z23.object({
+var zSessionCapabilities = z24.object({
   list: defaultOnError(zSessionListCapabilities.nullish(), () => void 0),
   delete: defaultOnError(zSessionDeleteCapabilities.nullish(), () => void 0),
   additionalDirectories: defaultOnError(zSessionAdditionalDirectoriesCapabilities.nullish(), () => void 0),
@@ -28064,27 +28096,27 @@ var zSessionCapabilities = z23.object({
   title: defaultOnError(zSessionTitleCapabilities.nullish(), () => void 0),
   resume: defaultOnError(zSessionResumeCapabilities.nullish(), () => void 0),
   close: defaultOnError(zSessionCloseCapabilities.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAuthStatusCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zAuthStatusCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zLogoutCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zLogoutCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAgentAuthCapabilities = z23.object({
+var zAgentAuthCapabilities = z24.object({
   status: defaultOnError(zAuthStatusCapabilities.nullish(), () => void 0),
   logout: defaultOnError(zLogoutCapabilities.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zProvidersCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zProvidersCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zQuotaCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zQuotaCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAgentCapabilities = z23.object({
-  loadSession: defaultOnError(z23.boolean().optional().default(false), () => false),
+var zAgentCapabilities = z24.object({
+  loadSession: defaultOnError(z24.boolean().optional().default(false), () => false),
   promptCapabilities: defaultOnError(zPromptCapabilities.optional().default({
     image: false,
     audio: false,
@@ -28107,36 +28139,36 @@ var zAgentCapabilities = z23.object({
   auth: defaultOnError(zAgentAuthCapabilities.optional().default({}), () => ({})),
   providers: defaultOnError(zProvidersCapabilities.nullish(), () => void 0),
   quota: defaultOnError(zQuotaCapabilities.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAuthMethodId = z23.string();
-var zAuthMethodTerminal = z23.object({
+var zAuthMethodId = z24.string();
+var zAuthMethodTerminal = z24.object({
   id: zAuthMethodId,
-  name: z23.string(),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
-  args: defaultOnNull(z23.array(z23.string()), () => []).optional(),
-  env: defaultOnNull(z23.record(z23.string(), z23.string()), () => ({})).optional(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  name: z24.string(),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
+  args: defaultOnNull(z24.array(z24.string()), () => []).optional(),
+  env: defaultOnNull(z24.record(z24.string(), z24.string()), () => ({})).optional(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAuthMethodAgent = z23.object({
+var zAuthMethodAgent = z24.object({
   id: zAuthMethodId,
-  name: z23.string(),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  name: z24.string(),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAuthMethod = z23.union([
-  zAuthMethodTerminal.and(z23.object({
-    type: z23.literal("terminal")
+var zAuthMethod = z24.union([
+  zAuthMethodTerminal.and(z24.object({
+    type: z24.literal("terminal")
   })),
   zAuthMethodAgent
 ]);
-var zImplementation = z23.object({
-  name: z23.string(),
-  title: defaultOnError(z23.string().nullish(), () => void 0),
-  version: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zImplementation = z24.object({
+  name: z24.string(),
+  title: defaultOnError(z24.string().nullish(), () => void 0),
+  version: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zInitializeResponse = z23.object({
+var zInitializeResponse = z24.object({
   protocolVersion: zProtocolVersion,
   agentCapabilities: defaultOnError(zAgentCapabilities.optional().default({
     loadSession: false,
@@ -28169,277 +28201,277 @@ var zInitializeResponse = z23.object({
   })),
   authMethods: defaultOnError(vecSkipError(zAuthMethod).optional().default([]), () => []),
   agentInfo: defaultOnError(zImplementation.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAuthenticateResponse = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zAuthenticateResponse = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zProviderId = z23.string();
-var zLlmProtocol = z23.union([
-  z23.literal("anthropic"),
-  z23.literal("openai"),
-  z23.literal("azure"),
-  z23.literal("vertex"),
-  z23.literal("bedrock"),
-  z23.string()
+var zProviderId = z24.string();
+var zLlmProtocol = z24.union([
+  z24.literal("anthropic"),
+  z24.literal("openai"),
+  z24.literal("azure"),
+  z24.literal("vertex"),
+  z24.literal("bedrock"),
+  z24.string()
 ]);
-var zProviderCurrentConfig = z23.object({
+var zProviderCurrentConfig = z24.object({
   apiType: zLlmProtocol,
-  baseUrl: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  baseUrl: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zProviderInfo = z23.object({
+var zProviderInfo = z24.object({
   providerId: zProviderId,
   supported: requiredDefaultOnError(vecSkipError(zLlmProtocol), () => []),
-  required: z23.boolean(),
+  required: z24.boolean(),
   current: zProviderCurrentConfig.nullish(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zListProvidersResponse = z23.object({
-  providers: z23.array(zProviderInfo),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zListProvidersResponse = z24.object({
+  providers: z24.array(zProviderInfo),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSetProviderResponse = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSetProviderResponse = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zDisableProviderResponse = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zDisableProviderResponse = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zLogoutResponse = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zLogoutResponse = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAuthState = z23.union([
-  z23.literal("authenticated"),
-  z23.literal("unauthenticated"),
-  z23.literal("not_required"),
-  z23.literal("unknown"),
-  z23.string()
+var zAuthState = z24.union([
+  z24.literal("authenticated"),
+  z24.literal("unauthenticated"),
+  z24.literal("not_required"),
+  z24.literal("unknown"),
+  z24.string()
 ]);
-var zAuthAccount = z23.object({
-  label: z23.string(),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
-  active: defaultOnError(z23.boolean().nullish(), () => void 0),
-  name: defaultOnError(z23.string().nullish(), () => void 0),
-  email: defaultOnError(z23.string().nullish(), () => void 0),
-  organization: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zAuthAccount = z24.object({
+  label: z24.string(),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
+  active: defaultOnError(z24.boolean().nullish(), () => void 0),
+  name: defaultOnError(z24.string().nullish(), () => void 0),
+  email: defaultOnError(z24.string().nullish(), () => void 0),
+  organization: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAuthStatusResponse = z23.object({
+var zAuthStatusResponse = z24.object({
   state: zAuthState,
   accounts: defaultOnError(vecSkipError(zAuthAccount).optional(), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zQuotaPoolId = z23.string();
-var zQuotaPoolState = z23.union([
-  z23.literal("available"),
-  z23.literal("exhausted"),
-  z23.literal("unavailable"),
-  z23.string()
+var zQuotaPoolId = z24.string();
+var zQuotaPoolState = z24.union([
+  z24.literal("available"),
+  z24.literal("exhausted"),
+  z24.literal("unavailable"),
+  z24.string()
 ]);
-var zQuotaMeterId = z23.string();
-var zQuotaMeterStatus = z23.union([
-  z23.literal("ok"),
-  z23.literal("warning"),
-  z23.literal("exceeded"),
-  z23.string()
+var zQuotaMeterId = z24.string();
+var zQuotaMeterStatus = z24.union([
+  z24.literal("ok"),
+  z24.literal("warning"),
+  z24.literal("exceeded"),
+  z24.string()
 ]);
-var zQuotaMeter = z23.object({
+var zQuotaMeter = z24.object({
   meterId: zQuotaMeterId,
-  label: defaultOnError(z23.string().nullish(), () => void 0),
-  usedPercent: defaultOnError(z23.number().nullish(), () => void 0),
-  used: defaultOnError(z23.number().nullish(), () => void 0),
-  limit: defaultOnError(z23.number().nullish(), () => void 0),
-  remaining: defaultOnError(z23.number().nullish(), () => void 0),
-  unit: defaultOnError(z23.string().nullish(), () => void 0),
-  window: defaultOnError(z23.string().nullish(), () => void 0),
-  resetsAt: defaultOnError(z23.iso.datetime({ offset: true }).nullish(), () => void 0),
+  label: defaultOnError(z24.string().nullish(), () => void 0),
+  usedPercent: defaultOnError(z24.number().nullish(), () => void 0),
+  used: defaultOnError(z24.number().nullish(), () => void 0),
+  limit: defaultOnError(z24.number().nullish(), () => void 0),
+  remaining: defaultOnError(z24.number().nullish(), () => void 0),
+  unit: defaultOnError(z24.string().nullish(), () => void 0),
+  window: defaultOnError(z24.string().nullish(), () => void 0),
+  resetsAt: defaultOnError(z24.iso.datetime({ offset: true }).nullish(), () => void 0),
   status: defaultOnError(zQuotaMeterStatus.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zQuotaPool = z23.object({
+var zQuotaPool = z24.object({
   poolId: zQuotaPoolId,
-  label: defaultOnError(z23.string().nullish(), () => void 0),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
-  url: defaultOnError(z23.url().nullish(), () => void 0),
+  label: defaultOnError(z24.string().nullish(), () => void 0),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
+  url: defaultOnError(z24.url().nullish(), () => void 0),
   state: defaultOnError(zQuotaPoolState.nullish(), () => void 0),
   meters: requiredDefaultOnError(vecSkipError(zQuotaMeter), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zQuotaStatusResponse = z23.object({
+var zQuotaStatusResponse = z24.object({
   pools: requiredDefaultOnError(vecSkipError(zQuotaPool), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionModeId = z23.string();
-var zSessionMode = z23.object({
+var zSessionModeId = z24.string();
+var zSessionMode = z24.object({
   id: zSessionModeId,
-  name: z23.string(),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  name: z24.string(),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionModeState = z23.object({
+var zSessionModeState = z24.object({
   currentModeId: zSessionModeId,
   availableModes: requiredDefaultOnError(vecSkipError(zSessionMode), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionConfigId = z23.string();
-var zSessionConfigOptionCategory = z23.union([
-  z23.literal("mode"),
-  z23.literal("model"),
-  z23.literal("model_config"),
-  z23.literal("speed"),
-  z23.literal("thought_level"),
-  z23.string()
+var zSessionConfigId = z24.string();
+var zSessionConfigOptionCategory = z24.union([
+  z24.literal("mode"),
+  z24.literal("model"),
+  z24.literal("model_config"),
+  z24.literal("speed"),
+  z24.literal("thought_level"),
+  z24.string()
 ]);
-var zSessionConfigValueId = z23.string();
-var zSessionConfigSelectOption = z23.object({
+var zSessionConfigValueId = z24.string();
+var zSessionConfigSelectOption = z24.object({
   value: zSessionConfigValueId,
-  name: z23.string(),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  name: z24.string(),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionConfigGroupId = z23.string();
-var zSessionConfigSelectGroup = z23.object({
+var zSessionConfigGroupId = z24.string();
+var zSessionConfigSelectGroup = z24.object({
   group: zSessionConfigGroupId,
-  name: z23.string(),
+  name: z24.string(),
   options: requiredDefaultOnError(vecSkipError(zSessionConfigSelectOption), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionConfigSelectOptions = z23.union([
-  z23.array(zSessionConfigSelectOption),
-  z23.array(zSessionConfigSelectGroup)
+var zSessionConfigSelectOptions = z24.union([
+  z24.array(zSessionConfigSelectOption),
+  z24.array(zSessionConfigSelectGroup)
 ]);
-var zSessionConfigSelect = z23.object({
+var zSessionConfigSelect = z24.object({
   currentValue: zSessionConfigValueId,
   options: zSessionConfigSelectOptions
 });
-var zSessionConfigBoolean = z23.object({
-  currentValue: z23.boolean()
+var zSessionConfigBoolean = z24.object({
+  currentValue: z24.boolean()
 });
-var zSessionConfigOption = z23.intersection(z23.union([
-  zSessionConfigSelect.and(z23.object({
-    type: z23.literal("select")
+var zSessionConfigOption = z24.intersection(z24.union([
+  zSessionConfigSelect.and(z24.object({
+    type: z24.literal("select")
   })),
-  zSessionConfigBoolean.and(z23.object({
-    type: z23.literal("boolean")
+  zSessionConfigBoolean.and(z24.object({
+    type: z24.literal("boolean")
   }))
-]), z23.object({
+]), z24.object({
   id: zSessionConfigId,
-  name: z23.string(),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
+  name: z24.string(),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
   category: defaultOnError(zSessionConfigOptionCategory.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 }));
-var zNewSessionResponse = z23.object({
+var zNewSessionResponse = z24.object({
   sessionId: zSessionId,
   modes: defaultOnError(zSessionModeState.nullish(), () => void 0),
   configOptions: defaultOnError(vecSkipError(zSessionConfigOption).nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zLoadSessionResponse = z23.object({
+var zLoadSessionResponse = z24.object({
   modes: defaultOnError(zSessionModeState.nullish(), () => void 0),
   configOptions: defaultOnError(vecSkipError(zSessionConfigOption).nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionInfo = z23.object({
+var zSessionInfo = z24.object({
   sessionId: zSessionId,
-  cwd: z23.string(),
-  additionalDirectories: defaultOnError(vecSkipError(z23.string()).optional(), () => []),
-  title: defaultOnError(z23.string().nullish(), () => void 0),
-  updatedAt: defaultOnError(z23.string().nullish(), () => void 0),
-  archived: defaultOnError(z23.boolean().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  cwd: z24.string(),
+  additionalDirectories: defaultOnError(vecSkipError(z24.string()).optional(), () => []),
+  title: defaultOnError(z24.string().nullish(), () => void 0),
+  updatedAt: defaultOnError(z24.string().nullish(), () => void 0),
+  archived: defaultOnError(z24.boolean().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zListSessionsResponse = z23.object({
+var zListSessionsResponse = z24.object({
   sessions: requiredDefaultOnError(vecSkipError(zSessionInfo), () => []),
-  nextCursor: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  nextCursor: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zDeleteSessionResponse = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zDeleteSessionResponse = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zForkSessionResponse = z23.object({
+var zForkSessionResponse = z24.object({
   sessionId: zSessionId,
   modes: defaultOnError(zSessionModeState.nullish(), () => void 0),
   configOptions: defaultOnError(vecSkipError(zSessionConfigOption).nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zArchiveSessionResponse = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zArchiveSessionResponse = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zUnarchiveSessionResponse = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zUnarchiveSessionResponse = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionStatus = z23.union([
-  z23.literal("open"),
-  z23.literal("saved"),
-  z23.string()
+var zSessionStatus = z24.union([
+  z24.literal("open"),
+  z24.literal("saved"),
+  z24.string()
 ]);
-var zSessionStatusResponse = z23.object({
+var zSessionStatusResponse = z24.object({
   status: zSessionStatus,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionOptionsResponse = z23.object({
+var zSessionOptionsResponse = z24.object({
   modes: defaultOnError(zSessionModeState.nullish(), () => void 0),
   configOptions: defaultOnError(vecSkipError(zSessionConfigOption).nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSetSessionTitleResponse = z23.object({
-  title: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSetSessionTitleResponse = z24.object({
+  title: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zResumeSessionResponse = z23.object({
+var zResumeSessionResponse = z24.object({
   modes: defaultOnError(zSessionModeState.nullish(), () => void 0),
   configOptions: defaultOnError(vecSkipError(zSessionConfigOption).nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCloseSessionResponse = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zCloseSessionResponse = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSetSessionModeResponse = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSetSessionModeResponse = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSetSessionConfigOptionResponse = z23.object({
+var zSetSessionConfigOptionResponse = z24.object({
   configOptions: requiredDefaultOnError(vecSkipError(zSessionConfigOption), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zStopReason = z23.union([
-  z23.literal("end_turn"),
-  z23.literal("max_tokens"),
-  z23.literal("max_turn_requests"),
-  z23.literal("refusal"),
-  z23.literal("cancelled")
+var zStopReason = z24.union([
+  z24.literal("end_turn"),
+  z24.literal("max_tokens"),
+  z24.literal("max_turn_requests"),
+  z24.literal("refusal"),
+  z24.literal("cancelled")
 ]);
-var zPromptResponse = z23.object({
+var zPromptResponse = z24.object({
   stopReason: zStopReason,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zExtResponse = z23.unknown();
-var zErrorCode = z23.union([
-  z23.literal(-32700),
-  z23.literal(-32600),
-  z23.literal(-32601),
-  z23.literal(-32602),
-  z23.literal(-32603),
-  z23.literal(-32800),
-  z23.literal(-32e3),
-  z23.literal(-32002),
-  z23.literal(-32003),
-  z23.literal(-32004),
-  z23.int().min(-2147483648, {
+var zExtResponse = z24.unknown();
+var zErrorCode = z24.union([
+  z24.literal(-32700),
+  z24.literal(-32600),
+  z24.literal(-32601),
+  z24.literal(-32602),
+  z24.literal(-32603),
+  z24.literal(-32800),
+  z24.literal(-32e3),
+  z24.literal(-32002),
+  z24.literal(-32003),
+  z24.literal(-32004),
+  z24.int().min(-2147483648, {
     error: "Invalid value: Expected int32 to be >= -2147483648"
   }).max(2147483647, {
     error: "Invalid value: Expected int32 to be <= 2147483647"
   })
 ]);
-var zError = z23.object({
+var zError = z24.object({
   code: zErrorCode,
-  message: z23.string(),
-  data: defaultOnError(z23.unknown().optional(), () => void 0)
+  message: z24.string(),
+  data: defaultOnError(z24.unknown().optional(), () => void 0)
 });
-var zAgentResponse = z23.union([
-  z23.object({
+var zAgentResponse = z24.union([
+  z24.object({
     id: zRequestId,
-    result: z23.union([
+    result: z24.union([
       zInitializeResponse,
       zAuthenticateResponse,
       zListProvidersResponse,
@@ -28466,230 +28498,230 @@ var zAgentResponse = z23.union([
       zExtResponse
     ])
   }),
-  z23.object({
+  z24.object({
     id: zRequestId,
     error: zError
   })
 ]);
-var zMessageId = z23.string();
-var zContentChunk = z23.object({
+var zMessageId = z24.string();
+var zContentChunk = z24.object({
   content: zContentBlock,
   messageId: defaultOnError(zMessageId.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zToolCall = z23.object({
+var zToolCall = z24.object({
   toolCallId: zToolCallId,
-  title: z23.string(),
-  name: defaultOnError(z23.string().nullish(), () => void 0),
+  title: z24.string(),
+  name: defaultOnError(z24.string().nullish(), () => void 0),
   kind: defaultOnError(zToolKind.optional(), () => void 0),
   status: defaultOnError(zToolCallStatus.optional(), () => void 0),
   content: defaultOnError(vecSkipError(zToolCallContent).optional(), () => []),
   locations: defaultOnError(vecSkipError(zToolCallLocation).optional(), () => []),
-  rawInput: defaultOnError(z23.unknown().optional(), () => void 0),
-  rawOutput: defaultOnError(z23.unknown().optional(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  rawInput: defaultOnError(z24.unknown().optional(), () => void 0),
+  rawOutput: defaultOnError(z24.unknown().optional(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zPlanEntryPriority = z23.union([
-  z23.literal("high"),
-  z23.literal("medium"),
-  z23.literal("low")
+var zPlanEntryPriority = z24.union([
+  z24.literal("high"),
+  z24.literal("medium"),
+  z24.literal("low")
 ]);
-var zPlanEntryStatus = z23.union([
-  z23.literal("pending"),
-  z23.literal("in_progress"),
-  z23.literal("completed")
+var zPlanEntryStatus = z24.union([
+  z24.literal("pending"),
+  z24.literal("in_progress"),
+  z24.literal("completed")
 ]);
-var zPlanEntry = z23.object({
-  content: z23.string(),
+var zPlanEntry = z24.object({
+  content: z24.string(),
   priority: zPlanEntryPriority,
   status: zPlanEntryStatus,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zPlan = z23.object({
+var zPlan = z24.object({
   entries: requiredDefaultOnError(vecSkipError(zPlanEntry), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zPlanId = z23.string();
-var zPlanItems = z23.object({
+var zPlanId = z24.string();
+var zPlanItems = z24.object({
   planId: zPlanId,
   entries: requiredDefaultOnError(vecSkipError(zPlanEntry), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zPlanMarkdown = z23.object({
+var zPlanMarkdown = z24.object({
   planId: zPlanId,
-  content: z23.string(),
-  path: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  content: z24.string(),
+  path: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zPlanUpdateContent = z23.union([
-  zPlanItems.and(z23.object({
-    type: z23.literal("items")
+var zPlanUpdateContent = z24.union([
+  zPlanItems.and(z24.object({
+    type: z24.literal("items")
   })),
-  zPlanMarkdown.and(z23.object({
-    type: z23.literal("markdown")
+  zPlanMarkdown.and(z24.object({
+    type: z24.literal("markdown")
   }))
 ]);
-var zPlanUpdate = z23.object({
+var zPlanUpdate = z24.object({
   plan: zPlanUpdateContent,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zPlanRemoved = z23.object({
+var zPlanRemoved = z24.object({
   planId: zPlanId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zUnstructuredCommandInput = z23.object({
-  hint: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zUnstructuredCommandInput = z24.object({
+  hint: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zAvailableCommandInput = zUnstructuredCommandInput;
-var zAvailableCommand = z23.object({
-  name: z23.string(),
-  description: z23.string(),
+var zAvailableCommand = z24.object({
+  name: z24.string(),
+  description: z24.string(),
   input: defaultOnError(zAvailableCommandInput.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAvailableCommandsUpdate = z23.object({
+var zAvailableCommandsUpdate = z24.object({
   availableCommands: requiredDefaultOnError(vecSkipError(zAvailableCommand), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCurrentModeUpdate = z23.object({
+var zCurrentModeUpdate = z24.object({
   currentModeId: zSessionModeId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zConfigOptionUpdate = z23.object({
+var zConfigOptionUpdate = z24.object({
   configOptions: requiredDefaultOnError(vecSkipError(zSessionConfigOption), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionInfoUpdate = z23.object({
-  title: defaultOnError(z23.string().nullish(), () => void 0),
-  updatedAt: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSessionInfoUpdate = z24.object({
+  title: defaultOnError(z24.string().nullish(), () => void 0),
+  updatedAt: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCost = z23.object({
-  amount: z23.number(),
-  currency: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zCost = z24.object({
+  amount: z24.number(),
+  currency: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zUsage = z23.object({
+var zUsage = z24.object({
   totalTokens: wideInt().gte(0),
   inputTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
   outputTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
   thoughtTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
   cachedReadTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
   cachedWriteTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zModelUsage = z23.object({
-  model: z23.string(),
+var zModelUsage = z24.object({
+  model: z24.string(),
   usage: zUsage,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCumulativeUsage = z23.object({
+var zCumulativeUsage = z24.object({
   totalTokens: wideInt().gte(0),
   inputTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
   outputTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
   thoughtTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
   cachedReadTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
   cachedWriteTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0),
-  models: defaultOnError(z23.array(zModelUsage).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0),
+  models: defaultOnError(z24.array(zModelUsage).nullish(), () => void 0)
 });
-var zUsageUpdate = z23.object({
+var zUsageUpdate = z24.object({
   used: wideInt().gte(0),
   size: wideInt().gte(0),
   cost: defaultOnError(zCost.nullish(), () => void 0),
   cumulativeUsage: defaultOnError(zCumulativeUsage.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zNoticeSeverity = z23.union([
-  z23.literal("info"),
-  z23.literal("warning"),
-  z23.literal("error"),
-  z23.string()
+var zNoticeSeverity = z24.union([
+  z24.literal("info"),
+  z24.literal("warning"),
+  z24.literal("error"),
+  z24.string()
 ]);
-var zNotice = z23.object({
+var zNotice = z24.object({
   severity: zNoticeSeverity,
-  title: z23.string().min(1),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  title: z24.string().min(1),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCompactionId = z23.string();
-var zCompactionStatus = z23.union([
-  z23.literal("in_progress"),
-  z23.literal("completed"),
-  z23.literal("failed"),
-  z23.literal("cancelled"),
-  z23.string()
+var zCompactionId = z24.string();
+var zCompactionStatus = z24.union([
+  z24.literal("in_progress"),
+  z24.literal("completed"),
+  z24.literal("failed"),
+  z24.literal("cancelled"),
+  z24.string()
 ]);
-var zCompactionUpdate = z23.object({
+var zCompactionUpdate = z24.object({
   compactionId: zCompactionId,
   status: zCompactionStatus,
   summary: defaultOnError(vecSkipError(zContentBlock).nullish(), () => void 0),
-  error: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  error: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCompactionSummaryChunk = z23.object({
+var zCompactionSummaryChunk = z24.object({
   compactionId: zCompactionId,
   content: zContentBlock,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zPromptSuggestion = z23.object({
-  prompt: z23.array(zContentBlock).min(1),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zPromptSuggestion = z24.object({
+  prompt: z24.array(zContentBlock).min(1),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zPromptSuggestionsUpdate = z23.object({
+var zPromptSuggestionsUpdate = z24.object({
   suggestions: vecSkipError(zPromptSuggestion),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCursorId = z23.string();
-var zCursorForkCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zCursorId = z24.string();
+var zCursorForkCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCursorCapabilities = z23.object({
+var zCursorCapabilities = z24.object({
   fork: defaultOnError(zCursorForkCapabilities.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCursorAnchorPosition = z23.union([
-  z23.literal("before"),
-  z23.literal("after"),
-  z23.string()
+var zCursorAnchorPosition = z24.union([
+  z24.literal("before"),
+  z24.literal("after"),
+  z24.string()
 ]);
-var zCursorMessageAnchor = z23.object({
+var zCursorMessageAnchor = z24.object({
   messageId: zMessageId,
   position: zCursorAnchorPosition,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCursorToolCallAnchor = z23.object({
+var zCursorToolCallAnchor = z24.object({
   toolCallId: zToolCallId,
   position: zCursorAnchorPosition,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCursorCompactionAnchor = z23.object({
+var zCursorCompactionAnchor = z24.object({
   compactionId: zCompactionId,
   position: zCursorAnchorPosition,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCursorAnchor = preserveCustomPayload(z23.union([
-  zCursorMessageAnchor.and(z23.object({
-    type: z23.literal("user_message")
+var zCursorAnchor = preserveCustomPayload(z24.union([
+  zCursorMessageAnchor.and(z24.object({
+    type: z24.literal("user_message")
   })),
-  zCursorMessageAnchor.and(z23.object({
-    type: z23.literal("agent_message")
+  zCursorMessageAnchor.and(z24.object({
+    type: z24.literal("agent_message")
   })),
-  zCursorMessageAnchor.and(z23.object({
-    type: z23.literal("agent_thought")
+  zCursorMessageAnchor.and(z24.object({
+    type: z24.literal("agent_thought")
   })),
-  zCursorMessageAnchor.and(z23.object({
-    type: z23.literal("session_message")
+  zCursorMessageAnchor.and(z24.object({
+    type: z24.literal("session_message")
   })),
-  zCursorToolCallAnchor.and(z23.object({
-    type: z23.literal("tool_call")
+  zCursorToolCallAnchor.and(z24.object({
+    type: z24.literal("tool_call")
   })),
-  zCursorCompactionAnchor.and(z23.object({
-    type: z23.literal("compaction")
+  zCursorCompactionAnchor.and(z24.object({
+    type: z24.literal("compaction")
   })),
-  excludeKnownTags(z23.object({
-    type: z23.string()
+  excludeKnownTags(z24.object({
+    type: z24.string()
   }), "type", [
     "agent_message",
     "agent_thought",
@@ -28706,51 +28738,51 @@ var zCursorAnchor = preserveCustomPayload(z23.union([
   "tool_call",
   "user_message"
 ]);
-var zCursorUpdate = z23.object({
+var zCursorUpdate = z24.object({
   cursorId: zCursorId,
   capabilities: defaultOnError(zCursorCapabilities.nullish(), () => void 0),
   anchor: zCursorAnchor.nullish(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zTokenUsage = z23.object({
+var zTokenUsage = z24.object({
   usage: zUsage,
-  model: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  model: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionCancelCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSessionCancelCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSubagentSessionCapabilities = z23.object({
+var zSubagentSessionCapabilities = z24.object({
   cancel: defaultOnError(zSessionCancelCapabilities.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zRunningStateUpdate = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zRunningStateUpdate = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zErrorStopReason = z23.object({
+var zErrorStopReason = z24.object({
   error: defaultOnError(zError.nullish(), () => void 0)
 });
-var zIdleStateUpdate = defaultOnErrorOptionalStringTag(preserveCustomPayload(z23.intersection(z23.union([
-  z23.object({
-    stopReason: z23.literal("end_turn")
+var zIdleStateUpdate = defaultOnErrorOptionalStringTag(preserveCustomPayload(z24.intersection(z24.union([
+  z24.object({
+    stopReason: z24.literal("end_turn")
   }),
-  z23.object({
-    stopReason: z23.literal("max_tokens")
+  z24.object({
+    stopReason: z24.literal("max_tokens")
   }),
-  z23.object({
-    stopReason: z23.literal("max_turn_requests")
+  z24.object({
+    stopReason: z24.literal("max_turn_requests")
   }),
-  z23.object({
-    stopReason: z23.literal("refusal")
+  z24.object({
+    stopReason: z24.literal("refusal")
   }),
-  z23.object({
-    stopReason: z23.literal("cancelled")
+  z24.object({
+    stopReason: z24.literal("cancelled")
   }),
-  zErrorStopReason.and(z23.object({
-    stopReason: z23.literal("error")
+  zErrorStopReason.and(z24.object({
+    stopReason: z24.literal("error")
   })),
-  excludeKnownTags(z23.object({
-    stopReason: z23.string()
+  excludeKnownTags(z24.object({
+    stopReason: z24.string()
   }), "stopReason", [
     "cancelled",
     "end_turn",
@@ -28759,12 +28791,12 @@ var zIdleStateUpdate = defaultOnErrorOptionalStringTag(preserveCustomPayload(z23
     "max_turn_requests",
     "refusal"
   ]),
-  z23.object({
-    stopReason: z23.null().optional()
+  z24.object({
+    stopReason: z24.null().optional()
   })
-]), z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0),
-  stopReason: defaultOnError(z23.string().nullish(), () => void 0)
+]), z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0),
+  stopReason: defaultOnError(z24.string().nullish(), () => void 0)
 })), "stopReason", [
   "cancelled",
   "end_turn",
@@ -28773,143 +28805,143 @@ var zIdleStateUpdate = defaultOnErrorOptionalStringTag(preserveCustomPayload(z23
   "max_turn_requests",
   "refusal"
 ]), "stopReason");
-var zRequiresActionStateUpdate = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zRequiresActionStateUpdate = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zUnknownStateUpdate = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zUnknownStateUpdate = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zStateUpdate = preserveCustomPayload(z23.union([
-  zRunningStateUpdate.and(z23.object({
-    state: z23.literal("running")
+var zStateUpdate = preserveCustomPayload(z24.union([
+  zRunningStateUpdate.and(z24.object({
+    state: z24.literal("running")
   })),
-  zIdleStateUpdate.and(z23.object({
-    state: z23.literal("idle")
+  zIdleStateUpdate.and(z24.object({
+    state: z24.literal("idle")
   })),
-  zRequiresActionStateUpdate.and(z23.object({
-    state: z23.literal("requires_action")
+  zRequiresActionStateUpdate.and(z24.object({
+    state: z24.literal("requires_action")
   })),
-  zUnknownStateUpdate.and(z23.object({
-    state: z23.literal("unknown")
+  zUnknownStateUpdate.and(z24.object({
+    state: z24.literal("unknown")
   })),
-  excludeKnownTags(z23.object({
-    state: z23.string()
+  excludeKnownTags(z24.object({
+    state: z24.string()
   }), "state", ["idle", "requires_action", "running", "unknown"])
 ]), "state", ["idle", "requires_action", "running", "unknown"]);
-var zSubagentUpdate = z23.object({
+var zSubagentUpdate = z24.object({
   sessionId: zSessionId,
-  title: defaultOnError(z23.string().nullish(), () => void 0),
-  description: defaultOnError(z23.string().nullish(), () => void 0),
+  title: defaultOnError(z24.string().nullish(), () => void 0),
+  description: defaultOnError(z24.string().nullish(), () => void 0),
   capabilities: defaultOnError(zSubagentSessionCapabilities.nullish(), () => void 0),
   state: defaultOnError(zStateUpdate.nullish(), () => void 0),
-  cwd: z23.string().nullish(),
-  additionalDirectories: z23.array(z23.string()).nullish(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  cwd: z24.string().nullish(),
+  additionalDirectories: z24.array(z24.string()).nullish(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionMessage = z23.object({
+var zSessionMessage = z24.object({
   messageId: zMessageId,
   senderSessionId: defaultOnError(zSessionId.nullish(), () => void 0),
   recipientSessionId: defaultOnError(zSessionId.nullish(), () => void 0),
   senderMessageId: defaultOnError(zMessageId.nullish(), () => void 0),
   recipientMessageId: defaultOnError(zMessageId.nullish(), () => void 0),
   content: defaultOnError(vecSkipError(zContentBlock).nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionMessageChunk = z23.object({
+var zSessionMessageChunk = z24.object({
   messageId: zMessageId,
   content: zContentBlock,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionUpdate = z23.union([
-  zContentChunk.and(z23.object({
-    sessionUpdate: z23.literal("user_message_chunk")
+var zSessionUpdate = z24.union([
+  zContentChunk.and(z24.object({
+    sessionUpdate: z24.literal("user_message_chunk")
   })),
-  zContentChunk.and(z23.object({
-    sessionUpdate: z23.literal("agent_message_chunk")
+  zContentChunk.and(z24.object({
+    sessionUpdate: z24.literal("agent_message_chunk")
   })),
-  zContentChunk.and(z23.object({
-    sessionUpdate: z23.literal("agent_thought_chunk")
+  zContentChunk.and(z24.object({
+    sessionUpdate: z24.literal("agent_thought_chunk")
   })),
-  zToolCall.and(z23.object({
-    sessionUpdate: z23.literal("tool_call")
+  zToolCall.and(z24.object({
+    sessionUpdate: z24.literal("tool_call")
   })),
-  zToolCallUpdate.and(z23.object({
-    sessionUpdate: z23.literal("tool_call_update")
+  zToolCallUpdate.and(z24.object({
+    sessionUpdate: z24.literal("tool_call_update")
   })),
-  zPlan.and(z23.object({
-    sessionUpdate: z23.literal("plan")
+  zPlan.and(z24.object({
+    sessionUpdate: z24.literal("plan")
   })),
-  zPlanUpdate.and(z23.object({
-    sessionUpdate: z23.literal("plan_update")
+  zPlanUpdate.and(z24.object({
+    sessionUpdate: z24.literal("plan_update")
   })),
-  zPlanRemoved.and(z23.object({
-    sessionUpdate: z23.literal("plan_removed")
+  zPlanRemoved.and(z24.object({
+    sessionUpdate: z24.literal("plan_removed")
   })),
-  zAvailableCommandsUpdate.and(z23.object({
-    sessionUpdate: z23.literal("available_commands_update")
+  zAvailableCommandsUpdate.and(z24.object({
+    sessionUpdate: z24.literal("available_commands_update")
   })),
-  zCurrentModeUpdate.and(z23.object({
-    sessionUpdate: z23.literal("current_mode_update")
+  zCurrentModeUpdate.and(z24.object({
+    sessionUpdate: z24.literal("current_mode_update")
   })),
-  zConfigOptionUpdate.and(z23.object({
-    sessionUpdate: z23.literal("config_option_update")
+  zConfigOptionUpdate.and(z24.object({
+    sessionUpdate: z24.literal("config_option_update")
   })),
-  zSessionInfoUpdate.and(z23.object({
-    sessionUpdate: z23.literal("session_info_update")
+  zSessionInfoUpdate.and(z24.object({
+    sessionUpdate: z24.literal("session_info_update")
   })),
-  zUsageUpdate.and(z23.object({
-    sessionUpdate: z23.literal("usage_update")
+  zUsageUpdate.and(z24.object({
+    sessionUpdate: z24.literal("usage_update")
   })),
-  zNotice.and(z23.object({
-    sessionUpdate: z23.literal("notice")
+  zNotice.and(z24.object({
+    sessionUpdate: z24.literal("notice")
   })),
-  zCompactionUpdate.and(z23.object({
-    sessionUpdate: z23.literal("compaction_update")
+  zCompactionUpdate.and(z24.object({
+    sessionUpdate: z24.literal("compaction_update")
   })),
-  zCompactionSummaryChunk.and(z23.object({
-    sessionUpdate: z23.literal("compaction_summary_chunk")
+  zCompactionSummaryChunk.and(z24.object({
+    sessionUpdate: z24.literal("compaction_summary_chunk")
   })),
-  zPromptSuggestionsUpdate.and(z23.object({
-    sessionUpdate: z23.literal("prompt_suggestions_update")
+  zPromptSuggestionsUpdate.and(z24.object({
+    sessionUpdate: z24.literal("prompt_suggestions_update")
   })),
-  zCursorUpdate.and(z23.object({
-    sessionUpdate: z23.literal("cursor_update")
+  zCursorUpdate.and(z24.object({
+    sessionUpdate: z24.literal("cursor_update")
   })),
-  zTokenUsage.and(z23.object({
-    sessionUpdate: z23.literal("token_usage")
+  zTokenUsage.and(z24.object({
+    sessionUpdate: z24.literal("token_usage")
   })),
-  zSubagentUpdate.and(z23.object({
-    sessionUpdate: z23.literal("subagent_update")
+  zSubagentUpdate.and(z24.object({
+    sessionUpdate: z24.literal("subagent_update")
   })),
-  zSessionMessage.and(z23.object({
-    sessionUpdate: z23.literal("session_message")
+  zSessionMessage.and(z24.object({
+    sessionUpdate: z24.literal("session_message")
   })),
-  zSessionMessageChunk.and(z23.object({
-    sessionUpdate: z23.literal("session_message_chunk")
+  zSessionMessageChunk.and(z24.object({
+    sessionUpdate: z24.literal("session_message_chunk")
   }))
 ]);
-var zSessionNotification = z23.object({
+var zSessionNotification = z24.object({
   sessionId: zSessionId,
   update: zSessionUpdate,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCompleteElicitationNotification = z23.object({
+var zCompleteElicitationNotification = z24.object({
   elicitationId: zElicitationId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAuthStatusUpdateNotification = z23.object({
+var zAuthStatusUpdateNotification = z24.object({
   state: zAuthState,
   accounts: defaultOnError(vecSkipError(zAuthAccount).optional(), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zQuotaStatusUpdateNotification = z23.object({
+var zQuotaStatusUpdateNotification = z24.object({
   pools: requiredDefaultOnError(vecSkipError(zQuotaPool), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zExtNotification = z23.unknown();
-var zAgentNotification = z23.object({
-  method: z23.string(),
-  params: z23.union([
+var zExtNotification = z24.unknown();
+var zAgentNotification = z24.object({
+  method: z24.string(),
+  params: z24.union([
     zSessionNotification,
     zCompleteElicitationNotification,
     zAuthStatusUpdateNotification,
@@ -28917,78 +28949,78 @@ var zAgentNotification = z23.object({
     zExtNotification
   ]).nullish()
 });
-var zFileSystemCapabilities = z23.object({
-  readTextFile: defaultOnError(z23.boolean().optional().default(false), () => false),
-  writeTextFile: defaultOnError(z23.boolean().optional().default(false), () => false),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zFileSystemCapabilities = z24.object({
+  readTextFile: defaultOnError(z24.boolean().optional().default(false), () => false),
+  writeTextFile: defaultOnError(z24.boolean().optional().default(false), () => false),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCompactionCapabilities = z23.record(z23.string(), z23.unknown());
-var zBooleanConfigOptionCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zCompactionCapabilities = z24.record(z24.string(), z24.unknown());
+var zBooleanConfigOptionCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionConfigOptionsCapabilities = z23.object({
+var zSessionConfigOptionsCapabilities = z24.object({
   boolean: defaultOnError(zBooleanConfigOptionCapabilities.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zNoticeCapabilities = z23.record(z23.string(), z23.unknown());
-var zPromptSuggestionsImageCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zNoticeCapabilities = z24.record(z24.string(), z24.unknown());
+var zPromptSuggestionsImageCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zPromptSuggestionsAudioCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zPromptSuggestionsAudioCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zPromptSuggestionsEmbeddedContextCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zPromptSuggestionsEmbeddedContextCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zPromptSuggestionsCapabilities = z23.object({
+var zPromptSuggestionsCapabilities = z24.object({
   image: defaultOnError(zPromptSuggestionsImageCapabilities.nullish(), () => void 0),
   audio: defaultOnError(zPromptSuggestionsAudioCapabilities.nullish(), () => void 0),
   embeddedContext: defaultOnError(zPromptSuggestionsEmbeddedContextCapabilities.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionCursorsCapabilities = z23.record(z23.string(), z23.unknown());
-var zTokenUsageCapabilities = z23.record(z23.string(), z23.unknown());
-var zClientSessionCapabilities = z23.object({
+var zSessionCursorsCapabilities = z24.record(z24.string(), z24.unknown());
+var zTokenUsageCapabilities = z24.record(z24.string(), z24.unknown());
+var zClientSessionCapabilities = z24.object({
   compaction: defaultOnError(zCompactionCapabilities.nullish(), () => void 0),
   configOptions: defaultOnError(zSessionConfigOptionsCapabilities.nullish(), () => void 0),
   notices: defaultOnError(zNoticeCapabilities.nullish(), () => void 0),
   promptSuggestions: defaultOnError(zPromptSuggestionsCapabilities.nullish(), () => void 0),
   cursors: defaultOnError(zSessionCursorsCapabilities.nullish(), () => void 0),
   tokenUsage: defaultOnError(zTokenUsageCapabilities.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSubagentCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zSubagentCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zPlanCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zPlanCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAuthCapabilities = z23.object({
-  terminal: defaultOnError(z23.boolean().optional().default(false), () => false),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zAuthCapabilities = z24.object({
+  terminal: defaultOnError(z24.boolean().optional().default(false), () => false),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zElicitationFormCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zElicitationFormCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zElicitationUrlCapabilities = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zElicitationUrlCapabilities = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zElicitationCapabilities = z23.object({
+var zElicitationCapabilities = z24.object({
   form: defaultOnError(zElicitationFormCapabilities.nullish(), () => void 0),
   url: defaultOnError(zElicitationUrlCapabilities.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zClientCapabilities = z23.object({
+var zClientCapabilities = z24.object({
   fs: defaultOnError(zFileSystemCapabilities.optional().default({ readTextFile: false, writeTextFile: false }), () => ({ readTextFile: false, writeTextFile: false })),
-  terminal: defaultOnError(z23.boolean().optional().default(false), () => false),
+  terminal: defaultOnError(z24.boolean().optional().default(false), () => false),
   session: defaultOnError(zClientSessionCapabilities.nullish(), () => void 0),
   subagents: defaultOnError(zSubagentCapabilities.nullish(), () => void 0),
   plan: defaultOnError(zPlanCapabilities.nullish(), () => void 0),
   auth: defaultOnError(zAuthCapabilities.optional().default({ terminal: false }), () => ({ terminal: false })),
   elicitation: defaultOnError(zElicitationCapabilities.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zInitializeRequest = z23.object({
+var zInitializeRequest = z24.object({
   protocolVersion: zProtocolVersion,
   clientCapabilities: defaultOnError(zClientCapabilities.optional().default({
     fs: { readTextFile: false, writeTextFile: false },
@@ -29000,204 +29032,204 @@ var zInitializeRequest = z23.object({
     auth: { terminal: false }
   })),
   clientInfo: defaultOnError(zImplementation.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAuthenticateRequest = z23.object({
+var zAuthenticateRequest = z24.object({
   methodId: zAuthMethodId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zListProvidersRequest = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zListProvidersRequest = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSetProviderRequest = z23.object({
+var zSetProviderRequest = z24.object({
   providerId: zProviderId,
   apiType: zLlmProtocol,
-  baseUrl: z23.string(),
-  headers: z23.record(z23.string(), z23.string()).optional(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  baseUrl: z24.string(),
+  headers: z24.record(z24.string(), z24.string()).optional(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zDisableProviderRequest = z23.object({
+var zDisableProviderRequest = z24.object({
   providerId: zProviderId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zLogoutRequest = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zLogoutRequest = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zAuthStatusRequest = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zAuthStatusRequest = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zQuotaStatusRequest = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zQuotaStatusRequest = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zHttpHeader = z23.object({
-  name: z23.string(),
-  value: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zHttpHeader = z24.object({
+  name: z24.string(),
+  value: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zMcpServerHttp = z23.object({
-  name: z23.string(),
-  url: z23.string(),
-  headers: defaultOnNull(z23.array(zHttpHeader), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zMcpServerHttp = z24.object({
+  name: z24.string(),
+  url: z24.string(),
+  headers: defaultOnNull(z24.array(zHttpHeader), () => []),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zMcpServerSse = z23.object({
-  name: z23.string(),
-  url: z23.string(),
-  headers: defaultOnNull(z23.array(zHttpHeader), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zMcpServerSse = z24.object({
+  name: z24.string(),
+  url: z24.string(),
+  headers: defaultOnNull(z24.array(zHttpHeader), () => []),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zMcpServerAcp = z23.object({
-  name: z23.string(),
+var zMcpServerAcp = z24.object({
+  name: z24.string(),
   serverId: zMcpServerAcpId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zMcpServerStdio = z23.object({
-  name: z23.string(),
-  command: z23.string(),
-  args: defaultOnNull(z23.array(z23.string()), () => []),
-  env: defaultOnNull(z23.array(zEnvVariable), () => []),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zMcpServerStdio = z24.object({
+  name: z24.string(),
+  command: z24.string(),
+  args: defaultOnNull(z24.array(z24.string()), () => []),
+  env: defaultOnNull(z24.array(zEnvVariable), () => []),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zMcpServer = z23.union([
-  zMcpServerHttp.and(z23.object({
-    type: z23.literal("http")
+var zMcpServer = z24.union([
+  zMcpServerHttp.and(z24.object({
+    type: z24.literal("http")
   })),
-  zMcpServerSse.and(z23.object({
-    type: z23.literal("sse")
+  zMcpServerSse.and(z24.object({
+    type: z24.literal("sse")
   })),
-  zMcpServerAcp.and(z23.object({
-    type: z23.literal("acp")
+  zMcpServerAcp.and(z24.object({
+    type: z24.literal("acp")
   })),
   untaggedFallback(zMcpServerStdio, "type", { allowed: ["stdio"] })
 ]);
-var zSystemPromptMode = z23.union([
-  z23.literal("append"),
-  z23.literal("override"),
-  z23.string()
+var zSystemPromptMode = z24.union([
+  z24.literal("append"),
+  z24.literal("override"),
+  z24.string()
 ]);
-var zSystemPrompt = z23.object({
+var zSystemPrompt = z24.object({
   mode: zSystemPromptMode,
-  content: z23.array(zContentBlock),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  content: z24.array(zContentBlock),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zInitialSessionConfigOption = z23.intersection(z23.union([
-  z23.object({
-    type: z23.literal("boolean"),
-    value: z23.boolean()
+var zInitialSessionConfigOption = z24.intersection(z24.union([
+  z24.object({
+    type: z24.literal("boolean"),
+    value: z24.boolean()
   }),
-  untaggedFallback(z23.object({
+  untaggedFallback(z24.object({
     value: zSessionConfigValueId
   }), "type", { reserved: ["boolean"] })
-]), z23.object({
+]), z24.object({
   configId: zSessionConfigId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 }));
-var zNewSessionRequest = z23.object({
-  cwd: z23.string(),
-  additionalDirectories: defaultOnNull(z23.array(z23.string()), () => []).optional(),
-  mcpServers: defaultOnNull(z23.array(zMcpServer), () => []),
+var zNewSessionRequest = z24.object({
+  cwd: z24.string(),
+  additionalDirectories: defaultOnNull(z24.array(z24.string()), () => []).optional(),
+  mcpServers: defaultOnNull(z24.array(zMcpServer), () => []),
   systemPrompt: zSystemPrompt.nullish(),
-  configOptions: defaultOnNull(z23.array(zInitialSessionConfigOption), () => []).optional(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  configOptions: defaultOnNull(z24.array(zInitialSessionConfigOption), () => []).optional(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zLoadSessionRequest = z23.object({
-  mcpServers: defaultOnNull(z23.array(zMcpServer), () => []),
-  cwd: z23.string(),
-  additionalDirectories: defaultOnNull(z23.array(z23.string()), () => []).optional(),
+var zLoadSessionRequest = z24.object({
+  mcpServers: defaultOnNull(z24.array(zMcpServer), () => []),
+  cwd: z24.string(),
+  additionalDirectories: defaultOnNull(z24.array(z24.string()), () => []).optional(),
   sessionId: zSessionId,
   systemPrompt: zSystemPrompt.nullish(),
-  configOptions: defaultOnNull(z23.array(zInitialSessionConfigOption), () => []).optional(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  configOptions: defaultOnNull(z24.array(zInitialSessionConfigOption), () => []).optional(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionArchiveFilter = z23.union([
-  z23.literal("exclude"),
-  z23.literal("include"),
-  z23.literal("only"),
-  z23.string()
+var zSessionArchiveFilter = z24.union([
+  z24.literal("exclude"),
+  z24.literal("include"),
+  z24.literal("only"),
+  z24.string()
 ]);
-var zListSessionsRequest = z23.object({
-  cwd: z23.string().nullish(),
-  cursor: z23.string().nullish(),
+var zListSessionsRequest = z24.object({
+  cwd: z24.string().nullish(),
+  cursor: z24.string().nullish(),
   archived: zSessionArchiveFilter.nullish(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zDeleteSessionRequest = z23.object({
+var zDeleteSessionRequest = z24.object({
   sessionId: zSessionId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zForkSessionRequest = z23.object({
+var zForkSessionRequest = z24.object({
   sessionId: zSessionId,
   cursorId: zCursorId.nullish(),
-  cwd: z23.string(),
-  additionalDirectories: defaultOnNull(z23.array(z23.string()), () => []).optional(),
-  mcpServers: defaultOnNull(z23.array(zMcpServer), () => []).optional(),
+  cwd: z24.string(),
+  additionalDirectories: defaultOnNull(z24.array(z24.string()), () => []).optional(),
+  mcpServers: defaultOnNull(z24.array(zMcpServer), () => []).optional(),
   systemPrompt: zSystemPrompt.nullish(),
-  configOptions: defaultOnNull(z23.array(zInitialSessionConfigOption), () => []).optional(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  configOptions: defaultOnNull(z24.array(zInitialSessionConfigOption), () => []).optional(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zArchiveSessionRequest = z23.object({
+var zArchiveSessionRequest = z24.object({
   sessionId: zSessionId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zUnarchiveSessionRequest = z23.object({
+var zUnarchiveSessionRequest = z24.object({
   sessionId: zSessionId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionStatusRequest = z23.object({
+var zSessionStatusRequest = z24.object({
   sessionId: zSessionId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSessionOptionsRequest = z23.object({
-  cwd: z23.string(),
-  additionalDirectories: defaultOnNull(z23.array(z23.string()), () => []).optional(),
+var zSessionOptionsRequest = z24.object({
+  cwd: z24.string(),
+  additionalDirectories: defaultOnNull(z24.array(z24.string()), () => []).optional(),
   sessionId: zSessionId.nullish(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSetSessionTitleRequest = z23.object({
+var zSetSessionTitleRequest = z24.object({
   sessionId: zSessionId,
-  title: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  title: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zResumeSessionRequest = z23.object({
+var zResumeSessionRequest = z24.object({
   sessionId: zSessionId,
-  cwd: z23.string(),
-  additionalDirectories: defaultOnNull(z23.array(z23.string()), () => []).optional(),
-  mcpServers: defaultOnNull(z23.array(zMcpServer), () => []).optional(),
+  cwd: z24.string(),
+  additionalDirectories: defaultOnNull(z24.array(z24.string()), () => []).optional(),
+  mcpServers: defaultOnNull(z24.array(zMcpServer), () => []).optional(),
   systemPrompt: zSystemPrompt.nullish(),
-  configOptions: defaultOnNull(z23.array(zInitialSessionConfigOption), () => []).optional(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  configOptions: defaultOnNull(z24.array(zInitialSessionConfigOption), () => []).optional(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCloseSessionRequest = z23.object({
+var zCloseSessionRequest = z24.object({
   sessionId: zSessionId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSetSessionModeRequest = z23.object({
+var zSetSessionModeRequest = z24.object({
   sessionId: zSessionId,
   modeId: zSessionModeId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSetSessionConfigOptionRequest = z23.intersection(z23.union([
-  z23.object({
-    type: z23.literal("boolean"),
-    value: z23.boolean()
+var zSetSessionConfigOptionRequest = z24.intersection(z24.union([
+  z24.object({
+    type: z24.literal("boolean"),
+    value: z24.boolean()
   }),
-  untaggedFallback(z23.object({
+  untaggedFallback(z24.object({
     value: zSessionConfigValueId
   }), "type", { reserved: ["boolean"] })
-]), z23.object({
+]), z24.object({
   sessionId: zSessionId,
   configId: zSessionConfigId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 }));
-var zPromptRequest = z23.object({
+var zPromptRequest = z24.object({
   sessionId: zSessionId,
-  prompt: z23.array(zContentBlock),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  prompt: z24.array(zContentBlock),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zClientRequest = z23.object({
+var zClientRequest = z24.object({
   id: zRequestId,
-  method: z23.string(),
-  params: z23.union([
+  method: z24.string(),
+  params: z24.union([
     zInitializeRequest,
     zAuthenticateRequest,
     zListProvidersRequest,
@@ -29224,108 +29256,108 @@ var zClientRequest = z23.object({
     zExtRequest
   ]).nullish()
 });
-var zWriteTextFileResponse = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zWriteTextFileResponse = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zReadTextFileResponse = z23.object({
-  content: z23.string(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zReadTextFileResponse = z24.object({
+  content: z24.string(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zSelectedPermissionOutcome = z23.object({
+var zSelectedPermissionOutcome = z24.object({
   optionId: zPermissionOptionId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zRequestPermissionOutcome = z23.union([
-  z23.object({
-    outcome: z23.literal("cancelled")
+var zRequestPermissionOutcome = z24.union([
+  z24.object({
+    outcome: z24.literal("cancelled")
   }),
-  zSelectedPermissionOutcome.and(z23.object({
-    outcome: z23.literal("selected")
+  zSelectedPermissionOutcome.and(z24.object({
+    outcome: z24.literal("selected")
   }))
 ]);
-var zRequestPermissionResponse = z23.object({
+var zRequestPermissionResponse = z24.object({
   outcome: zRequestPermissionOutcome,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zCreateTerminalResponse = z23.object({
+var zCreateTerminalResponse = z24.object({
   terminalId: zTerminalId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zTerminalExitStatus = z23.object({
-  exitCode: defaultOnError(z23.int().gte(0).max(4294967295, {
+var zTerminalExitStatus = z24.object({
+  exitCode: defaultOnError(z24.int().gte(0).max(4294967295, {
     error: "Invalid value: Expected uint32 to be <= 4294967295"
   }).nullish(), () => void 0),
-  signal: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  signal: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zTerminalOutputResponse = z23.object({
-  output: z23.string(),
-  truncated: z23.boolean(),
+var zTerminalOutputResponse = z24.object({
+  output: z24.string(),
+  truncated: z24.boolean(),
   exitStatus: defaultOnError(zTerminalExitStatus.nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zReleaseTerminalResponse = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zReleaseTerminalResponse = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zWaitForTerminalExitResponse = z23.object({
-  exitCode: defaultOnError(z23.int().gte(0).max(4294967295, {
+var zWaitForTerminalExitResponse = z24.object({
+  exitCode: defaultOnError(z24.int().gte(0).max(4294967295, {
     error: "Invalid value: Expected uint32 to be <= 4294967295"
   }).nullish(), () => void 0),
-  signal: defaultOnError(z23.string().nullish(), () => void 0),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  signal: defaultOnError(z24.string().nullish(), () => void 0),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zKillTerminalResponse = z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zKillTerminalResponse = z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zElicitationContentValue = z23.union([
-  z23.string(),
+var zElicitationContentValue = z24.union([
+  z24.string(),
   wideInt(),
-  z23.number(),
-  z23.boolean(),
-  z23.array(z23.string())
+  z24.number(),
+  z24.boolean(),
+  z24.array(z24.string())
 ]);
-var zElicitationAcceptAction = z23.object({
-  content: z23.record(z23.string(), zElicitationContentValue).nullish()
+var zElicitationAcceptAction = z24.object({
+  content: z24.record(z24.string(), zElicitationContentValue).nullish()
 });
-var zCreateElicitationResponse = preserveCustomPayload(z23.intersection(z23.union([
-  zElicitationAcceptAction.and(z23.object({
-    action: z23.literal("accept")
+var zCreateElicitationResponse = preserveCustomPayload(z24.intersection(z24.union([
+  zElicitationAcceptAction.and(z24.object({
+    action: z24.literal("accept")
   })),
-  z23.object({
-    action: z23.literal("decline")
+  z24.object({
+    action: z24.literal("decline")
   }),
-  z23.object({
-    action: z23.literal("cancel")
+  z24.object({
+    action: z24.literal("cancel")
   }),
-  excludeKnownTags(z23.object({
-    action: z23.string()
+  excludeKnownTags(z24.object({
+    action: z24.string()
   }), "action", ["accept", "cancel", "decline"])
-]), z23.object({
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+]), z24.object({
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 })), "action", ["accept", "cancel", "decline"]);
-var zMcpError = z23.looseObject({
-  code: z23.int().min(-2147483648, {
+var zMcpError = z24.looseObject({
+  code: z24.int().min(-2147483648, {
     error: "Invalid value: Expected int32 to be >= -2147483648"
   }).max(2147483647, {
     error: "Invalid value: Expected int32 to be <= 2147483647"
   }),
-  message: z23.string(),
-  data: z23.unknown().optional()
+  message: z24.string(),
+  data: z24.unknown().optional()
 });
-var zMessageMcpResponse = z23.union([
-  z23.object({
-    result: z23.unknown(),
-    _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zMessageMcpResponse = z24.union([
+  z24.object({
+    result: z24.unknown(),
+    _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
   }),
-  z23.object({
+  z24.object({
     error: zMcpError,
-    _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+    _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
   })
 ]);
-var zClientResponse = z23.union([
-  z23.object({
+var zClientResponse = z24.union([
+  z24.object({
     id: zRequestId,
-    result: z23.union([
+    result: z24.union([
       zWriteTextFileResponse,
       zReadTextFileResponse,
       zRequestPermissionResponse,
@@ -29339,60 +29371,60 @@ var zClientResponse = z23.union([
       zExtResponse
     ])
   }),
-  z23.object({
+  z24.object({
     id: zRequestId,
     error: zError
   })
 ]);
-var zCancelNotification = z23.object({
+var zCancelNotification = z24.object({
   sessionId: zSessionId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zMessageMcpNotification = z23.object({
+var zMessageMcpNotification = z24.object({
   serverId: zMcpServerAcpId,
   requestId: zMcpRequestId,
-  method: z23.string(),
-  params: z23.record(z23.string(), z23.unknown()).nullish(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  method: z24.string(),
+  params: z24.record(z24.string(), z24.unknown()).nullish(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zClientNotification = z23.object({
-  method: z23.string(),
-  params: z23.union([zCancelNotification, zMessageMcpNotification, zExtNotification]).nullish()
+var zClientNotification = z24.object({
+  method: z24.string(),
+  params: z24.union([zCancelNotification, zMessageMcpNotification, zExtNotification]).nullish()
 });
-var zCancelRequestNotification = z23.object({
+var zCancelRequestNotification = z24.object({
   requestId: zRequestId,
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zInitializeProxyRequest = zInitializeRequest;
-var zProxySuccessorRequest = z23.object({
-  method: z23.string(),
-  params: z23.unknown().optional(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zProxySuccessorRequest = z24.object({
+  method: z24.string(),
+  params: z24.unknown().optional(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zProxyRequest = z23.object({
+var zProxyRequest = z24.object({
   id: zRequestId,
-  method: z23.string(),
-  params: z23.union([zInitializeProxyRequest, zProxySuccessorRequest]).nullish()
+  method: z24.string(),
+  params: z24.union([zInitializeProxyRequest, zProxySuccessorRequest]).nullish()
 });
 var zInitializeProxyResponse = zInitializeResponse;
-var zProxySuccessorResponse = z23.unknown();
-var zProxyResponse = z23.union([
-  z23.object({
+var zProxySuccessorResponse = z24.unknown();
+var zProxyResponse = z24.union([
+  z24.object({
     id: zRequestId,
-    result: z23.union([zInitializeProxyResponse, zProxySuccessorResponse])
+    result: z24.union([zInitializeProxyResponse, zProxySuccessorResponse])
   }),
-  z23.object({
+  z24.object({
     id: zRequestId,
     error: zError
   })
 ]);
-var zProxySuccessorNotification = z23.object({
-  method: z23.string(),
-  params: z23.unknown().optional(),
-  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+var zProxySuccessorNotification = z24.object({
+  method: z24.string(),
+  params: z24.unknown().optional(),
+  _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
-var zProxyNotification = z23.object({
-  method: z23.string(),
+var zProxyNotification = z24.object({
+  method: z24.string(),
   params: zProxySuccessorNotification.nullish()
 });
 
@@ -32939,11 +32971,11 @@ function gitAuthorEnv(author) {
 var UNSIGNED_COMMITS_ENV = "VERITY_UNSIGNED_COMMITS";
 function unsignedCommitsConfig(env) {
   const raw = env.GIT_CONFIG_COUNT;
-  const count3 = raw !== void 0 && /^\d{1,3}$/u.test(raw) ? Number(raw) : 0;
+  const count4 = raw !== void 0 && /^\d{1,3}$/u.test(raw) ? Number(raw) : 0;
   return {
-    GIT_CONFIG_COUNT: String(count3 + 1),
-    [`GIT_CONFIG_KEY_${String(count3)}`]: "commit.gpgsign",
-    [`GIT_CONFIG_VALUE_${String(count3)}`]: "false"
+    GIT_CONFIG_COUNT: String(count4 + 1),
+    [`GIT_CONFIG_KEY_${String(count4)}`]: "commit.gpgsign",
+    [`GIT_CONFIG_VALUE_${String(count4)}`]: "false"
   };
 }
 function gitAuthorFromEnv(env) {
@@ -34149,9 +34181,9 @@ function resolveRunnerMcpServers(input) {
 }
 
 // packages/session/dist/runner-worker-entry.js
-var safeIdSchema = import_zod22.z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u);
-var boundedString = (max) => import_zod22.z.string().max(max);
-var httpMcpServerSchema = import_zod22.z.strictObject({
+var safeIdSchema = import_zod23.z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u);
+var boundedString = (max) => import_zod23.z.string().max(max);
+var httpMcpServerSchema = import_zod23.z.strictObject({
   name: boundedString(128).min(1),
   url: boundedString(4096).min(1).refine((value) => {
     if (value === "verity-internal://mcp-proxy")
@@ -34162,42 +34194,42 @@ var httpMcpServerSchema = import_zod22.z.strictObject({
       return false;
     }
   }, "MCP server URL must use HTTP"),
-  headers: import_zod22.z.array(import_zod22.z.strictObject({ name: boundedString(256).min(1), value: boundedString(4096) })).max(32)
+  headers: import_zod23.z.array(import_zod23.z.strictObject({ name: boundedString(256).min(1), value: boundedString(4096) })).max(32)
 });
-var startTurnRequestSchema = import_zod22.z.strictObject({
-  protocolVersion: import_zod22.z.literal(1),
-  kind: import_zod22.z.literal("start-turn"),
+var startTurnRequestSchema = import_zod23.z.strictObject({
+  protocolVersion: import_zod23.z.literal(1),
+  kind: import_zod23.z.literal("start-turn"),
   turnId: safeIdSchema,
   startCommandId: safeIdSchema,
   sessionId: safeIdSchema,
-  backend: import_zod22.z.enum(["claude-acp", "codex-acp", "opencode-acp"]),
+  backend: import_zod23.z.enum(["claude-acp", "codex-acp", "opencode-acp"]),
   worktree: boundedString(4096).refine((value) => value.startsWith("/")),
   cwd: boundedString(4096).refine((value) => value.startsWith("/")),
   prompt: boundedString(1024 * 1024),
-  attachments: import_zod22.z.array(import_zod22.z.union([imageReferenceSchema, attachmentUploadSchema.options[1]])).max(20).optional(),
+  attachments: import_zod23.z.array(import_zod23.z.union([imageReferenceSchema, attachmentUploadSchema.options[1]])).max(20).optional(),
   model: boundedString(256).optional(),
-  steerable: import_zod22.z.boolean(),
-  permissionControl: import_zod22.z.boolean(),
+  steerable: import_zod23.z.boolean(),
+  permissionControl: import_zod23.z.boolean(),
   appendSystemPrompt: boundedString(1024 * 1024).optional(),
   resumeSessionId: boundedString(256).optional(),
   permissionMode: boundedString(128).optional(),
-  planning: import_zod22.z.literal(true).optional(),
-  allowedTools: import_zod22.z.array(boundedString(4096)).max(256).optional(),
-  disallowedTools: import_zod22.z.array(boundedString(4096)).max(256).optional(),
-  toolless: import_zod22.z.boolean().optional(),
-  gatewayToolsOnly: import_zod22.z.boolean().optional(),
-  timeoutMs: import_zod22.z.number().int().min(1).max(864e5).optional(),
-  trustedCliExecution: import_zod22.z.boolean().optional(),
+  planning: import_zod23.z.literal(true).optional(),
+  allowedTools: import_zod23.z.array(boundedString(4096)).max(256).optional(),
+  disallowedTools: import_zod23.z.array(boundedString(4096)).max(256).optional(),
+  toolless: import_zod23.z.boolean().optional(),
+  gatewayToolsOnly: import_zod23.z.boolean().optional(),
+  timeoutMs: import_zod23.z.number().int().min(1).max(864e5).optional(),
+  trustedCliExecution: import_zod23.z.boolean().optional(),
   mcpGatewayToken: boundedString(512).min(1).optional(),
   mcpProxyToken: boundedString(512).min(1).optional(),
   /** The turn's badge (32 random bytes, base64url); see broker-spawner.ts. */
-  turnCapability: import_zod22.z.string().regex(/^[A-Za-z0-9_-]{43}$/u).optional(),
+  turnCapability: import_zod23.z.string().regex(/^[A-Za-z0-9_-]{43}$/u).optional(),
   /** The person this turn's commits are authored by; see git-author.ts. */
-  gitAuthor: import_zod22.z.unknown().refine(isGitAuthor, "invalid git author").optional(),
+  gitAuthor: import_zod23.z.unknown().refine(isGitAuthor, "invalid git author").optional(),
   /** False when the turn's person has no signing key; see git-author.ts. */
-  signCommits: import_zod22.z.literal(false).optional(),
-  mcpServers: import_zod22.z.array(httpMcpServerSchema).max(16).optional(),
-  sessionEnv: import_zod22.z.strictObject({
+  signCommits: import_zod23.z.literal(false).optional(),
+  mcpServers: import_zod23.z.array(httpMcpServerSchema).max(16).optional(),
+  sessionEnv: import_zod23.z.strictObject({
     VERITY_SESSION_BACKEND: boundedString(256).optional(),
     VERITY_SESSION_MODEL: boundedString(256).optional(),
     VERITY_SESSION_ID: boundedString(256).optional(),

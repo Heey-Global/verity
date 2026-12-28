@@ -117,6 +117,9 @@ export interface ForgeRepositoryOperations {
   defaultBranch: () => Promise<string>;
   /** The commit a branch points at, as the code host has it — never a clone's ref. */
   branchHead: (branch: string) => Promise<string>;
+  /** Whether the default branch or a merged pull request contains a commit, so
+   *  that it outlives its own branch. Absent where the host cannot tell. */
+  commitPublished?: (sha: string) => Promise<boolean>;
   /** Opens a ready-for-review pull request; drafts are never created. */
   createPullRequest: (input: {
     head: string;
