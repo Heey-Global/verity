@@ -12,6 +12,7 @@ import {
   mkdir,
   link,
   chmod,
+  truncate,
   utimes,
   rename,
   symlink,
@@ -137,7 +138,10 @@ it('matches link text without following it or requiring links in the private Git
       freezeGitDirectory(root, 'repo/.git', root, undefined, new AbortController().signal, true);
     expect((await freeze()).omitted).toMatchObject([{ path }]);
     const original = vi.mocked(open).getMockImplementation()!;
+    const bin = join(copy, '.bin');
+    const originalMode = (await stat(bin)).mode & 0o777;
     let removed = false;
+    let changeMode = true;
     vi.mocked(open).mockImplementation(async (file, flags, mode) => {
       if (
         !removed &&
@@ -146,11 +150,17 @@ it('matches link text without following it or requiring links in the private Git
         !file.slice(root.length + 1).includes('/')
       ) {
         removed = true;
-        await rm(copy, { recursive: true });
+        if (changeMode) await chmod(bin, originalMode ^ 0o010);
+        else await rm(copy, { recursive: true });
       }
       return original(file, flags, mode);
     });
     try {
+      expect((await freeze()).omitted).toBeUndefined();
+      expect(removed).toBe(true);
+      await chmod(bin, originalMode);
+      changeMode = false;
+      removed = false;
       expect((await freeze()).omitted).toBeUndefined();
       expect(removed).toBe(true);
     } finally {
@@ -160,6 +170,38 @@ it('matches link text without following it or requiring links in the private Git
     await writeFile(join(copy, '.verity-install.json'), JSON.stringify({ identity }));
     await symlink('../other', join(copy, '.bin/command'));
     expect((await freeze()).omitted).toBeUndefined();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('budgets sparse files across subdirectories before hashing them', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'git-sparse-'));
+  try {
+    const identity = 'f'.repeat(64);
+    for (const dir of [
+      join(root, 'repo/.git/verity-dependencies', identity, 'node_modules'),
+      join(root, 'repo/.git/worktrees/w/verity-dependencies-preserved', randomUUID()),
+    ]) {
+      await mkdir(join(dir, 'nested'), { recursive: true });
+      await writeFile(join(dir, '.verity-install.json'), JSON.stringify({ identity }));
+      const file = join(dir, 'nested/large');
+      await writeFile(file, '');
+      await truncate(file, 1024 ** 3);
+    }
+    const signal = new AbortController().signal;
+    const estimate = new CompactEstimate();
+    vi.mocked(open).mockClear();
+    await estimate.measureGit(
+      root,
+      new Map([['repo/.git', 'directory']]),
+      new CheckoutIssues(signal),
+      signal,
+    );
+    expect(estimate.demand(0n).target.bytes).toBeGreaterThan(2n * 1024n ** 3n);
+    expect(vi.mocked(open).mock.calls.some(([file]) => String(file).endsWith('/large'))).toBe(
+      false,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

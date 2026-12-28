@@ -20,7 +20,7 @@ import { BackupFileChangedError } from './capture-errors.js';
 export type GitCheckReason =
   'timeout' | 'signal' | 'missing' | 'not-executable' | 'connectivity' | 'process' | 'ok';
 export interface FrozenGit {
-  omitted?: { path: string; size: bigint; links: string }[];
+  omitted?: { path: string; size: bigint; proof: string }[];
   check?: { reason: GitCheckReason; outputTruncated: boolean };
   directory: string;
   git: string;
@@ -295,8 +295,8 @@ export async function freezeGitDirectory(
         prefix: 'git',
         ...(allowOmission && compact && signal && gitPath.endsWith('/.git')
           ? {
-              preserved: preservedCopies(source, signal, (path, size, links) => {
-                (result.omitted ??= []).push({ path: gitPath + '/' + path, size, links });
+              preserved: preservedCopies(source, signal, (path, size, proof) => {
+                (result.omitted ??= []).push({ path: gitPath + '/' + path, size, proof });
               }),
             }
           : {}),
@@ -430,7 +430,7 @@ export async function freezeGitDirectory(
       let matched = true;
       try {
         for (const entry of result.omitted) {
-          const verify = preservedCopies(staged, signal, () => {}, entry.links);
+          const verify = preservedCopies(staged, signal, () => {}, entry.proof);
           const copy = await openBackupPath(projectRoot, entry.path, true).catch(() => {
             signal.throwIfAborted();
             return undefined;

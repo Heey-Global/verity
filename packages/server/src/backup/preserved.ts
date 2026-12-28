@@ -4,6 +4,9 @@ import { createHash, type Hash } from 'node:crypto';
 import { readBoundedJson } from '../dependency-recovery.js';
 import { checkDependencyFile, PRESERVED_COPY } from '../preserved-dependency-checks.js';
 
+// Bound logical bytes per candidate, including sparse files and nested trees.
+// A larger tree stays in the normal backup, even when it shares inodes.
+const comparisonLimit = 512n * 1024n * 1024n;
 const fd = (file: FileHandle) => '/proc/self/fd/' + file.fd;
 const receipt = '/.verity-install.json';
 const directory = constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_RDONLY;
@@ -18,8 +21,13 @@ async function hash(path: string, stat: BigIntStats, signal: AbortSignal) {
   try {
     unchanged(stat, await file.stat({ bigint: true }));
     const digest = createHash('sha256');
-    for await (const chunk of file.createReadStream({ autoClose: false, signal }))
-      digest.update(chunk as Buffer);
+    if (stat.size > 0n)
+      for await (const chunk of file.createReadStream({
+        autoClose: false,
+        signal,
+        end: Number(stat.size) - 1,
+      }))
+        digest.update(chunk as Buffer);
     unchanged(stat, await file.stat({ bigint: true }));
     return digest.digest('hex');
   } finally {
@@ -37,7 +45,8 @@ async function compare(
   stamps: Hash,
   verify: boolean,
   staged: boolean,
-  links: Hash,
+  proof: Hash,
+  budget = { remaining: comparisonLimit },
   prefix = '',
   depth = 0,
 ): Promise<bigint> {
@@ -50,6 +59,15 @@ async function compare(
     stamps.update(
       [info.dev, info.ino, info.ctimeNs, info.mtimeNs, info.size, info.mode].join(':') + ';',
     );
+  // The staged inventory has private directory modes and different inodes.
+  // Carry the original local metadata through both phases independently.
+  const bind = (path: string, info: BigIntStats) =>
+    proof.update(
+      JSON.stringify(path) +
+        [info.dev, info.ino, info.ctimeNs, info.mtimeNs, info.size, info.mode].join(':') +
+        ';',
+    );
+  bind(prefix, a);
   stamp(a);
   stamp(b);
   let bytes = 0n,
@@ -71,9 +89,10 @@ async function compare(
     const x = await lstat(left, { bigint: true });
     // The safe Git tree never contains symlinks. Bind every link to the
     // exact path and raw target proven against the live installation.
+    bind(path, x);
     if (x.isSymbolicLink()) {
       const target = await readlink(left, 'buffer');
-      links.update(JSON.stringify([path, target.toString('base64')]));
+      proof.update(JSON.stringify([path, target.toString('base64')]));
       stamps.update(JSON.stringify(entry.name));
       stamp(x);
       if (staged) {
@@ -102,7 +121,8 @@ async function compare(
             stamps,
             verify,
             staged,
-            links,
+            proof,
+            budget,
             path,
             depth + 1,
           );
@@ -114,6 +134,8 @@ async function compare(
       }
     } else if (!(x.isSymbolicLink() && y.isSymbolicLink())) {
       checkDependencyFile(x, y, true, time);
+      budget.remaining -= x.size;
+      if (budget.remaining < 0n) throw new Error('Dependency comparison limit');
       if (
         !verify &&
         (x.dev !== y.dev || x.ino !== y.ino) &&
@@ -138,8 +160,8 @@ async function compare(
 export function preservedCopies(
   git: FileHandle,
   signal: AbortSignal,
-  onSkip: (path: string, size: bigint, links: string) => void,
-  expectedLinks?: string,
+  onSkip: (path: string, size: bigint, proof: string) => void,
+  expectedProof?: string,
 ) {
   return async (path: string, copy: FileHandle) => {
     const parts = path.split('/');
@@ -152,10 +174,10 @@ export function preservedCopies(
       return false;
     const handles: FileHandle[] = [];
     let bytes: bigint;
-    const staged = expectedLinks !== undefined;
+    const staged = expectedProof !== undefined;
     const first = createHash('sha256'),
       second = createHash('sha256');
-    let links: string;
+    let proof: string;
     try {
       const local = (await readBoundedJson(fd(copy) + receipt, 4096)) as
         { identity?: unknown } | undefined;
@@ -177,8 +199,8 @@ export function preservedCopies(
         after = createHash('sha256');
       bytes = await compare(copy, current, stamp.mtimeNs, signal, before, false, staged, first);
       await compare(copy, current, stamp.mtimeNs, signal, after, true, staged, second);
-      links = first.digest('hex');
-      if (second.digest('hex') !== links || (staged && expectedLinks !== links)) return false;
+      proof = first.digest('hex');
+      if (second.digest('hex') !== proof || (staged && expectedProof !== proof)) return false;
       if (!before.digest().equals(after.digest())) return false;
       unchanged(stamp, await lstat(file, { bigint: true }));
       // Check the names as well as the pinned descriptors after comparison.
@@ -194,7 +216,7 @@ export function preservedCopies(
     } finally {
       for (const handle of handles.reverse()) await handle.close();
     }
-    onSkip(path, bytes, links);
+    onSkip(path, bytes, proof);
     return true;
   };
 }
