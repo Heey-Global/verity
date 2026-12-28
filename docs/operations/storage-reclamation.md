@@ -693,7 +693,10 @@ A checkout is removed only if all of this holds:
   belongs to that session.
 - Nothing in it changed for 30 days: its files and folders, `HEAD`, the index and
   the reflog. The dates come from the file system, so a restart does not reset them.
-- No other checkout in the clone links its `node_modules` into it.
+- No other checkout in the clone, including repositories opened in a session, links a
+  `node_modules` into it. Links are looked for at the top of a checkout, up to two
+  folders below it (`apps/mobile`) and in its `.cache`. A clone too large to search
+  within 30 seconds keeps its checkouts.
 - It has no staged, unstaged or untracked changes, no unfinished Git operation and
   no stash taken from its branch.
 - The code host confirms its last commit: the branch still points at it, or the
@@ -706,13 +709,15 @@ A folder without Git is removed under the same age rule if it contains only
 regenerable folders and `.verity-worktree.json`.
 
 The checks run again immediately before each removal, under the same lock that
-session creation takes, and never while a backup of the project is running. A pass
+session creation takes, and never while a backup of the project is running. Only the
+search for links below the top level runs just before that lock, because it takes
+several seconds in a large clone. A pass
 runs every 30 minutes, starts no new check after one minute, and checks each kept
 checkout again after a day. Control diagnostics and the log report the mode, counts,
 sizes and reasons (`checkoutCleanup`), never paths.
 
 Removal is a retirement as described above, and deletes the regenerable folders
-right away. The remaining copy is deleted after 14 days. Its commits are on the code
+right away. A folder without Git is kept whole until its copy is deleted. The remaining copy is deleted after 14 days. Its commits are on the code
 host anyway, so the copy only covers a mistake in these checks: 14 days are long
 enough to notice one after an absence and short enough to return the space. A copy of a Git checkout is kept if a file in it was written more than a minute after the move, and looked at again every day. Restoring a backup renews all file dates, so restored copies count as modified and stay. Copies of manually approved removals are
 never deleted automatically. The branch always stays.

@@ -417,6 +417,56 @@ it.each([
   expect(existsSync(session)).toBe(true);
 });
 
+it.each([
+  ['a workspace package', ['.verity-sessions', 'agent-topic-12345678', 'apps', 'mobile']],
+  ['a temporary tree of a tool', ['.verity-sessions', 'agent-topic-12345678', '.cache', 'knip']],
+  ['the clone itself', ['apps', 'mobile']],
+])('keeps the packages that %s links to', async (_name, from) => {
+  const path = checkout('agent-a');
+  mkdirSync(join(path, 'apps', 'mobile', 'node_modules', 'dep'), { recursive: true });
+  const session = checkout('agent-topic-12345678');
+  await ctx.store.reserveCheckout(session, 's', 'p');
+  const consumer = join(root, ...from);
+  mkdirSync(consumer, { recursive: true });
+  const link = join(consumer, 'node_modules');
+  symlinkSync('/work/.verity-sessions/agent-a/apps/mobile/node_modules', link);
+  await mode('remove');
+  expect(await pass()).toMatchObject({ removed: 0 });
+  expect(await keptReasons()).toEqual({ in_use: 1 });
+  expect(existsSync(join(path, 'apps', 'mobile', 'node_modules', 'dep'))).toBe(true);
+});
+
+it('searches for nested links again before every removal', async () => {
+  const paths = [checkout('agent-a'), checkout('agent-b')];
+  const session = checkout('agent-topic-12345678');
+  await ctx.store.reserveCheckout(session, 's', 'p');
+  mkdirSync(join(session, 'apps', 'mobile'), { recursive: true });
+  await mode('remove');
+  // The second checkout is linked to only after the first one was searched for.
+  let asked = 0;
+  const remote = host();
+  remote.published = () => {
+    // Twice for the first: once before and once under the lock.
+    if (++asked === 3) {
+      const left = paths.filter((path) => existsSync(path));
+      expect(left).toHaveLength(1);
+      symlinkSync(join(left[0]!, 'node_modules'), join(session, 'apps/mobile/node_modules'));
+    }
+    return Promise.resolve(true);
+  };
+  expect(await pass(remote)).toMatchObject({ removed: 1 });
+  expect(await keptReasons()).toEqual({ in_use: 1 });
+});
+
+it('removes a checkout whose own nested packages link to each other', async () => {
+  const path = checkout('agent-a');
+  mkdirSync(join(path, 'node_modules', 'dep'), { recursive: true });
+  mkdirSync(join(path, '.cache', 'knip'), { recursive: true });
+  symlinkSync('../../node_modules', join(path, '.cache', 'knip', 'node_modules'));
+  await mode('remove');
+  expect(await pass()).toMatchObject({ removed: 1 });
+});
+
 it('removes leftovers without Git only when a build recreates all of them', async () => {
   const sessions = join(root, '.verity-sessions');
   const make = (name: string, ...folders: string[]) => {
