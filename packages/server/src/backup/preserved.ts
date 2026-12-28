@@ -36,12 +36,13 @@ async function compare(
   signal: AbortSignal,
   stamps: Hash,
   verify: boolean,
+  staged: boolean,
   depth = 0,
 ): Promise<bigint> {
   if (depth > 128) throw new Error('Dependency nesting limit');
   const a = await local.stat({ bigint: true }),
     b = await central.stat({ bigint: true });
-  if ((a.mode & 0o7777n) !== ((b.mode & 0o7777n) | 0o700n))
+  if (!staged && (a.mode & 0o7777n) !== ((b.mode & 0o7777n) | 0o700n))
     throw new Error('Dependency directory permissions differ');
   const stamp = (info: BigIntStats) =>
     stamps.update(
@@ -69,7 +70,7 @@ async function compare(
         try {
           unchanged(x, await child.stat({ bigint: true }));
           unchanged(y, await reference.stat({ bigint: true }));
-          bytes += await compare(child, reference, time, signal, stamps, verify, depth + 1);
+          bytes += await compare(child, reference, time, signal, stamps, verify, staged, depth + 1);
         } finally {
           await reference.close();
         }
@@ -106,6 +107,7 @@ export function preservedCopies(
   git: FileHandle,
   signal: AbortSignal,
   onSkip: (path: string, size: bigint) => void,
+  staged = false,
 ) {
   return async (path: string, copy: FileHandle) => {
     const parts = path.split('/');
@@ -124,7 +126,8 @@ export function preservedCopies(
       const id = local?.identity;
       if (typeof id !== 'string' || !/^[a-f0-9]{64}$/u.test(id)) return false;
       let current = git;
-      for (const part of ['verity-dependencies', id, 'node_modules']) {
+      const parts = ['verity-dependencies', id, 'node_modules'];
+      for (const part of parts) {
         current = await open(fd(current) + '/' + part, directory);
         handles.push(current);
       }
@@ -136,10 +139,17 @@ export function preservedCopies(
       // Keep constant memory. A different enumeration order conservatively retains the copy.
       const before = createHash('sha256'),
         after = createHash('sha256');
-      bytes = await compare(copy, current, stamp.mtimeNs, signal, before, false);
-      await compare(copy, current, stamp.mtimeNs, signal, after, true);
+      bytes = await compare(copy, current, stamp.mtimeNs, signal, before, false, staged);
+      await compare(copy, current, stamp.mtimeNs, signal, after, true, staged);
       if (!before.digest().equals(after.digest())) return false;
       unchanged(stamp, await lstat(file, { bigint: true }));
+      // Check the names as well as the pinned descriptors after comparison.
+      for (const [i, handle] of handles.entries()) {
+        unchanged(
+          await handle.stat({ bigint: true }),
+          await lstat(fd(handles[i - 1] ?? git) + '/' + parts[i], { bigint: true }),
+        );
+      }
     } catch {
       signal.throwIfAborted();
       return false;

@@ -69,7 +69,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...fs, opendir: vi.fn(fs.opendir) };
 });
 
-it('retains a file edited in place after comparison', async () => {
+it.each(['edit', 'replace'])('retains data after a concurrent %s', async (mutation) => {
   const root = await mkdtemp(join(tmpdir(), 'git-edit-'));
   try {
     const identity = 'c'.repeat(64);
@@ -100,8 +100,15 @@ it('retains a file edited in place after comparison', async () => {
         path.startsWith('/proc/self/fd/') &&
         (await readlink(path)) === copy &&
         ++visits === 2
-      )
-        await writeFile(join(copy, 'module'), 'edited');
+      ) {
+        if (mutation === 'edit') await writeFile(join(copy, 'module'), 'edited');
+        else {
+          await rename(central, join(root, 'old'));
+          await mkdir(central);
+          await writeFile(join(central, '.verity-install.json'), JSON.stringify({ identity }));
+          await writeFile(join(central, 'module'), 'edited');
+        }
+      }
       return original(path, options);
     });
     expect(await measure()).toBeGreaterThan(before);

@@ -266,6 +266,7 @@ export async function freezeGitDirectory(
   signal?: AbortSignal,
   compact = false,
   charge?: (bytes: number) => Promise<void> | undefined,
+  allowOmission = true,
 ): Promise<FrozenGit> {
   if (charge) await charge(5 * 4096);
   const directory = await mkdtemp(join(stagingParent, 'git-'));
@@ -292,7 +293,7 @@ export async function freezeGitDirectory(
     for await (const entry of gitSource(
       captureTree(`/proc/self/fd/${source.fd}/.`, {
         prefix: 'git',
-        ...(compact && signal && gitPath.endsWith('/.git')
+        ...(allowOmission && compact && signal && gitPath.endsWith('/.git')
           ? {
               preserved: preservedCopies(source, signal, (path, size) => {
                 (result.omitted ??= []).push({ path: gitPath + '/' + path, size });
@@ -419,6 +420,40 @@ export async function freezeGitDirectory(
         } finally {
           await control.close();
         }
+      }
+    }
+    // Enumeration can stage the inventory on either side of the comparison.
+    // Prove the bytes against the private copy before committing an omission.
+    // If the inventory moved, was sanitized, or differs, repeat without skips.
+    if (result.omitted && signal) {
+      const staged = await openBackupPath(directory, 'git', true);
+      let matched = true;
+      try {
+        const verify = preservedCopies(staged, signal, () => {}, true);
+        for (const entry of result.omitted) {
+          const copy = await openBackupPath(projectRoot, entry.path, true);
+          try {
+            matched = await verify(entry.path.slice(gitPath.length + 1), copy);
+          } finally {
+            await copy.close();
+          }
+          if (!matched) break;
+        }
+      } finally {
+        await staged.close();
+      }
+      if (!matched) {
+        await rm(directory, { recursive: true, force: true });
+        return await freezeGitDirectory(
+          projectRoot,
+          gitPath,
+          stagingParent,
+          allowedPaths,
+          signal,
+          compact,
+          charge,
+          false,
+        );
       }
     }
     if (changed) {
