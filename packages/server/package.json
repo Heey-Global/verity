@@ -29,7 +29,7 @@
     "@verity/vault": "*",
     "age-encryption": "0.4.0",
     "expo-server-sdk": "8.1.0",
-    "fast-xml-parser": "5.12.1",
+    "fast-xml-parser": "5.12.2",
     "fastify": "5.12.10",
     "fflate": "0.8.4",
     "graphql": "17.1.0",
