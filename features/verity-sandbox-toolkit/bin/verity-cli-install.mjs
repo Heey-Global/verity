@@ -67,9 +67,10 @@ export function hardenCodexAcpSource(source) {
   if (matches.length !== 1)
     throw new Error('Unsupported Codex ACP project-trust code; refusing an unhardened adapter');
   // Initial mode options must not override the mode pinned by the spawn broker.
-  // Both creation and history loading started applying these options in 2.12.0.
+  // Both creation and history loading started applying these options in 2.12.0;
+  // from 2.18.0 both also pass the replaced session state for setup cleanup.
   const initialOptions =
-    /if \(request\.configOptions\?\.length\) await this\.applyInitialConfigOptions\(sessionState, request\.configOptions(?:, settleTrackerReady)?\);/g;
+    /if \(request\.configOptions\?\.length\) await this\.applyInitialConfigOptions\(sessionState, request\.configOptions, previous(?:, settleTrackerReady)?\);/g;
   const optionMatches = [...source.matchAll(initialOptions)];
   // An image copy already carries both removals; probes re-harden such copies
   // after restoring only the trust expression. Any mixed state is refused.
@@ -188,8 +189,14 @@ function installLocked(id, override, bundleRoot, env) {
   // only when CODEX_ACP_EXTERNAL_SANDBOX=true, which the spawn broker's allowlisted
   // environment never passes. Goal starts reapply the session's own mode. MCP
   // merging is unchanged apart from unloading session servers on unsubscribe.
-  if (id === 'codex-acp' && version !== '2.17.0')
-    throw new Error('Codex ACP security hardening requires audited adapter version 2.17.0');
+  // Audited 2.17.0 -> 2.18.0: INITIAL_AGENT_MODE precedence and project-trust
+  // handling are unchanged. Both initial-option sites now also pass the replaced
+  // session state for setup cleanup; hardening still removes both. Requested MCP
+  // servers still skip names any config layer defines; only a settings-only entry in the adapter's
+  // own config (no command or url) now merges into the requested server. New
+  // session index and archive methods are offered to AIR clients only.
+  if (id === 'codex-acp' && version !== '2.18.0')
+    throw new Error('Codex ACP security hardening requires audited adapter version 2.18.0');
   if (!/^\d+\.\d+\.\d+(?:-[\da-zA-Z.-]+)?(?:\+[\da-zA-Z.-]+)?$/.test(version)) {
     throw new Error('CLI version must be exact');
   }
