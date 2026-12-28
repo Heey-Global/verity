@@ -1347,12 +1347,44 @@ available inodes for the destination, temporary staging and cache, combining
 demand on shared filesystems. A second copy on the source disk cannot protect
 against disk loss.
 
-The estimate is what a capture is likely to need. Files that Git tracks count a
-tenth, because the snapshot refers to the frozen repository. Other content and
-the database export count half for compression, packs in full. The check runs
-twice, before and after the repositories are copied. Free space is checked again
-while writing, and on the server's own disk a twentieth, at most 10 GiB, always
-stays free. A capture that stops for lack of space removes what it wrote.
+### Compact space estimates
+
+The process-local status exposes aggregate byte counts as decimal strings.
+An early staging failure can only report the inventory phase, before Git
+comparison. A planned estimate uses the frozen indexes. A partial inventory
+can undercount unreadable data. Missing measurements stay absent. Neither
+phase measures free space in the Uplink destination.
+
+The following calculation uses integer division and binary MiB. Source
+counts describe logical bytes before compression. They are inputs to the
+calculation and cannot be added to the output budgets.
+
+- Start with workspaces and sessions, knowledge, archives and unclassified
+  non-Git bytes. Subtract the estimated reference discount (90% of measured
+  tracked blob sizes, capped at the non-Git total). Add the estimated database
+  export (1.5 times physical database bytes) to get content C.
+- Count all inventoried Git bytes G in full. Metadata M includes path costs.
+  Destination bytes are (C + M) / 2 + G + (C + G) / 16 + 16 MiB.
+- Staging includes the private Git copy budget, 16 MiB and the larger of
+  a retry of the largest repository or the spool plus twice M. The spool
+  budgets the larger of the export or the largest file. Cache demand is
+  8 MiB plus 1 KiB per estimated page.
+- The displayed target estimate includes staging and cache only where
+  they share the target device. Each device needs one additional 64 MiB
+  reserve. The server device also keeps 5% of its capacity up to 10 GiB.
+  The per-device budgets describe the whole plan. After freezing, the
+  remaining-space check uses current free space and only the remaining
+  spool budget for staging. Inode checks apply independently.
+
+After a complete capture the separate worktree counters describe observed
+regular file bytes. Referenced bytes match the frozen index. Changed bytes
+differ from indexed content, regardless of checkout filters. For unmatched
+files only direct children of the primary checkout with a regular-file
+index and simple literal local ignore rules are classified. The comparison
+uses captured root `.gitignore` and Git `info/exclude` data, without reading
+global settings. Nested paths, complex rules, other uncertain cases and
+overflow of the bounded classification index remain unknown. No path,
+file content or device ID is included in these counters.
 
 A verified frozen Git blob can supply matching file bytes during reconstruction.
 Direct storage covers other retained files, including large ignored files outside

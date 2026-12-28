@@ -20,6 +20,7 @@ export async function* compactFile(
   candidate?: Candidate,
   onFailure?: (path: string, error: unknown) => void,
   charge?: (bytes: number) => Promise<void> | undefined,
+  observeRule?: (contents: Buffer | undefined) => void,
 ): AsyncGenerator<CompactRecord> {
   const { path, mode, source } = file;
   for (let attempt = 0; ; attempt++) {
@@ -71,6 +72,7 @@ export async function* compactFile(
         }
         throw error;
       }
+      observeRule?.(!spool && size <= 8192 ? Buffer.concat(blocks, size) : undefined);
       const digest = hash.digest('hex');
       if (candidate && size === candidate.size && digest === candidate.digest) {
         yield { type: 'blob', path, mode, size, digest, git: candidate.git, oid: candidate.oid };

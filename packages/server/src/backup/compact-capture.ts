@@ -1,3 +1,4 @@
+import { WorktreeTotals } from './worktree-totals.js';
 import type { CompactSpace, SpaceReport } from './compact-space.js';
 import { gitFileTarget } from './restore-git.js';
 import { openBackupPath } from './git.js';
@@ -38,6 +39,7 @@ export async function publishCompact(
   const { startedAt, databaseAt, barrierMs, sourceRoot, architecture, image, caKey } = metadata;
   compactMetadataSchema.parse(metadata);
   const index = new CompactIndex(run, space.charge);
+  const totals = new WorktreeTotals();
 
   const owner = new Map(
     metadata.projects.flatMap((project) => project.paths.map((path) => [path, project] as const)),
@@ -50,6 +52,7 @@ export async function publishCompact(
       signal.throwIfAborted();
 
       const candidate = work ? index.consume(file.path) : undefined;
+      const rule = totals.rule(file.path);
       if (file.kind === 'directory') yield { type: 'directory', path: file.path, mode: file.mode };
       else if (file.kind === 'symlink')
         yield { type: 'link', path: file.path, target: file.target };
@@ -64,6 +67,7 @@ export async function publishCompact(
           pointer ? undefined : candidate,
           work ? issues.source : undefined,
           space.charge,
+          rule,
         )) {
           if (pointer && item.type === 'data' && file.sizeBytes && file.sizeBytes <= 4108n) {
             try {
@@ -98,6 +102,7 @@ export async function publishCompact(
           }
 
           if (work && (item.type === 'file' || item.type === 'blob')) {
+            totals.file(file.path, item.size, item.type, !!candidate && !pointer);
             const project = owner.get(file.path.split('/', 2).join('/'));
             if (project) project.bytes = String(BigInt(project.bytes) + BigInt(item.size));
             if (item.type === 'file' && item.size >= 100 * 1024 * 1024)
@@ -137,7 +142,9 @@ export async function publishCompact(
     options.onStage?.('database');
     yield* encode(database);
     options.onStage?.('git');
-    await index.load(sourceRoot, frozen, signal, issues.source);
+    await index.load(sourceRoot, frozen, signal, issues.source, (root, key) =>
+      totals.register(root, key),
+    );
     for (const { copy, repoKey } of [...frozen].sort((a, b) => (a.repoKey < b.repoKey ? -1 : 1))) {
       for (const entry of copy.omitted ?? []) index.exclude(entry.path, entry.size);
       for (const [name, dir] of [
@@ -166,7 +173,10 @@ export async function publishCompact(
           ...common,
           prefix: scope,
           excludeRegenerable: work,
-          onExcluded: (path, size) => index.exclude(path, size),
+          onExcluded: (path, size) => {
+            totals.rule(path);
+            index.exclude(path, size);
+          },
           onExcludedSizeLimit: () => {},
           ...(work
             ? {
@@ -228,6 +238,7 @@ export async function publishCompact(
     if (output.metrics) output.metrics.addedBytes = space.added;
     output.progress?.published(space.added);
     if (!snapshot.complete) throw new IncompleteBackupError(snapshot.sequence);
+    if (output.progress) output.progress.worktrees = totals.read();
     return snapshot;
   } finally {
     index.close();

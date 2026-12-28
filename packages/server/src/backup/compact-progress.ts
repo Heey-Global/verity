@@ -16,6 +16,8 @@ export class CompactProgress {
   private projects = 0;
   private added: bigint | undefined;
   estimate?: bigint;
+  details?: import('./compact-space.js').EstimateDetails;
+  worktrees?: ReturnType<import('./worktree-totals.js').WorktreeTotals['read']>;
 
   observe(item: CompactRecord) {
     switch (item.type) {
@@ -47,6 +49,8 @@ export class CompactProgress {
   }
   read() {
     return {
+      ...(this.details ? { breakdown: this.details } : {}),
+      ...(this.worktrees ? { worktrees: this.worktrees } : {}),
       direct: this.direct,
       rebuilt: this.rebuilt,
       excluded: this.excluded,
