@@ -178,6 +178,7 @@ async function captureInRun(
     options.deadline ?? performance.now() + (options.kind === 'pre-update' ? 1 : 6) * 3600000;
   const issues = new CheckoutIssues(signal);
   const size = output ? new CompactEstimate() : undefined;
+  let databaseBytes = 0n;
   const space = output?.store.spaceGuard(options.destination, run);
 
   const discoveries = new Map<string, 'directory' | 'file' | 'symlink'>();
@@ -231,7 +232,7 @@ async function captureInRun(
       const databaseSize = await client.query<{ bytes: string }>(
         'SELECT pg_database_size(current_database())::text AS bytes',
       );
-      const databaseBytes = BigInt(databaseSize.rows[0]!.bytes);
+      databaseBytes = BigInt(databaseSize.rows[0]!.bytes);
       estimate += databaseBytes;
       if (output && size && space) {
         options.onStage?.('destination');
@@ -329,6 +330,11 @@ async function captureInRun(
           if (!output || !(error instanceof GitSourceError)) throw error;
           issues.source(git.path, error.original);
           break;
+        }
+        if (size && output && space && git.copy.stagedBytes !== undefined) {
+          size.recordFreeze(git.copy.stagedBytes, old.stagedBytes);
+          if (size.demand(databaseBytes).stage.bytes > (output.metrics?.stagingBytes ?? 0n))
+            output.metrics = await space.plan(size, databaseBytes, options.onEstimate);
         }
         if (git.copy.check)
           options.onGitCheck?.(

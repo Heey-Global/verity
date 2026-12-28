@@ -43,8 +43,9 @@ export class CompactEstimate {
   private staged = 0n;
   // A changed source or unsupported link operation can require a second copy.
   // Never lower the original budget after a failed or partial freeze.
-  recordFreeze(bytes: bigint) {
-    this.staged += bytes;
+  recordFreeze(bytes: bigint, replaced = 0n) {
+    // The overlap is already covered by largestRepo in demand().
+    this.staged += bytes - replaced;
     if (this.staged > this.git) this.git = this.staged;
     if (bytes > this.largestRepo) this.largestRepo = bytes;
   }

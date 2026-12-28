@@ -92,3 +92,15 @@ it('keeps relocated hooks separate from ordinary files', async () => {
   expect((await stat(hook)).ino).not.toBe((await stat(join(copy.git, 'a'))).ino);
   expect(await readFile(hook)).toEqual(await readFile(a));
 });
+
+it('accounts for a larger replacement without accumulating discarded freezes', () => {
+  const budget = new CompactEstimate();
+  budget.recordFreeze(100n);
+  const initial = budget.demand(0n);
+  budget.recordFreeze(500n, 100n);
+  const replacement = budget.demand(0n);
+  expect(replacement.stage.bytes - initial.stage.bytes).toBe(800n);
+  expect(replacement.target).toEqual(initial.target);
+  budget.recordFreeze(500n, 500n);
+  expect(budget.demand(0n)).toEqual(replacement);
+});
