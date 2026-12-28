@@ -2,6 +2,7 @@ import { freezeGitDirectory } from './git.js';
 import { it, expect, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import {
+  open,
   opendir,
   readlink,
   stat,
@@ -67,7 +68,7 @@ it('charges a preserved tree again when the sealed reference changes or is a lin
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...fs, opendir: vi.fn(fs.opendir) };
+  return { ...fs, open: vi.fn(fs.open), opendir: vi.fn(fs.opendir) };
 });
 
 it.each(['edit', 'replace'])('retains data after a concurrent %s', async (mutation) => {
@@ -135,7 +136,28 @@ it('matches link text without following it or requiring links in the private Git
     const freeze = () =>
       freezeGitDirectory(root, 'repo/.git', root, undefined, new AbortController().signal, true);
     expect((await freeze()).omitted).toMatchObject([{ path }]);
-    await rm(join(copy, '.bin/command'));
+    const original = vi.mocked(open).getMockImplementation()!;
+    let removed = false;
+    vi.mocked(open).mockImplementation(async (file, flags, mode) => {
+      if (
+        !removed &&
+        typeof file === 'string' &&
+        file.startsWith(root + '/git-') &&
+        !file.slice(root.length + 1).includes('/')
+      ) {
+        removed = true;
+        await rm(copy, { recursive: true });
+      }
+      return original(file, flags, mode);
+    });
+    try {
+      expect((await freeze()).omitted).toBeUndefined();
+      expect(removed).toBe(true);
+    } finally {
+      vi.mocked(open).mockReset();
+    }
+    await mkdir(join(copy, '.bin'), { recursive: true });
+    await writeFile(join(copy, '.verity-install.json'), JSON.stringify({ identity }));
     await symlink('../other', join(copy, '.bin/command'));
     expect((await freeze()).omitted).toBeUndefined();
   } finally {

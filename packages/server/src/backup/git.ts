@@ -431,7 +431,14 @@ export async function freezeGitDirectory(
       try {
         for (const entry of result.omitted) {
           const verify = preservedCopies(staged, signal, () => {}, entry.links);
-          const copy = await openBackupPath(projectRoot, entry.path, true);
+          const copy = await openBackupPath(projectRoot, entry.path, true).catch(() => {
+            signal.throwIfAborted();
+            return undefined;
+          });
+          if (!copy) {
+            matched = false;
+            break;
+          }
           try {
             matched = await verify(entry.path.slice(gitPath.length + 1), copy);
           } finally {
