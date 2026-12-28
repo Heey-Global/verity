@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Fixed-purpose payload: give a failed network protection controller one fresh start.
+# It installs nothing, changes no policy and leaves a deliberately stopped unit alone.
+set -euo pipefail
+die() { echo "verity-egress-recover: $*" >&2; exit 1; }
+[[ $(id -u) = 0 ]] || die 'requires root'
+service=verity-egress-host.service
+bootstrap=verity-egress-bootstrap.service
+report() { jq -cn --arg outcome "$1" '{version:1,outcome:$outcome}'; exit 0; }
+state=${VERITY_EGRESS_STATE_DIR:-/var/lib/verity-egress}
+# The launcher of every provisioning run holds this fence from its start, and the host
+# job it submits holds install.lock. Either one owns the controller until it finishes.
+[[ -d $state && ! -L $state && -f $state/provision.lock && ! -L $state/provision.lock ]] ||
+  report unmanaged
+exec 7<"$state/provision.lock"
+flock -n 7 || report busy
+if [[ -f $state/install.lock && ! -L $state/install.lock ]]; then
+  # Released again before the start: the controller records its status under it.
+  exec 6<"$state/install.lock"
+  flock -n 6 || report busy
+  exec 6<&-
+fi
+# An interrupted activation is restored by provisioning, never by a plain restart.
+[[ ! -e $state/install-transaction.json ]] || report recovery_required
+# Direct manager queries use /run/systemd/private; the full bus is not mounted here.
+property() { timeout --kill-after=1s 5s systemctl show --property="$1" --value "$2" 2>/dev/null; }
+loaded=$(property LoadState "$service") || die 'service manager is unavailable'
+[[ $loaded = loaded ]] || report unmanaged
+active=$(property ActiveState "$service") || die 'controller state is unavailable'
+case $active in
+  active) report active ;;
+  # systemd is already restarting it, or still stopping it.
+  activating | deactivating | reloading) report busy ;;
+  failed) ;;
+  inactive)
+    # Only a failed prerequisite explains an inactive unit; otherwise someone stopped it.
+    [[ $(property ActiveState "$bootstrap") = failed ]] || report stopped ;;
+  *) die 'controller state is unavailable' ;;
+esac
+timeout --kill-after=1s 10s systemctl reset-failed "$bootstrap" "$service" >/dev/null 2>&1 || true
+if timeout --kill-after=1s 75s systemctl start "$service" >/dev/null 2>&1 &&
+  [[ $(property ActiveState "$service") = active ]]; then
+  report started
+fi
+report start_failed

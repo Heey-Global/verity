@@ -68,11 +68,9 @@ export function SandboxUpdateMenu({
         title: rebuild ? 'Start a fresh build?' : 'Pause sandbox?',
         destructive: true,
         message:
-          (current.phase === 'switching'
-            ? 'The switch will finish first. '
-            : current.phase === 'queued'
-              ? 'You’ll lose your place in the update queue. '
-              : 'The current build will stop. ') +
+          (current.phase === 'queued'
+            ? 'You’ll lose your place in the update queue. '
+            : 'The current build will stop. ') +
           (names ? 'Affected activity: ' + names + '. ' : '') +
           (rebuild
             ? 'Running turns will stop. A new build will join the queue without using the cache. Previews may briefly go offline.'
@@ -86,6 +84,7 @@ export function SandboxUpdateMenu({
                 forceRebuild: true,
                 confirmWarnings: true,
                 interruptServices: true,
+                waitForActivity: true,
                 cancelTurns: current.blockers.includes('turn'),
                 ...(current.confirmation ? { confirmation: current.confirmation } : {}),
               })
@@ -124,7 +123,7 @@ export function SandboxUpdateMenu({
                   <SectionHeader title="Sandbox controls" flush />
                   <Text variant="bodySmall" tone="muted">
                     {flow.phase === 'switching'
-                      ? 'Changes take effect when the switch finishes.'
+                      ? 'Pause and Rebuild are available again after the switch.'
                       : 'Pause or Rebuild replaces this update after you confirm.'}{' '}
                     Repair is available when the update finishes.
                   </Text>
@@ -133,6 +132,7 @@ export function SandboxUpdateMenu({
                       <Button
                         label="Pause"
                         size="small"
+                        disabled={flow.phase === 'switching'}
                         variant="secondary"
                         onPress={() => void choose(false)}
                       />
@@ -150,6 +150,7 @@ export function SandboxUpdateMenu({
                       <Button
                         label="Rebuild"
                         size="small"
+                        disabled={flow.phase === 'switching'}
                         variant="secondary"
                         onPress={() => void choose(true)}
                       />

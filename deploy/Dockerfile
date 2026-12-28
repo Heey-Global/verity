@@ -295,7 +295,8 @@ COPY deploy /opt/verity-install/deploy
 COPY --from=egress-assets /egress-release /opt/verity-install/egress-release
 COPY scripts/project-egress-install.py scripts/project-egress-managed.py /opt/verity-install/scripts/
 LABEL org.verity.backup-provisioning="1"
-RUN jq --version && systemctl --version && bash -n /opt/verity-install/deploy/host/verity-backup-provision
+RUN jq --version && systemctl --version && bash -n /opt/verity-install/deploy/host/verity-backup-provision \
+    && bash -n /opt/verity-install/deploy/host/verity-egress-recover
 RUN chmod 0755 /usr/local/bin/verity-transcribe-meeting
 
 # The official devcontainer CLI (ADR 0003 R3.1): when a project repo carries a
@@ -485,6 +486,7 @@ LABEL org.verity.host-runtimes="{\"release\":\"release-20261224.0\",\"sha512\":{
 LABEL org.verity.host-runtime-service="{\"revision\":1,\"renewalProtocol\":1,\"features\":[\"binary\",\"archive\"]}"
 LABEL org.verity.project-egress-provisioning="1"
 LABEL org.verity.project-egress-deployment="1"
+LABEL org.verity.project-egress-verification="1"
 LABEL org.verity.devcontainer-builder="2"
 LABEL org.verity.build-admission="1"
 LABEL org.verity.recovery="1"

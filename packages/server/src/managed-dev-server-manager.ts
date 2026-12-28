@@ -2,6 +2,7 @@ import type { ManagedServerProviderSnapshot } from '@verity/events';
 import {
   managedExitDetail,
   managedSiblingEnvironment,
+  refreshLiveness,
   stopOrphanManagedProcesses,
   stopManagedServerUnlessGone,
   stopPreviousManagedRun,
@@ -32,7 +33,11 @@ import {
   type ManagedApprovalScope,
 } from './managed-dev-server-approval-scope.js';
 export { ManagedDevServerError };
-import type { ManagedInstanceView, ManagedServerView } from './managed-dev-server-views.js';
+import {
+  ranApproved,
+  type ManagedInstanceView,
+  type ManagedServerView,
+} from './managed-dev-server-views.js';
 export type { ManagedInstanceView, ManagedServerView } from './managed-dev-server-views.js';
 import { PreviewNetworkProtectionError } from './preview-network-policy.js';
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
@@ -139,6 +144,9 @@ export class ManagedDevServerManager {
       ids,
     );
   }
+
+  /** Looks now at servers whose last check is late, instead of at the next pass. */
+  refreshLiveness = (id: string) => refreshLiveness(this.liveness, this.servers, this, id);
 
   hasUnverifiedServers(projectId: string): boolean {
     return this.liveness.unverified(projectId);
@@ -346,7 +354,7 @@ export class ManagedDevServerManager {
     entry: ManagedDevServerRecord,
     instance: ManagedDevServerInstanceRecord,
   ): ManagedInstanceView {
-    const approved = this.ranApproved(entry, instance);
+    const approved = ranApproved(entry, instance);
     const url = instance.state === 'running' && approved ? this.urlFor(instance) : null;
     return {
       id: instance.id,
@@ -369,15 +377,6 @@ export class ManagedDevServerManager {
           !managedDevServerBindingsEqual(instance.lastRunSecretBindings, entry.secretBindings)),
       startedAt: instance.startedAt?.toISOString() ?? null,
     };
-  }
-
-  private ranApproved(entry: ManagedDevServerRecord, instance: ManagedDevServerInstanceRecord) {
-    return (
-      entry.approved &&
-      instance.lastRunCommand === entry.command &&
-      instance.lastRunWorkdir === entry.workdir &&
-      managedDevServerBindingsEqual(instance.lastRunSecretBindings, entry.secretBindings)
-    );
   }
 
   async add(
@@ -626,7 +625,7 @@ export class ManagedDevServerManager {
               503,
             );
           }
-          if (!authority || !this.ranApproved(entry, instance)) {
+          if (!authority || !ranApproved(entry, instance)) {
             assertOwnApproval(entry, 'operator', person);
             await this.authorizeRequestedSecrets(project.id, entry.secretBindings, () =>
               Promise.resolve(person),
@@ -991,7 +990,7 @@ export class ManagedDevServerManager {
     if (
       status.alive &&
       (instance.state === 'running' || instance.state === 'starting') &&
-      (by !== 'operator' || this.ranApproved(entry, instance)) &&
+      (by !== 'operator' || ranApproved(entry, instance)) &&
       sameProvider &&
       instance.detail !== WAKING_DETAIL &&
       !(await this.options.placeholderRestartDue?.(instance, target))

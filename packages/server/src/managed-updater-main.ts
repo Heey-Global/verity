@@ -4,6 +4,12 @@ import { offeredPostgresUpgrade } from './self-update/postgres-major-upgrade.js'
 import { reconcileInstalledProjectEgressHost } from './self-update/project-egress-provisioning.js';
 import { reassessProjectEgressPackageDrift } from './self-update/project-egress-drift.js';
 import {
+  newProjectEgressRecoveryState,
+  PROJECT_EGRESS_RECOVERY_CHECK_MS,
+  recoverProjectEgressController,
+  type ProjectEgressRecoveryOutcome,
+} from './self-update/project-egress-recovery.js';
+import {
   freeBytesBesideVolume,
   recoverStoppedControlPlanePostgres,
   type PostgresRecoveryOutcome,
@@ -233,6 +239,33 @@ export async function startManagedUpdaterMain(): Promise<void> {
         egressDriftPending = false;
       });
   };
+  // A controller that stayed down after systemd's own restarts keeps every protected
+  // Sandbox from starting until someone starts it.
+  const egressRecovery = newProjectEgressRecoveryState();
+  let lastEgressRecovery: ProjectEgressRecoveryOutcome | undefined;
+  let egressRecoveryPending = false;
+  const egressRecoveryWatch = setInterval(() => {
+    if (stopping || egressRecoveryPending) return;
+    egressRecoveryPending = true;
+    void runner
+      .enqueueExclusive(async () => {
+        const outcome = await recoverProjectEgressController({
+          managedRoot: MANAGED_DEPLOYMENT_ROOT,
+          docker,
+          state: egressRecovery,
+        });
+        if (outcome !== lastEgressRecovery && !['not-managed', 'serving'].includes(outcome))
+          console.warn(`[self-update] Network protection service recovery: ${outcome}`);
+        lastEgressRecovery = outcome;
+      })
+      .catch(() => {
+        console.error('Network protection service recovery could not run');
+      })
+      .finally(() => {
+        egressRecoveryPending = false;
+      });
+  }, PROJECT_EGRESS_RECOVERY_CHECK_MS);
+  egressRecoveryWatch.unref?.();
   // Open the control boundary first: the repair uses the normal standby and
   // quiesce exchange. It never recreates a live Server outside that lifecycle.
   const prepareBackup = legacyBackupScheduler({ managedRoot: MANAGED_DEPLOYMENT_ROOT, docker });
@@ -293,6 +326,7 @@ export async function startManagedUpdaterMain(): Promise<void> {
     clearTimeout(afterSocket);
     clearInterval(cleanupWatch);
     clearInterval(egressDriftWatch);
+    clearInterval(egressRecoveryWatch);
     if (matrixRetry !== undefined) clearTimeout(matrixRetry);
     await updater.close();
     // Every step is journalled before it runs, so being killed here is safe —

@@ -1,4 +1,5 @@
 import {
+  awaitProjectEgressReady,
   ProjectEgressHealthError,
   projectEgressFailure,
   type ProjectEgressHealth,
@@ -232,6 +233,10 @@ export class ProjectEgressLifecycle {
     } catch (error) {
       return projectEgressFailure(error);
     }
+  }
+  /** Call before stopping, retiring or replacing anything the host must then restart. */
+  awaitReady(): Promise<void> {
+    return awaitProjectEgressReady(() => this.health());
   }
   async requiresFreshWakeGeneration(projectId: string): Promise<boolean> {
     const reply = await this.command({ operation: 'current', projectId });

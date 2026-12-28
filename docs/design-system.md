@@ -178,6 +178,9 @@ Disabled is always 40 % opacity; pressed is always a slight darkening.
   followed by one row per problem, a pending update and the sandbox's actions as
   equal-width buttons. A problem is one row that opens a sheet with its figures; the
   server's message sits there under a "Technical details" disclosure, never on the page.
+  One problem replaces the hero: when the server's firewall kept the sandbox from
+  starting, the card says so, its one row leads to the firewall's settings and its one
+  action tries again, because nothing on this page can repair it.
 - **Row anatomy** (minimum height 52):
   - **Leading (optional):** icon tile 32 (radius 10, icon 16) or a status dot. In a row that can be
     tapped the tile is a 14 % `action` fill with the icon in `action`; otherwise a 6 % neutral

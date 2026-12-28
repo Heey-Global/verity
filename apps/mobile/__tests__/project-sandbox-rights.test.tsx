@@ -15,6 +15,7 @@ import ProjectSandboxScreen from '../app/project/[id]/settings/sandbox';
 import { healthWithRebuild, makeClient, makeDetail } from './support/projectHarness';
 import {
   mockCreateVerityClient,
+  mockPush,
   resetSettingsHarness,
   setSearchParams,
 } from './support/settingsHarness';
@@ -139,7 +140,7 @@ it.each([
   expect(screen.queryAllByLabelText(label('Sandbox'))).toHaveLength(shown ? 1 : 0);
 });
 
-it('offers Pause and Rebuild during a switch without suggesting a repair', async () => {
+it('locks Pause and Rebuild during a switch, says why, and suggests no repair', async () => {
   const detail = project('failed', {
     ...member({ manage: true, creator: true }),
     isAdministrator: true,
@@ -155,8 +156,9 @@ it('offers Pause and Rebuild during a switch without suggesting a repair', async
     confirmation: 'snapshot',
   };
   await renderSandbox(detail);
-  expect(await screen.findByLabelText(label('Pause project'))).toBeEnabled();
-  expect(await screen.findByLabelText(label('Rebuild project image'))).toBeEnabled();
+  expect(await screen.findByLabelText(label('Pause project'))).toBeDisabled();
+  expect(await screen.findByLabelText(label('Rebuild project image'))).toBeDisabled();
+  expect(screen.getByText(/available again after the switch/)).toBeOnTheScreen();
   expect(screen.queryByLabelText(label('Repair project'))).toBeNull();
   expect(screen.queryByText(/Start failed/)).toBeNull();
 });
@@ -222,4 +224,98 @@ it('retries a protected wake from its notice and clears it after success', async
   expect(wakeProject).toHaveBeenCalledWith(detail.project.id);
   expect(await screen.findByLabelText(/^Running(,|$)/)).toBeOnTheScreen();
   expect(screen.queryByText('Network protection unavailable')).toBeNull();
+});
+
+describe('an update that waits', () => {
+  const waiting = (
+    lifecycle: Partial<NonNullable<ProjectDetail['project']['sandboxUpdate']>['lifecycle']>,
+  ) => {
+    const detail = project('active', {
+      ...member({ manage: true, creator: true }),
+      isAdministrator: true,
+    });
+    detail.project.sandboxUpdate!.lifecycle = {
+      phase: 'waiting',
+      attemptId: 'attempt',
+      revision: 2,
+      phaseSince: Date.now(),
+      targetVersion: '2.0.0',
+      blockers: ['dev_server'],
+      attention: { required: false },
+      confirmation: 'snapshot',
+      ...lifecycle,
+    };
+    return detail;
+  };
+
+  it('names the dev servers and confirms their restart before it updates', async () => {
+    await renderSandbox(
+      waiting({
+        schedule: 'tonight',
+        primaryAction: 'stop',
+        activity: [
+          { kind: 'dev_server', name: 'Website', previews: ['local', 'public'] },
+          { kind: 'dev_server', name: 'API', needsApproval: true },
+        ],
+      }),
+    );
+    expect(await screen.findByText('Waiting for “Website” and “API”')).toBeOnTheScreen();
+    expect(screen.getByText('Dev server · Local and public preview')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText(label('Update project sandbox')));
+    expect(await screen.findByText('Update now and restart dev servers?')).toBeOnTheScreen();
+    expect(screen.getByText(/“API” uses protected secrets/)).toBeOnTheScreen();
+  });
+
+  it('retries a rebuild as a rebuild, never as a cached update', async () => {
+    await renderSandbox(
+      waiting({
+        blockers: ['unknown'],
+        request: 'rebuild',
+        check: { state: 'timed_out', since: 0 },
+        primaryAction: 'retry',
+      }),
+    );
+    expect(await screen.findByText(/did not start the rebuild/)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText(label('Update project sandbox')));
+    expect(await screen.findByText('Rebuild image?')).toBeOnTheScreen();
+  });
+
+  it('shows a running activity check as a wait with nothing to press', async () => {
+    await renderSandbox(
+      waiting({ blockers: ['unknown'], check: { state: 'checking', since: Date.now() } }),
+    );
+    expect(await screen.findByText('Waiting for activity check…')).toBeOnTheScreen();
+    expect(screen.getByLabelText(label('Update project sandbox'))).toBeDisabled();
+    expect(screen.queryByText(/Action failed/)).toBeNull();
+  });
+});
+
+const FIREWALL_DOWN = [
+  'docker start failed: Host control start failed (service_unreachable); execution outcome may be unknown',
+  'Network protection service is unreachable. Try again once it responds. (socket_missing)',
+];
+const failedByFirewall = (error: string, administrator: boolean) => {
+  const detail = project('failed', {
+    ...member({ manage: true }),
+    isAdministrator: administrator,
+  });
+  return { ...detail, project: { ...detail.project, provisionError: error } };
+};
+
+it.each(FIREWALL_DOWN)('names the firewall and offers one retry: %s', async (error) => {
+  await renderSandbox(failedByFirewall(error, true));
+  expect(await screen.findByText('Sandbox couldn’t start')).toBeOnTheScreen();
+  expect(screen.getByText('Unreachable')).toBeOnTheScreen();
+  expect(screen.getByLabelText(label('Try again'))).toBeOnTheScreen();
+  expect(screen.queryByText('Protected')).toBeNull();
+  expect(screen.queryByLabelText(label('Rebuild project image'))).toBeNull();
+  expect(screen.queryByText(/Host control|socket_missing/)).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Firewall, Unreachable'));
+  expect(mockPush).toHaveBeenCalledWith('/settings/network-protection');
+});
+
+it('does not send a member to server settings they cannot open', async () => {
+  await renderSandbox(failedByFirewall(FIREWALL_DOWN[1]!, false));
+  await fireEvent.press(await screen.findByText('Firewall'));
+  expect(mockPush).not.toHaveBeenCalled();
 });

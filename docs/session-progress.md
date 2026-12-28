@@ -33,7 +33,8 @@ status line keeps its icon neutral unless something failed.
 
 At most one phase is in progress at a time: the one the status line names. When
 another runs beside it, such as CI on a head that a new review is about to replace,
-its segment stays gray and its details still say *Running*.
+its segment is a faint magenta and the status line adds it ("Reviewing · round 1 of 3 ·
+#3583 CI running"). A running phase is never gray.
 
 The lane follows one branch: the one under review while a review runs, waits or
 failed, else the one checked out in the session's worktree. It shows the pull request
@@ -45,7 +46,9 @@ one, so a merge stays visible through its release. Starting or ending a turn doe
 the lane shows. While the agent works through a task list on the pull request of
 its branch again, for example after CI failed, the lane returns to Code, keeps the
 previous round's CI result faint, and withholds that pull request's Merge and Fix;
-when the turn ends, both are offered again.
+when the turn ends, both are offered again. The same holds without a task list while
+the newest review is of a commit that will replace the pull request's head: a failed CI
+of the old head is drawn faint, not red beside the running review.
 
 The status line above the lane names the current step ("Adding filters ·
 Task 2 of 3", "CI running · #3583 · 26/41", "Merge conflict · #3584 · main").

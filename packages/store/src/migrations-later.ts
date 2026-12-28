@@ -1,3 +1,4 @@
+import { pendingSandboxUpdatesMigration } from './pending-sandbox-updates.js';
 import { capacityLeasesMigration } from './capacity-leases-migration.js';
 import { secretDestinationsMigration } from './secret-destinations-migration.js';
 import { projectCheckoutReplacementMigration } from './project-checkout-replacement-migration.js';
@@ -1053,9 +1054,11 @@ migrations['0285_checkout_alerts'] = {
   },
 };
 
+migrations['0286_pending_sandbox_updates'] = pendingSandboxUpdatesMigration;
+
 // The report and the mode live in one row: a pass must not judge by a mode that
 // was switched off while it was running.
-migrations['0286_checkout_cleanup'] = {
+migrations['0287_checkout_cleanup'] = {
   async up(db: Kysely<unknown>) {
     await sql`create table checkout_cleanup (
  id text primary key check (id = 'global'),

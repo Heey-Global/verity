@@ -8,7 +8,10 @@ import type { ContainerCommandRunner } from './devcontainer-lifecycle.js';
 import { DockerError, type ContainerInspect, type ContainerSpec } from './docker.js';
 import { CONTAINER_GENERATION_LABEL, PROJECT_ID_LABEL } from './project-relay-migration.js';
 import { sandboxSleepCompatibilityFingerprint } from './sandbox-wake-contract.js';
-import { ProjectEgressHealthError } from './project-egress-health.js';
+import {
+  ProjectEgressHealthError,
+  ProjectEgressUnavailableError,
+} from './project-egress-health.js';
 import { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
 import type { DevcontainerBuildSpawner, ProjectRelayControl } from './provisioner.js';
 import { createProvisioner, defaultProjectRelay, fakeDocker } from './provisioner.test-helper.js';
@@ -168,6 +171,7 @@ function provisionerFor(options: {
   docker: ReturnType<typeof statefulDocker>;
   relay: ProjectRelayControl;
   postCreateFails?: boolean;
+  protection?: () => Promise<void>;
 }) {
   const command = vi.fn<ContainerCommandRunner>(async ({ command: cmd }) => {
     if (options.postCreateFails === true && cmd.includes('verify-baked-runners'))
@@ -176,14 +180,23 @@ function provisionerFor(options: {
       });
     return { stdout: '', stderr: '' };
   });
+  const { protection } = options;
+  const build = vi.fn<DevcontainerBuildSpawner>(async () => ({ stdout: '', stderr: '' }));
   const provisioner = createProvisioner({
+    ...(protection
+      ? {
+          projectEgress: { awaitReady: protection } as unknown as ProjectEgressLifecycle,
+          projectEgressEnabled: async () => true,
+          protectedDevcontainerBuild: build,
+        }
+      : {}),
     store: ctx.store,
     db: ctx.db,
     docker: options.docker.client,
     projectTokenMint: async () => 'tok',
     defaultImageRef: 'ghcr.io/heey-global/dev-base:default',
     hostCloneRoot: cloneRoot(),
-    devcontainerBuild: vi.fn<DevcontainerBuildSpawner>(async () => ({ stdout: '', stderr: '' })),
+    devcontainerBuild: build,
     dockerHostForBuild: 'unix:///var/run/docker.sock',
     devcontainerFeature: toolkitFeature,
     containerCommand: command,
@@ -436,12 +449,15 @@ describe('a replacement that fails after egress protection was turned on', () =>
     const relay = sleepingRelay();
     const provisioner = provisionerFor({ docker, relay: relay.control, postCreateFails: true });
     // Parking sees protection off; the restore after the failed replacement sees it on.
-    const egress = vi.spyOn(
-      provisioner as unknown as { egressFor(): Promise<unknown> },
-      'egressFor',
+    const internal = provisioner as unknown as {
+      egressFor(): Promise<unknown>;
+      projectEgressEnabled(): Promise<boolean>;
+    };
+    vi.spyOn(internal, 'egressFor').mockResolvedValue(undefined);
+    const start = vi.spyOn(relay.control, 'start');
+    vi.spyOn(internal, 'projectEgressEnabled').mockImplementation(
+      async () => start.mock.calls.length > 0,
     );
-    let calls = 0;
-    egress.mockImplementation(async () => (++calls > 3 ? {} : undefined));
 
     await expect(provisioner.recreateContainer(id, { confirmWarnings: true })).rejects.toThrow(
       /egress protection is on/,
@@ -450,6 +466,35 @@ describe('a replacement that fails after egress protection was turned on', () =>
     expect(relay.reactivate).not.toHaveBeenCalled();
     expect(docker.containers.has('previous')).toBe(false);
   });
+});
+
+describe('the network protection service does not answer', () => {
+  const unreachable = () => Promise.reject(new ProjectEgressUnavailableError('socket_missing'));
+  it.each(['before the build', 'after the build'])(
+    'leaves the running Sandbox and its relay untouched (%s)',
+    async (when) => {
+      const id = await seedActiveProject();
+      const docker = statefulDocker(id);
+      docker.seedRunning('previous', 'generation-previous');
+      const relay = sleepingRelay();
+      const stop = vi.spyOn(relay.control, 'stop');
+      const protection = vi.fn<() => Promise<void>>(unreachable);
+      if (when === 'after the build') protection.mockResolvedValueOnce(undefined);
+      const provisioner = provisionerFor({ docker, relay: relay.control, protection });
+
+      await expect(provisioner.recreateContainer(id, { confirmWarnings: true })).rejects.toThrow(
+        'Network protection service is unreachable',
+      );
+      expect(docker.containers.get('previous')).toMatchObject({
+        name: CONTAINER_NAME,
+        running: true,
+      });
+      expect(docker.containers.size).toBe(1);
+      expect(stop).not.toHaveBeenCalled();
+      expect(relay.sleep).not.toHaveBeenCalled();
+      expect(await ctx.store.getProject(id)).toMatchObject({ state: 'active' });
+    },
+  );
 });
 
 it.each([
@@ -513,6 +558,8 @@ it.each([
     });
     const egress = new ProjectEgressLifecycle(async (command) => {
       switch (command.operation) {
+        case 'health':
+          return { state: 'health', protocolVersion: 1, packetEnforcement: true };
         case 'current':
           return {
             state: 'current',

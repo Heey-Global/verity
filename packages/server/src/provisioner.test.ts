@@ -1574,9 +1574,9 @@ describe('ProvisionerImpl (#174)', () => {
           githubCapability: 'fresh-github',
         };
       };
-      const egress = new ProjectEgressLifecycle(async () => {
-        throw new Error('unexpected host command');
-      }, {});
+      const unexpected = () => Promise.reject(new Error('unexpected host command'));
+      const egress = new ProjectEgressLifecycle(unexpected, {});
+      vi.spyOn(egress, 'awaitReady').mockResolvedValue(undefined);
       vi.spyOn(egress, 'requiresFreshWakeGeneration').mockResolvedValue(
         protectedStart === 'packet',
       );

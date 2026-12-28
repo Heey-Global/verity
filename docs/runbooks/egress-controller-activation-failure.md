@@ -138,6 +138,28 @@ update renews the host runtime again, which is expected.
 Do not retry server updates through the app until a release with these
 corrections is available. Older targets repeat the failure.
 
+## The controller ends whenever a protected sandbox starts
+
+Release 4.142.1 ends the controller when the first packet admission of a new
+generation fails: it tries to revoke a fence that was never activated, treats that
+refusal as a broken registry and exits so that systemd restarts it. The start is
+reported as `Host control start failed (service_unreachable)`, the cleanup that
+follows as `Host control current failed (socket_missing)`, and health checks between
+restarts still answer `ready`. The journal shows
+`host registry requires restart { step: 'deny_transport' }`.
+
+Later releases refuse only the affected start, keep serving other projects and log
+the reason. Read it with:
+
+```sh
+journalctl -u verity-egress-host.service --no-pager -n 200 |
+  grep -A8 -E 'host control refused|requires restart'
+```
+
+`diagnostic` names the failed step in fixed terms. Restarting the unit by hand does
+not help on 4.142.1, because the next protected start ends it again. Update through
+the app instead.
+
 ## Recover
 
 Never run the installer with `--reinstall`; it deletes all data.

@@ -1,4 +1,5 @@
 import { lifecycleFor } from './sandbox-lifecycle.js';
+import { pendingSandboxUpdate } from './pending-sandbox-updates.js';
 import type { ProjectRecord } from '@verity/store';
 import type { ProjectActivityReason } from './project-idle-sleep.js';
 import type { SandboxUpdateStatus } from './sandbox-updates.js';
@@ -140,7 +141,20 @@ export function createSandboxUpdateView(deps: Pick<ServerDeps, 'provisioner'>) {
     // A regular provision reports progress but cannot be overridden as an update.
     if (live && !live.attemptId) return base;
     const saved = deps.provisioner.sandboxUpdateStates?.().get(project.id);
-    return { ...base, lifecycle: lifecycleFor(deps.provisioner, project.id, base, live, saved) };
+    const pending = pendingSandboxUpdate(deps.provisioner, project, status.state === 'current');
+    return {
+      ...base,
+      // The request's own failure, so its message reaches the technical details.
+      ...(pending?.state === 'failed' && pending.error && !live
+        ? {
+            lastRepairFailure: {
+              at: new Date(pending.settledAt ?? pending.since).toISOString(),
+              message: pending.error,
+            },
+          }
+        : {}),
+      lifecycle: lifecycleFor(deps.provisioner, project.id, base, live, saved, Date.now(), pending),
+    };
   };
   return { withSelfRepair, sandboxRepairVerdicts };
 }

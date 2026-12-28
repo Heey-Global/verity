@@ -23,6 +23,8 @@ interface Generation {
   corridor: EgressDirectCorridor;
   relay: ProjectFenceRelay | undefined;
   admission: Admission;
+  /** The fence and deadline hooks were installed once, so both can be revoked. */
+  prepared: boolean;
   ready: boolean;
 }
 
@@ -58,6 +60,14 @@ export function createProjectEgressHostEnforcement(options: {
     if (!state?.ready) throw new Error('Host packet enforcement is not ready');
     return state;
   };
+  /** A generation whose first preparation failed never held authority: the hooks
+   * load closed, and the caller's own transaction already denies its bridge. There
+   * is nothing to revoke, and revoking anyway reports a broken registry. Only an
+   * unanswering deadline helper still needs a restart, since it is terminal. */
+  const discardUnprepared = async (binding: ProjectEgressNetworkBinding) => {
+    await options.deadline.clock();
+    generations.delete(key(binding));
+  };
   return {
     directAuthority: (binding) => options.directAuthority(binding),
     invalidate(binding) {
@@ -83,6 +93,7 @@ export function createProjectEgressHostEnforcement(options: {
           binding: structuredClone(b),
           corridor: structuredClone(facts.corridor),
           relay: undefined,
+          prepared: false,
           ready: false,
           admission: undefined as unknown as Admission,
         };
@@ -104,6 +115,7 @@ export function createProjectEgressHostEnforcement(options: {
       state.relay = undefined;
       try {
         await state.admission.prepare();
+        state.prepared = true;
         state.relay = structuredClone(relay);
         // Only the exact inspected pair bypasses the direct destination chain.
         await state.admission.revoke();
@@ -119,10 +131,11 @@ export function createProjectEgressHostEnforcement(options: {
         return structuredClone(state.corridor);
       } catch (error) {
         state.relay = undefined;
-        const containment = await Promise.allSettled([
-          state.admission.revoke(),
-          options.deadline.clearRelay(b),
-        ]);
+        const containment = await Promise.allSettled(
+          state.prepared
+            ? [state.admission.revoke(), options.deadline.clearRelay(b)]
+            : [discardUnprepared(binding)],
+        );
         throw new AggregateError(
           [
             error,
@@ -138,6 +151,7 @@ export function createProjectEgressHostEnforcement(options: {
       if (!state) return; // Bootstrap denial covers restored or not-yet-started endpoints.
       state.ready = false;
       state.relay = undefined;
+      if (!state.prepared) return discardUnprepared(binding);
       const results = await Promise.allSettled([
         state.admission.revoke(),
         options.deadline.clearRelay(state.binding),

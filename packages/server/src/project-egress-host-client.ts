@@ -185,8 +185,9 @@ export function createProjectEgressHostClient(options: {
                   return;
                 }
                 fail(
-                  command.operation === 'health' && reason === 'mandatory_inventory_incomplete'
-                    ? reason
+                  command.operation === 'health' &&
+                    (reason === 'mandatory_inventory_incomplete' || reason === 'relay_only')
+                    ? 'mandatory_inventory_incomplete'
                     : 'host_not_ready',
                   {
                     completed,

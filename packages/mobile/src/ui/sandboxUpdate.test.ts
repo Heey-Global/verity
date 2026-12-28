@@ -541,8 +541,41 @@ it('counts only actionable updates and suppresses a missing container during swi
   );
   expect(inboxItems({ sessions: [], projects: projects.slice(0, 6), now: 2 })).toHaveLength(0);
   expect(inboxItems({ sessions: [], projects, now: 2 })).toMatchObject([
-    { tag: 'Update', message: 'The new image couldn’t be built.' },
+    {
+      tag: 'Update',
+      message: 'The new version couldn’t be built. Your current sandbox keeps running.',
+    },
   ]);
   expect(sandboxUpdateSummary(projects[1]!.sandboxUpdate)).toContain('Deploy staging');
   expect(projectCardState(projects[4]!).note?.label).toBe('Switching');
+});
+
+it('asks on Home about a wait that needs someone, without calling it a failure', () => {
+  const project = {
+    id: 'p',
+    owner: 'test',
+    repo: 'web',
+    state: 'active',
+    provisionError: null,
+    sandboxUpdate: update({
+      lifecycle: {
+        phase: 'waiting',
+        revision: 1,
+        attemptId: 'one',
+        targetVersion: '2',
+        phaseSince: 0,
+        blockers: ['turn'],
+        attention: { required: true },
+        primaryAction: 'stop',
+      },
+    }),
+  } as ProjectRecord;
+  expect(inboxItems({ sessions: [], projects: [project], now: 2 })).toMatchObject([
+    {
+      tag: 'Update',
+      tone: 'neutral',
+      message: 'A session has kept the update waiting for more than an hour.',
+      actions: [{ label: 'View update' }],
+    },
+  ]);
 });

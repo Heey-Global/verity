@@ -1,5 +1,9 @@
 import { ProtectedRelayUnavailable } from './sandbox-relay-readiness.js';
-import { hostReference, ProjectEgressHealthError } from './project-egress-health.js';
+import {
+  hostReference,
+  ProjectEgressHealthError,
+  ProjectEgressUnavailableError,
+} from './project-egress-health.js';
 import type { ProjectActivityReason } from './project-idle-sleep.js';
 
 /** A fixed quiet window avoids another setting; use the server's local clock. */
@@ -24,6 +28,8 @@ export interface SandboxUpdateState {
   wakeFailure?: { trigger: 'sandbox_wake'; reason: 'network_protection'; reference?: string };
   attempt?: { id: string; target: string; revision: number };
   since: number;
+  /** Since when unverified activity is the only reason, whatever came before. */
+  unknownSince?: number;
   reasons: string[];
   reportedAt: number;
   recovery?: { state: 'checking' | 'ready' | 'failed'; at: number; detail: string };
@@ -86,6 +92,9 @@ export class SandboxUpdateTracker {
           canInterruptSandboxServices(ordered)
           ? previous.since
           : now,
+      ...(ordered.length > 0 && ordered.every((reason) => reason === 'unknown')
+        ? { unknownSince: previous?.unknownSince ?? now }
+        : {}),
       reasons: ordered,
       reportedAt: report ? now : previous.reportedAt,
     };
@@ -195,6 +204,7 @@ export class SandboxUpdateTracker {
     while (cause instanceof Error && !seen.has(cause)) {
       if (
         cause instanceof ProtectedRelayUnavailable ||
+        cause instanceof ProjectEgressUnavailableError ||
         (cause instanceof ProjectEgressHealthError &&
           (cause.hostReason === 'registry_restart_required' ||
             (cause.operation === 'refresh-direct' &&

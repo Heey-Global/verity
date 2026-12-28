@@ -91,6 +91,7 @@ export {
 } from './ui/projectCardState.js';
 export { projectDisplayName, projectRepoRef, projectTitle } from './ui/projectName.js';
 export {
+  networkProtectionUnreachable,
   parseStorageShortfall,
   sandboxNotice,
   sandboxNoticeSubtitle,
@@ -113,6 +114,10 @@ export {
   sandboxUpdateProgress,
   sandboxUpdateSummary,
   sandboxUpdateWaitingLabel,
+  updateActionLabel,
+  updateConfirmation,
+  updatePresentation,
+  type UpdateFlow,
 } from './ui/sandboxUpdate.js';
 export {
   agentEventDescriptor,

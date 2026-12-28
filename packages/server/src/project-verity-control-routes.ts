@@ -10,6 +10,8 @@ const recreateContainerBody = z
     overrideAttempt: z.string().optional(),
     confirmation: z.string().optional(),
     cancelTurns: z.boolean().optional(),
+    /** The caller shows a waiting update. Without it, an answer always means done or refused. */
+    waitForActivity: z.boolean().optional(),
   })
   .optional();
 
