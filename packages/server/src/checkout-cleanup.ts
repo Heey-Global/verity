@@ -393,12 +393,13 @@ export async function cleanupPass(
   const removed = { ...report.removed };
   const before = removed.count;
   const gone = new Set<string>();
-  // Once per clone and pass, and only for a checkout that could otherwise go. The
-  // recheck under the lock repeats the top level only, so sessions need not wait.
+  // Only for a checkout that could otherwise go. A report shares one search per
+  // clone; a removal gets its own, right before the lock. Under the lock only the
+  // top level is searched again, so that new sessions need not wait.
   const nested = new Map<string, Promise<PackageLink[]>>();
   const nestedLinks = (clone: string) => {
     let links = nested.get(clone);
-    if (!links) {
+    if (!links || mode === 'remove') {
       const signal = AbortSignal.any([stopped, AbortSignal.timeout(ITEM_MS)]);
       nested.set(clone, (links = packageLinks(clone, PACKAGE_DEPTH, signal)));
     }

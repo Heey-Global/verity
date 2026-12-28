@@ -709,7 +709,9 @@ A folder without Git is removed under the same age rule if it contains only
 regenerable folders and `.verity-worktree.json`.
 
 The checks run again immediately before each removal, under the same lock that
-session creation takes, and never while a backup of the project is running. A pass
+session creation takes, and never while a backup of the project is running. Only the
+search for links below the top level runs just before that lock, because it takes
+several seconds in a large clone. A pass
 runs every 30 minutes, starts no new check after one minute, and checks each kept
 checkout again after a day. Control diagnostics and the log report the mode, counts,
 sizes and reasons (`checkoutCleanup`), never paths.

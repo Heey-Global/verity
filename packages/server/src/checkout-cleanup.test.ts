@@ -436,6 +436,28 @@ it.each([
   expect(existsSync(join(path, 'apps', 'mobile', 'node_modules', 'dep'))).toBe(true);
 });
 
+it('searches for nested links again before every removal', async () => {
+  const paths = [checkout('agent-a'), checkout('agent-b')];
+  const session = checkout('agent-topic-12345678');
+  await ctx.store.reserveCheckout(session, 's', 'p');
+  mkdirSync(join(session, 'apps', 'mobile'), { recursive: true });
+  await mode('remove');
+  // The second checkout is linked to only after the first one was searched for.
+  let asked = 0;
+  const remote = host();
+  remote.published = () => {
+    // Twice for the first: once before and once under the lock.
+    if (++asked === 3) {
+      const left = paths.filter((path) => existsSync(path));
+      expect(left).toHaveLength(1);
+      symlinkSync(join(left[0]!, 'node_modules'), join(session, 'apps/mobile/node_modules'));
+    }
+    return Promise.resolve(true);
+  };
+  expect(await pass(remote)).toMatchObject({ removed: 1 });
+  expect(await keptReasons()).toEqual({ in_use: 1 });
+});
+
 it('removes a checkout whose own nested packages link to each other', async () => {
   const path = checkout('agent-a');
   mkdirSync(join(path, 'node_modules', 'dep'), { recursive: true });
