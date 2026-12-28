@@ -331,6 +331,7 @@ async function captureInRun(
           issues.source(git.path, error.original);
           break;
         }
+        await rm(old.directory, { recursive: true, force: true });
         if (size && output && space && git.copy.stagedBytes !== undefined) {
           size.recordFreeze(git.copy.stagedBytes, old.stagedBytes);
           if (size.demand(databaseBytes).stage.bytes > (output.metrics?.stagingBytes ?? 0n))
@@ -342,7 +343,6 @@ async function captureInRun(
             git.copy.check.reason,
             git.copy.check.outputTruncated,
           );
-        await rm(old.directory, { recursive: true, force: true });
       }
       if (output && git.copy.status !== 'validated')
         issues.add(git.path, git.copy.status === 'unstable' ? 'unstable' : 'invalid-git');
