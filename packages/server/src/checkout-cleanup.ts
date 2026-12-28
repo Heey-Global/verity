@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { lstat, opendir, readlink } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { lstat, opendir } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   checkoutCleanupModeSchema,
   checkoutKeepReasonSchema,
@@ -15,8 +15,13 @@ import { z } from 'zod';
 import { backupLifecycle } from './backup/lifecycle.js';
 import { cloneName, listUnowned, lockUnowned } from './checkout-diagnostics.js';
 import { inspectLeftover, isLeftover, retireLeftover } from './checkout-leftover.js';
-import { clonePath } from './checkout-paths.js';
 import { RETIRED_NAME, RETIRED_PREFIX } from './checkout-inventory.js';
+import {
+  PACKAGE_DEPTH,
+  linkedInto,
+  packageLinks,
+  type PackageLink,
+} from './checkout-package-links.js';
 import { deleteCopy, purgeRetired } from './checkout-purge.js';
 import { inspectCandidate, type Candidate, type RemoteHead } from './checkout-review.js';
 import { sampleUsage } from './session-storage-usage.js';
@@ -144,44 +149,25 @@ async function touchedAt(c: Candidate): Promise<number> {
 }
 
 /**
- * Whether another checkout, possibly of a running session, links its packages
- * into this one. Reading through such a link leaves no trace in any date.
+ * Another checkout, possibly of a running session, may link its packages into this
+ * one. Reading through such a link leaves no trace in any date. `nested` lists the
+ * links below the top level, which take long to find; it is asked last.
  */
-async function packagesInUse(c: Candidate): Promise<boolean> {
-  const sessions = join(c.root, '.verity-sessions');
-  const linked = async (directory: string) => {
-    const link = join(directory, 'node_modules');
-    const target = await readlink(link).catch((error: NodeJS.ErrnoException) => {
-      // No packages, or packages of its own.
-      if (['ENOENT', 'ENOTDIR', 'EINVAL'].includes(error.code ?? '')) return undefined;
-      throw error;
-    });
-    if (target === undefined) return false;
-    const path = clonePath(c.root, resolve(directory, target));
-    return path === c.path || path.startsWith(c.path + '/');
-  };
-  if (await linked(c.root)) return true;
-  for await (const entry of await opendir(sessions)) {
-    const directory = join(sessions, entry.name);
-    if (!entry.isDirectory() || RETIRED_NAME.test(entry.name) || directory === c.path) continue;
-    if (await linked(directory)) return true;
-  }
-  return false;
-}
-
 export async function judge(
   c: Candidate,
   remote: RemoteHead,
   signal: AbortSignal,
   now = Date.now(),
+  nested?: () => Promise<PackageLink[]>,
 ): Promise<Verdict> {
   const recent = (changedAt: number) => changedAt > now - UNCHANGED_MS;
   try {
     if (recent(await touchedAt(c))) return { reason: 'recent' };
-    if (await packagesInUse(c)) return { reason: 'in_use' };
+    if (linkedInto(await packageLinks(c.root, 0, signal), c.path)) return { reason: 'in_use' };
     if (await isLeftover(c)) {
       const changedAt = await inspectLeftover(c, signal);
       if (recent(changedAt)) return { reason: 'recent' };
+      if (nested && linkedInto(await nested(), c.path)) return { reason: 'in_use' };
       return {
         reason: null,
         evidence: String(changedAt),
@@ -197,6 +183,7 @@ export async function judge(
     if (result.group === 'local') return { reason: 'changes' };
     if (result.group !== 'pushed') return { reason: 'not_published' };
     if (recent(result.changedAt)) return { reason: 'recent' };
+    if (nested && linkedInto(await nested(), c.path)) return { reason: 'in_use' };
     return {
       reason: null,
       evidence: result.fingerprint,
@@ -406,6 +393,17 @@ export async function cleanupPass(
   const removed = { ...report.removed };
   const before = removed.count;
   const gone = new Set<string>();
+  // Once per clone and pass, and only for a checkout that could otherwise go. The
+  // recheck under the lock repeats the top level only, so sessions need not wait.
+  const nested = new Map<string, Promise<PackageLink[]>>();
+  const nestedLinks = (clone: string) => {
+    let links = nested.get(clone);
+    if (!links) {
+      const signal = AbortSignal.any([stopped, AbortSignal.timeout(ITEM_MS)]);
+      nested.set(clone, (links = packageLinks(clone, PACKAGE_DEPTH, signal)));
+    }
+    return links;
+  };
   for (const c of open) {
     if (stopped.aborted || Date.now() >= ends) break;
     const previous = items[c.id];
@@ -423,6 +421,8 @@ export async function cleanupPass(
       c,
       remote,
       AbortSignal.any([stopped, AbortSignal.timeout(ITEM_MS)]),
+      Date.now(),
+      () => nestedLinks(c.root),
     );
     const bytes = verdict.reason === 'recent' ? null : await measure(c.path);
     let reason = verdict.reason;
