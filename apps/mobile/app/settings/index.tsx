@@ -458,6 +458,13 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
               onPress={() => router.push('/settings/backup' as Href)}
             />
           ) : null}
+          {administrator ? (
+            <SettingsNavRow
+              icon="trash-2"
+              title="Leftover session files"
+              onPress={() => router.push('/settings/checkout-cleanup' as Href)}
+            />
+          ) : null}
           {approvalDeviceCount !== null ? (
             <SettingsNavRow
               icon="lock"

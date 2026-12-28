@@ -2,7 +2,7 @@ import type { MockupReviewScreen, ProjectRecord, SessionSummary, UpcomingMeeting
 import { projectNoun } from '../changeSubmissions.js';
 import { sessionAttention } from './attention.js';
 import { mockupProgress } from './mockups.js';
-import { updatePresentation } from './updatePresentation.js';
+import { updatePresentation, updateWaitsFor } from './updatePresentation.js';
 import { projectNeedsRepair } from './projectBadge.js';
 import { projectDisplayName } from './projectName.js';
 import { QA_DECISION_LABELS, qaIssueTitle, qaStopReason } from './qaRole.js';
@@ -559,16 +559,23 @@ function projectHealthItem(project: ProjectRecord): InboxItem | undefined {
     const update = project.sandboxUpdate;
     const flow = update.lifecycle;
     if (flow) {
-      const presentation = updatePresentation(flow);
+      const running = project.state === 'active';
+      const presentation = updatePresentation(flow, undefined, running);
+      // Home shows no other session next to it that "another" could refer to.
+      const waits = updateWaitsFor(flow).replace(/^another session$/u, 'a session');
       return {
         ...base,
+        // Red is for failures; an update that only waits stays neutral.
+        tone: flow.phase === 'waiting' ? ('neutral' as const) : base.tone,
         key: key('update', flow.attemptId),
         tag: isSecuritySandboxUpdate(update) ? 'Security update' : 'Update',
         context: 'Sandbox',
         message:
-          flow.phase === 'waiting'
-            ? (presentation?.title ?? 'Update waiting')
-            : (presentation?.detail ?? 'Update failed'),
+          flow.phase !== 'waiting'
+            ? (presentation?.detail ?? 'Update failed')
+            : flow.check
+              ? 'Verity could not confirm that nothing is running, so the update did not start.'
+              : `${waits.charAt(0).toUpperCase()}${waits.slice(1)} has kept the update waiting for more than an hour.`,
         actions: [
           { kind: 'open_project', projectId: project.id, label: 'View update', sandbox: true },
         ],

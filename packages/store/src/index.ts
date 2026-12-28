@@ -10,6 +10,7 @@ export {
   type CapacityLeaseKind,
   type CapacityLeaseState,
 } from './capacity-leases.js';
+export type { PendingSandboxUpdateRecord } from './pending-sandbox-updates.js';
 export { SandboxUpdateStateStore, type SandboxUpdateState } from './sandbox-update-state.js';
 export {
   ProjectEgressStore,

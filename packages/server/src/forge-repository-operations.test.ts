@@ -479,3 +479,43 @@ it('finds an older open GitHub PR beyond closed history and foreign-head pages',
     state: 'open',
   });
 });
+
+describe('GitHub commitPublished', () => {
+  const sha = 'a'.repeat(40);
+  const other = 'b'.repeat(40);
+  const host = (routes: Record<string, unknown>) =>
+    createGitHubRepositoryOperations({
+      project: { owner: 'acme', repo: 'app' },
+      token: () => Promise.resolve('token'),
+      fetch: (url: string) => {
+        const path = url.replace('https://api.github.com/repos/acme/app', '').split('?')[0]!;
+        const body = path in routes ? routes[path] : 404;
+        const status = typeof body === 'number' ? body : 200;
+        return Promise.resolve({ ok: status === 200, status, json: () => Promise.resolve(body) });
+      },
+    }).commitPublished!(sha);
+  const base = { '': { default_branch: 'main' } };
+  const diverged = { [`/compare/${sha}...main`]: { status: 'diverged' } };
+  const pulls = (merged_at: string | null, head: string) => ({
+    [`/commits/${sha}/pulls`]: [{ merged_at, head: { sha: head } }],
+  });
+
+  it('accepts the default branch and a merged pull request that contains the commit', async () => {
+    expect(await host({ ...base, [`/compare/${sha}...main`]: { status: 'ahead' } })).toBe(true);
+    expect(await host({ ...base, ...diverged, ...pulls('2026-01-01', sha) })).toBe(true);
+    const contained = { [`/compare/${sha}...${other}`]: { status: 'ahead' } };
+    expect(await host({ ...base, ...diverged, ...pulls('2026-01-01', other), ...contained })).toBe(
+      true,
+    );
+  });
+
+  it('refuses unmerged, unrelated and unknown commits, and fails when GitHub does', async () => {
+    expect(await host({ ...base, ...diverged, ...pulls(null, sha) })).toBe(false);
+    const elsewhere = { [`/compare/${sha}...${other}`]: { status: 'diverged' } };
+    expect(await host({ ...base, ...diverged, ...pulls('2026-01-01', other), ...elsewhere })).toBe(
+      false,
+    );
+    expect(await host({ ...base, [`/commits/${sha}/pulls`]: 422 })).toBe(false);
+    await expect(host({ ...base, [`/commits/${sha}/pulls`]: 500 })).rejects.toThrow('unavailable');
+  });
+});

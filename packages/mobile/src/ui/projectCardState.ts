@@ -3,6 +3,7 @@ import { isDevcontainerRootUserWarning, PROJECT_IMAGE_REBUILDING_WARNING } from 
 import type { ProjectLifecycleState, ProjectRecord, SessionSummary } from '../api.js';
 import { projectBadge, REBUILDING_PROJECT_BADGE } from './projectBadge.js';
 import { sandboxUpdateNeedsAttention } from './sandboxUpdate.js';
+import { updateTimeLeft } from './updatePresentation.js';
 import { sessionAgentMark, type SessionAgentMark } from './sessionTile.js';
 import { sessionWorkActive } from './sessionWork.js';
 
@@ -87,7 +88,13 @@ export function projectCardState(project: CardProject): ProjectCardState {
   if (phase === 'switching' || phase === 'queued' || phase === 'building')
     return {
       state: 'rebuilding',
-      note: { label: projectBadge(project).label, tone: 'muted', transient: true },
+      note: {
+        label: [projectBadge(project).label, updateTimeLeft(project.sandboxUpdate!.lifecycle!)]
+          .filter(Boolean)
+          .join(' · '),
+        tone: 'muted',
+        transient: true,
+      },
     };
   if (phase === 'failed')
     return { state: 'error', note: { label: 'Update failed', tone: 'attention' } };

@@ -1,3 +1,4 @@
+import { pendingSandboxUpdatesMigration } from './pending-sandbox-updates.js';
 import { capacityLeasesMigration } from './capacity-leases-migration.js';
 import { secretDestinationsMigration } from './secret-destinations-migration.js';
 import { projectCheckoutReplacementMigration } from './project-checkout-replacement-migration.js';
@@ -1050,5 +1051,30 @@ migrations['0285_checkout_alerts'] = {
   },
   async down(db: Kysely<unknown>) {
     await sql`drop table checkout_alerts`.execute(db);
+  },
+};
+
+migrations['0286_pending_sandbox_updates'] = pendingSandboxUpdatesMigration;
+
+// The report and the mode live in one row: a pass must not judge by a mode that
+// was switched off while it was running.
+migrations['0287_checkout_cleanup'] = {
+  async up(db: Kysely<unknown>) {
+    await sql`create table checkout_cleanup (
+ id text primary key check (id = 'global'),
+ mode text not null default 'report' check (mode in ('off','report','remove')),
+ report jsonb
+ )`.execute(db);
+    // Only copies listed here are ever deleted. Copies of approved removals are not.
+    await sql`create table checkout_copies (
+ clone text not null, copy text not null, project_id text not null,
+ kind text not null check (kind in ('checkout','leftover')),
+ created_at timestamptz not null default now(), delete_after timestamptz not null,
+ primary key (clone, copy)
+ )`.execute(db);
+  },
+  async down(db: Kysely<unknown>) {
+    await sql`drop table checkout_copies`.execute(db);
+    await sql`drop table checkout_cleanup`.execute(db);
   },
 };

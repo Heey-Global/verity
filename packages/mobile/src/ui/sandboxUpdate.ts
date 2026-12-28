@@ -1,4 +1,10 @@
 import { updatePresentation } from './updatePresentation.js';
+export {
+  updateActionLabel,
+  updateConfirmation,
+  updatePresentation,
+  type UpdateFlow,
+} from './updatePresentation.js';
 import type { SandboxUpdate } from '../api.js';
 
 /**
@@ -206,7 +212,8 @@ export function sandboxUpdateLastFailure(
 ): string | null {
   if (update?.lifecycle && update.lifecycle.phase !== 'failed') return null;
   const failure = update?.lastRepairFailure;
-  if (!failure || update.state === 'current') return null;
+  // A failed rebuild is worth its cause on an up-to-date sandbox too.
+  if (!failure || (update.state === 'current' && update.lifecycle?.phase !== 'failed')) return null;
   const at = new Date(failure.at);
   if (Number.isNaN(at.getTime())) return null;
   const when = new Intl.DateTimeFormat('en-GB', {

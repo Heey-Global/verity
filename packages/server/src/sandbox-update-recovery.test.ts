@@ -93,8 +93,20 @@ it('times out with the concrete dev server failure and offline shares', async ()
   });
   expect(f.wait).toHaveBeenCalledTimes(2);
 });
+// A late check says nothing about the server. The authorization that follows may
+// verify it, so leaving it out would report "all services recovered" without it.
+it('demands a server back whose liveness check was late at capture', async () => {
+  const f = fixture();
+  f.setVerified(false);
+  const check = await f.capture('p');
+  expect(await check()).toMatchObject({
+    state: 'failed',
+    detail: expect.stringContaining('Dev server “web” did not restart'),
+  });
+});
 it('does not demand recovery of services that were already offline', async () => {
   const f = fixture();
+  f.instance.state = 'crashed';
   f.setVerified(false);
   f.setLocal(false);
   f.setPublic(false);

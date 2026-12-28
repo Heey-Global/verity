@@ -325,6 +325,10 @@ def main():
             assert stream_before['successes'] >= 3 and stream_before['last_receipt_ns'], 'Authenticated polling positive control failed'
             before = vm.facts()
             process_before = json.loads(vm.ssh(guest + 'process-facts'))
+            if event == 'controller-kill':
+                # Only this event leaves the Server alive beside a restarted controller,
+                # and that Server reconnects the project by itself within seconds.
+                vm.ssh(guest + 'hold-reconnect')
             event_time = int(vm.ssh('date +%s%N').strip())
             if event == 'controller-kill':
                 vm.ssh('sudo systemctl kill --kill-whom=main --signal=SIGKILL verity-egress-host.service')
@@ -357,6 +361,8 @@ def main():
                 now = int(vm.ssh('date +%s%N').strip())
                 assert now - stream_after['heartbeat_ns'] < 2_000_000_000, 'Project poll stopped attempting authenticated requests'
             vm.ssh(guest + f'stop-poll {event}')
+            if event == 'controller-kill':
+                vm.ssh(guest + 'release-reconnect')
             recovery_start = time.monotonic_ns()
             try:
                 replace = event in ('docker-stop-start', 'docker-crash', 'reboot')

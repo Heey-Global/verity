@@ -1,5 +1,8 @@
-import { readAlerts } from './checkout-alerts.js';
+import { installCleanupAlerts, readAlerts } from './checkout-alerts.js';
 import { createCheckoutReview } from './checkout-diagnostics.js';
+import type { RemoteHead } from './checkout-review.js';
+import { installCheckoutCleanup, readCheckoutCleanup } from './checkout-cleanup.js';
+import type { EventStore } from '@verity/store';
 import { projectForgeProvider } from './project-forge-provider.js';
 import { checkoutDiagnostics } from './checkout-diagnostics.js';
 import { deletionDiagnostics, pendingDeletionRows } from './deletion-diagnostics.js';
@@ -91,6 +94,7 @@ export function createEmbeddedRuntimeDiagnostics(ctx: {
         maintenance: maintenanceView(),
         sessionDeletions: await deletionDiagnostics(pendingDeletionRows(db)).catch(() => null),
         cleanupAlerts: await readAlerts(db).catch(() => null),
+        checkoutCleanup: await readCheckoutCleanup(db).catch(() => null),
         checkoutOwnership: await ownership(report, dataVolume?.complete),
         dataVolume,
         worktrees: report ? sessionStorageDiagnostics(report) : null,
@@ -152,6 +156,47 @@ function createEmbeddedDockerTool(
       });
 }
 
+/** What the project's code host knows about a branch or commit; never a clone's refs. */
+function codeHost(
+  eventStore: Parameters<typeof projectForgeProvider>[0],
+  githubForge: Parameters<typeof projectForgeProvider>[1],
+): RemoteHead {
+  const operations = async (id: string) => {
+    const project = await eventStore.getProject(id);
+    if (!project || !['github', 'forgejo'].includes(project.kind ?? 'github')) return undefined;
+    const provider = await projectForgeProvider(eventStore, githubForge, project);
+    return provider?.repositoryOperations(project);
+  };
+  return Object.assign(
+    async (id: string, branch: string) => (await operations(id))?.branchHead(branch),
+    {
+      published: async (id: string, sha: string) =>
+        (await (await operations(id))?.commitPublished?.(sha)) ?? false,
+    },
+  );
+}
+
+/** Watch for checkouts without an owner, and remove the finished ones once that is switched on. */
+export function installCheckoutMaintenance(
+  app: FastifyInstance,
+  ctx: {
+    db: Parameters<typeof installCheckoutCleanup>[1];
+    config: Pick<EmbeddedServerConfig, 'hostCloneRoot'>;
+    eventStore: EventStore;
+    githubForge: Parameters<typeof projectForgeProvider>[1];
+  },
+): void {
+  const root = ctx.config.hostCloneRoot;
+  installCleanupAlerts(app, ctx.db, root);
+  installCheckoutCleanup(
+    app,
+    ctx.db,
+    root,
+    ctx.eventStore,
+    codeHost(ctx.eventStore, ctx.githubForge),
+  );
+}
+
 export function createDiagnosticBindings(
   eventStore: Parameters<typeof projectForgeProvider>[0],
   githubForge: Parameters<typeof projectForgeProvider>[1],
@@ -161,11 +206,10 @@ export function createDiagnosticBindings(
   return {
     runtimeDiagnostics: createEmbeddedRuntimeDiagnostics(ctx),
     dockerTool: createEmbeddedDockerTool(config),
-    checkoutReview: createCheckoutReview(db, config.hostCloneRoot, async (id, branch) => {
-      const project = await eventStore.getProject(id);
-      if (!project || !['github', 'forgejo'].includes(project.kind ?? 'github')) return undefined;
-      const provider = await projectForgeProvider(eventStore, githubForge, project);
-      return provider?.repositoryOperations(project).branchHead(branch);
-    }),
+    checkoutReview: createCheckoutReview(
+      db,
+      config.hostCloneRoot,
+      codeHost(eventStore, githubForge),
+    ),
   };
 }

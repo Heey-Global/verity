@@ -75,9 +75,19 @@ const defaultGitOutput: GitOutput = async (args) => {
  * a ref, or commits. Plain ref plumbing (`rev-parse`, `show-ref`, `symbolic-ref`) reads
  * no such config and writes nothing to the working tree, and is left alone.
  *
+ * The pins drop every credential helper, so they suit local commands only; a command
+ * that talks to the remote uses {@link untrustedRepoRemote}.
+ *
  * @param repoPath the repository the command runs in — the same path passed to `-C`.
  */
 function untrustedRepo(repoPath: string): string[] {
+  return [...untrustedRepoRemote(repoPath), '-c', 'credential.helper='];
+}
+
+/** {@link untrustedRepo} for a fetch. An empty `credential.helper` on argv also drops
+ *  the helper the sandbox's environment configures, and every fetch from a repository
+ *  that needs a login then fails. */
+function untrustedRepoRemote(repoPath: string): string[] {
   return [
     `--work-tree=${repoPath}`,
     '-c',
@@ -88,8 +98,6 @@ function untrustedRepo(repoPath: string): string[] {
     'merge.verifySignatures=false',
     '-c',
     'submodule.recurse=false',
-    '-c',
-    'credential.helper=',
     '-c',
     'core.sshCommand=ssh -F /dev/null',
     '-c',
@@ -894,7 +902,7 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
         await git([
           '-C',
           worktreePath,
-          ...untrustedRepo(worktreePath),
+          ...untrustedRepoRemote(worktreePath),
           'fetch',
           'origin',
           `+refs/heads/${base}:${remoteRef}`,

@@ -74,7 +74,12 @@ type Report = z.infer<typeof checkoutDiagnosticsSchema>;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16);
 const hash = (...keys: string[]) => digest(JSON.stringify(keys));
 const limit = 5000;
-function cloneName(p: { id: string; owner: string; repo: string; clone_dir: string | null }) {
+export function cloneName(p: {
+  id: string;
+  owner: string;
+  repo: string;
+  clone_dir: string | null;
+}) {
   return p.id === CONTROL_PLANE_PROJECT_ID ? p.id : (p.clone_dir ?? p.owner + '-' + p.repo);
 }
 async function snapshot(db: Kysely<Database>) {
@@ -342,6 +347,13 @@ export async function buildCheckoutReport(
       pendingRoots.set(parent, [...(pendingRoots.get(parent) ?? []), claim]);
     }
   }
+  // Only names that end in a session's own identifier. A shorter one could match
+  // a stranger's checkout, which would only be kept, but for a wrong reason.
+  const sessionPrefixes = (clone: string) =>
+    [...claims.keys()]
+      .filter((path) => dirname(path) === join(clone, '.verity-sessions'))
+      .map((path) => basename(path))
+      .filter((name) => /-[a-f0-9]{8,64}$/.test(name));
   const budget = { remaining: 1024, deadline: Date.now() + 1500, incomplete: false };
   // Always build global claims and detect shared roots. Only enumerate
   // unrelated filesystems for the installation-wide inventory.
@@ -366,6 +378,7 @@ export async function buildCheckoutReport(
       );
     }
     const projectId = digest(key);
+    const prefixes = sessionPrefixes(path);
     for (const reg of result.unmatched)
       report.unmatched.push({
         project: projectId,
@@ -374,10 +387,17 @@ export async function buildCheckoutReport(
       });
     for (const [checkout, modifiedAt] of result.paths) {
       const list = claims.get(checkout) ?? [];
-      if (basename(dirname(dirname(checkout))) === '.verity-repositories') {
+      const moduleSlot = basename(dirname(dirname(checkout))) === '.verity-repositories';
+      if (moduleSlot) {
         list.push(...(pendingRoots.get(dirname(checkout)) ?? []));
         if (!list.length && protectedRoots.has(basename(dirname(checkout))))
           list.push({ owner: 'retained', project: key });
+      }
+      // Agents put extra worktrees next to their session and prefix its name.
+      // They stay with it, and lose their owner when it is deleted.
+      if (!list.length && !moduleSlot) {
+        const owner = prefixes.find((prefix) => basename(checkout).startsWith(prefix + '-'));
+        if (owner) list.push({ owner: 'extra', project: key });
       }
       const conflict = list.length > 1 || list.some((c) => c.project !== key);
       const claim =
@@ -503,6 +523,60 @@ function settled(report: Report, project: string): boolean {
     report.claimsIncomplete === false &&
     report.projects.find((p) => p.project === digest(project))?.incomplete === false
   );
+}
+
+/**
+ * Lock a checkout that provably has no owner, for the rest of the transaction.
+ * Claims are read again under the lock: a session may have taken it meanwhile.
+ */
+export async function lockUnowned(
+  tx: Kysely<Database>,
+  root: string | undefined,
+  project: string,
+  id: string,
+): Promise<Candidate | undefined> {
+  const lookup = async () => {
+    const paths: Candidate[] = [];
+    const report = await buildCheckoutReport(
+      root,
+      await readClaims(tx),
+      undefined,
+      Date.now(),
+      null,
+      paths,
+      project,
+    );
+    const matches = paths.filter((c) => c.id === id && c.project === project);
+    return settled(report, project) && matches.length === 1 ? matches[0] : undefined;
+  };
+  const c = await lookup();
+  if (!c) return undefined;
+  const locked = await sql<{
+    locked: boolean;
+  }>`select pg_try_advisory_xact_lock(hashtext(${'session-worktree:' + c.path})) as locked`.execute(
+    tx,
+  );
+  return locked.rows[0]?.locked && (await lookup())?.path === c.path ? c : undefined;
+}
+
+/** A project's checkouts without a known owner, and those among them that provably have none. */
+export async function listUnowned(db: Kysely<Database>, root: string | undefined, project: string) {
+  const candidates: Candidate[] = [];
+  const report = await buildCheckoutReport(
+    root,
+    await snapshot(db),
+    undefined,
+    Date.now(),
+    null,
+    candidates,
+    project,
+  );
+  const complete = settled(report, project);
+  return {
+    complete,
+    unknown: report.entries.filter((e) => e.owner === 'unknown').map((e) => e.checkout),
+    candidates: complete ? candidates : [],
+  };
 }
 
 export function createCheckoutReview(
@@ -647,32 +721,8 @@ export function createCheckoutReview(
         db
           .transaction()
           .execute(async (tx) => {
-            const lookup = async () => {
-              const paths: Candidate[] = [];
-              const report = await buildCheckoutReport(
-                root,
-                await readClaims(tx),
-                undefined,
-                Date.now(),
-                null,
-                paths,
-                request.projectId,
-              );
-              const matches = paths.filter(
-                (c) => c.id === item.id && c.project === request.projectId,
-              );
-              return settled(report, request.projectId) && matches.length === 1
-                ? matches[0]
-                : undefined;
-            };
-            const c = await lookup();
+            const c = await lockUnowned(tx, root, request.projectId, item.id);
             if (!c || signal.aborted) return false;
-            const locked = await sql<{
-              locked: boolean;
-            }>`select pg_try_advisory_xact_lock(hashtext(${'session-worktree:' + c.path})) as locked`.execute(
-              tx,
-            );
-            if (!locked.rows[0]?.locked || (await lookup())?.path !== c.path) return false;
             await authorize();
             if (signal.aborted || Date.now() >= selection.expires) return false;
             const final = await inspectCandidate(c, remote, signal);

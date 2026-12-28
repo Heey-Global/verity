@@ -14,27 +14,56 @@ import {
 } from '../../components/ui';
 import { VerityMark } from '../../components/VerityMark';
 const ignore = () => undefined;
-export function Home({ failure = false, panel = false }: { failure?: boolean; panel?: boolean }) {
+interface Attention {
+  title: string;
+  detail: string;
+  action: string;
+  /** Red is for failures; an update that only waits stays neutral. */
+  intent?: 'needsSetup' | 'optional';
+}
+const failed: Attention = {
+  title: 'Sandbox update failed',
+  detail: 'The new image couldn’t be built.',
+  action: 'Retry update',
+};
+export function Home({
+  failure = false,
+  panel = false,
+  attention = failure ? failed : undefined,
+  projectStatus = failure ? 'Sandbox update failed' : 'Sandbox running',
+}: {
+  failure?: boolean;
+  panel?: boolean;
+  /** The one card a sandbox update may add to “Needs you”. */
+  attention?: Attention | undefined;
+  /** The project row's line; the only trace of a routine update on Home. */
+  projectStatus?: string;
+}) {
   const wide = useWindowDimensions().width >= 800;
-  const count = failure ? 2 : 1;
+  const count = attention ? 2 : 1;
   return (
     <View style={styles.root}>
       <View style={styles.desktop}>
         <View style={wide ? styles.sidebar : styles.root}>
           <ScrollView contentContainerStyle={styles.content}>
             <SectionHeader title={`Needs you · ${count}`} flush />
-            {failure ? (
+            {attention ? (
               <Card stacked>
                 <CardHead
-                  title="Sandbox update failed"
+                  title={attention.title}
                   subtitle="K8s"
-                  trailing={<StatusTag intent="needsSetup" label="Update" />}
+                  trailing={<StatusTag intent={attention.intent ?? 'needsSetup'} label="Update" />}
                 />
                 <Text variant="bodySmall" tone="muted">
-                  The new image couldn’t be built.
+                  {attention.detail}
                 </Text>
                 <View style={styles.actions}>
-                  <Button size="small" variant="secondary" label="Retry update" onPress={ignore} />
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    label={attention.action}
+                    onPress={ignore}
+                  />
                 </View>
               </Card>
             ) : null}
@@ -68,8 +97,11 @@ export function Home({ failure = false, panel = false }: { failure?: boolean; pa
             <Group>
               <Row
                 title="K8s"
-                subtitle={failure ? 'Sandbox update failed' : 'Sandbox running'}
-                leading={{ icon: 'lock', intent: failure ? 'needsSetup' : 'ready' }}
+                subtitle={projectStatus}
+                leading={{
+                  icon: 'lock',
+                  intent: attention ? (attention.intent ?? 'needsSetup') : 'ready',
+                }}
                 navigates
                 onPress={ignore}
               />

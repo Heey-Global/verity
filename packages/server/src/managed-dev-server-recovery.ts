@@ -1,5 +1,6 @@
 import { DockerError, type DockerClient } from './docker.js';
 import type { EventStore, ManagedDevServerInstanceRecord, ProjectRecord } from '@verity/store';
+import type { ManagedDevServerLiveness } from './managed-dev-server-liveness.js';
 import type { ManagedDevServerManagerOptions } from './managed-dev-server-manager.js';
 
 /** Recovery must probe the replacement, never reuse pre-replacement liveness. */
@@ -9,13 +10,20 @@ export async function verifyRecoveryInstances(
   ids: readonly string[],
 ): Promise<Set<string>> {
   const verified = new Set<string>();
+  // One listing answers for every server in the same container.
+  const listings = new Map<string, ReturnType<typeof options.runtime.listListeningProcesses>>();
   for (const id of ids) {
     const instance = await options.store.managedDevServers.getInstance(id);
     if (instance?.desired !== 'running' || instance.state !== 'running') continue;
     const project = await options.store.getProject(instance.projectId);
     if (!project) continue;
     const target = await inSandbox(project, instance.lastRunUserId);
-    const listeners = await options.runtime.listListeningProcesses(target, { fresh: true });
+    let listing = listings.get(target.containerName);
+    if (!listing) {
+      listing = options.runtime.listListeningProcesses(target, { fresh: true });
+      listings.set(target.containerName, listing);
+    }
+    const listeners = await listing;
     if (
       listeners.some(
         (listener) => listener.instanceId === id && listener.port === instance.sandboxPort,
@@ -24,6 +32,48 @@ export async function verifyRecoveryInstances(
       verified.add(id);
   }
   return verified;
+}
+
+const LIVENESS_REFRESH_TIMEOUT_MS = 5_000;
+const refreshes = new WeakMap<ManagedDevServerLiveness, Map<string, Promise<void>>>();
+
+/**
+ * Verify a project's late servers now. Supervision walks every project in turn,
+ * so on a busy Server a pass outlasts the short evidence lease and a perfectly
+ * healthy server reads as unverified in between. Read-only on purpose: callers
+ * hold or are about to take the project's mutation barrier, where restarting a
+ * server would wait for itself. A server that is not found stays unverified.
+ */
+export function refreshLiveness(
+  liveness: ManagedDevServerLiveness,
+  servers: Pick<EventStore['managedDevServers'], 'listInstances'>,
+  verifier: { verifyRecoveryInstances(ids: readonly string[]): Promise<ReadonlySet<string>> },
+  projectId: string,
+): Promise<void> {
+  if (!liveness.unverified(projectId)) return Promise.resolve();
+  const pending = refreshes.get(liveness) ?? new Map<string, Promise<void>>();
+  refreshes.set(liveness, pending);
+  const running = pending.get(projectId);
+  if (running) return running;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const work = (async () => {
+    const late = (await servers.listInstances({ projectId, desired: 'running' })).filter(
+      (instance) => instance.state === 'running' && !liveness.verified(instance.id),
+    );
+    const found = await verifier.verifyRecoveryInstances(late.map((instance) => instance.id));
+    for (const id of found) liveness.verify(id);
+  })().catch(() => undefined);
+  const bounded = Promise.race([
+    work,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, LIVENESS_REFRESH_TIMEOUT_MS);
+    }),
+  ]).finally(() => {
+    clearTimeout(timer);
+    pending.delete(projectId);
+  });
+  pending.set(projectId, bounded);
+  return bounded;
 }
 
 export async function stopOrphanManagedProcesses(

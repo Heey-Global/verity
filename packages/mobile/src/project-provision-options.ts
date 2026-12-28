@@ -9,6 +9,9 @@ export interface RecreateProjectContainerOptions extends ProjectProvisionOptions
   forceRebuild?: boolean;
   interruptServices?: boolean;
   cancelTurns?: boolean;
+  /** Keep the request while activity cannot be verified. Only for callers that
+   *  show the wait: the answer then does not mean the sandbox was replaced. */
+  waitForActivity?: boolean;
 }
 
 export function recreateBody(opts: RecreateProjectContainerOptions) {
@@ -19,6 +22,7 @@ export function recreateBody(opts: RecreateProjectContainerOptions) {
   if (opts.forceRebuild === true) body.forceRebuild = true;
   if (opts.interruptServices === true) body.interruptServices = true;
   if (opts.cancelTurns === true) body.cancelTurns = true;
+  if (opts.waitForActivity === true) body.waitForActivity = true;
   return body;
 }
 

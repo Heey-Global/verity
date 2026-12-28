@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import type { EventStore } from '@verity/store';
 import type { DockerClient } from './docker.js';
 import type { ProjectRelaySandboxRef } from './project-relay-lifecycle.js';
 import type { ProvisionerOptions } from './provisioner.js';
@@ -139,4 +140,26 @@ export async function rollbackProjectNetwork(
     failures.push(error);
   }
   return failures;
+}
+
+/**
+ * Remove a leftover network of a project whose sandbox is gone. The state is read
+ * before the barrier as well: a project in use has nothing to clean up, and its
+ * running dev servers must not surface as a failed cleanup on every pass.
+ */
+export async function removeUnusedProjectNetwork(
+  docker: DockerClient,
+  store: Pick<EventStore, 'getProject'>,
+  projectId: string,
+  networkId: string,
+  exclusively: (work: () => Promise<void>) => Promise<void>,
+): Promise<void> {
+  const inUse = async () => {
+    const project = await store.getProject(projectId);
+    return project !== undefined && project.state !== 'absent' && project.state !== 'failed';
+  };
+  if (await inUse()) return;
+  await exclusively(async () => {
+    if (!(await inUse())) await removeLegacyProjectNetwork(docker, projectId, networkId);
+  });
 }

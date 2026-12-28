@@ -116,11 +116,11 @@ function pinArgs(repoPath: string): string[] {
     '-c',
     'submodule.recurse=false',
     '-c',
-    'credential.helper=',
-    '-c',
     'core.sshCommand=ssh -F /dev/null',
     '-c',
     'protocol.ext.allow=never',
+    '-c',
+    'credential.helper=',
   ];
 }
 
@@ -715,7 +715,7 @@ describe('createGitBranchService', () => {
       const fetchIdx = calls.findIndex((c) => c.includes('fetch'));
       expect(calls[fetchIdx]).toEqual(
         expect.arrayContaining([
-          'credential.helper=',
+          'submodule.recurse=false',
           'core.sshCommand=ssh -F /dev/null',
           'protocol.ext.allow=never',
           'fetch',
