@@ -428,19 +428,21 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
         expect(await readFile(join(work, 'session/.git'), 'utf8')).toContain(
           join(work, '.git/worktrees/session'),
         );
-        expect(
-          await readFile(
-            join(work, '.git/verity-dependencies', identity, 'node_modules/module'),
-            'utf8',
-          ),
-        ).toBe('personal');
+        const expected = createHash('sha256').update('personal').digest('hex');
+        for (const dir of [
+          join('.git/verity-dependencies', identity, 'node_modules'),
+          unknown,
+          'verity-dependencies-preserved',
+        ]) {
+          const restoredModule = join(work, dir, 'module');
+          expect(createHash('sha256').update(await readFile(restoredModule)).digest('hex')).toBe(
+            expected,
+          );
+          expect((await stat(restoredModule)).mode & 0o777).toBe(0o444);
+        }
         expect(await readFile(join(work, retired, 'notes'), 'utf8')).toBe('recovery');
         await expect(stat(join(work, redundant))).rejects.toMatchObject({ code: 'ENOENT' });
-        for (const dir of [edited, unknown, 'verity-dependencies-preserved']) {
-          expect(await readFile(join(work, dir, 'module'), 'utf8')).toBe(
-            dir === edited ? 'modified' : 'personal',
-          );
-        }
+        expect(await readFile(join(work, edited, 'module'), 'utf8')).toBe('modified');
         expect(await readFile(join(work, 'replaced'), 'utf8')).toBe('replacement');
         expect(await readFile(join(work, '.git/index'))).toEqual(index);
         expect(await readFile(join(work, '.env'), 'utf8')).toBe('uncommitted private value');

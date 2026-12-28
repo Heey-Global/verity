@@ -279,6 +279,7 @@ async function captureInRun(
           issues.source(gitPath, error.original);
           continue;
         }
+        if (copy.stagedBytes !== undefined) size?.recordFreeze(copy.stagedBytes);
         if (copy.check)
           options.onGitCheck?.(project.id, copy.check.reason, copy.check.outputTruncated);
         if (!output)

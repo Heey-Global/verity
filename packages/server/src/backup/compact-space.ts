@@ -40,6 +40,14 @@ export class CompactEstimate {
   private largest = 0n;
   /** With a block for each file, as the private copy takes them. */
   private git = 0n;
+  private staged = 0n;
+  // A changed source or unsupported link operation can require a second copy.
+  // Never lower the original budget after a failed or partial freeze.
+  recordFreeze(bytes: bigint) {
+    this.staged += bytes;
+    if (this.staged > this.git) this.git = this.staged;
+    if (bytes > this.largestRepo) this.largestRepo = bytes;
+  }
   private packs = 0n;
   private largestRepo = 0n;
   private gitNodes = 0n;
@@ -48,7 +56,7 @@ export class CompactEstimate {
   account(path: string) {
     this.metadata += 512n + BigInt(Buffer.byteLength(path)) * 4n;
   }
-  add(entry: CaptureEntry, git = false) {
+  add(entry: CaptureEntry & { stagedFrom?: string }, git = false) {
     this.account(entry.path);
     const bytes =
       entry.kind === 'directory'
@@ -59,7 +67,8 @@ export class CompactEstimate {
     this.raw += bytes;
     if (bytes > this.largest) this.largest = bytes;
     if (git) {
-      this.git += bytes + 4096n;
+      // Every alias still has a directory entry and its own snapshot records.
+      this.git += (entry.stagedFrom ? 0n : bytes) + 4096n;
       this.packs += bytes;
       this.gitNodes++;
     }
@@ -79,6 +88,7 @@ export class CompactEstimate {
         try {
           for await (const entry of captureTree('/proc/self/fd/' + handle.fd + '/.', {
             prefix: path,
+            gitHardlinks: 'estimate',
             ...(path.endsWith('/.git')
               ? {
                   preserved: preservedCopies(handle, signal, (relative) =>
