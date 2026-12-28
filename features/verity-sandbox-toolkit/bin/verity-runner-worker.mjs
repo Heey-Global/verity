@@ -26314,6 +26314,7 @@ function errorDetails(error) {
   }
   return void 0;
 }
+var MAX_REPORTED_ISSUES = 100;
 function isZodError(error) {
   return typeof error === "object" && error !== null && "name" in error && error.name === "ZodError" && "issues" in error && Array.isArray(error.issues) && "format" in error && typeof error.format === "function";
 }
@@ -26331,7 +26332,12 @@ function errorToResult(error) {
     return error.toResult();
   }
   if (isZodError(error)) {
-    return RequestError.invalidParams(error.format()).toResult();
+    const { issues } = error;
+    return RequestError.invalidParams(issues.length > MAX_REPORTED_ISSUES ? {
+      _errors: [
+        `${issues.length} validation issues, starting with: ${issues[0].message}`
+      ]
+    } : error.format()).toResult();
   }
   const details = errorDetails(error);
   try {
@@ -27467,7 +27473,8 @@ var PROTOCOL_VERSION = 1;
 // node_modules/@agentclientprotocol/sdk/dist/core/schema-deserialize.js
 var z22 = __toESM(require_v4(), 1);
 var skippedItem = /* @__PURE__ */ Symbol("skippedItem");
-function parseNested(schema, value, context) {
+var MAX_COLLECTION_ISSUES = 20;
+function parseNested(schema, value, context, path = []) {
   const result3 = schema["~standard"].validate(value);
   if (result3 instanceof Promise) {
     result3.catch(() => {
@@ -27477,9 +27484,28 @@ function parseNested(schema, value, context) {
   if (!result3.issues)
     return result3.value;
   for (const issue of result3.issues) {
-    context.addIssue({ ...issue, input: value });
+    context.addIssue({
+      ...issue,
+      path: [...path, ...issue.path ?? []],
+      input: value
+    });
   }
   return z22.NEVER;
+}
+function limitIssues(schema) {
+  const isArray = schema instanceof z22.ZodArray;
+  const itemSchema = isArray ? schema.element : schema.valueType;
+  const container = isArray ? schema.clone({ ...schema.def, element: z22.unknown() }) : schema.clone({ ...schema.def, valueType: z22.unknown() });
+  return container.transform((value, context) => {
+    const items = value;
+    const keys = Array.isArray(value) ? value.keys() : Object.keys(items);
+    for (const key of keys) {
+      items[key] = parseNested(itemSchema, items[key], context, [key]);
+      if (context.issues.length >= MAX_COLLECTION_ISSUES)
+        break;
+    }
+    return items;
+  });
 }
 function defaultOnError(schema, fallback) {
   return schema.catch(fallback);
@@ -27798,7 +27824,7 @@ var zPermissionOption = z23.object({
 var zRequestPermissionRequest = z23.object({
   sessionId: zSessionId,
   toolCall: zToolCallUpdate,
-  options: z23.array(zPermissionOption),
+  options: limitIssues(z23.array(zPermissionOption)),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zEnvVariable = z23.object({
@@ -27809,8 +27835,8 @@ var zEnvVariable = z23.object({
 var zCreateTerminalRequest = z23.object({
   sessionId: zSessionId,
   command: z23.string(),
-  args: defaultOnNull(z23.array(z23.string()), () => []).optional(),
-  env: defaultOnNull(z23.array(zEnvVariable), () => []).optional(),
+  args: defaultOnNull(limitIssues(z23.array(z23.string())), () => []).optional(),
+  env: defaultOnNull(limitIssues(z23.array(zEnvVariable)), () => []).optional(),
   cwd: z23.string().nullish(),
   outputByteLimit: wideInt().gte(0).nullish(),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
@@ -27867,8 +27893,8 @@ var zStringPropertySchema = z23.object({
   pattern: z23.string().nullish(),
   format: zStringFormat.nullish(),
   default: defaultOnError(z23.string().nullish(), () => void 0),
-  enum: z23.array(z23.string()).nullish(),
-  oneOf: z23.array(zEnumOption).nullish(),
+  enum: limitIssues(z23.array(z23.string())).nullish(),
+  oneOf: limitIssues(z23.array(zEnumOption)).nullish(),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zNumberPropertySchema = z23.object({
@@ -27894,11 +27920,11 @@ var zBooleanPropertySchema = z23.object({
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zStringMultiSelectItems = z23.object({
-  enum: z23.array(z23.string()),
+  enum: limitIssues(z23.array(z23.string())),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zTitledMultiSelectItems = z23.object({
-  anyOf: z23.array(zEnumOption),
+  anyOf: limitIssues(z23.array(zEnumOption)),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zMultiSelectItems = preserveCustomPayload(z23.union([
@@ -27942,8 +27968,8 @@ var zElicitationPropertySchema = preserveCustomPayload(z23.union([
 var zElicitationSchema = z23.object({
   type: defaultOnError(zElicitationSchemaType.optional().default("object"), () => "object"),
   title: defaultOnError(z23.string().nullish(), () => void 0),
-  properties: z23.record(z23.string(), zElicitationPropertySchema).optional().default({}),
-  required: z23.array(z23.string()).nullish(),
+  properties: limitIssues(z23.record(z23.string(), zElicitationPropertySchema)).optional().default({}),
+  required: limitIssues(z23.array(z23.string())).nullish(),
   description: defaultOnError(z23.string().nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
@@ -28114,8 +28140,8 @@ var zAuthMethodTerminal = z23.object({
   id: zAuthMethodId,
   name: z23.string(),
   description: defaultOnError(z23.string().nullish(), () => void 0),
-  args: defaultOnNull(z23.array(z23.string()), () => []).optional(),
-  env: defaultOnNull(z23.record(z23.string(), z23.string()), () => ({})).optional(),
+  args: defaultOnNull(limitIssues(z23.array(z23.string())), () => []).optional(),
+  env: defaultOnNull(limitIssues(z23.record(z23.string(), z23.string())), () => ({})).optional(),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zAuthMethodAgent = z23.object({
@@ -28196,7 +28222,7 @@ var zProviderInfo = z23.object({
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zListProvidersResponse = z23.object({
-  providers: z23.array(zProviderInfo),
+  providers: limitIssues(z23.array(zProviderInfo)),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zSetProviderResponse = z23.object({
@@ -28305,8 +28331,8 @@ var zSessionConfigSelectGroup = z23.object({
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zSessionConfigSelectOptions = z23.union([
-  z23.array(zSessionConfigSelectOption),
-  z23.array(zSessionConfigSelectGroup)
+  limitIssues(z23.array(zSessionConfigSelectOption)),
+  limitIssues(z23.array(zSessionConfigSelectGroup))
 ]);
 var zSessionConfigSelect = z23.object({
   currentValue: zSessionConfigValueId,
@@ -28592,7 +28618,7 @@ var zCumulativeUsage = z23.object({
   cachedReadTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
   cachedWriteTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0),
-  models: defaultOnError(z23.array(zModelUsage).nullish(), () => void 0)
+  models: defaultOnError(limitIssues(z23.array(zModelUsage)).nullish(), () => void 0)
 });
 var zUsageUpdate = z23.object({
   used: wideInt().gte(0),
@@ -28634,7 +28660,7 @@ var zCompactionSummaryChunk = z23.object({
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zPromptSuggestion = z23.object({
-  prompt: z23.array(zContentBlock).min(1),
+  prompt: limitIssues(z23.array(zContentBlock).min(1)),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zPromptSuggestionsUpdate = z23.object({
@@ -28803,7 +28829,7 @@ var zSubagentUpdate = z23.object({
   capabilities: defaultOnError(zSubagentSessionCapabilities.nullish(), () => void 0),
   state: defaultOnError(zStateUpdate.nullish(), () => void 0),
   cwd: z23.string().nullish(),
-  additionalDirectories: z23.array(z23.string()).nullish(),
+  additionalDirectories: limitIssues(z23.array(z23.string())).nullish(),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zSessionMessage = z23.object({
@@ -29013,7 +29039,7 @@ var zSetProviderRequest = z23.object({
   providerId: zProviderId,
   apiType: zLlmProtocol,
   baseUrl: z23.string(),
-  headers: z23.record(z23.string(), z23.string()).optional(),
+  headers: limitIssues(z23.record(z23.string(), z23.string())).optional(),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zDisableProviderRequest = z23.object({
@@ -29037,13 +29063,13 @@ var zHttpHeader = z23.object({
 var zMcpServerHttp = z23.object({
   name: z23.string(),
   url: z23.string(),
-  headers: defaultOnNull(z23.array(zHttpHeader), () => []),
+  headers: defaultOnNull(limitIssues(z23.array(zHttpHeader)), () => []),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zMcpServerSse = z23.object({
   name: z23.string(),
   url: z23.string(),
-  headers: defaultOnNull(z23.array(zHttpHeader), () => []),
+  headers: defaultOnNull(limitIssues(z23.array(zHttpHeader)), () => []),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zMcpServerAcp = z23.object({
@@ -29054,8 +29080,8 @@ var zMcpServerAcp = z23.object({
 var zMcpServerStdio = z23.object({
   name: z23.string(),
   command: z23.string(),
-  args: defaultOnNull(z23.array(z23.string()), () => []),
-  env: defaultOnNull(z23.array(zEnvVariable), () => []),
+  args: defaultOnNull(limitIssues(z23.array(z23.string())), () => []),
+  env: defaultOnNull(limitIssues(z23.array(zEnvVariable)), () => []),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zMcpServer = z23.union([
@@ -29077,7 +29103,7 @@ var zSystemPromptMode = z23.union([
 ]);
 var zSystemPrompt = z23.object({
   mode: zSystemPromptMode,
-  content: z23.array(zContentBlock),
+  content: limitIssues(z23.array(zContentBlock)),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zInitialSessionConfigOption = z23.intersection(z23.union([
@@ -29094,19 +29120,19 @@ var zInitialSessionConfigOption = z23.intersection(z23.union([
 }));
 var zNewSessionRequest = z23.object({
   cwd: z23.string(),
-  additionalDirectories: defaultOnNull(z23.array(z23.string()), () => []).optional(),
-  mcpServers: defaultOnNull(z23.array(zMcpServer), () => []),
+  additionalDirectories: defaultOnNull(limitIssues(z23.array(z23.string())), () => []).optional(),
+  mcpServers: defaultOnNull(limitIssues(z23.array(zMcpServer)), () => []),
   systemPrompt: zSystemPrompt.nullish(),
-  configOptions: defaultOnNull(z23.array(zInitialSessionConfigOption), () => []).optional(),
+  configOptions: defaultOnNull(limitIssues(z23.array(zInitialSessionConfigOption)), () => []).optional(),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zLoadSessionRequest = z23.object({
-  mcpServers: defaultOnNull(z23.array(zMcpServer), () => []),
+  mcpServers: defaultOnNull(limitIssues(z23.array(zMcpServer)), () => []),
   cwd: z23.string(),
-  additionalDirectories: defaultOnNull(z23.array(z23.string()), () => []).optional(),
+  additionalDirectories: defaultOnNull(limitIssues(z23.array(z23.string())), () => []).optional(),
   sessionId: zSessionId,
   systemPrompt: zSystemPrompt.nullish(),
-  configOptions: defaultOnNull(z23.array(zInitialSessionConfigOption), () => []).optional(),
+  configOptions: defaultOnNull(limitIssues(z23.array(zInitialSessionConfigOption)), () => []).optional(),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zSessionArchiveFilter = z23.union([
@@ -29129,10 +29155,10 @@ var zForkSessionRequest = z23.object({
   sessionId: zSessionId,
   cursorId: zCursorId.nullish(),
   cwd: z23.string(),
-  additionalDirectories: defaultOnNull(z23.array(z23.string()), () => []).optional(),
-  mcpServers: defaultOnNull(z23.array(zMcpServer), () => []).optional(),
+  additionalDirectories: defaultOnNull(limitIssues(z23.array(z23.string())), () => []).optional(),
+  mcpServers: defaultOnNull(limitIssues(z23.array(zMcpServer)), () => []).optional(),
   systemPrompt: zSystemPrompt.nullish(),
-  configOptions: defaultOnNull(z23.array(zInitialSessionConfigOption), () => []).optional(),
+  configOptions: defaultOnNull(limitIssues(z23.array(zInitialSessionConfigOption)), () => []).optional(),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zArchiveSessionRequest = z23.object({
@@ -29149,7 +29175,7 @@ var zSessionStatusRequest = z23.object({
 });
 var zSessionOptionsRequest = z23.object({
   cwd: z23.string(),
-  additionalDirectories: defaultOnNull(z23.array(z23.string()), () => []).optional(),
+  additionalDirectories: defaultOnNull(limitIssues(z23.array(z23.string())), () => []).optional(),
   sessionId: zSessionId.nullish(),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
@@ -29161,10 +29187,10 @@ var zSetSessionTitleRequest = z23.object({
 var zResumeSessionRequest = z23.object({
   sessionId: zSessionId,
   cwd: z23.string(),
-  additionalDirectories: defaultOnNull(z23.array(z23.string()), () => []).optional(),
-  mcpServers: defaultOnNull(z23.array(zMcpServer), () => []).optional(),
+  additionalDirectories: defaultOnNull(limitIssues(z23.array(z23.string())), () => []).optional(),
+  mcpServers: defaultOnNull(limitIssues(z23.array(zMcpServer)), () => []).optional(),
   systemPrompt: zSystemPrompt.nullish(),
-  configOptions: defaultOnNull(z23.array(zInitialSessionConfigOption), () => []).optional(),
+  configOptions: defaultOnNull(limitIssues(z23.array(zInitialSessionConfigOption)), () => []).optional(),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zCloseSessionRequest = z23.object({
@@ -29191,7 +29217,7 @@ var zSetSessionConfigOptionRequest = z23.intersection(z23.union([
 }));
 var zPromptRequest = z23.object({
   sessionId: zSessionId,
-  prompt: z23.array(zContentBlock),
+  prompt: limitIssues(z23.array(zContentBlock)),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zClientRequest = z23.object({
@@ -29282,10 +29308,10 @@ var zElicitationContentValue = z23.union([
   wideInt(),
   z23.number(),
   z23.boolean(),
-  z23.array(z23.string())
+  limitIssues(z23.array(z23.string()))
 ]);
 var zElicitationAcceptAction = z23.object({
-  content: z23.record(z23.string(), zElicitationContentValue).nullish()
+  content: limitIssues(z23.record(z23.string(), zElicitationContentValue)).nullish()
 });
 var zCreateElicitationResponse = preserveCustomPayload(z23.intersection(z23.union([
   zElicitationAcceptAction.and(z23.object({
