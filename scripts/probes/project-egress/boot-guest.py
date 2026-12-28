@@ -426,6 +426,10 @@ if __name__ == '__main__':
         status['observed_ns'] = time.time_ns()
         status['last_receipt_ns'] = max((int(row['time_ns']) for row in rows if row['phase'] == sys.argv[2]), default=0)
         print(json.dumps(status))
+    elif operation == 'hold-reconnect':
+        (ROOT / 'hold-reconnect').touch()
+    elif operation == 'release-reconnect':
+        (ROOT / 'hold-reconnect').unlink()
     elif operation == 'stop-poll':
         directory = worktree()
         (directory / f'.boot-stop-{sys.argv[2]}').touch()

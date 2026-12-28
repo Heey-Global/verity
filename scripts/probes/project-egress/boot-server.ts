@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { EventStore } from '../../../packages/store/src/store.js';
 import { createPostgresDb, migrateToLatest } from '../../../packages/store/src/db.js';
 import { migrationProvider } from '../../../packages/store/src/migrations.js';
+import { existsSync } from 'node:fs';
 import { readFile, appendFile } from 'node:fs/promises';
 import {
   buildEmbeddedServer,
@@ -12,6 +13,7 @@ import { createDockerClient } from '../../../packages/server/src/docker.js';
 import { createProjectEgressHostClient } from '../../../packages/server/src/project-egress-host-client.js';
 import { ProjectEgressLifecycle } from '../../../packages/server/src/project-egress-lifecycle.js';
 import { startAgentGatewayRuntime } from '../../../packages/vault/src/agent-gateway-runtime.js';
+import { holdReconnect } from './boot-reconnect-hold.js';
 
 assert.equal(process.env.PROJECT_EGRESS_DISPOSABLE, 'yes');
 const root = '/var/lib/verity-egress-fixture';
@@ -94,7 +96,10 @@ if (process.argv[2] === 'gateway') {
     hostCloneRoot: `${config.dataRoot}/projects`,
     workspacesDir: `${config.dataRoot}/workspaces`,
     dockerBaseUrl: 'unix:///var/run/docker.sock',
-    projectEgress: new ProjectEgressLifecycle(command, docker),
+    projectEgress: new ProjectEgressLifecycle(
+      holdReconnect(command, () => existsSync(`${root}/hold-reconnect`)),
+      docker,
+    ),
     projectRelayImage: config.relayImage,
     projectRelayGid: 1102,
     defaultProjectImage: config.runnerImage,

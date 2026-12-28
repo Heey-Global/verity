@@ -196,6 +196,10 @@ transport grant counts as recovery. Container IDs, images, registry generation,
 worktree mounts and a data marker must survive recovery. Process crashes and
 kernel/daemon restarts are distinct evidence events.
 
+After a controller crash the running Server reconnects a restored project by
+itself within seconds. The fixture holds that reconnect back until polling has
+stopped, so any request handled after the two-second bound is a late revocation.
+
 The memory relay intentionally closes each completed response. Revocation is
 therefore measured with repeated authenticated requests, separately from a
 retained **in-flight** memory request across fast fence/readmission. That request
