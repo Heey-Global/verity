@@ -20,8 +20,8 @@ const runTrust = (loop: string, recorded = {}) => `
   ${loop}
   return { projects };`;
 const initialOptionsFixture = `
-if (request.configOptions?.length) await this.applyInitialConfigOptions(sessionState, request.configOptions);
-if (request.configOptions?.length) await this.applyInitialConfigOptions(sessionState, request.configOptions, settleTrackerReady);`;
+if (request.configOptions?.length) await this.applyInitialConfigOptions(sessionState, request.configOptions, previous);
+if (request.configOptions?.length) await this.applyInitialConfigOptions(sessionState, request.configOptions, previous, settleTrackerReady);`;
 const fixture = trustFixture + '\n// initial options\n' + initialOptionsFixture;
 
 function patch(source: string) {
@@ -99,6 +99,7 @@ it.each([
   '2.14.0',
   '2.14.1',
   '2.16.1',
+  '2.17.0',
   '99.0.0',
 ])('requires the pinned adapter to match the audited security version (rejects %s)', (version) => {
   const manifest = JSON.parse(
@@ -129,10 +130,12 @@ it.each([
   trustFixture,
   fixture + initialOptionsFixture,
   fixture.replace(', settleTrackerReady)', ')'),
-  fixture.replace('request.configOptions);', 'request.changedOptions);'),
+  fixture.replace('request.configOptions, previous);', 'request.changedOptions, previous);'),
+  // The pre-2.18.0 call shape without the replaced session state.
+  fixture.replaceAll(', previous', ''),
   // A partially hardened copy, or one with a site re-added next to the markers.
   fixture.replace(
-    'if (request.configOptions?.length) await this.applyInitialConfigOptions(sessionState, request.configOptions);',
+    'if (request.configOptions?.length) await this.applyInitialConfigOptions(sessionState, request.configOptions, previous);',
     '/* Verity discards client-supplied initial configOptions. */',
   ),
   trustFixture +
@@ -173,9 +176,9 @@ it('discards initial options before they can change the pinned mode', () => {
       const source = hardenCodexAcpSource(${JSON.stringify(fixture)});
       const body = source.split('// initial options')[1];
       const run = Object.getPrototypeOf(async function () {}).constructor(
-        'request', 'sessionState', 'settleTrackerReady', body);
+        'request', 'sessionState', 'previous', 'settleTrackerReady', body);
       await run.call({ applyInitialConfigOptions() { throw new Error('Mode override reached'); } },
-        { configOptions: [{ configId: 'mode', value: 'full-access' }] }, {}, () => {});
+        { configOptions: [{ configId: 'mode', value: 'full-access' }] }, {}, null, () => {});
     `,
     ],
     { encoding: 'utf8' },

@@ -36,7 +36,7 @@ printf '%s\n' "$TIMEZONE" > /etc/timezone
 
 # ─── Version pins (defaults mirror devcontainer-feature.json) ─────────────
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-CLAUDE_CODE_VERSION="${CLAUDECODEVERSION:-2.1.357}"
+CLAUDE_CODE_VERSION="${CLAUDECODEVERSION:-2.1.358}"
 # renovate: datasource=npm depName=@agentclientprotocol/claude-agent-acp
 CLAUDE_ACP_VERSION="${CLAUDEACPVERSION:-0.119.2}"
 # renovate: datasource=github-releases depName=cli/cli
@@ -50,7 +50,7 @@ OSV_SCANNER_VERSION="${OSVSCANNERVERSION:-2.6.0}"
 # renovate: datasource=npm depName=@openai/codex
 CODEX_VERSION="${CODEXVERSION:-0.180.0}"
 # renovate: datasource=npm depName=@agentclientprotocol/codex-acp
-CODEX_ACP_VERSION="${CODEXACPVERSION:-2.17.0}"
+CODEX_ACP_VERSION="${CODEXACPVERSION:-2.18.0}"
 # renovate: datasource=npm depName=@opencode/cli
 OPENCODE_VERSION="${OPENCODEVERSION:-2.6.7}"
 RUNNER_UID="${RUNNERUID:-1101}"
