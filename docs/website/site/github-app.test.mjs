@@ -83,6 +83,29 @@ test('bridge CSP sends forms only to GitHub and never sends a referrer', () => {
   assert.match(nginx, /location = \/mcp\/oauth\/callback \{\s+access_log off;/);
 });
 
+test('no part of the website keeps an access log, as the privacy policy states', () => {
+  const nginx = readFileSync(join(here, '..', 'nginx.conf'), 'utf8').replace(/^\s*#.*$/gm, '');
+  // The base image enables access logging, so the server itself must turn it off;
+  // a location can turn it back on for its own requests.
+  const serverLevel = nginx.slice(0, nginx.indexOf('location '));
+  assert.match(serverLevel, /^\s*access_log off;$/m);
+  const directives = nginx.match(/\baccess_log\b[^;]*;/g);
+  assert.deepEqual([...new Set(directives)], ['access_log off;']);
+});
+
+test('the image smoke compares its log from before and after the requests', () => {
+  const smoke = readFileSync(
+    join(here, '..', '..', '..', 'deploy/bin/verity-website-smoke'),
+    'utf8',
+  );
+  const baseline = smoke.indexOf('stdout_when_ready="$(docker logs');
+  const comparison = smoke.indexOf('test "$stdout_after_requests" = "$stdout_when_ready"');
+  // A baseline taken after the requests would already contain their access lines
+  // and always match.
+  assert.ok(baseline > -1 && baseline < smoke.indexOf('page="$(docker exec'));
+  assert.ok(comparison > smoke.lastIndexOf('wget -T 2 -t 1'));
+});
+
 test('the claimed callback is bound to the signed Verity app at image build time', () => {
   const associationTemplate = readFileSync(
     join(here, 'apple-app-site-association.json'),
