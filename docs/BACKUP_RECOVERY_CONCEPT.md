@@ -586,8 +586,15 @@ one project therefore never share staging. Each run has its own directory with
 its own lock; the server sweeps, at startup, every run directory whose lock is
 no longer held, and only those.
 
-The freeze uses reflinks where the filesystem offers them and a plain copy
-otherwise, never hardlinks. Traversal is fd-relative from the project root with
+The freeze never links to live files. Within a single compact Git freeze,
+stable aliases of a regular file can share a private copy. Control files that
+may be relocated, rewritten or skipped are ineligible. A bounded index tracks
+device, inode and version metadata. Each alias is opened and checked again.
+An unsupported link or a full index falls back to copying. The estimate retains
+per-path overhead and the full snapshot payload because raw file records still
+carry data for every path. Restore preserves bytes and modes independently.
+
+Traversal is fd-relative from the project root with
 `openat2` and `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` (Linux 5.6 or newer; the
 fallback is a per-component `openat(O_NOFOLLOW | O_DIRECTORY)` walk with an
 `fstat` identity check). Every opened file is `fstat`ed and compared with its

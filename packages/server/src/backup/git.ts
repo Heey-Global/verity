@@ -5,6 +5,7 @@ import { constants } from 'node:fs';
 import {
   chmod,
   lstat,
+  link,
   mkdir,
   mkdtemp,
   open,
@@ -20,6 +21,7 @@ import { BackupFileChangedError } from './capture-errors.js';
 export type GitCheckReason =
   'timeout' | 'signal' | 'missing' | 'not-executable' | 'connectivity' | 'process' | 'ok';
 export interface FrozenGit {
+  stagedBytes?: bigint;
   omitted?: { path: string; size: bigint; proof: string }[];
   check?: { reason: GitCheckReason; outputTruncated: boolean };
   directory: string;
@@ -272,6 +274,7 @@ export async function freezeGitDirectory(
   const directory = await mkdtemp(join(stagingParent, 'git-'));
   let source: FileHandle | undefined;
   const result: FrozenGit = {
+    ...(compact ? { stagedBytes: 0n } : {}),
     directory,
     git: join(directory, 'git'),
     userFiles: join(directory, 'user-files'),
@@ -293,6 +296,7 @@ export async function freezeGitDirectory(
     for await (const entry of gitSource(
       captureTree(`/proc/self/fd/${source.fd}/.`, {
         prefix: 'git',
+        ...(compact ? { gitHardlinks: 'freeze' as const } : {}),
         ...(allowOmission && compact && signal && gitPath.endsWith('/.git')
           ? {
               preserved: preservedCopies(source, signal, (path, size, proof) => {
@@ -312,6 +316,7 @@ export async function freezeGitDirectory(
       compact,
     )) {
       if (charge) await charge(4096);
+      if (compact) result.stagedBytes = (result.stagedBytes ?? 0n) + 4096n;
       const path = entry.path.slice(4);
       if (entry.kind === 'symlink') {
         result.findings.push(`symlink:${path}`);
@@ -326,6 +331,17 @@ export async function freezeGitDirectory(
         continue;
       }
       await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
+      if (entry.stagedFrom) {
+        try {
+          await link(join(result.git, entry.stagedFrom), destination);
+          continue;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (!code || !['EMLINK', 'EXDEV', 'EPERM', 'EOPNOTSUPP', 'ENOSYS'].includes(code))
+            throw error;
+          // Unsupported staging filesystem or link limit. Charge a full copy.
+        }
+      }
       const file = await open(destination, 'wx', 0o600);
       try {
         for await (const chunk of gitSource(
@@ -333,6 +349,7 @@ export async function freezeGitDirectory(
           compact,
         )) {
           if (charge) await charge(chunk.byteLength);
+          if (compact) result.stagedBytes = (result.stagedBytes ?? 0n) + BigInt(chunk.byteLength);
           const work = backupWork();
           if (work) await work.call('file', chunk, { fd: file.fd });
           else await file.writeFile(chunk);

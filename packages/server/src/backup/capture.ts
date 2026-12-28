@@ -178,6 +178,7 @@ async function captureInRun(
     options.deadline ?? performance.now() + (options.kind === 'pre-update' ? 1 : 6) * 3600000;
   const issues = new CheckoutIssues(signal);
   const size = output ? new CompactEstimate() : undefined;
+  let databaseBytes = 0n;
   const space = output?.store.spaceGuard(options.destination, run);
 
   const discoveries = new Map<string, 'directory' | 'file' | 'symlink'>();
@@ -231,7 +232,7 @@ async function captureInRun(
       const databaseSize = await client.query<{ bytes: string }>(
         'SELECT pg_database_size(current_database())::text AS bytes',
       );
-      const databaseBytes = BigInt(databaseSize.rows[0]!.bytes);
+      databaseBytes = BigInt(databaseSize.rows[0]!.bytes);
       estimate += databaseBytes;
       if (output && size && space) {
         options.onStage?.('destination');
@@ -279,6 +280,7 @@ async function captureInRun(
           issues.source(gitPath, error.original);
           continue;
         }
+        if (copy.stagedBytes !== undefined) size?.recordFreeze(copy.stagedBytes);
         if (copy.check)
           options.onGitCheck?.(project.id, copy.check.reason, copy.check.outputTruncated);
         if (!output)
@@ -329,13 +331,19 @@ async function captureInRun(
           issues.source(git.path, error.original);
           break;
         }
+        await rm(old.directory, { recursive: true, force: true });
+        if (size && output && space && git.copy.stagedBytes !== undefined) {
+          size.recordFreeze(git.copy.stagedBytes, old.stagedBytes);
+          // A complete retry can use more disk than a partial copy even when
+          // both fit the original estimate. Check current free space again.
+          output.metrics = await space.plan(size, databaseBytes, options.onEstimate);
+        }
         if (git.copy.check)
           options.onGitCheck?.(
             git.projectId,
             git.copy.check.reason,
             git.copy.check.outputTruncated,
           );
-        await rm(old.directory, { recursive: true, force: true });
       }
       if (output && git.copy.status !== 'validated')
         issues.add(git.path, git.copy.status === 'unstable' ? 'unstable' : 'invalid-git');

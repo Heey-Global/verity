@@ -1,3 +1,4 @@
+import { GitHardlinks, verifyAlias } from './git-hardlinks.js';
 import { BackupFileChangedError, BackupPathError } from './capture-errors.js';
 import { constants } from 'node:fs';
 import { lstat, open, opendir, readlink, type FileHandle } from 'node:fs/promises';
@@ -11,6 +12,7 @@ function relative(handle: FileHandle, name: string): string {
 }
 export interface CaptureTreeOptions {
   prefix: string;
+  gitHardlinks?: 'estimate' | 'freeze';
   onSourceFailure?: (path: string, error: unknown) => void;
   compactRestore?: boolean;
   ordered?: Pick<import('./compact-index.js').CompactIndex, 'names'>;
@@ -80,7 +82,7 @@ async function excludedSize(
 export async function* captureTree(
   root: string,
   options: CaptureTreeOptions,
-): AsyncGenerator<CaptureEntry> {
+): AsyncGenerator<CaptureEntry & { stagedFrom?: string }> {
   options.signal?.throwIfAborted();
   validateBackupPath(options.prefix);
   const directory = await open(
@@ -88,12 +90,13 @@ export async function* captureTree(
     constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
   );
   let count = 0;
+  const links = options.gitHardlinks ? new GitHardlinks() : undefined;
   const excludedBudget = { count: 0, limited: false, onLimit: options.onExcludedSizeLimit };
   async function* walk(
     parent: FileHandle,
     prefix: string,
     depth: number,
-  ): AsyncGenerator<CaptureEntry> {
+  ): AsyncGenerator<CaptureEntry & { stagedFrom?: string }> {
     if (depth > 256) throw new Error('Backup directory depth exceeds limit');
     const dir = `/proc/self/fd/${parent.fd}`;
     const entries = options.ordered
@@ -166,6 +169,12 @@ export async function* captureTree(
             await child.close();
           }
         } else if (info.isFile()) {
+          const alias = links?.observe(
+            path.slice(options.prefix.length + 1),
+            info,
+            options.gitHardlinks === 'freeze',
+          );
+          if (alias?.from && options.gitHardlinks === 'freeze') await verifyAlias(fdPath, info);
           let unstable = false;
           async function* source(attempt: number): AsyncGenerator<Buffer> {
             const file = await open(
@@ -221,8 +230,10 @@ export async function* captureTree(
             mode: Number(info.mode & 0o777n),
             source,
             sizeBytes: info.size,
+            ...(alias?.from ? { stagedFrom: alias.from } : {}),
             unstable: () => unstable,
           };
+          if (alias && options.gitHardlinks === 'freeze') await verifyAlias(fdPath, info);
         } else {
           // Sockets, FIFOs and device nodes hold no data of their own and are never opened:
           // reading one could block the Server. Without them the rest is still complete.

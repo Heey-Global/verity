@@ -57,7 +57,9 @@ it('charges a preserved tree again when the sealed reference changes or is a lin
     await chmod(file, 0o644);
     const mutable = await measure();
     expect(mutable.target.bytes - proven.target.bytes).toBeGreaterThan(65536n);
-    expect(mutable.stage.bytes - proven.stage.bytes).toBeGreaterThan(65536n);
+    // The divergent tree adds metadata but its module shares private staging bytes.
+    expect(mutable.stage.bytes).toBeGreaterThan(proven.stage.bytes);
+    expect(mutable.stage.bytes - proven.stage.bytes).toBeLessThan(65536n);
     await chmod(file, 0o444);
     await rename(central, central + '-old');
     await symlink(central + '-old', central);
