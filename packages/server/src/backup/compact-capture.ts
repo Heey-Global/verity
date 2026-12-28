@@ -139,6 +139,7 @@ export async function publishCompact(
     options.onStage?.('git');
     await index.load(sourceRoot, frozen, signal, issues.source);
     for (const { copy, repoKey } of [...frozen].sort((a, b) => (a.repoKey < b.repoKey ? -1 : 1))) {
+      for (const entry of copy.omitted ?? []) index.exclude(entry.path, entry.size);
       for (const [name, dir] of [
         ['git', copy.git],
         ['user-files', copy.userFiles],

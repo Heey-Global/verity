@@ -80,10 +80,35 @@ async function readObservations(path: string): Promise<Record<string, number>> {
     throw error;
   }
 }
-const PRESERVED_COPY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+export const PRESERVED_COPY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 function dependencyEntryStamp(stat: BigIntStats): string {
   return `${stat.dev}:${stat.ino}:${stat.ctimeNs}`;
+}
+
+export function checkDependencyFile(
+  local: BigIntStats,
+  shared: BigIntStats,
+  preserved: boolean,
+  inventoryTime?: bigint,
+) {
+  if (
+    preserved &&
+    local.isFile() &&
+    shared.isFile() &&
+    local.dev === shared.dev &&
+    local.ino === shared.ino &&
+    ((local.mode & 0o222n) !== 0n || inventoryTime === undefined || local.mtimeNs >= inventoryTime)
+  )
+    throw new Error('Dependency shares a file that may have changed since central installation');
+  if (
+    !local.isFile() ||
+    !shared.isFile() ||
+    local.size !== shared.size ||
+    // Shared inventories are read-only; write bits never carry an edit.
+    (local.mode & 0o555n) !== (shared.mode & 0o555n)
+  )
+    throw new Error('Dependency has local edits or no shared copy');
 }
 
 export async function compareDependencyTrees(
@@ -186,25 +211,8 @@ export async function compareDependencyTrees(
     roots.observed?.set(privatePath, dependencyEntryStamp(local));
     return bytes;
   }
-  if (
-    links === 'content-free' &&
-    local.isFile() &&
-    shared.isFile() &&
-    local.dev === shared.dev &&
-    local.ino === shared.ino &&
-    ((local.mode & 0o222n) !== 0n ||
-      roots.inventoryTime === undefined ||
-      local.mtimeNs >= roots.inventoryTime)
-  )
-    throw new Error('Dependency shares a file that may have changed since central installation');
-  if (
-    !local.isFile() ||
-    !shared.isFile() ||
-    local.size !== shared.size ||
-    // Shared inventories are read-only; write bits never carry an edit.
-    (local.mode & 0o555n) !== (shared.mode & 0o555n) ||
-    (await digest(privatePath, signal)) !== (await digest(sharedPath, signal))
-  ) {
+  checkDependencyFile(local, shared, links === 'content-free', roots.inventoryTime);
+  if ((await digest(privatePath, signal)) !== (await digest(sharedPath, signal))) {
     throw new Error('Dependency has local edits or no shared copy');
   }
   return Number(local.blocks) * 512;

@@ -1,3 +1,4 @@
+import { preservedCopies } from './preserved.js';
 import { backupCommand, backupWork } from './priority.js';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
@@ -19,6 +20,7 @@ import { BackupFileChangedError } from './capture-errors.js';
 export type GitCheckReason =
   'timeout' | 'signal' | 'missing' | 'not-executable' | 'connectivity' | 'process' | 'ok';
 export interface FrozenGit {
+  omitted?: { path: string; size: bigint }[];
   check?: { reason: GitCheckReason; outputTruncated: boolean };
   directory: string;
   git: string;
@@ -290,6 +292,13 @@ export async function freezeGitDirectory(
     for await (const entry of gitSource(
       captureTree(`/proc/self/fd/${source.fd}/.`, {
         prefix: 'git',
+        ...(compact && signal && gitPath.endsWith('/.git')
+          ? {
+              preserved: preservedCopies(source, signal, (path, size) => {
+                (result.omitted ??= []).push({ path: gitPath + '/' + path, size });
+              }),
+            }
+          : {}),
         compactRestore: compact,
         signal,
         excludeRegenerable: false,

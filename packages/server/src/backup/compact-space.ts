@@ -1,3 +1,4 @@
+import { preservedCopies } from './preserved.js';
 import { stat, statfs } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import {
@@ -78,6 +79,13 @@ export class CompactEstimate {
         try {
           for await (const entry of captureTree('/proc/self/fd/' + handle.fd + '/.', {
             prefix: path,
+            ...(path.endsWith('/.git')
+              ? {
+                  preserved: preservedCopies(handle, signal, (relative) =>
+                    this.account(path + '/' + relative),
+                  ),
+                }
+              : {}),
             compactRestore: true,
             signal,
             excludeRegenerable: false,
