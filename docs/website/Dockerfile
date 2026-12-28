@@ -8,6 +8,8 @@ LABEL org.opencontainers.image.description="Verity product website"
 
 COPY --chown=101:101 docs/website/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --chown=101:101 docs/website/site/index.html /usr/share/nginx/html/index.html
+COPY --chown=101:101 docs/website/site/privacy.html /usr/share/nginx/html/privacy.html
+COPY --chown=101:101 docs/website/site/datenschutz.html /usr/share/nginx/html/datenschutz.html
 COPY --chown=101:101 docs/website/site/install.sh /usr/share/nginx/html/install.sh
 COPY --chown=101:101 docs/website/site/github-app.html /usr/share/nginx/html/github/app/index.html
 COPY --chown=101:101 docs/website/site/github-app.js /usr/share/nginx/html/github/app/github-app.js
@@ -44,6 +46,7 @@ COPY --chown=101:101 docs/website/site/assets/app-release-delay.png /usr/share/n
 COPY --chown=101:101 docs/website/site/assets/app-session-list.png /usr/share/nginx/html/assets/app-session-list.png
 COPY --chown=101:101 docs/website/site/assets/app-usage-meters.png /usr/share/nginx/html/assets/app-usage-meters.png
 COPY --chown=101:101 docs/website/site/assets/analytics.js /usr/share/nginx/html/assets/analytics.js
+COPY --chown=101:101 docs/website/site/assets/legal.css /usr/share/nginx/html/assets/legal.css
 COPY --chown=101:101 docs/website/site/assets/install-command.js /usr/share/nginx/html/assets/install-command.js
 COPY --chown=101:101 docs/website/site/assets/verity-mark.png /usr/share/nginx/html/assets/verity-mark.png
 COPY --chown=101:101 docs/website/site/assets/verity-favicon.png /usr/share/nginx/html/assets/verity-favicon.png

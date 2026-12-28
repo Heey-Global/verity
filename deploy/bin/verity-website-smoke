@@ -101,6 +101,24 @@ done < <(grep -oE 'assets/[A-Za-z0-9._-]+' <<<"$page" | sort -u)
 if (( assets_checked == 0 )); then
   fail 'No assets/ reference found on the page — the asset check proved nothing'
 fi
+# The SPA fallback answers any unknown path with the home page and status 200, so
+# a dropped legal page is only visible in its content, never in its status.
+grep -Fq 'href="/privacy"' <<<"$page" ||
+  fail 'The home page does not link to the privacy policy'
+while read -r path heading; do
+  legal="$(docker exec "$TEST_CONTAINER" wget -T 2 -t 1 -qO- "http://127.0.0.1:8080${path}")" ||
+    fail "The image does not serve ${path}"
+  grep -Fq "<h1>${heading}</h1>" <<<"$legal" ||
+    fail "${path} does not serve its privacy policy"
+  while IFS= read -r asset; do
+    docker exec "$TEST_CONTAINER" wget -T 2 -t 1 -qO /dev/null \
+      "http://127.0.0.1:8080/${asset}" ||
+      fail "${path} references ${asset}, which the image does not serve"
+  done < <(grep -oE 'assets/[A-Za-z0-9._-]+' <<<"$legal" | sort -u)
+done <<'PAGES'
+/privacy Privacy Policy
+/datenschutz Datenschutzerklärung
+PAGES
 # Captured first rather than piped: with `pipefail`, wget exiting on the
 # closed pipe after `grep -q` matches would fail the step on a success.
 response_headers="$(
