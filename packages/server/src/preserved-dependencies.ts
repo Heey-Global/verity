@@ -13,6 +13,7 @@ import {
   rm,
 } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { checkDependencyFile, PRESERVED_COPY } from './preserved-dependency-checks.js';
 import { digest } from './dependency-sharing.js';
 import { readBoundedJson } from './dependency-recovery.js';
 import type { WorkspaceDependencyLinks } from './dependency-workspace-links.js';
@@ -80,35 +81,8 @@ async function readObservations(path: string): Promise<Record<string, number>> {
     throw error;
   }
 }
-export const PRESERVED_COPY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
-
 function dependencyEntryStamp(stat: BigIntStats): string {
   return `${stat.dev}:${stat.ino}:${stat.ctimeNs}`;
-}
-
-export function checkDependencyFile(
-  local: BigIntStats,
-  shared: BigIntStats,
-  preserved: boolean,
-  inventoryTime?: bigint,
-) {
-  if (
-    preserved &&
-    local.isFile() &&
-    shared.isFile() &&
-    local.dev === shared.dev &&
-    local.ino === shared.ino &&
-    ((local.mode & 0o222n) !== 0n || inventoryTime === undefined || local.mtimeNs >= inventoryTime)
-  )
-    throw new Error('Dependency shares a file that may have changed since central installation');
-  if (
-    !local.isFile() ||
-    !shared.isFile() ||
-    local.size !== shared.size ||
-    // Shared inventories are read-only; write bits never carry an edit.
-    (local.mode & 0o555n) !== (shared.mode & 0o555n)
-  )
-    throw new Error('Dependency has local edits or no shared copy');
 }
 
 export async function compareDependencyTrees(

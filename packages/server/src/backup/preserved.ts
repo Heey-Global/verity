@@ -2,7 +2,7 @@ import { constants, type BigIntStats } from 'node:fs';
 import { lstat, open, opendir, readlink, type FileHandle } from 'node:fs/promises';
 import { createHash, type Hash } from 'node:crypto';
 import { readBoundedJson } from '../dependency-recovery.js';
-import { checkDependencyFile, PRESERVED_COPY } from '../preserved-dependencies.js';
+import { checkDependencyFile, PRESERVED_COPY } from '../preserved-dependency-checks.js';
 
 const fd = (file: FileHandle) => '/proc/self/fd/' + file.fd;
 const receipt = '/.verity-install.json';
