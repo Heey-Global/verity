@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.11.0](https://github.com/Heey-Global/verity/compare/website-v2.10.1...website-v2.11.0) (2026-12-28)
+
+
+### Features
+
+* **website:** add a privacy policy in English and German ([#3799](https://github.com/Heey-Global/verity/issues/3799)) ([b1349d7](https://github.com/Heey-Global/verity/commit/b1349d72993e9682f0fa361b8c4026007c769c1a))
+
 ## [2.10.1](https://github.com/Heey-Global/verity/compare/website-v2.10.0...website-v2.10.1) (2026-12-07)
 
 
