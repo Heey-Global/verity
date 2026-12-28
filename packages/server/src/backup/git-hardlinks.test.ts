@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CheckoutIssues } from './compact-issues.js';
 import { CompactEstimate } from './compact-space.js';
+import { GitHardlinks } from './git-hardlinks.js';
 import { freezeGitDirectory } from './git.js';
 
 vi.mock('node:fs/promises', async (original) => {
@@ -103,4 +104,15 @@ it('accounts for a larger replacement without accumulating discarded freezes', (
   expect(replacement.target).toEqual(initial.target);
   budget.recordFreeze(500n, 500n);
   expect(budget.demand(0n)).toEqual(replacement);
+});
+
+it('checks previously observed inodes even after losing their last alias', async () => {
+  const { a, b } = await fixture();
+  const links = new GitHardlinks();
+  links.observe('a', await stat(a, { bigint: true }), true);
+  await rm(a);
+  await writeFile(b, 'changed');
+  const current = await stat(b, { bigint: true });
+  expect(current.nlink).toBe(1n);
+  expect(() => links.observe('b', current, true)).toThrow('Backup file changed');
 });

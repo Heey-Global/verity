@@ -11,14 +11,14 @@ export class GitHardlinks {
   observe(path: string, info: BigIntStats, freeze: boolean) {
     if (
       !info.isFile() ||
-      info.nlink < 2n ||
       info.ino === 0n ||
       /(^|\/)(hooks(\/|$)|config(\.worktree)?$|gitdir$|commondir$|objects\/info\/alternates$|objects\/pack\/[^/]+\.bitmap$)/u.test(path)
     )
       return undefined;
     const key = info.dev + ':' + info.ino;
-    const stamp = version(info);
     const copy = this.copies.get(key);
+    if (!copy && info.nlink < 2n) return undefined;
+    const stamp = version(info);
     if (copy) {
       if (copy.stamp !== stamp) {
         if (freeze) throw new BackupFileChangedError();
