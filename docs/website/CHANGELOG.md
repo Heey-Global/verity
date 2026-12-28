@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.11.1](https://github.com/Heey-Global/verity/compare/website-v2.11.0...website-v2.11.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **website:** stop writing a web server access log ([#3802](https://github.com/Heey-Global/verity/issues/3802)) ([bdbe9f3](https://github.com/Heey-Global/verity/commit/bdbe9f3a536129f457c62377858d0618e63a6dfd))
+
 ## [2.11.0](https://github.com/Heey-Global/verity/compare/website-v2.10.1...website-v2.11.0) (2026-12-28)
 
 
