@@ -82,6 +82,12 @@ if test "$ready" != true; then
   )"
 fi
 
+# The base image sends access lines to stdout and errors to stderr, and its
+# entrypoint is done with stdout before nginx answers. So any stdout line after
+# this point is an access log, whatever its format.
+stdout_when_ready="$(docker logs "$TEST_CONTAINER" 2>/dev/null)" ||
+  fail 'Reading the container log failed'
+
 page="$(docker exec "$TEST_CONTAINER" wget -T 2 -t 1 -qO- http://127.0.0.1:8080/)" ||
   fail 'The container is healthy but did not serve the index page'
 grep -q '<title>Verity' <<<"$page" ||
@@ -127,3 +133,9 @@ response_headers="$(
 )" || fail 'Fetching the response headers failed'
 grep -qi '^[[:space:]]*X-Content-Type-Options: nosniff' <<<"$response_headers" ||
   fail 'The image does not send X-Content-Type-Options: nosniff'
+# The privacy policy says the website keeps no access log. Turning it back on
+# breaks nothing a visitor could see, so only the container output shows it.
+stdout_after_requests="$(docker logs "$TEST_CONTAINER" 2>/dev/null)" ||
+  fail 'Reading the container log failed'
+test "$stdout_after_requests" = "$stdout_when_ready" ||
+  fail 'The website writes an access log, which its privacy policy rules out'
