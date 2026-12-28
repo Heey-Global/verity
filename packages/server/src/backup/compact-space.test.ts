@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   checkVolumes,
+  volumeBudgets,
   CompactEstimate,
   serverReserve,
   StagingSpaceError,
@@ -200,4 +201,59 @@ it('rechecks mid-stream and before signing off, and measures only new repository
     await dest.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it('reconciles file scopes and exact byte budgets beyond the safe integer range', () => {
+  const size = new CompactEstimate();
+  const huge = 2n ** 55n + 1n;
+  size.add(file('sessions/a/one', 11n));
+  size.add(file('workspaces/b/two', 13n));
+  size.add(file('workspaces/b/.git/pack', huge), true);
+  size.add(file('knowledge/page', 17n));
+  size.add(file('archives/export', 19n));
+  size.add(file('other', 23n));
+  size.reference(20n);
+  size.incomplete();
+  const { breakdown: b, target, stage } = size.demand(101n);
+  expect(b).toMatchObject({
+    partial: true,
+    databaseBytes: '101',
+    exportBytes: '151',
+    gitBytes: String(huge),
+    worktreeBytes: '24',
+    knowledgeBytes: '17',
+    archiveBytes: '19',
+    unknownBytes: '23',
+    referenceDiscountBytes: '18',
+  });
+  const content = 24n + 17n + 19n + 23n - 18n + 151n;
+  const overhead = 16n * 1024n ** 2n;
+  expect(target.bytes).toBe(
+    (content + BigInt(b.metadataBytes)) / 2n + huge + (content + huge) / 16n + overhead,
+  );
+  const temporary = BigInt(b.spoolBytes) + 2n * BigInt(b.metadataBytes);
+  expect(stage.bytes).toBe(
+    BigInt(b.stagingGitBytes) +
+      (temporary > BigInt(b.retryBytes) ? temporary : BigInt(b.retryBytes)) +
+      overhead,
+  );
+});
+it('groups shared devices and adds each reserve only once without disclosing device IDs', () => {
+  const server = { ...disk, dev: 9988n, keep: 1234n };
+  expect(volumeBudgets({ target: disk, stage: server, cache: server }, demand)).toEqual([
+    {
+      roles: ['target'],
+      plannedBytes: '100',
+      reserveBytes: String(BACKUP_RESERVE),
+      serverReserveBytes: '0',
+      requiredFreeBytes: String(BACKUP_RESERVE + 100n),
+    },
+    {
+      roles: ['stage', 'cache'],
+      plannedBytes: '210',
+      reserveBytes: String(BACKUP_RESERVE + 1234n),
+      serverReserveBytes: '1234',
+      requiredFreeBytes: String(BACKUP_RESERVE + 1444n),
+    },
+  ]);
 });

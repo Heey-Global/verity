@@ -259,6 +259,12 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     ).rejects.toThrow(BackupSpaceError);
     expect(key).not.toHaveBeenCalled();
     expect(estimate).toHaveBeenCalledOnce();
+    expect(output.progress?.read().breakdown).toMatchObject({
+      phase: 'inventory',
+      databaseBytes: String(2n ** 60n),
+      referenceDiscountBytes: '0',
+    });
+    expect(output.progress?.read().worktrees).toBeUndefined();
     await expect(
       readFile(join(base, 'compact-v2', repositoryName, 'snapshot-1')),
     ).rejects.toMatchObject({ code: 'ENOENT' });
@@ -270,6 +276,24 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
       estimate: String(output.metrics?.targetRequiredBytes),
     });
     expect(output.progress?.read().rebuilt).toBeGreaterThan(0);
+    const report = output.progress!.read();
+    expect(report.breakdown).toMatchObject({
+      phase: 'planned',
+      partial: false,
+      databaseBytes: '123',
+      exportBytes: '184',
+      destinationBytes: String(output.metrics!.destinationBytes),
+      stagingBytes: String(output.metrics!.stagingBytes),
+      cacheBytes: String(output.metrics!.cacheBytes),
+      volumes: [{ roles: ['target', 'stage', 'cache'], plannedBytes: report.estimate }],
+    });
+    expect(report.worktrees).toMatchObject({
+      changedBytes: String('dirty'.length),
+      ignoredBytes: String('uncommitted private value'.length),
+    });
+    expect(BigInt(report.worktrees!.untrackedBytes)).toBeGreaterThan(0n);
+    expect(BigInt(report.worktrees!.unknownBytes)).toBeGreaterThan(0n);
+    expect(JSON.stringify(report)).not.toMatch(/workspaces|\.env|personal|private value/);
     // Both checkouts hold these files and Git holds them once.
     expect(reference).toHaveBeenCalledOnce();
     expect(reference.mock.calls[0]![0]).toBe(

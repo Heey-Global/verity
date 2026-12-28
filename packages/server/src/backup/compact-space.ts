@@ -35,7 +35,36 @@ export interface SpaceReport {
   addedBytes: bigint;
 }
 
+type Role = 'target' | 'stage' | 'cache';
+
+// Group by device just as checkVolumes does. Never expose device IDs or paths.
+export function volumeBudgets(volumes: Record<Role, Volume>, needs: Record<Role, Demand>) {
+  const groups = new Map<bigint, { roles: Role[]; bytes: bigint; keep: bigint }>();
+  for (const role of ['target', 'stage', 'cache'] as const) {
+    const { dev, keep = 0n } = volumes[role];
+    const group = groups.get(dev) ?? { roles: [], bytes: 0n, keep };
+    group.roles.push(role);
+    group.bytes += needs[role].bytes;
+    if (keep > group.keep) group.keep = keep;
+    groups.set(dev, group);
+  }
+  return Array.from(groups.values(), ({ roles, bytes, keep }) => ({
+    roles,
+    plannedBytes: String(bytes),
+    reserveBytes: String(BACKUP_RESERVE + keep),
+    serverReserveBytes: String(keep),
+    requiredFreeBytes: String(bytes + BACKUP_RESERVE + keep),
+  }));
+}
+
 export class CompactEstimate {
+  private worktrees = 0n;
+  private knowledge = 0n;
+  private archives = 0n;
+  private partial = false;
+  incomplete() {
+    this.partial = true;
+  }
   private raw = 0n;
   private largest = 0n;
   /** With a block for each file, as the private copy takes them. */
@@ -72,7 +101,10 @@ export class CompactEstimate {
       this.git += (entry.stagedFrom ? 0n : bytes) + 4096n;
       this.packs += bytes;
       this.gitNodes++;
-    }
+    } else if (entry.path.startsWith('workspaces/') || entry.path.startsWith('sessions/'))
+      this.worktrees += bytes;
+    else if (entry.path.startsWith('knowledge/')) this.knowledge += bytes;
+    else if (entry.path.startsWith('archives/')) this.archives += bytes;
   }
   async measureGit(
     root: string,
@@ -101,13 +133,17 @@ export class CompactEstimate {
             signal,
             excludeRegenerable: false,
             onExcluded: () => {},
-            onSourceFailure: issues.source,
+            onSourceFailure: (name, error) => {
+              this.incomplete();
+              issues.source(name, error);
+            },
           }))
             this.add(entry, true);
         } finally {
           await handle.close();
         }
       } catch (error) {
+        this.incomplete();
         issues.source(path, error);
       }
       if (this.git - start > this.largestRepo) this.largestRepo = this.git - start;
@@ -154,7 +190,25 @@ export class CompactEstimate {
     const cache = { bytes: pages * 1024n + 8n * MiB, nodes: 16n };
     // What is left of it once the repositories are copied.
     const rest = { bytes: temporary + 16n * MiB, nodes: 128n };
-    return { target, stage, cache, spool: rest };
+    const breakdown = {
+      partial: this.partial,
+      databaseBytes: String(database),
+      exportBytes: String(copy),
+      gitBytes: String(this.packs),
+      worktreeBytes: String(this.worktrees),
+      knowledgeBytes: String(this.knowledge),
+      archiveBytes: String(this.archives),
+      unknownBytes: String(files - this.worktrees - this.knowledge - this.archives),
+      referenceDiscountBytes: String(files < this.referenced ? files : this.referenced),
+      metadataBytes: String(this.metadata),
+      stagingGitBytes: String(this.git),
+      retryBytes: String(this.largestRepo),
+      spoolBytes: String(spool),
+      destinationBytes: String(target.bytes),
+      stagingBytes: String(stage.bytes),
+      cacheBytes: String(cache.bytes),
+    };
+    return { target, stage, cache, spool: rest, breakdown };
   }
 }
 
@@ -205,6 +259,11 @@ async function cacheVolume(path: string, server?: bigint): Promise<Volume> {
     return cacheVolume(dirname(path), server);
   }
 }
+export type EstimateDetails = ReturnType<CompactEstimate['demand']>['breakdown'] & {
+  phase: 'inventory' | 'planned';
+  volumes: ReturnType<typeof volumeBudgets>;
+};
+type Notify = (bytes: bigint, details: EstimateDetails) => Promise<void>;
 export class CompactSpace {
   added = 0n;
   private untilCheck = 0n;
@@ -238,12 +297,7 @@ export class CompactSpace {
     return volumes;
   }
   /** Before anything is written: whether the private copies of the repositories fit. */
-  async start(
-    estimate: CompactEstimate,
-    database: bigint,
-    notify?: (bytes: bigint) => Promise<void>,
-    source = this.run,
-  ) {
+  async start(estimate: CompactEstimate, database: bigint, notify?: Notify, source = this.run) {
     this.server = (await stat(source, { bigint: true })).dev;
     this.initial = await this.volumes();
     const { stage } = estimate.demand(database);
@@ -251,20 +305,17 @@ export class CompactSpace {
     try {
       checkVolumes(this.initial, { target: none, stage, cache: none });
     } catch (error) {
-      await notify?.(this.required(estimate, database).bytes);
+      const { bytes, details } = this.required(estimate, database);
+      await notify?.(bytes, { ...details, phase: 'inventory' });
       throw error;
     }
     await this.destination.checkWritable();
     await this.check();
   }
   /** With the repositories copied: whether the rest of the backup is likely to fit. */
-  async plan(
-    estimate: CompactEstimate,
-    database: bigint,
-    notify?: (bytes: bigint) => Promise<void>,
-  ): Promise<SpaceReport> {
-    const { needs, bytes } = this.required(estimate, database);
-    await notify?.(bytes);
+  async plan(estimate: CompactEstimate, database: bigint, notify?: Notify): Promise<SpaceReport> {
+    const { needs, bytes, details } = this.required(estimate, database);
+    await notify?.(bytes, { ...details, phase: 'planned' });
     // The copies are on the disk by now, so its free space accounts for them.
     const stage = estimate.demand(database).spool;
     checkVolumes(await this.volumes(), { ...needs, stage });
@@ -279,13 +330,14 @@ export class CompactSpace {
     };
   }
   private required(estimate: CompactEstimate, database: bigint) {
-    const { target, stage, cache } = estimate.demand(database);
+    const { target, stage, cache, breakdown } = estimate.demand(database);
     const volumes = this.initial!;
     const bytes =
       target.bytes +
       (volumes.target.dev === volumes.stage.dev ? stage.bytes : 0n) +
       (volumes.target.dev === volumes.cache.dev ? cache.bytes : 0n);
-    return { needs: { target, stage, cache }, bytes };
+    const needs = { target, stage, cache };
+    return { needs, bytes, details: { ...breakdown, volumes: volumeBudgets(volumes, needs) } };
   }
   async check(repository?: string, headroom = interval) {
     if (

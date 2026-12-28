@@ -180,6 +180,10 @@ async function captureInRun(
   const size = output ? new CompactEstimate() : undefined;
   let databaseBytes = 0n;
   const space = output?.store.spaceGuard(options.destination, run);
+  const notify = async (bytes: bigint, details: import('./compact-space.js').EstimateDetails) => {
+    if (output?.progress) output.progress.details = details;
+    await options.onEstimate?.(bytes);
+  };
 
   const discoveries = new Map<string, 'directory' | 'file' | 'symlink'>();
   try {
@@ -197,7 +201,14 @@ async function captureInRun(
           compactRestore: !!output,
           excludeRegenerable: work,
           skipExcludedSize: true,
-          ...(output && work ? { onSourceFailure: issues.source } : {}),
+          ...(output && work
+            ? {
+                onSourceFailure: (path: string, error: unknown) => {
+                  size?.incomplete();
+                  issues.source(path, error);
+                },
+              }
+            : {}),
           onExcluded: (path) => size?.account(path),
           ...(work ? { onGit: (path, kind) => discoveries.set(path, kind) } : {}),
         })) {
@@ -236,7 +247,7 @@ async function captureInRun(
       estimate += databaseBytes;
       if (output && size && space) {
         options.onStage?.('destination');
-        await space.start(size, databaseBytes, options.onEstimate, options.root);
+        await space.start(size, databaseBytes, notify, options.root);
       }
       options.onStage?.('git');
       for (const [gitPath, kind] of discoveries) {
@@ -300,7 +311,7 @@ async function captureInRun(
         size.reference(
           await trackedBytes(options.root, frozen, (path) => discoveries.has(path), signal),
         );
-        output.metrics = await space.plan(size, databaseBytes, options.onEstimate);
+        output.metrics = await space.plan(size, databaseBytes, notify);
       } else {
         await options.onEstimate?.(estimate);
         await options.destination.assertWritable(estimate);
@@ -336,7 +347,7 @@ async function captureInRun(
           size.recordFreeze(git.copy.stagedBytes, old.stagedBytes);
           // A complete retry can use more disk than a partial copy even when
           // both fit the original estimate. Check current free space again.
-          output.metrics = await space.plan(size, databaseBytes, options.onEstimate);
+          output.metrics = await space.plan(size, databaseBytes, notify);
         }
         if (git.copy.check)
           options.onGitCheck?.(

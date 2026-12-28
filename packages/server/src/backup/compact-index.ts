@@ -63,7 +63,7 @@ function command(git: string, args: string[], signal: AbortSignal) {
   };
 }
 
-async function* entries(git: string, signal: AbortSignal) {
+async function* entries(git: string, signal: AbortSignal, unsupported?: () => void) {
   const proc = command(git, ['ls-files', '--stage', '-z'], signal);
   try {
     proc.child.stdin.end();
@@ -79,6 +79,7 @@ async function* entries(git: string, signal: AbortSignal) {
           throw new InvalidCheckout('Invalid frozen Git path');
         const match = /^100(?:644|755) ([0-9a-f]{40}|[0-9a-f]{64}) 0\t([\s\S]+)$/.exec(line);
         if (match) yield { oid: match[1]!, path: match[2]! };
+        else unsupported?.();
         start = end + 1;
       }
       tail = Buffer.from(block.subarray(start));
@@ -134,7 +135,10 @@ async function indexCheckout(
   const save = db.prepare('INSERT INTO blobs VALUES(?,?,?,?)');
   const add = db.prepare('INSERT INTO files VALUES(?,?,?)');
   try {
-    for await (const entry of entries(git, signal)) {
+    let regularOnly = true;
+    for await (const entry of entries(git, signal, () => {
+      regularOnly = false;
+    })) {
       signal.throwIfAborted();
       const { oid, path } = entry;
       if (!representable(prefix + '/' + path)) continue;
@@ -162,6 +166,7 @@ async function indexCheckout(
     }
     proc.child.stdin.end();
     await proc.check();
+    return regularOnly;
   } finally {
     await proc.finish();
     signal.throwIfAborted();
@@ -258,12 +263,20 @@ export class CompactIndex {
     frozen: Freeze[],
     signal: AbortSignal,
     failed: (path: string, error: unknown) => void,
+    register?: (root: string, repoKey: string) => void,
   ) {
-    for (const { path, copy } of frozen) {
+    for (const { path, copy, repoKey } of frozen) {
       if (copy.status !== 'validated') continue;
       this.db.exec('SAVEPOINT checkout');
       try {
-        await indexCheckout(this.db, copy.git, dirname(path), path, signal, this.charge);
+        const regularOnly = await indexCheckout(
+          this.db,
+          copy.git,
+          dirname(path),
+          path,
+          signal,
+          this.charge,
+        );
         for (const pointer of copy.pointers) {
           if (!/^worktrees\/[^/]+\/gitdir$/.test(pointer.path)) continue;
           const local = relative(root, resolve(root, path, dirname(pointer.path), pointer.target));
@@ -278,6 +291,7 @@ export class CompactIndex {
             );
         }
         this.db.exec('RELEASE checkout');
+        if (regularOnly) register?.(dirname(path), repoKey);
       } catch (error) {
         this.db.exec('ROLLBACK TO checkout; RELEASE checkout');
         if (!(error instanceof InvalidCheckout)) throw error;
