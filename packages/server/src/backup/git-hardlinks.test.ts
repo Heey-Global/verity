@@ -102,7 +102,8 @@ it('accounts for a larger replacement without accumulating discarded freezes', (
   const replacement = budget.demand(0n);
   expect(replacement.stage.bytes - initial.stage.bytes).toBe(800n);
   expect(replacement.target).toEqual(initial.target);
-  budget.recordFreeze(500n, 500n);
+  budget.recordFreeze(0n, 500n);
+  budget.recordFreeze(500n, 0n);
   expect(budget.demand(0n)).toEqual(replacement);
 });
 

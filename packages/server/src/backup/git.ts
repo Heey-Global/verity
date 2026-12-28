@@ -274,6 +274,7 @@ export async function freezeGitDirectory(
   const directory = await mkdtemp(join(stagingParent, 'git-'));
   let source: FileHandle | undefined;
   const result: FrozenGit = {
+    ...(compact ? { stagedBytes: 0n } : {}),
     directory,
     git: join(directory, 'git'),
     userFiles: join(directory, 'user-files'),
