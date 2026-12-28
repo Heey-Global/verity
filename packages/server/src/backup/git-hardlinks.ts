@@ -12,7 +12,9 @@ export class GitHardlinks {
     if (
       !info.isFile() ||
       info.ino === 0n ||
-      /(^|\/)(hooks(\/|$)|config(\.worktree)?$|gitdir$|commondir$|objects\/info\/alternates$|objects\/pack\/[^/]+\.bitmap$)/u.test(path)
+      /(^|\/)(hooks(\/|$)|config(\.worktree)?$|gitdir$|commondir$|objects\/info\/alternates$|objects\/pack\/[^/]+\.bitmap$)/u.test(
+        path,
+      )
     )
       return undefined;
     const key = info.dev + ':' + info.ino;

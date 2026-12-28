@@ -47,7 +47,7 @@ async function fixture() {
 it('shares only private bytes and retains full target accounting', async () => {
   const { a, b, estimate, freeze } = await fixture();
   const linked = (await estimate()).demand(0n);
-  const charged = vi.fn(async (_bytes: number) => {});
+  const charged = vi.fn<(bytes: number) => Promise<void>>().mockResolvedValue(undefined);
   const copy = await freeze(charged);
   const staged = join(copy.git, 'a');
   expect((await stat(staged)).ino).toBe((await stat(join(copy.git, 'b'))).ino);

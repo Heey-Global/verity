@@ -435,9 +435,11 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
           'verity-dependencies-preserved',
         ]) {
           const restoredModule = join(work, dir, 'module');
-          expect(createHash('sha256').update(await readFile(restoredModule)).digest('hex')).toBe(
-            expected,
-          );
+          expect(
+            createHash('sha256')
+              .update(await readFile(restoredModule))
+              .digest('hex'),
+          ).toBe(expected);
           expect((await stat(restoredModule)).mode & 0o777).toBe(0o444);
         }
         expect(await readFile(join(work, retired, 'notes'), 'utf8')).toBe('recovery');
