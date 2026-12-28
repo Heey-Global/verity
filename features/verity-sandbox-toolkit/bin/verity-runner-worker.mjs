@@ -26346,6 +26346,7 @@ function errorDetails(error) {
   }
   return void 0;
 }
+var MAX_REPORTED_ISSUES = 100;
 function isZodError(error) {
   return typeof error === "object" && error !== null && "name" in error && error.name === "ZodError" && "issues" in error && Array.isArray(error.issues) && "format" in error && typeof error.format === "function";
 }
@@ -26363,7 +26364,12 @@ function errorToResult(error) {
     return error.toResult();
   }
   if (isZodError(error)) {
-    return RequestError.invalidParams(error.format()).toResult();
+    const { issues } = error;
+    return RequestError.invalidParams(issues.length > MAX_REPORTED_ISSUES ? {
+      _errors: [
+        `${issues.length} validation issues, starting with: ${issues[0].message}`
+      ]
+    } : error.format()).toResult();
   }
   const details = errorDetails(error);
   try {
@@ -27499,7 +27505,8 @@ var PROTOCOL_VERSION = 1;
 // node_modules/@agentclientprotocol/sdk/dist/core/schema-deserialize.js
 var z23 = __toESM(require_v4(), 1);
 var skippedItem = /* @__PURE__ */ Symbol("skippedItem");
-function parseNested(schema, value, context) {
+var MAX_COLLECTION_ISSUES = 20;
+function parseNested(schema, value, context, path = []) {
   const result3 = schema["~standard"].validate(value);
   if (result3 instanceof Promise) {
     result3.catch(() => {
@@ -27509,9 +27516,28 @@ function parseNested(schema, value, context) {
   if (!result3.issues)
     return result3.value;
   for (const issue of result3.issues) {
-    context.addIssue({ ...issue, input: value });
+    context.addIssue({
+      ...issue,
+      path: [...path, ...issue.path ?? []],
+      input: value
+    });
   }
   return z23.NEVER;
+}
+function limitIssues(schema) {
+  const isArray = schema instanceof z23.ZodArray;
+  const itemSchema = isArray ? schema.element : schema.valueType;
+  const container = isArray ? schema.clone({ ...schema.def, element: z23.unknown() }) : schema.clone({ ...schema.def, valueType: z23.unknown() });
+  return container.transform((value, context) => {
+    const items = value;
+    const keys = Array.isArray(value) ? value.keys() : Object.keys(items);
+    for (const key of keys) {
+      items[key] = parseNested(itemSchema, items[key], context, [key]);
+      if (context.issues.length >= MAX_COLLECTION_ISSUES)
+        break;
+    }
+    return items;
+  });
 }
 function defaultOnError(schema, fallback) {
   return schema.catch(fallback);
@@ -27830,7 +27856,7 @@ var zPermissionOption = z24.object({
 var zRequestPermissionRequest = z24.object({
   sessionId: zSessionId,
   toolCall: zToolCallUpdate,
-  options: z24.array(zPermissionOption),
+  options: limitIssues(z24.array(zPermissionOption)),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zEnvVariable = z24.object({
@@ -27841,8 +27867,8 @@ var zEnvVariable = z24.object({
 var zCreateTerminalRequest = z24.object({
   sessionId: zSessionId,
   command: z24.string(),
-  args: defaultOnNull(z24.array(z24.string()), () => []).optional(),
-  env: defaultOnNull(z24.array(zEnvVariable), () => []).optional(),
+  args: defaultOnNull(limitIssues(z24.array(z24.string())), () => []).optional(),
+  env: defaultOnNull(limitIssues(z24.array(zEnvVariable)), () => []).optional(),
   cwd: z24.string().nullish(),
   outputByteLimit: wideInt().gte(0).nullish(),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
@@ -27899,8 +27925,8 @@ var zStringPropertySchema = z24.object({
   pattern: z24.string().nullish(),
   format: zStringFormat.nullish(),
   default: defaultOnError(z24.string().nullish(), () => void 0),
-  enum: z24.array(z24.string()).nullish(),
-  oneOf: z24.array(zEnumOption).nullish(),
+  enum: limitIssues(z24.array(z24.string())).nullish(),
+  oneOf: limitIssues(z24.array(zEnumOption)).nullish(),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zNumberPropertySchema = z24.object({
@@ -27926,11 +27952,11 @@ var zBooleanPropertySchema = z24.object({
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zStringMultiSelectItems = z24.object({
-  enum: z24.array(z24.string()),
+  enum: limitIssues(z24.array(z24.string())),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zTitledMultiSelectItems = z24.object({
-  anyOf: z24.array(zEnumOption),
+  anyOf: limitIssues(z24.array(zEnumOption)),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zMultiSelectItems = preserveCustomPayload(z24.union([
@@ -27974,8 +28000,8 @@ var zElicitationPropertySchema = preserveCustomPayload(z24.union([
 var zElicitationSchema = z24.object({
   type: defaultOnError(zElicitationSchemaType.optional().default("object"), () => "object"),
   title: defaultOnError(z24.string().nullish(), () => void 0),
-  properties: z24.record(z24.string(), zElicitationPropertySchema).optional().default({}),
-  required: z24.array(z24.string()).nullish(),
+  properties: limitIssues(z24.record(z24.string(), zElicitationPropertySchema)).optional().default({}),
+  required: limitIssues(z24.array(z24.string())).nullish(),
   description: defaultOnError(z24.string().nullish(), () => void 0),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
@@ -28146,8 +28172,8 @@ var zAuthMethodTerminal = z24.object({
   id: zAuthMethodId,
   name: z24.string(),
   description: defaultOnError(z24.string().nullish(), () => void 0),
-  args: defaultOnNull(z24.array(z24.string()), () => []).optional(),
-  env: defaultOnNull(z24.record(z24.string(), z24.string()), () => ({})).optional(),
+  args: defaultOnNull(limitIssues(z24.array(z24.string())), () => []).optional(),
+  env: defaultOnNull(limitIssues(z24.record(z24.string(), z24.string())), () => ({})).optional(),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zAuthMethodAgent = z24.object({
@@ -28228,7 +28254,7 @@ var zProviderInfo = z24.object({
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zListProvidersResponse = z24.object({
-  providers: z24.array(zProviderInfo),
+  providers: limitIssues(z24.array(zProviderInfo)),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zSetProviderResponse = z24.object({
@@ -28337,8 +28363,8 @@ var zSessionConfigSelectGroup = z24.object({
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zSessionConfigSelectOptions = z24.union([
-  z24.array(zSessionConfigSelectOption),
-  z24.array(zSessionConfigSelectGroup)
+  limitIssues(z24.array(zSessionConfigSelectOption)),
+  limitIssues(z24.array(zSessionConfigSelectGroup))
 ]);
 var zSessionConfigSelect = z24.object({
   currentValue: zSessionConfigValueId,
@@ -28624,7 +28650,7 @@ var zCumulativeUsage = z24.object({
   cachedReadTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
   cachedWriteTokens: defaultOnError(wideInt().gte(0).nullish(), () => void 0),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0),
-  models: defaultOnError(z24.array(zModelUsage).nullish(), () => void 0)
+  models: defaultOnError(limitIssues(z24.array(zModelUsage)).nullish(), () => void 0)
 });
 var zUsageUpdate = z24.object({
   used: wideInt().gte(0),
@@ -28666,7 +28692,7 @@ var zCompactionSummaryChunk = z24.object({
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zPromptSuggestion = z24.object({
-  prompt: z24.array(zContentBlock).min(1),
+  prompt: limitIssues(z24.array(zContentBlock).min(1)),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zPromptSuggestionsUpdate = z24.object({
@@ -28835,7 +28861,7 @@ var zSubagentUpdate = z24.object({
   capabilities: defaultOnError(zSubagentSessionCapabilities.nullish(), () => void 0),
   state: defaultOnError(zStateUpdate.nullish(), () => void 0),
   cwd: z24.string().nullish(),
-  additionalDirectories: z24.array(z24.string()).nullish(),
+  additionalDirectories: limitIssues(z24.array(z24.string())).nullish(),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zSessionMessage = z24.object({
@@ -29045,7 +29071,7 @@ var zSetProviderRequest = z24.object({
   providerId: zProviderId,
   apiType: zLlmProtocol,
   baseUrl: z24.string(),
-  headers: z24.record(z24.string(), z24.string()).optional(),
+  headers: limitIssues(z24.record(z24.string(), z24.string())).optional(),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zDisableProviderRequest = z24.object({
@@ -29069,13 +29095,13 @@ var zHttpHeader = z24.object({
 var zMcpServerHttp = z24.object({
   name: z24.string(),
   url: z24.string(),
-  headers: defaultOnNull(z24.array(zHttpHeader), () => []),
+  headers: defaultOnNull(limitIssues(z24.array(zHttpHeader)), () => []),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zMcpServerSse = z24.object({
   name: z24.string(),
   url: z24.string(),
-  headers: defaultOnNull(z24.array(zHttpHeader), () => []),
+  headers: defaultOnNull(limitIssues(z24.array(zHttpHeader)), () => []),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zMcpServerAcp = z24.object({
@@ -29086,8 +29112,8 @@ var zMcpServerAcp = z24.object({
 var zMcpServerStdio = z24.object({
   name: z24.string(),
   command: z24.string(),
-  args: defaultOnNull(z24.array(z24.string()), () => []),
-  env: defaultOnNull(z24.array(zEnvVariable), () => []),
+  args: defaultOnNull(limitIssues(z24.array(z24.string())), () => []),
+  env: defaultOnNull(limitIssues(z24.array(zEnvVariable)), () => []),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zMcpServer = z24.union([
@@ -29109,7 +29135,7 @@ var zSystemPromptMode = z24.union([
 ]);
 var zSystemPrompt = z24.object({
   mode: zSystemPromptMode,
-  content: z24.array(zContentBlock),
+  content: limitIssues(z24.array(zContentBlock)),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zInitialSessionConfigOption = z24.intersection(z24.union([
@@ -29126,19 +29152,19 @@ var zInitialSessionConfigOption = z24.intersection(z24.union([
 }));
 var zNewSessionRequest = z24.object({
   cwd: z24.string(),
-  additionalDirectories: defaultOnNull(z24.array(z24.string()), () => []).optional(),
-  mcpServers: defaultOnNull(z24.array(zMcpServer), () => []),
+  additionalDirectories: defaultOnNull(limitIssues(z24.array(z24.string())), () => []).optional(),
+  mcpServers: defaultOnNull(limitIssues(z24.array(zMcpServer)), () => []),
   systemPrompt: zSystemPrompt.nullish(),
-  configOptions: defaultOnNull(z24.array(zInitialSessionConfigOption), () => []).optional(),
+  configOptions: defaultOnNull(limitIssues(z24.array(zInitialSessionConfigOption)), () => []).optional(),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zLoadSessionRequest = z24.object({
-  mcpServers: defaultOnNull(z24.array(zMcpServer), () => []),
+  mcpServers: defaultOnNull(limitIssues(z24.array(zMcpServer)), () => []),
   cwd: z24.string(),
-  additionalDirectories: defaultOnNull(z24.array(z24.string()), () => []).optional(),
+  additionalDirectories: defaultOnNull(limitIssues(z24.array(z24.string())), () => []).optional(),
   sessionId: zSessionId,
   systemPrompt: zSystemPrompt.nullish(),
-  configOptions: defaultOnNull(z24.array(zInitialSessionConfigOption), () => []).optional(),
+  configOptions: defaultOnNull(limitIssues(z24.array(zInitialSessionConfigOption)), () => []).optional(),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zSessionArchiveFilter = z24.union([
@@ -29161,10 +29187,10 @@ var zForkSessionRequest = z24.object({
   sessionId: zSessionId,
   cursorId: zCursorId.nullish(),
   cwd: z24.string(),
-  additionalDirectories: defaultOnNull(z24.array(z24.string()), () => []).optional(),
-  mcpServers: defaultOnNull(z24.array(zMcpServer), () => []).optional(),
+  additionalDirectories: defaultOnNull(limitIssues(z24.array(z24.string())), () => []).optional(),
+  mcpServers: defaultOnNull(limitIssues(z24.array(zMcpServer)), () => []).optional(),
   systemPrompt: zSystemPrompt.nullish(),
-  configOptions: defaultOnNull(z24.array(zInitialSessionConfigOption), () => []).optional(),
+  configOptions: defaultOnNull(limitIssues(z24.array(zInitialSessionConfigOption)), () => []).optional(),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zArchiveSessionRequest = z24.object({
@@ -29181,7 +29207,7 @@ var zSessionStatusRequest = z24.object({
 });
 var zSessionOptionsRequest = z24.object({
   cwd: z24.string(),
-  additionalDirectories: defaultOnNull(z24.array(z24.string()), () => []).optional(),
+  additionalDirectories: defaultOnNull(limitIssues(z24.array(z24.string())), () => []).optional(),
   sessionId: zSessionId.nullish(),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
@@ -29193,10 +29219,10 @@ var zSetSessionTitleRequest = z24.object({
 var zResumeSessionRequest = z24.object({
   sessionId: zSessionId,
   cwd: z24.string(),
-  additionalDirectories: defaultOnNull(z24.array(z24.string()), () => []).optional(),
-  mcpServers: defaultOnNull(z24.array(zMcpServer), () => []).optional(),
+  additionalDirectories: defaultOnNull(limitIssues(z24.array(z24.string())), () => []).optional(),
+  mcpServers: defaultOnNull(limitIssues(z24.array(zMcpServer)), () => []).optional(),
   systemPrompt: zSystemPrompt.nullish(),
-  configOptions: defaultOnNull(z24.array(zInitialSessionConfigOption), () => []).optional(),
+  configOptions: defaultOnNull(limitIssues(z24.array(zInitialSessionConfigOption)), () => []).optional(),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zCloseSessionRequest = z24.object({
@@ -29223,7 +29249,7 @@ var zSetSessionConfigOptionRequest = z24.intersection(z24.union([
 }));
 var zPromptRequest = z24.object({
   sessionId: zSessionId,
-  prompt: z24.array(zContentBlock),
+  prompt: limitIssues(z24.array(zContentBlock)),
   _meta: defaultOnError(z24.record(z24.string(), z24.unknown()).nullish(), () => void 0)
 });
 var zClientRequest = z24.object({
@@ -29314,10 +29340,10 @@ var zElicitationContentValue = z24.union([
   wideInt(),
   z24.number(),
   z24.boolean(),
-  z24.array(z24.string())
+  limitIssues(z24.array(z24.string()))
 ]);
 var zElicitationAcceptAction = z24.object({
-  content: z24.record(z24.string(), zElicitationContentValue).nullish()
+  content: limitIssues(z24.record(z24.string(), zElicitationContentValue)).nullish()
 });
 var zCreateElicitationResponse = preserveCustomPayload(z24.intersection(z24.union([
   zElicitationAcceptAction.and(z24.object({
