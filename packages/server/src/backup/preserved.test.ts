@@ -48,7 +48,7 @@ it('charges a preserved tree again when the sealed reference changes or is a lin
     await link(file, join(copy, 'module'));
     const proven = await measure();
     const mode = (await stat(copy)).mode & 0o777;
-    await chmod(copy, 0o777);
+    await chmod(copy, mode ^ 0o010);
     expect((await measure()).target.bytes).toBeGreaterThan(proven.target.bytes);
     await chmod(copy, mode);
     await chmod(file, 0o644);
