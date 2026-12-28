@@ -1,6 +1,6 @@
 import { constants, type BigIntStats } from 'node:fs';
 import { lstat, open, opendir, readlink, type FileHandle } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createHash, type Hash } from 'node:crypto';
 import { readBoundedJson } from '../dependency-recovery.js';
 import { checkDependencyFile, PRESERVED_COPY } from '../preserved-dependencies.js';
 
@@ -34,11 +34,21 @@ async function compare(
   central: FileHandle,
   time: bigint,
   signal: AbortSignal,
+  stamps: Hash,
+  verify: boolean,
   depth = 0,
 ): Promise<bigint> {
   if (depth > 128) throw new Error('Dependency nesting limit');
   const a = await local.stat({ bigint: true }),
     b = await central.stat({ bigint: true });
+  if ((a.mode & 0o7777n) !== ((b.mode & 0o7777n) | 0o700n))
+    throw new Error('Dependency directory permissions differ');
+  const stamp = (info: BigIntStats) =>
+    stamps.update(
+      [info.dev, info.ino, info.ctimeNs, info.mtimeNs, info.size, info.mode].join(':') + ';',
+    );
+  stamp(a);
+  stamp(b);
   let bytes = 0n,
     count = 0;
   for await (const entry of await opendir(fd(local))) {
@@ -49,6 +59,9 @@ async function compare(
       right = fd(central) + '/' + entry.name;
     const x = await lstat(left, { bigint: true }),
       y = await lstat(right, { bigint: true });
+    stamps.update(JSON.stringify(entry.name));
+    stamp(x);
+    stamp(y);
     if (x.isDirectory() && y.isDirectory()) {
       const child = await open(left, directory);
       try {
@@ -56,7 +69,7 @@ async function compare(
         try {
           unchanged(x, await child.stat({ bigint: true }));
           unchanged(y, await reference.stat({ bigint: true }));
-          bytes += await compare(child, reference, time, signal, depth + 1);
+          bytes += await compare(child, reference, time, signal, stamps, verify, depth + 1);
         } finally {
           await reference.close();
         }
@@ -69,6 +82,7 @@ async function compare(
     } else {
       checkDependencyFile(x, y, true, time);
       if (
+        !verify &&
         (x.dev !== y.dev || x.ino !== y.ino) &&
         (await hash(left, x, signal)) !== (await hash(right, y, signal))
       )
@@ -76,7 +90,9 @@ async function compare(
       bytes += x.size;
     }
   }
-  for await (const _entry of await opendir(fd(central))) {
+  stamps.update('end;');
+  for await (const entry of await opendir(fd(central))) {
+    if (entry.name.includes('\uFFFD')) throw new Error('Invalid dependency name');
     signal.throwIfAborted();
     count--;
   }
@@ -116,7 +132,13 @@ export function preservedCopies(
       const stamp = await lstat(file, { bigint: true });
       const shared = (await readBoundedJson(file, 4096)) as { identity?: unknown } | undefined;
       if (shared?.identity !== id) return false;
-      bytes = await compare(copy, current, stamp.mtimeNs, signal);
+      // Rewalk both pinned trees: an in-place edit does not touch the parent.
+      // Keep constant memory. A different enumeration order conservatively retains the copy.
+      const before = createHash('sha256'),
+        after = createHash('sha256');
+      bytes = await compare(copy, current, stamp.mtimeNs, signal, before, false);
+      await compare(copy, current, stamp.mtimeNs, signal, after, true);
+      if (!before.digest().equals(after.digest())) return false;
       unchanged(stamp, await lstat(file, { bigint: true }));
     } catch {
       signal.throwIfAborted();

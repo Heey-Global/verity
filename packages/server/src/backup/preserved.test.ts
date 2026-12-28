@@ -1,6 +1,9 @@
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import {
+  opendir,
+  readlink,
+  stat,
   mkdtemp,
   rm,
   writeFile,
@@ -44,6 +47,10 @@ it('charges a preserved tree again when the sealed reference changes or is a lin
     await utimes(file, 1, 1);
     await link(file, join(copy, 'module'));
     const proven = await measure();
+    const mode = (await stat(copy)).mode & 0o777;
+    await chmod(copy, 0o777);
+    expect((await measure()).target.bytes).toBeGreaterThan(proven.target.bytes);
+    await chmod(copy, mode);
     await chmod(file, 0o644);
     const mutable = await measure();
     expect(mutable.target.bytes - proven.target.bytes).toBeGreaterThan(65536n);
@@ -53,6 +60,54 @@ it('charges a preserved tree again when the sealed reference changes or is a lin
     await symlink(central + '-old', central);
     expect((await measure()).target.bytes).toBeGreaterThan(mutable.target.bytes);
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, opendir: vi.fn(fs.opendir) };
+});
+
+it('retains a file edited in place after comparison', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'git-edit-'));
+  try {
+    const identity = 'c'.repeat(64);
+    const central = join(root, 'repo/.git/verity-dependencies', identity, 'node_modules');
+    const copy = join(root, 'repo/.git/worktrees/w/verity-dependencies-preserved', randomUUID());
+    for (const dir of [central, copy]) {
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, '.verity-install.json'), JSON.stringify({ identity }));
+      await writeFile(join(dir, 'module'), 'before');
+    }
+    const signal = new AbortController().signal;
+    const measure = async () => {
+      const estimate = new CompactEstimate();
+      await estimate.measureGit(
+        root,
+        new Map([['repo/.git', 'directory']]),
+        new CheckoutIssues(signal),
+        signal,
+      );
+      return estimate.demand(0n).target.bytes;
+    };
+    const before = await measure();
+    const original = vi.mocked(opendir).getMockImplementation()!;
+    let visits = 0;
+    vi.mocked(opendir).mockImplementation(async (path, options) => {
+      if (
+        typeof path === 'string' &&
+        path.startsWith('/proc/self/fd/') &&
+        (await readlink(path)) === copy &&
+        ++visits === 2
+      )
+        await writeFile(join(copy, 'module'), 'edited');
+      return original(path, options);
+    });
+    expect(await measure()).toBeGreaterThan(before);
+    expect(visits).toBeGreaterThanOrEqual(2);
+  } finally {
+    vi.mocked(opendir).mockReset();
     await rm(root, { recursive: true, force: true });
   }
 });

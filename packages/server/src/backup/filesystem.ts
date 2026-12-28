@@ -150,8 +150,16 @@ export async function* captureTree(
               depth === 3 &&
               options.preserved &&
               (await options.preserved(path.slice(options.prefix.length + 1), child))
-            )
+            ) {
+              const final = await lstat(fdPath, { bigint: true });
+              if (
+                final.dev !== actual.dev ||
+                final.ino !== actual.ino ||
+                final.ctimeNs !== actual.ctimeNs
+              )
+                throw new BackupFileChangedError();
               continue;
+            }
             yield { kind: 'directory', path, mode: Number(actual.mode & 0o777n) };
             yield* walk(child, path, depth + 1);
           } finally {
