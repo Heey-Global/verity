@@ -26,6 +26,7 @@ it.each([
   '.verity-repositories/session/module',
   '.verity-repositories/session/module/apps/web',
   '.verity-sessions/agent-b/packages/x',
+  '.verity-sessions/agent-b/.cache',
   '.verity-sessions/agent-b/.cache/tree',
   // A whole worktree that a tool keeps in a cache.
   '.verity-sessions/agent-b/.cache/tree/apps/web',

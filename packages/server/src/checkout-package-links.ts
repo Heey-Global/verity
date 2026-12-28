@@ -70,6 +70,7 @@ export async function packageLinks(
     for (const { name } of await folders(path)) {
       const child = join(path, name);
       if (name === '.cache') {
+        pending.push({ path: child, owner, level: depth });
         for (const entry of await folders(child)) {
           const cached = join(child, entry.name);
           const checkout = await lstat(join(cached, '.git')).then(
