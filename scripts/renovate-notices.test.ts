@@ -20,6 +20,8 @@ type Fixture = {
   runs?: { id: number; status: string }[];
   cancelFailure?: boolean;
   args?: string[];
+  /** The app token the workflow passes; `null` leaves it unset. */
+  commitToken?: string | null;
 };
 
 const lockWith = (...names: string[]): PackageLock => ({
@@ -42,6 +44,7 @@ function regenerate(fixture: Fixture) {
   );
   mkdirSync(join(cwd, 'bin'));
   const log = join(cwd, 'gh.log');
+  const tokens = join(cwd, 'gh-tokens.log');
   writeFileSync(
     join(cwd, 'bin/gh'),
     `#!/usr/bin/env node
@@ -52,10 +55,9 @@ const joined = args.join(' ');
 // Log the body a request carried on stdin beside its arguments.
 const body = joined.includes('--input -') ? readFileSync(0, 'utf8') : '';
 appendFileSync(process.env.NOTICES_LOG, JSON.stringify(body === '' ? args : [...args, body]) + '\\n');
+appendFileSync(process.env.NOTICES_TOKENS, (process.env.GH_TOKEN ?? '') + '\\n');
 if (joined === 'api graphql --input -') {
   process.stdout.write(JSON.stringify({ data: { createCommitOnBranch: { commit: { oid: 'c'.repeat(40), signature: { isValid: fixture.verified !== false } } } } }));
-} else if (joined.startsWith('workflow run')) {
-  process.exit(0);
 } else if (joined.includes('/actions/workflows/ci.yml/runs?')) {
   process.stdout.write(JSON.stringify({ workflow_runs: fixture.runs ?? [] }));
 } else if (/^api -X POST repos\\/[^ ]+\\/actions\\/runs\\/\\d+\\/cancel$/.test(joined)) {
@@ -71,6 +73,10 @@ if (joined === 'api graphql --input -') {
       ...process.env,
       PATH: `${join(cwd, 'bin')}:${process.env.PATH}`,
       GITHUB_REPOSITORY: 'acme/verity',
+      GH_TOKEN: 'workflow-token',
+      ...(fixture.commitToken === null
+        ? {}
+        : { RENOVATE_COMMIT_TOKEN: fixture.commitToken ?? 'app-token' }),
       // Only what the fake gh answers with; the lock itself would push the
       // environment over the same argv limit the large-file test is about.
       NOTICES_FIXTURE: JSON.stringify({
@@ -79,13 +85,22 @@ if (joined === 'api graphql --input -') {
         cancelFailure: fixture.cancelFailure,
       }),
       NOTICES_LOG: log,
+      NOTICES_TOKENS: tokens,
     },
   });
   const calls = readFileSync(log, { encoding: 'utf8', flag: 'a+' })
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line) as string[]);
-  return { ...result, calls, notices: readFileSync(join(cwd, 'THIRD_PARTY_NOTICES.md'), 'utf8') };
+  const tokensUsed = readFileSync(tokens, { encoding: 'utf8', flag: 'a+' })
+    .split('\n')
+    .filter(Boolean);
+  return {
+    ...result,
+    calls,
+    tokens: tokensUsed,
+    notices: readFileSync(join(cwd, 'THIRD_PARTY_NOTICES.md'), 'utf8'),
+  };
 }
 
 /** The GraphQL request a logged `gh api graphql --input -` call carried on stdin. */
@@ -111,13 +126,13 @@ describe('renovate notices regeneration', () => {
     expect(result.calls).toEqual([]);
   });
 
-  it('commits regenerated notices onto the head it was given, then dispatches the checks', () => {
+  it('commits regenerated notices onto the head it was given as the app, then stops the old run', () => {
     const lock = lockWith('example', 'other');
     const result = regenerate({ lock, runs: [{ id: 7, status: 'in_progress' }] });
     expect(result.status, result.stderr).toBe(0);
     expect(result.notices).toBe(render(lock));
 
-    const [commit, ci, gitleaks, list, cancel, ...rest] = result.calls;
+    const [commit, list, cancel, ...rest] = result.calls;
     expect(rest).toEqual([]);
     const { query, variables } = graphqlBody(commit);
     // The commit is rejected, not misplaced, if Renovate pushed meanwhile.
@@ -130,10 +145,11 @@ describe('renovate notices regeneration', () => {
     expect(variables['message']).toMatch(/^chore\(deps\): /);
     expect(query).toContain('signature { isValid }');
 
-    // A GITHUB_TOKEN commit emits no pull_request event; the required verdict
-    // and the org Gitleaks gate have to be asked for by name.
-    expect(ci).toEqual(['workflow', 'run', 'ci.yml', '--ref', branch]);
-    expect(gitleaks).toEqual(['workflow', 'run', 'gitleaks-dispatch.yml', '--ref', branch]);
+    // Only the commit uses the app token: its pull_request event starts the
+    // checks normally, where a GITHUB_TOKEN commit's runs wait for approval.
+    // Nothing is dispatched by hand; listing and cancelling use the workflow's token.
+    expect(result.tokens).toEqual(['app-token', 'workflow-token', 'workflow-token']);
+    expect(result.calls.some((call) => call[0] === 'workflow')).toBe(false);
     expect(list?.[1]).toContain(`head_sha=${headSha}`);
     expect(list?.[1]).toContain('event=pull_request');
     expect(cancel).toEqual(['api', '-X', 'POST', 'repos/acme/verity/actions/runs/7/cancel']);
@@ -164,10 +180,8 @@ describe('renovate notices regeneration', () => {
     });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).toContain('Could not cancel superseded CI run 8');
-    expect(result.calls).toHaveLength(5);
-    expect(result.calls[1]).toEqual(['workflow', 'run', 'ci.yml', '--ref', branch]);
-    expect(result.calls[2]).toEqual(['workflow', 'run', 'gitleaks-dispatch.yml', '--ref', branch]);
-    expect(result.calls[4]).toEqual([
+    expect(result.calls).toHaveLength(3);
+    expect(result.calls[2]).toEqual([
       'api',
       '-X',
       'POST',
@@ -175,11 +189,19 @@ describe('renovate notices regeneration', () => {
     ]);
   });
 
-  it('stops before dispatching anything when GitHub did not sign the commit', () => {
+  it('stops before touching any CI run when GitHub did not sign the commit', () => {
     const result = regenerate({ verified: false });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('not verified');
     expect(result.calls.map((call) => call.slice(0, 2))).toEqual([['api', 'graphql']]);
+  });
+
+  it('refuses to commit without the app token instead of falling back to GITHUB_TOKEN', () => {
+    // A GITHUB_TOKEN commit would leave its pull_request runs waiting for approval.
+    const result = regenerate({ commitToken: null });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('RENOVATE_COMMIT_TOKEN is required');
+    expect(result.calls).toEqual([]);
   });
 
   it('refuses to paper over a lock entry the generator rejects', () => {
@@ -228,7 +250,6 @@ describe('renovate notices workflow', () => {
     expect(job?.if).toContain('github.event.pull_request.head.repo.full_name == github.repository');
     expect(job?.if?.match(/&&/g)).toHaveLength(2);
     expect(job?.if).not.toContain('||');
-    expect(job?.permissions).toEqual({ actions: 'write', contents: 'write' });
   });
 
   it('regenerates from the exact head it will name as the expected parent', () => {
@@ -240,43 +261,14 @@ describe('renovate notices workflow', () => {
     expect(run?.run).toBe('node scripts/renovate-notices.mjs "$HEAD_REF" "$HEAD_SHA"');
   });
 
-  it('commits as the author Renovate is told to ignore', () => {
-    // Renovate treats a branch another author touched as modified and stops
-    // updating it. The exemption names the GITHUB_TOKEN author; an app token
-    // here would change the author and quietly freeze every fixed-up branch.
-    const renovate = JSON.parse(readFileSync('renovate.json', 'utf8')) as {
-      gitIgnoredAuthors?: string[];
-      postUpgradeTasks?: unknown;
-    };
-    expect(run?.env?.['GH_TOKEN']).toBe('${{ secrets.GITHUB_TOKEN }}');
-    expect(renovate.gitIgnoredAuthors).toEqual([
-      '41898282+github-actions[bot]@users.noreply.github.com',
-    ]);
-    // Blocked on the hosted Mend app: it would be ignored, not run.
-    expect(renovate.postUpgradeTasks).toBeUndefined();
-  });
-
-  it('dispatches workflows that exist and accept a dispatch', () => {
-    // The list lives in the commit helper every Renovate branch fix-up shares.
+  it('dispatches nothing by hand, because the app commit starts the checks itself', () => {
     const source = readFileSync('scripts/renovate-branch.mjs', 'utf8');
-    const dispatched = [...source.matchAll(/'([\w-]+\.yml)'/g)].map((match) => match[1]);
-    expect(dispatched).toEqual(['ci.yml', 'gitleaks-dispatch.yml']);
-    for (const file of dispatched) {
-      const parsed = parse(readFileSync(join('.github/workflows', file), 'utf8')) as {
-        on: Record<string, unknown>;
-        jobs: Record<string, unknown>;
-      };
-      expect(Object.keys(parsed.on), file).toContain('workflow_dispatch');
-    }
-    // A plain dispatch of ci.yml must publish the verdict the ruleset requires,
-    // so the job's name has to fall back to `ci-checks` for every dispatch that
-    // passes no inputs, which is what the script sends.
+    expect(source).not.toMatch(/'workflow',\s*'run'/);
+    // ci.yml publishes the required verdict from the commit's synchronize event.
     const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as {
-      jobs: Record<string, { name?: string }>;
+      on: { pull_request?: { types?: string[] } };
     };
-    const verdict = ci.jobs['ci-checks'];
-    expect(verdict).toBeDefined();
-    if (verdict?.name !== undefined) expect(verdict.name).toMatch(/\|\| 'ci-checks' \}\}$/);
+    expect(ci.on.pull_request?.types).toContain('synchronize');
   });
 
   it('is the check the notices guard runs', () => {
@@ -289,5 +281,60 @@ describe('renovate notices workflow', () => {
     expect(execFileSync('git', ['ls-files', 'THIRD_PARTY_NOTICES.md'], { encoding: 'utf8' })).toBe(
       'THIRD_PARTY_NOTICES.md\n',
     );
+  });
+});
+
+describe.each([
+  ['.github/workflows/renovate-notices.yml', 'notices', 'renovate-notices.mjs'],
+  ['.github/workflows/renovate-gvisor.yml', 'derive', 'renovate-gvisor-pins.mjs'],
+])('%s commit token', (file, jobName, script) => {
+  type Step = {
+    id?: string;
+    uses?: string;
+    run?: string;
+    env?: Record<string, string>;
+    with?: Record<string, unknown>;
+  };
+  const workflow = parse(readFileSync(file, 'utf8')) as {
+    jobs: Record<string, { permissions?: Record<string, string>; steps: Step[] }>;
+  };
+  const job = workflow.jobs[jobName];
+  const steps = job?.steps ?? [];
+  const runIndex = steps.findIndex((step) => step.run?.includes(script));
+  const mintIndex = steps.findIndex((step) => step.id === 'app-token');
+
+  it('commits with a release app token that can write contents and nothing else', () => {
+    // GitHub holds the pull_request runs a GITHUB_TOKEN commit starts for
+    // approval; those runs carry the required check names and block the PR.
+    const mint = steps[mintIndex];
+    expect(mintIndex).toBeGreaterThanOrEqual(0);
+    expect(mintIndex).toBeLessThan(runIndex);
+    expect(mint?.uses).toMatch(/^actions\/create-github-app-token@[0-9a-f]{40}$/);
+    expect(mint?.with).toEqual({
+      'app-id': '${{ secrets.RELEASE_APP_ID }}',
+      'private-key': '${{ secrets.RELEASE_APP_PRIVATE_KEY }}',
+      'permission-contents': 'write',
+    });
+    expect(steps[runIndex]?.env?.['RENOVATE_COMMIT_TOKEN']).toBe(
+      '${{ steps.app-token.outputs.token }}',
+    );
+    // The workflow's own token only cancels the superseded CI run.
+    expect(steps[runIndex]?.env?.['GH_TOKEN']).toBe('${{ secrets.GITHUB_TOKEN }}');
+    expect(job?.permissions).toEqual({ actions: 'write', contents: 'read' });
+  });
+
+  it('commits as an author Renovate is told to ignore', () => {
+    // Renovate treats a branch another author touched as modified and stops
+    // updating it. The app token makes the release app the commit author, so
+    // that author has to be exempt or every fixed-up branch quietly freezes.
+    const renovate = JSON.parse(readFileSync('renovate.json', 'utf8')) as {
+      gitIgnoredAuthors?: string[];
+      postUpgradeTasks?: unknown;
+    };
+    expect(renovate.gitIgnoredAuthors).toContainEqual(
+      expect.stringMatching(/^\d+\+verity-release-bot-2\[bot\]@users\.noreply\.github\.com$/),
+    );
+    // Blocked on the hosted Mend app: it would be ignored, not run.
+    expect(renovate.postUpgradeTasks).toBeUndefined();
   });
 });
