@@ -118,6 +118,7 @@ import {
   planProposalRevision,
   planProposalDisplay,
   isPlanImplementationPermission,
+  planCardOwnsPermission,
   planProposalHeadline,
   planProposalContent,
   planningToolName,
@@ -3301,7 +3302,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
         style: 'destructive',
         onPress: () => {
           const pending = session.pendingPermission;
-          if (pending && isPlanImplementationPermission(pending)) {
+          if (pending && planCardOwnsPermission(pending)) {
             decidePermission(pending.toolUseId, { behavior: 'deny' });
           }
           decidePlanning('discard', planningRevision);
@@ -3747,14 +3748,9 @@ export const SessionChat = guardAssistantSession(function SessionChat({
   );
   // A hidden waiting request leaves the composer for the end of the chat, still open.
   const hidden = pendingId !== undefined && requests.dismissed.has(pendingId);
+  const planPinned = planning === 'active' && planningPlan != null && !answeredPlan;
   const permissionPrompt =
-    waiting &&
-    !(
-      planning === 'active' &&
-      planningPlan != null &&
-      !answeredPlan &&
-      isPlanImplementationPermission(waiting)
-    ) ? (
+    waiting && !(planPinned && planCardOwnsPermission(waiting)) ? (
       <PermissionPrompt
         sessionId={sessionId}
         pending={waiting}
@@ -4357,7 +4353,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
           onOpenPullRequest={(prompt) => sendTurn(prompt)}
         />
       )}
-      {planning === 'active' && planningPlan != null && !answeredPlan ? (
+      {planPinned ? (
         <PinnedPlan
           revision={planningRevision}
           sendNonce={sendNonce}
@@ -4394,7 +4390,8 @@ export const SessionChat = guardAssistantSession(function SessionChat({
       {client ? <QAApprovalCard client={client} sessionId={sessionId} /> : null}
       {codeReview.card}
       {client ? <SchedulingRequestsCard client={client} sessionId={sessionId} /> : null}
-      {progress ? (
+      {/* Above a keyboard the plan card needs this room for its buttons. */}
+      {progress && !(planPinned && keyboardHeight !== null) ? (
         <SessionProgress
           key={sessionId}
           {...progress}

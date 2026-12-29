@@ -178,6 +178,14 @@ export function planProposalFullyRepresented(markdown: string): boolean {
   );
 }
 
+/** While the plan card is shown it answers these requests itself: Verity's own
+ *  implementation approval, and Claude's `ExitPlanMode`, which asks the same question. */
+export function planCardOwnsPermission(
+  pending: { tool: string; input: unknown } | null | undefined,
+): boolean {
+  return pending?.tool === 'ExitPlanMode' || isPlanImplementationPermission(pending);
+}
+
 /** A presented plan owns implementation approval; exiting without implementation keeps its prompt. */
 export function isPlanImplementationPermission(
   pending: { tool: string; input: unknown } | null | undefined,

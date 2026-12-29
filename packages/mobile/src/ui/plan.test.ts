@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ToolCall } from '../happy/message.js';
 import {
   isPlanImplementationPermission,
+  planCardOwnsPermission,
   planHeadline,
   planProposalContent,
   planProposalCounts,
@@ -234,6 +235,18 @@ describe('isPlanImplementationPermission', () => {
     ).toBe(false);
     expect(isPlanImplementationPermission({ tool: 'verity_secret_run', input: {} })).toBe(false);
     expect(isPlanImplementationPermission(null)).toBe(false);
+  });
+});
+
+describe('planCardOwnsPermission', () => {
+  it('covers both ways an agent asks to implement the shown plan, and nothing else', () => {
+    expect(planCardOwnsPermission({ tool: 'ExitPlanMode', input: { plan: '# Plan' } })).toBe(true);
+    expect(planCardOwnsPermission({ tool: 'verity_end_planning', input: {} })).toBe(true);
+    expect(
+      planCardOwnsPermission({ tool: 'verity_end_planning', input: { action: 'discard' } }),
+    ).toBe(false);
+    expect(planCardOwnsPermission({ tool: 'Bash', input: {} })).toBe(false);
+    expect(planCardOwnsPermission(null)).toBe(false);
   });
 });
 
