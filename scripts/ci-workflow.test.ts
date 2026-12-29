@@ -81,8 +81,6 @@ describe('workflow token least privilege', () => {
         // access; the sweep's own test forbids it every release command.
         reconcile: { actions: 'write', contents: 'write', 'pull-requests': 'read' },
       },
-      // Commits go through the release app token so their pull_request runs
-      // start without approval; GITHUB_TOKEN only cancels the superseded run.
       'renovate-notices.yml': {
         notices: { actions: 'write', contents: 'read' },
       },
