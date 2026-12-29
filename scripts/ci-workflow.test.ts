@@ -82,10 +82,10 @@ describe('workflow token least privilege', () => {
         reconcile: { actions: 'write', contents: 'write', 'pull-requests': 'read' },
       },
       'renovate-notices.yml': {
-        notices: { actions: 'write', contents: 'write' },
+        notices: { actions: 'write', contents: 'read' },
       },
       'renovate-gvisor.yml': {
-        derive: { actions: 'write', contents: 'write' },
+        derive: { actions: 'write', contents: 'read' },
       },
       'release.yml': {
         // contents: write reads draft releases for the lifecycle steps.

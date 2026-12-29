@@ -3,20 +3,26 @@
 // bump has to regenerate are committed here instead, the way the OTA promotion PR is written:
 // through GraphQL, so GitHub signs the commit as the branch ruleset requires, with the head the
 // workflow saw as the expected parent so a concurrent Renovate push makes the commit fail
-// instead of landing on the wrong base. A GITHUB_TOKEN commit emits no events, so the required
-// checks are dispatched onto the new head explicitly afterwards.
+// instead of landing on the wrong base.
+//
+// The commit is made with the release GitHub App's token, passed as RENOVATE_COMMIT_TOKEN, and
+// not with GITHUB_TOKEN. GitHub records a GITHUB_TOKEN commit as a push by github-actions[bot]
+// and holds the pull_request runs it starts for manual approval; those held runs carry the
+// required check names, so the pull request stayed blocked until a maintainer approved them.
+// An app commit starts every pull_request workflow normally, so nothing is dispatched by hand.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-/** Checks a GITHUB_TOKEN commit needs dispatched by hand; release.yml does the same for its PRs. */
-const checkWorkflows = ['ci.yml', 'gitleaks-dispatch.yml'];
+/** The environment variable that carries the app token the commit is made with. */
+const commitTokenVariable = 'RENOVATE_COMMIT_TOKEN';
 
-/** @param {string[]} args @param {{input?: string}} [options] */
+/** @param {string[]} args @param {{input?: string, token?: string}} [options] */
 function gh(args, options = {}) {
   return execFileSync('gh', args, {
     encoding: 'utf8',
     stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'inherit'],
     ...(options.input === undefined ? {} : { input: options.input }),
+    ...(options.token === undefined ? {} : { env: { ...process.env, GH_TOKEN: options.token } }),
   });
 }
 
@@ -50,15 +56,19 @@ function parsed(json, valid, what) {
 
 /**
  * Commit `paths` as they are in the working tree onto `branch`, whose head must still be
- * `headSha`, then dispatch the required checks onto the new head and stop the CI runs of the
- * head it replaced.
+ * `headSha`, then stop the CI runs of the head it replaced. The commit uses the app token in
+ * RENOVATE_COMMIT_TOKEN; everything else uses the workflow's own GH_TOKEN.
  * @param {{ repository: string, branch: string, headSha: string, message: string, paths: string[] }} commit
  */
 export function commitToBranch({ repository, branch, headSha, message, paths }) {
+  // Falling back to GH_TOKEN would bring back the held runs this token exists to avoid.
+  const token = process.env[commitTokenVariable];
+  if (!token) throw new Error(`${commitTokenVariable} is required`);
   // The body goes through stdin: encoded files can run past 128 KiB, which is more than Linux
   // allows in one argv element, so `-f contents=...` would fail with E2BIG.
   const result = parsed(
     gh(['api', 'graphql', '--input', '-'], {
+      token,
       input: JSON.stringify({
         query: mutation,
         variables: {
@@ -90,9 +100,6 @@ export function commitToBranch({ repository, branch, headSha, message, paths }) 
   const commit = result.data.createCommitOnBranch.commit;
   if (!commit.signature.isValid) throw new Error(`Commit ${commit.oid} is not verified`);
   console.log(`Committed ${commit.oid} to ${branch}.`);
-
-  for (const workflow of checkWorkflows) gh(['workflow', 'run', workflow, '--ref', branch]);
-  console.log(`Dispatched ${checkWorkflows.join(' and ')} onto ${branch}.`);
 
   // The pull_request run for the superseded head is still spending a full matrix on a tree
   // that fails the very check just repaired. Stop it; its verdict belongs to a commit the PR

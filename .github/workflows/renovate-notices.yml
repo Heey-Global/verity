@@ -7,11 +7,11 @@ name: verity-renovate-notices
 # drops a transitive package opened a red PR that waited for a human to run
 # `npm run licenses:write` (vitest 5.0.2, #880). This regenerates the file on the
 # Renovate branch instead, through scripts/renovate-notices.mjs: a GraphQL
-# commit that GitHub signs, as the branch ruleset requires, then explicit
-# dispatches of ci.yml and gitleaks-dispatch.yml, because a GITHUB_TOKEN commit
-# emits no pull_request event. renovate.json lists github-actions[bot] in
-# gitIgnoredAuthors so Renovate keeps owning the branch; a rebase drops the
-# commit and the next synchronize event puts it back.
+# commit that GitHub signs, as the branch ruleset requires, made as the release
+# app so the pull_request checks start on the new head without approval.
+# renovate.json lists the app's commit author in gitIgnoredAuthors so Renovate
+# keeps owning the branch; a rebase drops the commit and the next synchronize
+# event puts it back.
 on:
   pull_request:
     types: [opened, synchronize]
@@ -20,10 +20,12 @@ on:
 permissions: read-all
 
 concurrency:
-  # A newer head supersedes the run for the older one; the older commit would
-  # be rejected on its expectedHeadOid anyway.
+  # A newer Renovate head supersedes the run for the older one; the older
+  # commit would be rejected on its expectedHeadOid anyway. The fix-up commit's
+  # own synchronize run must not cancel the run that made it before that run
+  # has stopped the superseded CI run, so it queues behind it instead.
   group: renovate-notices-${{ github.head_ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event.sender.login == 'renovate[bot]' }}
 
 jobs:
   notices:
@@ -39,8 +41,9 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
+      # Cancelling the superseded CI run; the commit itself uses the app token.
       actions: write
-      contents: write
+      contents: read
     steps:
       # renovate: datasource=github-actions depName=actions/checkout
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,10 +57,23 @@ jobs:
         with:
           node-version: '26.15.1'
 
+      # The commit goes out as the release app: GitHub holds the pull_request runs a
+      # GITHUB_TOKEN commit starts for approval, an app commit starts them normally.
+      # The token can write contents and nothing else.
+      - name: Mint release app token
+        id: app-token
+        # renovate: datasource=github-actions depName=actions/create-github-app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
       # No npm ci: the generator reads package-lock.json and nothing else.
-      - name: Regenerate third-party notices and dispatch the checks
+      - name: Regenerate and commit third-party notices
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RENOVATE_COMMIT_TOKEN: ${{ steps.app-token.outputs.token }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/renovate-notices.mjs "$HEAD_REF" "$HEAD_SHA"

@@ -10,8 +10,9 @@ name: verity-renovate-gvisor
 #
 # So on a Renovate branch `derive` computes them from what gVisor published and
 # commits them through scripts/renovate-gvisor-pins.mjs, the same signed GraphQL
-# commit and check dispatch renovate-notices.yml uses. On every other pull request
-# that touches the pins, `check` fails unless they match what gVisor published.
+# commit as the release app that renovate-notices.yml uses. On every other pull
+# request that touches the pins, including the synchronize event of that commit,
+# `check` fails unless they match what gVisor published.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -23,10 +24,12 @@ on:
 permissions: read-all
 
 concurrency:
-  # A newer head supersedes the run for the older one; the older commit would
-  # be rejected on its expectedHeadOid anyway.
+  # A newer Renovate head supersedes the run for the older one; the older
+  # commit would be rejected on its expectedHeadOid anyway. The fix-up commit's
+  # own synchronize run must not cancel the run that made it before that run
+  # has stopped the superseded CI run, so it queues behind it instead.
   group: renovate-gvisor-${{ github.head_ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event.sender.login == 'renovate[bot]' }}
 
 jobs:
   derive:
@@ -40,8 +43,9 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
+      # Cancelling the superseded CI run; the commit itself uses the app token.
       actions: write
-      contents: write
+      contents: read
     steps:
       # renovate: datasource=github-actions depName=actions/checkout
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,10 +59,23 @@ jobs:
         with:
           node-version: '26.15.1'
 
+      # The commit goes out as the release app: GitHub holds the pull_request runs a
+      # GITHUB_TOKEN commit starts for approval, an app commit starts them normally.
+      # The token can write contents and nothing else.
+      - name: Mint release app token
+        id: app-token
+        # renovate: datasource=github-actions depName=actions/create-github-app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
       # No npm ci: the scripts use Node built-ins, tar and nothing else.
-      - name: Derive the gVisor pins and dispatch the checks
+      - name: Derive and commit the gVisor pins
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RENOVATE_COMMIT_TOKEN: ${{ steps.app-token.outputs.token }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/renovate-gvisor-pins.mjs "$HEAD_REF" "$HEAD_SHA"
