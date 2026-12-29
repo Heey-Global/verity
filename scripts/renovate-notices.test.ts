@@ -296,6 +296,7 @@ describe.each([
     with?: Record<string, unknown>;
   };
   const workflow = parse(readFileSync(file, 'utf8')) as {
+    concurrency?: { group?: string; 'cancel-in-progress'?: unknown };
     jobs: Record<string, { permissions?: Record<string, string>; steps: Step[] }>;
   };
   const job = workflow.jobs[jobName];
@@ -321,6 +322,15 @@ describe.each([
     // The workflow's own token only cancels the superseded CI run.
     expect(steps[runIndex]?.env?.['GH_TOKEN']).toBe('${{ secrets.GITHUB_TOKEN }}');
     expect(job?.permissions).toEqual({ actions: 'write', contents: 'read' });
+  });
+
+  it('lets the run that committed finish instead of cancelling it with its own commit', () => {
+    // The app commit starts a synchronize run of this workflow in the same group.
+    // Only a Renovate push supersedes a running fix-up.
+    expect(workflow.concurrency?.group).toContain('${{ github.head_ref }}');
+    expect(workflow.concurrency?.['cancel-in-progress']).toBe(
+      "${{ github.event.sender.login == 'renovate[bot]' }}",
+    );
   });
 
   it('commits as an author Renovate is told to ignore', () => {

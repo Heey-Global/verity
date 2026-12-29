@@ -24,10 +24,12 @@ on:
 permissions: read-all
 
 concurrency:
-  # A newer head supersedes the run for the older one; the older commit would
-  # be rejected on its expectedHeadOid anyway.
+  # A newer Renovate head supersedes the run for the older one; the older
+  # commit would be rejected on its expectedHeadOid anyway. The fix-up commit's
+  # own synchronize run must not cancel the run that made it before that run
+  # has stopped the superseded CI run, so it queues behind it instead.
   group: renovate-gvisor-${{ github.head_ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event.sender.login == 'renovate[bot]' }}
 
 jobs:
   derive:
