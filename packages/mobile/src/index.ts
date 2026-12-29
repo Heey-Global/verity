@@ -164,6 +164,7 @@ export {
   planProposalRevision,
   planProposalDisplay,
   isPlanImplementationPermission,
+  planCardOwnsPermission,
   planProposalHeadline,
   planProposalContent,
   planProposalCounts,

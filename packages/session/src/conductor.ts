@@ -776,6 +776,7 @@ export class Conductor {
   private readonly planExit = new PlanExit(
     (session, id) => this.queues.get(session)?.some((item) => item.id === id) === true,
     (session, id, decision) => this.decidePermission(session, id, decision),
+    async (session) => (await this.deps.store.getSession(session))?.planning === 'active',
   );
   private readonly pendingPermissionRequests = new Map<string, Map<string, PermissionRequest>>();
   private readonly detachedPermissions = new DetachedApprovalLifecycle(() => ({
@@ -2635,12 +2636,8 @@ export class Conductor {
   }
 
   private restorePlanExit(id: string) {
-    this.planExit.recover(
-      id,
-      this.queues.get(id),
-      this.turns.get(id),
-      this.pendingPermissionRequests.get(id),
-    );
+    const requests = this.pendingPermissionRequests.get(id);
+    this.planExit.recover(id, this.queues.get(id), this.turns.get(id), requests);
   }
   /** ADR 0011 D2: a matching persisted grant answers the brokered-secret prompt; any
    * error leaves the prompt pending for a manual decision. */

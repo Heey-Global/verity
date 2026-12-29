@@ -10,8 +10,8 @@ import { PlanTools } from './PlanTools';
 import { ApprovalCard, OptionList, Text, type ApprovalAction } from './ui';
 
 /** The card never takes more than this share of the visible window (above an
- *  open keyboard): whatever the plan holds, its actions and the composer below
- *  stay on screen. */
+ *  open keyboard), and shrinks further when the bars around it need the room:
+ *  whatever the plan holds, its actions and the composer below stay on screen. */
 export const PINNED_PLAN_MAX_HEIGHT_SHARE = 0.55;
 
 type Decision = ReturnType<typeof planProposalContent>['decisions'][number];
@@ -321,7 +321,14 @@ export function PinnedPlan({
 
 const styles = StyleSheet.create((theme) => ({
   // Inset from the column edges and the composer, as the other pinned cards.
-  pinned: { marginHorizontal: theme.spacing.md, marginBottom: theme.spacing.sm },
+  pinned: {
+    // The card's bound knows only the window. Bars above and below take their own
+    // share of the column, so the card gives way before the composer leaves the screen.
+    flexShrink: 1,
+    minHeight: 0,
+    marginHorizontal: theme.spacing.md,
+    marginBottom: theme.spacing.sm,
+  },
   intro: { gap: theme.spacing.xs },
   decision: {
     gap: theme.spacing.md,

@@ -217,6 +217,17 @@ it('bounds its height and keeps the actions outside the scrolling content', asyn
   expect(screen.getByLabelText('Send answers')).toBeOnTheScreen();
 });
 
+it('gives way to the bars around it instead of pushing the composer off the screen', async () => {
+  // The bound alone fits the window, not the column: with a link bar, an automation bar
+  // and the progress bar, a frame that cannot shrink moved the composer below the edge.
+  await render(<PinnedPlan {...props} />);
+  const card = screen.getByTestId('pinned-plan');
+  for (const node of [card, card.parent as TestInstance]) {
+    const style = StyleSheet.flatten(node.props.style);
+    expect(style).toMatchObject({ flexShrink: 1, minHeight: 0 });
+  }
+});
+
 it('measures its bound against the part of the window the keyboard leaves', async () => {
   // A share of the full window still overflows once the keyboard covers half of it.
   await render(<PinnedPlan {...props} markdown={decisions} keyboardHeight={300} />);

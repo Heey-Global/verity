@@ -108,3 +108,70 @@ it.each([false, true])(
     }
   },
 );
+
+it('runs a reply that changes the plan past a native exit raised after planning began', async () => {
+  // Planning started mid-turn, so the turn itself still surfaces permission prompts.
+  const db = await createTestDb();
+  try {
+    const { store } = db;
+    await store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
+    const done = { sessionId: 's1', exitCode: 0, stderr: '', aborted: false };
+    const controls = { steer: async () => false, cancel: async () => true };
+    const answered = vi.fn();
+    const started: string[] = [];
+    let raiseExit: (() => void) | undefined;
+    const runner: RunnerClient = {
+      attach: () => {
+        throw new Error('not used');
+      },
+      startTurn: (opts, hooks) => {
+        started.push(opts.prompt ?? '');
+        if (opts.prompt !== 'go')
+          return {
+            ...controls,
+            result: Promise.resolve(done),
+            answerPermission: async () => false,
+          };
+        let finish: (() => void) | undefined;
+        raiseExit = () =>
+          hooks.onPermissionRequest?.({
+            toolName: 'ExitPlanMode',
+            toolUseId: 'exit',
+            requestId: '1',
+            input: {},
+          });
+        return {
+          ...controls,
+          result: new Promise<typeof done>((resolve) => {
+            finish = () => resolve(done);
+          }),
+          answerPermission: async (id, decision) => {
+            answered(id, decision.behavior);
+            setTimeout(() => finish?.(), 0);
+            return true;
+          },
+        };
+      },
+    };
+    const c = new Conductor({
+      store,
+      permissionControl: true,
+      worktreeExists: async () => true,
+      runner: () => runner,
+    });
+    await c.dispatchTurn('s1', 'go');
+    await vi.waitFor(() => expect(raiseExit).toBeDefined());
+    await store.startSessionPlanning('s1');
+    await store.presentSessionPlan('s1', 'Proposed work');
+    await c.dispatchTurn('s1', 'change step 2');
+    expect(started).toHaveLength(1);
+    raiseExit?.();
+    await vi.waitFor(() => expect(answered).toHaveBeenCalledWith('exit', 'deny'));
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    expect(started[1]).toContain('change step 2');
+    await vi.waitFor(() => expect(c.isBusy('s1')).toBe(false));
+    expect((await store.getSession('s1'))?.planning).toBe('active');
+  } finally {
+    await db.close();
+  }
+});

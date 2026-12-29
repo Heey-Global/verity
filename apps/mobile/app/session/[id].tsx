@@ -70,7 +70,7 @@ import {
 } from '../../lib/sessionSwitchTiming';
 import { markSessionSwitch, sessionSwitchTiming } from '@verity/mobile';
 import { PinnedPlan } from '../../components/PinnedPlan';
-import { usePlanAnswers } from '../../hooks/usePlanAnswers';
+import { usePlanAnswers, usePlanReply } from '../../hooks/usePlanAnswers';
 import {
   HighlightedSearchText,
   MarkdownText,
@@ -118,6 +118,7 @@ import {
   planProposalRevision,
   planProposalDisplay,
   isPlanImplementationPermission,
+  planCardOwnsPermission,
   planProposalHeadline,
   planProposalContent,
   planningToolName,
@@ -619,11 +620,13 @@ export const SessionChat = guardAssistantSession(function SessionChat({
   // What this person may do here; the server checks every action again.
   const access = sessionAccess(viewer, administrator, detailLoaded === true);
   const readOnly = !access.run;
+  const hasPlan = planning === 'active' && planningPlan != null;
   // Every way to start a turn (chips, Try again, a restored draft, voice) ends here.
-  const sendTurn = useCallback<typeof sendSessionTurn>(
+  const runTurn = useCallback<typeof sendSessionTurn>(
     (...turn) => (readOnly ? Promise.resolve(false) : sendSessionTurn(...turn)),
     [readOnly, sendSessionTurn],
   );
+  const sendTurn = usePlanReply(runTurn, hasPlan && session.pendingPermission, decidePermission);
   // A server update or outage is the header's connection bar's to show; the
   // stream reconnects by itself, history and metadata reload once it is back.
   const hidesHistoryError = useHidesConnectionError(historyError);
@@ -3301,7 +3304,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
         style: 'destructive',
         onPress: () => {
           const pending = session.pendingPermission;
-          if (pending && isPlanImplementationPermission(pending)) {
+          if (pending && planCardOwnsPermission(pending)) {
             decidePermission(pending.toolUseId, { behavior: 'deny' });
           }
           decidePlanning('discard', planningRevision);
@@ -3747,14 +3750,9 @@ export const SessionChat = guardAssistantSession(function SessionChat({
   );
   // A hidden waiting request leaves the composer for the end of the chat, still open.
   const hidden = pendingId !== undefined && requests.dismissed.has(pendingId);
+  const planPinned = hasPlan && !answeredPlan;
   const permissionPrompt =
-    waiting &&
-    !(
-      planning === 'active' &&
-      planningPlan != null &&
-      !answeredPlan &&
-      isPlanImplementationPermission(waiting)
-    ) ? (
+    waiting && !(planPinned && planCardOwnsPermission(waiting)) ? (
       <PermissionPrompt
         sessionId={sessionId}
         pending={waiting}
@@ -4357,7 +4355,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
           onOpenPullRequest={(prompt) => sendTurn(prompt)}
         />
       )}
-      {planning === 'active' && planningPlan != null && !answeredPlan ? (
+      {planPinned ? (
         <PinnedPlan
           revision={planningRevision}
           sendNonce={sendNonce}
@@ -4394,7 +4392,8 @@ export const SessionChat = guardAssistantSession(function SessionChat({
       {client ? <QAApprovalCard client={client} sessionId={sessionId} /> : null}
       {codeReview.card}
       {client ? <SchedulingRequestsCard client={client} sessionId={sessionId} /> : null}
-      {progress ? (
+      {/* Above a keyboard the plan card needs this room for its buttons. */}
+      {progress && !(planPinned && keyboardHeight !== null) ? (
         <SessionProgress
           key={sessionId}
           {...progress}
@@ -4409,7 +4408,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
         />
       ) : null}
       <InputBar
-        hasPlan={planning === 'active' && planningPlan != null}
+        hasPlan={hasPlan}
         planning={planning === 'active'}
         inputRef={inputRef}
         value={draft}
