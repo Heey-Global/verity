@@ -70,7 +70,7 @@ import {
 } from '../../lib/sessionSwitchTiming';
 import { markSessionSwitch, sessionSwitchTiming } from '@verity/mobile';
 import { PinnedPlan } from '../../components/PinnedPlan';
-import { usePlanAnswers } from '../../hooks/usePlanAnswers';
+import { usePlanAnswers, usePlanReply } from '../../hooks/usePlanAnswers';
 import {
   HighlightedSearchText,
   MarkdownText,
@@ -620,11 +620,13 @@ export const SessionChat = guardAssistantSession(function SessionChat({
   // What this person may do here; the server checks every action again.
   const access = sessionAccess(viewer, administrator, detailLoaded === true);
   const readOnly = !access.run;
+  const hasPlan = planning === 'active' && planningPlan != null;
   // Every way to start a turn (chips, Try again, a restored draft, voice) ends here.
-  const sendTurn = useCallback<typeof sendSessionTurn>(
+  const runTurn = useCallback<typeof sendSessionTurn>(
     (...turn) => (readOnly ? Promise.resolve(false) : sendSessionTurn(...turn)),
     [readOnly, sendSessionTurn],
   );
+  const sendTurn = usePlanReply(runTurn, hasPlan && session.pendingPermission, decidePermission);
   // A server update or outage is the header's connection bar's to show; the
   // stream reconnects by itself, history and metadata reload once it is back.
   const hidesHistoryError = useHidesConnectionError(historyError);
@@ -3748,7 +3750,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
   );
   // A hidden waiting request leaves the composer for the end of the chat, still open.
   const hidden = pendingId !== undefined && requests.dismissed.has(pendingId);
-  const planPinned = planning === 'active' && planningPlan != null && !answeredPlan;
+  const planPinned = hasPlan && !answeredPlan;
   const permissionPrompt =
     waiting && !(planPinned && planCardOwnsPermission(waiting)) ? (
       <PermissionPrompt
@@ -4406,7 +4408,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
         />
       ) : null}
       <InputBar
-        hasPlan={planning === 'active' && planningPlan != null}
+        hasPlan={hasPlan}
         planning={planning === 'active'}
         inputRef={inputRef}
         value={draft}

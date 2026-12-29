@@ -5,8 +5,10 @@ import {
   planProposalContent,
   planDecisionAnswer,
   type Message,
+  type PendingPermission,
+  type PermissionDecision,
 } from '@verity/mobile';
-import { useMemo, useState, useCallback } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 // Read the answer from the same transcript as the proposal, including on remount.
 // Never infer completion from an optimistic echo, a queued send or a peer message.
@@ -65,4 +67,30 @@ export function usePlanAnswers(
     answerPlan,
     reopenPlan,
   };
+}
+
+/**
+ * Sends a chat turn and, while a plan is up for decision, declines Claude's own
+ * `ExitPlanMode` prompt with it. The plan card hides that prompt; if the server has
+ * not declined it itself, it would hold the turn and the reply would wait unseen.
+ */
+export function usePlanReply<Args extends unknown[]>(
+  send: (...args: Args) => Promise<boolean>,
+  /** The waiting request while a plan is up for decision; `false` without a plan. */
+  pending: PendingPermission | null | undefined | false,
+  decide: (toolUseId: string, decision: PermissionDecision) => void,
+): (...args: Args) => Promise<boolean> {
+  // Read once the send is accepted: the prompt may appear or settle meanwhile.
+  const exit = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    exit.current = pending && pending.tool === 'ExitPlanMode' ? pending.toolUseId : undefined;
+  }, [pending]);
+  return useCallback(
+    async (...args: Args) => {
+      const accepted = await send(...args);
+      if (accepted && exit.current !== undefined) decide(exit.current, { behavior: 'deny' });
+      return accepted;
+    },
+    [send, decide],
+  );
 }
