@@ -34,6 +34,7 @@ import {
 } from '../../../../components/settings/SandboxCard';
 import { SettingsMessage, SettingsScaffold } from '../../../../components/settings/SettingsChrome';
 import { settingsStyles as styles } from '../../../../components/settings/settingsStyles';
+import { useSandboxCapabilities } from '../../../../hooks/useSandboxCapabilities';
 import { createVerityClient } from '../../../../lib/client';
 import { localNetworkProblemText } from '../../../../lib/localNetworkProblem';
 import { projectAccess, type ProjectAccess } from '../../../../lib/projectAccess';
@@ -161,12 +162,7 @@ function SandboxSection({
   const [progress, setProgress] = useState<string | undefined>(undefined);
   const recoveryGeneration = useRef(0);
   const awaitingDurableCompletion = useRef(false);
-  // Whether the server understands `forceRebuild`. Asked once when the panel
-  // mounts — the answer only changes when the server is redeployed, and a stale
-  // `false` costs a hidden button rather than a rebuild that silently did
-  // nothing (see `healthSchema.imageRebuildSupported`).
-  const [rebuildSupported, setRebuildSupported] = useState(false);
-  const [interruptionSupported, setInterruptionSupported] = useState(false);
+  const { rebuildSupported, interruptionSupported } = useSandboxCapabilities(client);
   /** The policy while it says the local network is open. */
   const [localNetworkOpen, setLocalNetworkOpen] = useState<ProjectEgressPolicy>();
   useEffect(() => {
@@ -188,24 +184,6 @@ function SandboxSection({
       active = false;
     };
   }, [client, project.id]);
-
-  useEffect(() => {
-    let active = true;
-    void client
-      .getHealth()
-      .then((health) => {
-        if (active) {
-          setRebuildSupported(health.imageRebuildSupported === true);
-          setInterruptionSupported(health.sandboxServiceInterruptionSupported === true);
-        }
-      })
-      .catch(() => {
-        if (active) setRebuildSupported(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [client]);
 
   useEffect(
     () => () => {
