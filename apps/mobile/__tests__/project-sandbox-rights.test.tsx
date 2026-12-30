@@ -114,6 +114,23 @@ it('keeps every sandbox action for an administrator', async () => {
   expect(await screen.findByLabelText(label('Rebuild project image'))).toBeOnTheScreen();
 });
 
+// One failed health request must not hide the action for as long as the page is open.
+it('offers Rebuild once the server answers after a failed health request', async () => {
+  const detail = project('active', { ...member({}), isAdministrator: true, canDelete: true });
+  const getHealth = healthWithRebuild().mockRejectedValueOnce(new Error('offline'));
+  mockCreateVerityClient.mockReturnValue(
+    Object.assign(makeClient({ detail, getHealth }), {
+      getProjectEgress: jest.fn().mockResolvedValue({ revision: 1, requests: {}, grants: [] }),
+    }),
+  );
+  await render(<ProjectSandboxScreen />);
+  expect(await screen.findByLabelText(label('Pause project'))).toBeOnTheScreen();
+  expect(screen.queryByLabelText(label('Rebuild project image'))).toBeNull();
+  expect(
+    await screen.findByLabelText(label('Rebuild project image'), {}, { timeout: 4_000 }),
+  ).toBeOnTheScreen();
+});
+
 // Observed: a rebuild started on one device left "Rebuild" enabled on another,
 // and the second request failed while the first one went on.
 it('disables Rebuild while the server reports a rebuild under way', async () => {
