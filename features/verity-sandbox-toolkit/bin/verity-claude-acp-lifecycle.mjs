@@ -48,6 +48,11 @@ function replaceOnce(source, from, to, label) {
                                     break;
 `;
       if (source.includes(header + guard + staleEnd)) boundary += staleEnd;
+      // 0.120 reports a subagent's model calls before its end. Keep the ended
+      // lifecycle update after them, as the end it describes.
+      const usage = `                                await reportSubagentCalls(message.task_id, message.status);
+`;
+      if (source.includes(header + boundary + usage)) boundary += usage;
     }
     from = from.replace(header, header + boundary);
     to = to.replace(header, header + boundary);

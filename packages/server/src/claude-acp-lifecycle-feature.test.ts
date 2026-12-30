@@ -297,6 +297,29 @@ describe('Claude ACP structured lifecycle feature patch', () => {
     expect(branch.indexOf(boundary)).toBeLessThan(branch.indexOf('await sendUpdate('));
   });
 
+  it('ends the task lifecycle after the subagent usage 0.120 reports first', async () => {
+    const usage = `                                await reportSubagentCalls(message.task_id, message.status);
+`;
+    const guarded = PINNED_ADAPTER.replace(
+      'case "task_notification":\n',
+      `case "task_notification":
+                                if (isLateTaskRun(session, message.task_id, message.run_id)) {
+                                    this.logger.log(\`Ignoring task_notification for task \${message.task_id} from earlier run \${message.run_id}\`);
+                                    break;
+                                }
+                                // In the RFD form, a resumed child runs under the call that
+                                // resumed it, and the end of an earlier delegation ends
+                                // nothing: the child and its live task belong to the new run.
+                                if (subagents.isStaleEnd(message.task_id, message.tool_use_id))
+                                    break;
+` + usage,
+    );
+    const patched = await fixture(guarded);
+    const branch = patched.slice(patched.indexOf('case "task_notification":'));
+    expect(branch.indexOf(usage)).toBeGreaterThan(branch.indexOf('subagents.isStaleEnd('));
+    expect(branch.indexOf(usage)).toBeLessThan(branch.indexOf('await sendUpdate('));
+  });
+
   // 0.104 moved the v1 agent to dist/v1/ beside a draft-v2 core. Looking only
   // at dist/acp-agent.js failed the image build; looking in both, and picking
   // one when both exist, could patch an agent that does not serve the session.
