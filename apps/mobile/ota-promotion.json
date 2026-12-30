@@ -1,16 +1,20 @@
 {
   "schema": 1,
-  "version": "1.103.9",
+  "version": "1.103.10",
   "runtime": "1.103.0",
   "channel": "production",
-  "commit": "3c0307258198d2eae61cfc48ecc84a249ee315a4",
-  "tag": "mobile-v1.103.9",
-  "branch": "staging-mobile-v1.103.9-3c0307258198d2eae61cfc48ecc84a249ee315a4",
-  "baseline": "mobile-v1.103.7",
-  "group": "300e0651-e382-40f1-b22b-bb6e188a9deb",
+  "commit": "bbaccf8ac6d4dd4a3f097b64160f9c4e8a8ab616",
+  "tag": "mobile-v1.103.10",
+  "branch": "staging-mobile-v1.103.10-bbaccf8ac6d4dd4a3f097b64160f9c4e8a8ab616",
+  "baseline": "mobile-v1.103.9",
+  "group": "9c85c7ad-b238-423f-b068-c436549f7b84",
   "notes": [
-    "keep the progress bar on the branch in progress and recover Merge quickly (#3776)",
-    "load the local network block next to newer firewall tables (#3770)",
-    "recover protected cold wakes after direct refresh failures (#3768)"
+    "keep Rebuild available after a failed health request (#3815)",
+    "show one plan card and keep the composer on screen (#3810)",
+    "remove finished checkouts without a session (#3788)",
+    "show what holds a sandbox update and continue by itself (#3790)",
+    "keep the host service alive on a refused start and verify it on updates (#3787)",
+    "show CI running beside a review and fade results of a replaced head (#3789)",
+    "isolate Git verification failures in compact backups (#3783)"
   ]
 }
