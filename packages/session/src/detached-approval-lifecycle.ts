@@ -108,13 +108,19 @@ export class DetachedApprovalLifecycle extends DetachedPermissions {
     this.scheduled.add(id);
     try {
       await deps.runWhenIdle(sessionId, async () => {
+        // Validation runs under the turn lock. A session that was merely busy never
+        // gets there and announces no change, so its next read may try at once.
+        let checked = false;
         try {
           const result = await deps.dispatch(sessionId, prompt, {
             ...dispatch,
-            validateSession: async () => (validate ? validate() : true),
+            validateSession: async () => {
+              checked = true;
+              return validate ? validate() : true;
+            },
           });
           if (result.accepted) this.failed.delete(sessionId);
-          else this.refused.set(id, Date.now() + REFUSED_RETRY_MS);
+          else if (checked) this.refused.set(id, Date.now() + REFUSED_RETRY_MS);
         } catch (error) {
           this.refused.set(id, Date.now() + REFUSED_RETRY_MS);
           throw error;

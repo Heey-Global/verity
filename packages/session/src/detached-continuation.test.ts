@@ -91,6 +91,33 @@ it('does not retry a refused continuation on every read, and never shows it as a
   expect(run).not.toHaveBeenCalled();
 });
 
+it('continues a second approval as soon as the first one parked with it has finished', async () => {
+  let finish = (): void => undefined;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const run = vi.fn(async () => {
+    if (run.mock.calls.length === 1) await gate;
+    return { sessionId: 's', exitCode: 0, stderr: '', aborted: false };
+  });
+  const conductor = new Conductor({ store, backend: { run }, worktreeExists: async () => true });
+  const other = { ...request, requestId: 'other', toolUseId: 'other' };
+  const resumeBoth = async () => {
+    await conductor.resumeDetachedPermission('s', request, 'user');
+    await conductor.resumeDetachedPermission('s', other, 'user');
+  };
+  await conductor.dispatchTurn('s', 'operator turn');
+  await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+  await resumeBoth();
+  finish();
+  // The first continuation takes the lock; the second finds the session busy.
+  await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(conductor.isBusy('s')).toBe(false));
+  await resumeBoth();
+  await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3));
+  await vi.waitFor(() => expect(conductor.isBusy('s')).toBe(false));
+});
+
 it('revalidates deferred admission and preserves a reserved continuation for a later retry', async () => {
   const run = vi.fn(async () => ({ sessionId: 's', exitCode: 0, stderr: '', aborted: false }));
   const first = new Conductor({ store, backend: { run }, worktreeExists: async () => true });
