@@ -6,6 +6,43 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.143.0](https://github.com/Heey-Global/verity/compare/v4.142.1...v4.143.0) (2026-12-30)
+
+
+### Features
+
+* **backup:** explain compact estimates and measured worktree bytes ([#3808](https://github.com/Heey-Global/verity/issues/3808)) ([46d9bc5](https://github.com/Heey-Global/verity/commit/46d9bc5b4d838608ef831f5ea2890dc04019a33f))
+* **sandbox:** show what holds a sandbox update and continue by itself ([#3790](https://github.com/Heey-Global/verity/issues/3790)) ([5235053](https://github.com/Heey-Global/verity/commit/523505336bb87ffcbca2e3de609788fca7e1adc6))
+* **server:** allow verified npm security fixes during the three-day release delay ([#3807](https://github.com/Heey-Global/verity/issues/3807)) ([7cd2e80](https://github.com/Heey-Global/verity/commit/7cd2e80bfb60a1dbfc4460f06cb1793314f1308f))
+* **storage:** remove finished checkouts without a session ([#3788](https://github.com/Heey-Global/verity/issues/3788)) ([62eeded](https://github.com/Heey-Global/verity/commit/62eededcc8151d960f1ebdbb085e58fc5e095168))
+* **website:** add a privacy policy in English and German ([#3799](https://github.com/Heey-Global/verity/issues/3799)) ([b1349d7](https://github.com/Heey-Global/verity/commit/b1349d72993e9682f0fa361b8c4026007c769c1a))
+
+
+### Bug Fixes
+
+* **backup:** isolate Git verification failures in compact backups ([#3783](https://github.com/Heey-Global/verity/issues/3783)) ([083186c](https://github.com/Heey-Global/verity/commit/083186c69f4950d2cc588c14fed60861274622f2))
+* **backup:** omit verified duplicate worktree dependencies from compact backups ([#3800](https://github.com/Heey-Global/verity/issues/3800)) ([b99a903](https://github.com/Heey-Global/verity/commit/b99a903df54427857445c123541b1dd20882d095))
+* **deps:** bump node-forge from 1.4.5 to 1.5.0 ([#3803](https://github.com/Heey-Global/verity/issues/3803)) ([b8dca70](https://github.com/Heey-Global/verity/commit/b8dca701323cbbfb677a8fef9c6b6daf9bb9057f))
+* **deps:** update agent clis ([#3795](https://github.com/Heey-Global/verity/issues/3795)) ([11a5e97](https://github.com/Heey-Global/verity/commit/11a5e97517bf65a5968eed1e23a5f154ef2dfeed))
+* **deps:** update dependency @agentclientprotocol/claude-agent-acp to v0.120.1 ([#3813](https://github.com/Heey-Global/verity/issues/3813)) ([2bd474c](https://github.com/Heey-Global/verity/commit/2bd474c5b288e10077246e89767df5161caeea76))
+* **deps:** update dependency @agentclientprotocol/sdk to v2.16.1 ([#3791](https://github.com/Heey-Global/verity/issues/3791)) ([0cca76c](https://github.com/Heey-Global/verity/commit/0cca76cb1f2695961a4395263f7e363f23393744))
+* **deps:** update dependency @fastify/compress to v9.4.3 ([#3792](https://github.com/Heey-Global/verity/issues/3792)) ([e18d9b6](https://github.com/Heey-Global/verity/commit/e18d9b63c0015beafaeac4e6447072b6512cd6c6))
+* **deps:** update dependency fast-xml-parser to v5.12.2 ([#3793](https://github.com/Heey-Global/verity/issues/3793)) ([6700d90](https://github.com/Heey-Global/verity/commit/6700d90d3bc5e55a5f28b48a99fb5a5d425674ea))
+* **deps:** update dependency minimatch to v11.0.27 ([#3794](https://github.com/Heey-Global/verity/issues/3794)) ([d9af23d](https://github.com/Heey-Global/verity/commit/d9af23d35f9d5d84182293530ec574162b0a13e4))
+* **deps:** update gvisor runtime to v20261226 ([#3809](https://github.com/Heey-Global/verity/issues/3809)) ([f313912](https://github.com/Heey-Global/verity/commit/f3139120745c6d461cb9a63c94157bcf059839b4))
+* **egress:** keep the host service alive on a refused start and verify it on updates ([#3787](https://github.com/Heey-Global/verity/issues/3787)) ([d9d5951](https://github.com/Heey-Global/verity/commit/d9d595184f8e300d6269de49460428e794d50088))
+* **planning:** show one plan card and keep the composer on screen ([#3810](https://github.com/Heey-Global/verity/issues/3810)) ([594e37c](https://github.com/Heey-Global/verity/commit/594e37c18f534703f112fb77a439a6a8912ac075))
+* **server:** log in when fetching the merged base after a pull request merge ([#3797](https://github.com/Heey-Global/verity/issues/3797)) ([9979ffe](https://github.com/Heey-Global/verity/commit/9979ffe747b7ce5851566d5951e05f30144faabb))
+* **session:** stop idle sessions from flickering as working in the list ([#3814](https://github.com/Heey-Global/verity/issues/3814)) ([3c33a59](https://github.com/Heey-Global/verity/commit/3c33a59b14e2802857dbf42f65216f2abaab9c3f))
+* **storage:** keep checkouts that nested packages link into ([#3798](https://github.com/Heey-Global/verity/issues/3798)) ([711267e](https://github.com/Heey-Global/verity/commit/711267e2ec530f817dd121d20e9fd902ab0d5fd2))
+* **storage:** review checkouts registered inside a sandbox ([#3784](https://github.com/Heey-Global/verity/issues/3784)) ([8896a03](https://github.com/Heey-Global/verity/commit/8896a03d2b856847c92dc577f80944aa50875c16))
+* **website:** stop writing a web server access log ([#3802](https://github.com/Heey-Global/verity/issues/3802)) ([bdbe9f3](https://github.com/Heey-Global/verity/commit/bdbe9f3a536129f457c62377858d0618e63a6dfd))
+
+
+### Performance Improvements
+
+* **backup:** reuse stable hardlinks within each private Git freeze ([#3806](https://github.com/Heey-Global/verity/issues/3806)) ([a07c1e1](https://github.com/Heey-Global/verity/commit/a07c1e16718959df70fcda37b7ff0796f2e73d02))
+
 ## [4.142.1](https://github.com/Heey-Global/verity/compare/v4.142.0...v4.142.1) (2026-12-27)
 
 
