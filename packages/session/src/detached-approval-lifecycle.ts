@@ -31,10 +31,19 @@ interface LifecycleDeps {
   ): Promise<{ accepted: boolean }>;
 }
 
+/**
+ * How long a refused continuation waits before a read may try it again. Every
+ * overview read reaches {@link DetachedApprovalLifecycle.refreshForSession}, and
+ * an attempt itself announces a change that causes the next read.
+ */
+const REFUSED_RETRY_MS = 10_000;
+
 /** Detached receipt recovery is independent of any live protocol caller. */
 export class DetachedApprovalLifecycle extends DetachedPermissions {
   private readonly scheduled = new Set<string>();
   private readonly failed = new Set<string>();
+  /** Refused continuations by dispatch id, with the time they may be tried again. */
+  private readonly refused = new Map<string, number>();
   constructor(private readonly dependencies: () => LifecycleDeps) {
     super();
   }
@@ -90,17 +99,31 @@ export class DetachedApprovalLifecycle extends DetachedPermissions {
     const deps = this.dependencies();
     const { prompt, dispatch } = detachedContinuation(request, actorId);
     const id = dispatch.durableDispatchId;
-    await deps.store.reserveBackgroundDispatch(id, sessionId);
+    const now = Date.now();
+    for (const [key, retryAt] of this.refused) if (retryAt <= now) this.refused.delete(key);
+    if (this.scheduled.has(id) || this.refused.has(id)) return;
+    // The approval stays listed until it expires, long after its continuation ran.
+    if ((await deps.store.reserveBackgroundDispatch(id, sessionId)) === 'settled') return;
     if (this.scheduled.has(id)) return;
     this.scheduled.add(id);
     try {
       await deps.runWhenIdle(sessionId, async () => {
+        // Validation runs under the turn lock. A session that was merely busy never
+        // gets there and announces no change, so its next read may try at once.
+        let checked = false;
         try {
           const result = await deps.dispatch(sessionId, prompt, {
             ...dispatch,
-            validateSession: async () => (validate ? validate() : true),
+            validateSession: async () => {
+              checked = true;
+              return validate ? validate() : true;
+            },
           });
           if (result.accepted) this.failed.delete(sessionId);
+          else if (checked) this.refused.set(id, Date.now() + REFUSED_RETRY_MS);
+        } catch (error) {
+          this.refused.set(id, Date.now() + REFUSED_RETRY_MS);
+          throw error;
         } finally {
           this.scheduled.delete(id);
         }

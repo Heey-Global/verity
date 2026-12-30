@@ -52,7 +52,7 @@ export abstract class EventWriteCompatibility extends SessionTurnCompatibility {
   /** Accept a background dispatch, its prompt and recovery marker in one commit.
    * Cancellation races on the same receipt row; only the winner can run the backend. */
   /** Reserve a server-authored dispatch for atomic prompt admission and replay. */
-  async reserveBackgroundDispatch(id: string, sessionId: string): Promise<void> {
+  async reserveBackgroundDispatch(id: string, sessionId: string): Promise<'reserved' | 'settled'> {
     return this.eventWrites.reserveBackgroundDispatch(id, sessionId);
   }
 

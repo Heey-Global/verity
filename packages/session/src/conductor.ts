@@ -812,6 +812,8 @@ export class Conductor {
   // there is no agent turn to interrupt, and releasing the lock would let a queued turn
   // start beside a callback that is still rewriting the worktree.
   private readonly maintenanceLocks = new Set<string>();
+  // Background turns still being checked: a refused one never ran, so it must not show as work.
+  private readonly admissions = new Set<string>();
   private readonly deferredAfterCurrentTurn = new Map<string, Array<() => void>>();
   private readonly maxQueue: number;
   private readonly autoTitle: ConductorAutoTitle;
@@ -1438,9 +1440,10 @@ export class Conductor {
     });
   }
 
-  /** True while a turn or maintenance holds the lock; `turnOnly` asks only for a turn. */
+  /** True while the lock is held; `turnOnly` leaves out maintenance and unlaunched admissions. */
   isBusy(sessionId: string, { turnOnly = false }: { turnOnly?: boolean } = {}): boolean {
-    return this.inFlight.has(sessionId) && !(turnOnly && this.maintenanceLocks.has(sessionId));
+    const noTurn = this.maintenanceLocks.has(sessionId) || this.admissions.has(sessionId);
+    return this.inFlight.has(sessionId) && !(turnOnly && noTurn);
   }
 
   activeTurnIdentity(sessionId: string): string | undefined {
@@ -1845,6 +1848,7 @@ export class Conductor {
   }
 
   private releaseInFlight(sessionId: string): void {
+    this.admissions.delete(sessionId);
     if (this.inFlight.delete(sessionId)) this.sessionChanged(sessionId, 'activity');
     this.runningPlanning.delete(sessionId);
     // The fence dropping IS the recovery from an unconfirmed stop, whichever path got
@@ -3169,50 +3173,44 @@ export class Conductor {
   ): Promise<{ accepted: boolean }> {
     let session: SessionRecord;
     try {
-      session = await this.accept(sessionId, prompt, opts); // lock held on success
+      session = await this.accept(sessionId, prompt, opts, true); // lock held on success
     } catch (error) {
       if (error instanceof SessionBusyError) return { accepted: false };
       throw error;
     }
-    try {
-      if (dispatchOpts.validateSession && !(await dispatchOpts.validateSession(session))) {
-        this.releaseInFlight(sessionId);
-        this.drainNext(sessionId);
-        return { accepted: false };
-      }
-    } catch (error) {
+    const release = (): void => {
       this.releaseInFlight(sessionId);
       this.drainNext(sessionId);
-      throw error;
-    }
-    let admittedSeq: number | undefined;
-    let admittedMarkerId: string | undefined;
-    if (dispatchOpts.durableDispatchId) {
-      try {
+    };
+    let receipt: Awaited<ReturnType<ConductorDeps['store']['admitBackgroundDispatch']>>;
+    try {
+      if (dispatchOpts.validateSession && !(await dispatchOpts.validateSession(session))) {
+        release();
+        return { accepted: false };
+      }
+      if (dispatchOpts.durableDispatchId) {
         const event: AgentEvent = {
           t: 'prompt',
           text: dispatchOpts.displayPrompt ?? prompt,
           ...originFields(dispatchOpts),
         };
-        const receipt = await this.deps.store.admitBackgroundDispatch(
+        receipt = await this.deps.store.admitBackgroundDispatch(
           dispatchOpts.durableDispatchId,
           sessionId,
           event,
         );
         if (!receipt || receipt.existing) {
-          this.releaseInFlight(sessionId);
-          this.drainNext(sessionId);
+          release();
           return { accepted: receipt?.existing ?? false };
         }
-        admittedSeq = receipt.seq;
-        admittedMarkerId = receipt.markerId;
         this.deps.bus?.publish(sessionId, { seq: receipt.seq, ts: receipt.ts, event });
-      } catch (error) {
-        this.releaseInFlight(sessionId);
-        this.drainNext(sessionId);
-        throw error;
       }
+    } catch (error) {
+      release();
+      throw error;
     }
+    this.admissions.delete(sessionId);
+    this.sessionChanged(sessionId, 'activity');
     this.launchAcceptedTurn(
       sessionId,
       prompt,
@@ -3220,10 +3218,10 @@ export class Conductor {
       opts,
       dispatchOpts.displayPrompt ?? prompt,
       {
-        persistPrompt: admittedSeq === undefined,
+        persistPrompt: receipt === undefined,
         ...originFields(dispatchOpts),
-        ...(admittedSeq === undefined ? {} : { admittedSeq }),
-        ...(admittedMarkerId === undefined ? {} : { markerId: admittedMarkerId }),
+        ...(receipt === undefined ? {} : { admittedSeq: receipt.seq }),
+        ...(receipt?.markerId === undefined ? {} : { markerId: receipt.markerId }),
       },
     );
     return { accepted: true };
@@ -4516,6 +4514,7 @@ export class Conductor {
     sessionId: string,
     prompt: string,
     opts: TurnOptions = {},
+    background = false,
   ): Promise<SessionRecord> {
     // Reject empty turns (no prompt AND no attachment): a blank `--resume` turn
     // would spawn a process and burn tokens for nothing (§13a). A bare screenshot
@@ -4536,6 +4535,7 @@ export class Conductor {
       if (this.deletingSessions.has(sessionId) || this.inFlight.has(sessionId))
         throw new SessionBusyError(sessionId);
     }
+    if (background) this.admissions.add(sessionId);
     this.markInFlight(sessionId);
     try {
       const session = await this.deps.store.getSession(sessionId);
