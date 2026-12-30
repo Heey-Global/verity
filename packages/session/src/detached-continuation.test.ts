@@ -40,6 +40,57 @@ it('durably admits one continuation across conductor recreation and repeated ref
   expect(prompts[0]).toMatchObject({ initiatedBy: { userId: 'user' } });
 });
 
+it('does not touch the session again for a continuation that already ran', async () => {
+  const run = vi.fn(async () => ({ sessionId: 's', exitCode: 0, stderr: '', aborted: false }));
+  const onSessionChanged = vi.fn();
+  const conductor = new Conductor({
+    store,
+    backend: { run },
+    worktreeExists: async () => true,
+    onSessionChanged,
+  });
+  // A session or project approval stays listed until it expires, so every overview
+  // read resumes it. Each announced change would cause the next read.
+  conductor.configureDetachedPermissions({
+    list: async () => [],
+    decide: async () => false,
+    resumeApproved: (id) => conductor.resumeDetachedPermission(id, request, 'user'),
+  });
+  await conductor.refreshDetachedPermissions('s');
+  await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(conductor.isBusy('s')).toBe(false));
+  onSessionChanged.mockClear();
+  await conductor.refreshDetachedPermissions('s');
+  await conductor.refreshDetachedPermissions('s');
+  expect(onSessionChanged).not.toHaveBeenCalled();
+  expect(run).toHaveBeenCalledTimes(1);
+});
+
+it('does not retry a refused continuation on every read, and never shows it as a turn', async () => {
+  const run = vi.fn(async () => ({ sessionId: 's', exitCode: 0, stderr: '', aborted: false }));
+  const conductor = new Conductor({ store, backend: { run }, worktreeExists: async () => true });
+  const shown: boolean[] = [];
+  const validate = vi.fn(async () => {
+    shown.push(conductor.isBusy('s', { turnOnly: true }));
+    return false;
+  });
+  const clock = vi.spyOn(Date, 'now');
+  try {
+    const start = 1_800_000_000_000;
+    clock.mockReturnValue(start);
+    await conductor.resumeDetachedPermission('s', request, 'user', validate);
+    await conductor.resumeDetachedPermission('s', request, 'user', validate);
+    expect(validate).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(start + 10_000);
+    await conductor.resumeDetachedPermission('s', request, 'user', validate);
+    expect(validate).toHaveBeenCalledTimes(2);
+  } finally {
+    clock.mockRestore();
+  }
+  expect(shown).toEqual([false, false]);
+  expect(run).not.toHaveBeenCalled();
+});
+
 it('revalidates deferred admission and preserves a reserved continuation for a later retry', async () => {
   const run = vi.fn(async () => ({ sessionId: 's', exitCode: 0, stderr: '', aborted: false }));
   const first = new Conductor({ store, backend: { run }, worktreeExists: async () => true });

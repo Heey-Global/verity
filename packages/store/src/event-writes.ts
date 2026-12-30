@@ -827,7 +827,8 @@ export class EventWriteStore {
     return persisted;
   }
 
-  async reserveBackgroundDispatch(id: string, sessionId: string): Promise<void> {
+  /** Reserves a dispatch once; `settled` when it was already admitted or cancelled. */
+  async reserveBackgroundDispatch(id: string, sessionId: string): Promise<'reserved' | 'settled'> {
     await this.db
       .insertInto('qa_dispatches')
       .values({
@@ -837,6 +838,12 @@ export class EventWriteStore {
       })
       .onConflict((oc) => oc.column('id').doNothing())
       .execute();
+    const receipt = await this.db
+      .selectFrom('qa_dispatches')
+      .select('state')
+      .where('id', '=', id)
+      .executeTakeFirst();
+    return receipt?.state === 'reserved' ? 'reserved' : 'settled';
   }
 
   async admitBackgroundDispatch(
