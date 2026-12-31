@@ -78,6 +78,8 @@ export interface ServerSessionOverviewOptions {
   pushFirePoints: PushFirePoints | undefined;
   describePushSession: (session: SessionRecord) => Promise<PushSessionContext>;
   vulnerabilitySessions: Pick<ReturnType<typeof createVulnerabilitySessionMonitor>, 'attention'>;
+  /** Told every forge read of a session's pull request, changed, hidden or not. */
+  onPrRead?: (session: SessionRecord, status: PullRequestStatus) => void;
   /** Told every pull request status the session cache presents (ADR 0033). */
   onPrStatus?: (session: SessionRecord, status: PullRequestStatus | null) => void;
   /** Told a worktree whose git read found a branch other than the one last
@@ -171,6 +173,7 @@ export function createServerSessionOverview({
   pushFirePoints,
   describePushSession,
   vulnerabilitySessions,
+  onPrRead,
   onPrStatus,
   onBranchChange,
   isSessionOpen,
@@ -568,6 +571,7 @@ export function createServerSessionOverview({
   ): Promise<PullRequestStatus | null> => {
     const status = await readSessionPrStatus(session, current);
     if (status === null) return null;
+    onPrRead?.(session, status);
     return (await withSessionReviewHeads(session, [status]))[0] ?? status;
   };
   const readSessionPrStatus = async (

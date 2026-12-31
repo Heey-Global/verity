@@ -588,6 +588,17 @@ it('shows only a compact secret-run approval with a session review action', asyn
   expect(needs.getByText('Permission')).toBeOnTheScreen();
 });
 
+it('opens the findings, not the project page, from a vulnerability item', async () => {
+  await renderInbox([], fakeClient(), {
+    projects: [{ ...project, vulnerabilitySummary: { count: 2, critical: 0, high: 2 } }],
+  });
+  await fireEvent.press(await screen.findByText(/2 critical or high vulnerabilities\.$/));
+  expect(router.push).toHaveBeenLastCalledWith({
+    pathname: '/project/[id]/vulnerability-scan',
+    params: { id: 'p1' },
+  });
+});
+
 describe('dismissing', () => {
   const dismissible = { ...question, inboxDismissed: [] as string[] };
 

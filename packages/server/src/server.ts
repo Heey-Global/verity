@@ -259,6 +259,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     service: vulnerabilityService,
     sessions: vulnerabilitySessions,
     presentProject,
+    observePullRequest: scanAfterMerge,
     stopPush: stopVulnerabilityPush,
   } = createServerVulnerabilities(app, ctx, {
     fixPullRequest: (session) => sessionPrCache.get(session),
@@ -342,6 +343,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     pushFirePoints,
     describePushSession,
     vulnerabilitySessions,
+    onPrRead: (session, status) => void scanAfterMerge(session.projectId, status),
     onPrStatus: (session, status) => {
       sessionIssueLinks.observePullRequestStatus(session.sessionId, status);
       prEvents(session, status);
