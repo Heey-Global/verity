@@ -5,6 +5,7 @@ import { projectClonePath } from './provisioner.js';
 import type { ServerContext } from './server-context.js';
 import type { PublicProjectRecord } from './server-types.js';
 import { emptyProjectSettings, publicProject } from './server-support.js';
+import { createVulnerabilityMergeScan } from './vulnerability-merge-scan.js';
 import { startVulnerabilityPush } from './vulnerability-push.js';
 import { registerVulnerabilityRoutes } from './vulnerability-routes.js';
 import { canWakeForScan, vulnerabilitySandboxLease } from './vulnerability-sandbox.js';
@@ -23,6 +24,8 @@ interface VulnerabilityRuntime {
   service: VulnerabilityScanService;
   sessions: ReturnType<typeof createVulnerabilitySessionMonitor>;
   presentProject: (...args: Parameters<typeof publicProject>) => PublicProjectRecord;
+  /** Told every pull request read; a merge scans the default branch again. */
+  observePullRequest: ReturnType<typeof createVulnerabilityMergeScan>;
   stopPush: () => Promise<void>;
 }
 
@@ -144,6 +147,13 @@ export function createServerVulnerabilities(
     service: vulnerabilityService,
     sessions: vulnerabilitySessions,
     presentProject,
+    observePullRequest: createVulnerabilityMergeScan({
+      store: deps.eventStore.vulnerabilityScans,
+      service: vulnerabilityService,
+      getProject: (id) => deps.eventStore.getProject(id),
+      warn: (err, projectId) =>
+        app.log.warn({ err, projectId }, 'Vulnerability scan after a merge failed'),
+    }),
     // The sender's close hook owns this stop so it is awaited before sender shutdown.
     stopPush: async () => {
       await vulnerabilityPush?.stop();

@@ -72,7 +72,14 @@ export type InboxAction =
     }
   | { kind: 'open_session'; label: string; sessionId: string }
   | { kind: 'review_mockups'; label: string; sessionId: string }
-  | { kind: 'open_project'; label: string; projectId: string; sandbox?: boolean };
+  | {
+      kind: 'open_project';
+      label: string;
+      projectId: string;
+      /** The page of the project to open instead of its overview. */
+      sandbox?: boolean;
+      vulnerabilities?: boolean;
+    };
 
 export interface InboxItem {
   /** Stable while the item means the same thing, so a list keeps its row and a
@@ -610,7 +617,8 @@ function projectHealthItem(project: ProjectRecord): InboxItem | undefined {
         severe === 1
           ? '1 critical or high vulnerability.'
           : `${severe} critical or high vulnerabilities.`,
-      actions: [openProject],
+      // Straight to the findings: the project page only repeats the count.
+      actions: [{ ...openProject, vulnerabilities: true }],
     };
   }
   return undefined;

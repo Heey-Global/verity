@@ -513,6 +513,9 @@ describe('inboxItems', () => {
       label: 'Repair',
       projectId: 'broken',
     });
+    expect(items[1]?.actions).toEqual([
+      { kind: 'open_project', label: 'Open', projectId: 'scan', vulnerabilities: true },
+    ]);
   });
 
   // The repair route needs Manage; a member without it would press Repair and be refused.

@@ -59,7 +59,7 @@ export function projectInboxItems(
     inboxItems({ sessions, projects: [project], now })
       .filter((item) => item.projectId === project.id)
       // The page's own Security row lists the findings and offers the fix;
-      // Home's item only says how many and leads here.
+      // Home's item only says how many and leads to the findings.
       .filter((item) => !item.key.startsWith(`health:${project.id}:vulnerabilities:`))
       .map((item) => ({
         ...item,
@@ -134,6 +134,7 @@ export function ProjectPage({
     projectId,
     onOpenSession,
     detail?.project.kind === 'github' || detail?.project.kind === 'forgejo',
+    detail?.project.vulnerabilitySummary,
   );
   // The project's QA role; its sessions are marked and filterable in the work list.
   const qaSummary = detail?.project.qaSummary;

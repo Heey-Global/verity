@@ -174,6 +174,13 @@ export function useInboxFeed({
           });
           return;
         }
+        if (action.vulnerabilities) {
+          router.push({
+            pathname: '/project/[id]/vulnerability-scan',
+            params: { id: action.projectId },
+          });
+          return;
+        }
         if (onOpenProject) onOpenProject(action.projectId);
         else router.push({ pathname: '/project/[id]', params: { id: action.projectId } });
         return;
