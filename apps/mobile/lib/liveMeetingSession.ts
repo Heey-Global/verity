@@ -164,6 +164,8 @@ function persistNativeEvent(envelope: MeetingJournalEnvelope): Promise<void> {
     if (active?.id !== envelope.meetingId) return;
     transcript = saved.transcript;
     const event = envelope.event;
+    // A stop this app forced after a failed save stays explained when the microphone confirms it.
+    const failed = active.state === 'interrupted' && active.error ? active : null;
     active = {
       ...active,
       transcript: transcriptText(transcript),
@@ -174,6 +176,9 @@ function persistNativeEvent(envelope: MeetingJournalEnvelope): Promise<void> {
       error: saved.error,
       ...(saved.terminal
         ? { state: saved.terminal, endedAt: saved.endedAt ?? active.endedAt ?? Date.now() }
+        : {}),
+      ...(failed && saved.terminal && !saved.error
+        ? { state: failed.state, error: failed.error }
         : {}),
       ...(event.kind === 'health' ? { captureHealth: event } : {}),
       ...(event.kind === 'speaker-status' ? { speakerStatus: event.state } : {}),
@@ -1013,9 +1018,9 @@ async function startMeetingUnlocked(
     assertStartup();
     heartbeat = setInterval(() => {
       if (active?.id !== meeting.id || active.state !== 'active') return;
-      void enqueueWrite(() => touchMeeting(meeting.id)).catch((error) =>
-        failLocalSave(meeting.id, error),
-      );
+      // Only refreshes a timestamp. Losing one says nothing about the recorded speech, whose
+      // own writes report their failures; stopping here once ended an otherwise fine recording.
+      void enqueueWrite(() => touchMeeting(meeting.id)).catch(() => undefined);
     }, 5000);
   } catch (error) {
     stopVoiceDetector();

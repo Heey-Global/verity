@@ -63,8 +63,22 @@ const uploadFailureMessage =
 // A 401 is about this device's credential, not the meeting: the app re-authenticates and
 // the upload goes through on a later attempt. Blocking it instead left the meeting's
 // final state unsent, so the server kept showing it as running on every device.
-const permanentUploadError = (error: unknown): error is VerityApiError =>
+const rejectedUpload = (error: unknown): error is VerityApiError =>
   error instanceof VerityApiError && [400, 403, 404, 409, 413, 422].includes(error.status);
+// These describe the server's side at that moment (rights being changed, a session not yet
+// visible, a proxy limit), not a broken transcript. Blocking on them once froze the server
+// copy of a running meeting until somebody tapped retry, so they are repeated with a delay.
+const TEMPORARY_REJECTIONS = [403, 404, 413];
+const RETRY_AT_ONCE = -1;
+const REJECTION_DELAY_MS = 30_000;
+const MAX_REJECTION_DELAY_MS = 300_000;
+const rejectedUntil = new Map<string, { at: number; delay: number }>();
+
+/** Each upload carries the whole transcript, so a long meeting sends it less often. It stays
+ * below the ten seconds after which the server reports the recorder as unreachable. */
+export function meetingUploadIntervalMs(words: number): number {
+  return Math.min(8_000, 2_000 + words);
+}
 
 async function uploadMeeting(
   client: VerityClient,
@@ -72,28 +86,40 @@ async function uploadMeeting(
   meeting: Awaited<ReturnType<typeof pendingMeetings>>[number],
 ): Promise<void> {
   let blocked = await meetingUploadFailure(serverId, meeting.id);
-  if (blocked?.status === 401 && blocked.revision >= 0) {
-    // Recorded by an earlier version that treated 401 as permanent: retry it like an
+  if (blocked && [401, ...TEMPORARY_REJECTIONS].includes(blocked.status) && blocked.revision >= 0) {
+    // Recorded by an earlier version that treated these as permanent: retry them like an
     // explicit retry would, keeping a confirmed server finalization.
-    blocked = { ...blocked, revision: -1 };
+    blocked = { ...blocked, revision: RETRY_AT_ONCE };
     await saveMeetingUploadFailure(serverId, meeting.id, blocked);
   }
   if (blocked?.status)
     publishFailure(serverId, meeting.id, { ...blocked, message: uploadFailureMessage });
   // Heartbeats and new speech advance revisions too; they do not repair validation/auth.
-  // A terminal snapshot following a server-finalized conflict is allowed through once.
+  // A finished meeting is sent once more: its final state must not depend on an old refusal.
   if (
     blocked &&
     blocked.revision >= 0 &&
-    !(blocked.status === 409 && meeting.state !== 'active' && blocked.revision !== meeting.revision)
+    !(meeting.state !== 'active' && blocked.revision !== meeting.revision)
   )
+    throw new Error(uploadFailureMessage);
+  const waitKey = failureKey(serverId, meeting.id);
+  const waiting = rejectedUntil.get(waitKey);
+  if (waiting && meeting.state === 'active' && Date.now() < waiting.at)
     throw new Error(uploadFailureMessage);
   try {
     await client.putLiveMeeting(meeting);
   } catch (error) {
-    if (permanentUploadError(error) && !isDiscardedError(error)) {
+    if (rejectedUpload(error) && !isDiscardedError(error)) {
+      const temporary = TEMPORARY_REJECTIONS.includes(error.status);
+      if (temporary) {
+        const delay = Math.min(
+          MAX_REJECTION_DELAY_MS,
+          waiting ? waiting.delay * 2 : REJECTION_DELAY_MS,
+        );
+        rejectedUntil.set(waitKey, { at: Date.now() + delay, delay });
+      }
       const failure = {
-        revision: meeting.revision,
+        revision: temporary ? RETRY_AT_ONCE : meeting.revision,
         status: error.status,
         serverFinalized: blocked?.serverFinalized ?? false,
       };
@@ -112,6 +138,7 @@ async function uploadMeeting(
     }
     throw error;
   }
+  rejectedUntil.delete(waitKey);
   await acknowledgeMeeting(serverId, meeting.id, meeting.revision);
   await clearMeetingUploadFailure(serverId, meeting.id);
   publishFailure(serverId, meeting.id, null);
@@ -123,7 +150,9 @@ export async function retryMeetingSync(sessionId: string, meetingId: string): Pr
   if (!serverId) throw new Error('Connect to this meeting’s server to retry sync.');
   await flushing.get(serverId)?.catch(() => undefined);
   const previous = await meetingUploadFailure(serverId, meetingId);
-  if (previous) await saveMeetingUploadFailure(serverId, meetingId, { ...previous, revision: -1 });
+  rejectedUntil.delete(failureKey(serverId, meetingId));
+  if (previous)
+    await saveMeetingUploadFailure(serverId, meetingId, { ...previous, revision: RETRY_AT_ONCE });
   await flushOwnerMeeting(serverId, meetingId);
   await syncMeetingSession(sessionId);
 }
@@ -448,7 +477,22 @@ export function startLiveMeetingSync(): () => void {
   let running = true;
   let ticking = false;
   let client = createVerityClient();
-  let lastBackgroundFlush = 0;
+  let lastFlush = 0;
+  let flushedState = '';
+  /** Whether a full upload is due: at once when recording starts, pauses or ends. */
+  const uploadDue = (background: boolean): boolean => {
+    const meeting = currentMeeting();
+    const state = JSON.stringify([meeting?.id, meeting?.state, meeting?.captureStatus]);
+    const interval = background
+      ? 10_000
+      : meeting?.state === 'active' && state === flushedState
+        ? meetingUploadIntervalMs(meeting.timedWords?.length ?? 0)
+        : 0;
+    if (Date.now() - lastFlush < interval) return false;
+    lastFlush = Date.now();
+    flushedState = state;
+    return true;
+  };
   const tick = async () => {
     if (!running || ticking || AppState.currentState !== 'active') return;
     ticking = true;
@@ -468,7 +512,7 @@ export function startLiveMeetingSync(): () => void {
     if (serverId && AppState.currentState === 'active')
       void Promise.all([pendingMeetings(serverId), pendingNotes(serverId)])
         .then(([meetings, notes]) => {
-          if (running && (meetings.length > 0 || notes.length > 0))
+          if (running && (notes.length > 0 || (meetings.length > 0 && uploadDue(false))))
             void flushMeetingOutbox(serverId).catch(() => undefined);
         })
         .catch(() => undefined);
@@ -506,8 +550,7 @@ export function startLiveMeetingSync(): () => void {
     const background = AppState.currentState !== 'active';
     // Reuse the paired transport while audio keeps the process alive. This is best effort;
     // the native journal remains authoritative when JavaScript or the connection is suspended.
-    if (serverId && (!background || Date.now() - lastBackgroundFlush >= 10_000)) {
-      if (background) lastBackgroundFlush = Date.now();
+    if (serverId && uploadDue(background)) {
       void flushMeetingOutbox(serverId).catch(() => undefined);
     }
   };

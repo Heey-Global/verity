@@ -1131,7 +1131,7 @@ it.each(['http', 'controller'] as const)(
   },
 );
 
-it('reanalyzes a short transcript update while an earlier batch query is pending', async () => {
+it('publishes a finding despite a short update during its query, without asking again', async () => {
   const checked = Fastify();
   let finish!: (value: string) => void;
   const result = JSON.stringify({
@@ -1158,12 +1158,12 @@ it('reanalyzes a short transcript update while an earlier batch query is pending
       payload: { ...meeting, revision: 2, transcript: transcript + ' Okay.' },
     });
     finish(result);
-    await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(2));
     await vi.waitFor(async () =>
       expect(await ctx.store.liveMeetings.insights('session-1', 'meeting-1')).toEqual([
         expect.objectContaining({ summary: 'Verify the date.' }),
       ]),
     );
+    expect(query).toHaveBeenCalledTimes(1);
   } finally {
     await checked.close();
   }

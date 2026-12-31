@@ -5,6 +5,7 @@ import type { MeetingJournalEnvelope } from './liveMeetingJournal';
 import {
   emptyNativeMeetingState,
   reduceNativeMeetingEvent,
+  sameMeetingContent,
   type NativeMeetingState,
 } from './liveMeetingNativeState';
 import { transcriptText } from './liveMeetingSTTTranscript';
@@ -87,7 +88,10 @@ async function db(): Promise<SQLite.SQLiteDatabase> {
     // Delay native module loading so older installed builds can still open the app.
     const { openDatabaseAsync } = require('expo-sqlite') as typeof SQLite;
     const connection = await openDatabaseAsync('verity-meetings.db');
-    await connection.execAsync(`PRAGMA journal_mode = WAL;
+    // Meeting events commit on a second connection. Without a timeout, a write that meets
+    // another one fails at once with "database is locked".
+    await connection.execAsync(`PRAGMA busy_timeout = 5000;
+      PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS meetings (
         id TEXT PRIMARY KEY, session_id TEXT NOT NULL, engine TEXT NOT NULL, started_at INTEGER NOT NULL,
         ended_at INTEGER, last_active_at INTEGER NOT NULL, state TEXT NOT NULL,
@@ -397,6 +401,18 @@ export async function ownedMeeting(id: string): Promise<MeetingRecord | null> {
 }
 
 let nativeWrites: Promise<unknown> = Promise.resolve();
+/** The state this process committed last, so an hour of words is not parsed for every event. */
+let committedNative: { meetingId: string; state: NativeMeetingState } | null = null;
+
+/** Takes the write lock before anything is read: a transaction that reads first and finds the
+ * database changed when it writes is refused, whatever the timeout. */
+async function lockMeetingForWrite(transaction: SQLite.SQLiteDatabase, id: string): Promise<void> {
+  await transaction.execAsync('PRAGMA busy_timeout = 5000');
+  await transaction.runAsync(
+    'UPDATE meetings SET last_active_at = last_active_at WHERE id = ?',
+    id,
+  );
+}
 
 /** Commit the cursor and its derived state together; a crash before native ack is a harmless replay. */
 export function persistNativeMeetingEvent(
@@ -408,17 +424,28 @@ export function persistNativeMeetingEvent(
       const connection = await db();
       let saved!: NativeMeetingState;
       await connection.withExclusiveTransactionAsync(async (transaction) => {
+        await lockMeetingForWrite(transaction, envelope.meetingId);
         const row = await transaction.getFirstAsync<{
-          native_state: string | null;
+          sequence: number | null;
           expected_participants: number | null;
         }>(
-          'SELECT native_state, expected_participants FROM meetings WHERE id = ? AND owner_token IS NOT NULL',
+          "SELECT json_extract(native_state, '$.sequence') AS sequence, expected_participants FROM meetings WHERE id = ? AND owner_token IS NOT NULL",
           envelope.meetingId,
         );
         if (!row) throw new Error('The native recording has no owned local meeting.');
-        const previous = row.native_state
-          ? (JSON.parse(row.native_state) as NativeMeetingState)
-          : emptyNativeMeetingState;
+        let previous = emptyNativeMeetingState;
+        if (
+          committedNative?.meetingId === envelope.meetingId &&
+          committedNative.state.sequence === row.sequence
+        ) {
+          previous = committedNative.state;
+        } else if (row.sequence !== null) {
+          const stored = await transaction.getFirstAsync<{ native_state: string }>(
+            'SELECT native_state FROM meetings WHERE id = ?',
+            envelope.meetingId,
+          );
+          previous = JSON.parse(stored!.native_state) as NativeMeetingState;
+        }
         saved = reduceNativeMeetingEvent(
           previous,
           envelope.sequence,
@@ -426,6 +453,20 @@ export function persistNativeMeetingEvent(
           row.expected_participants ?? 4,
         );
         if (saved === previous) return;
+        if (row.sequence !== null && sameMeetingContent(previous, saved)) {
+          // Health and tentative speakers arrive for the whole meeting and change no content.
+          // A health event still advances the revision: its upload tells the server that this
+          // recorder is alive while nobody speaks.
+          await transaction.runAsync(
+            "UPDATE meetings SET native_state = json_set(native_state, '$.sequence', ?, '$.recordedAt', ?), last_active_at = ?, revision = revision + ? WHERE id = ? AND owner_token IS NOT NULL",
+            saved.sequence,
+            saved.recordedAt ?? Date.now(),
+            saved.recordedAt ?? Date.now(),
+            envelope.event.kind === 'health' ? 1 : 0,
+            envelope.meetingId,
+          );
+          return;
+        }
         // Replayed preparation/listening events cannot resurrect a process which has already ended.
         await transaction.runAsync(
           'UPDATE meetings SET native_state = ?, transcript = ?, timed_words = ?, speaker_turns = ?, capture_status = ?, error = ?, state = COALESCE(?, state), ended_at = CASE WHEN ? IS NOT NULL THEN ? ELSE ended_at END, last_active_at = ?, revision = revision + 1 WHERE id = ? AND owner_token IS NOT NULL',
@@ -442,6 +483,7 @@ export function persistNativeMeetingEvent(
           envelope.meetingId,
         );
       });
+      committedNative = { meetingId: envelope.meetingId, state: saved };
       return saved;
     });
   nativeWrites = run;
@@ -478,6 +520,7 @@ export async function persistRecoveredAudio(
 ): Promise<void> {
   const connection = await db();
   await connection.withExclusiveTransactionAsync(async (transaction) => {
+    await lockMeetingForWrite(transaction, id);
     const row = await transaction.getFirstAsync<{ transcript: string; state: string }>(
       'SELECT transcript, state FROM meetings WHERE id = ? AND owner_token IS NOT NULL AND server_id IS ?',
       id,

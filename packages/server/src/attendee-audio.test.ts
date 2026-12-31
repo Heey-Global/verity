@@ -38,12 +38,21 @@ describe('Attendee audio receiver', () => {
     for (const receiver of receivers.splice(0)) await receiver.close();
   });
 
-  async function start(botId: () => string | undefined = () => 'bot_test') {
+  async function start(
+    botId: () => string | undefined = () => 'bot_test',
+    limits: { maxQueuedBytes?: number; retryDelaysMs?: number[] } = {},
+  ) {
     const transcribe = vi.fn<ConstructorParameters<typeof AttendeeAudioReceiver>[0]['transcribe']>(
       async () => {},
     );
     const onGap = vi.fn();
-    const receiver = new AttendeeAudioReceiver({ token: 'test-token', botId, transcribe, onGap });
+    const receiver = new AttendeeAudioReceiver({
+      token: 'test-token',
+      botId,
+      transcribe,
+      onGap,
+      ...limits,
+    });
     receivers.push(receiver);
     const url = `ws://127.0.0.1:${await receiver.listen()}${ATTENDEE_AUDIO_PATH}`;
     return { receiver, url, transcribe, onGap };
@@ -111,8 +120,57 @@ describe('Attendee audio receiver', () => {
     );
   });
 
+  it('transcribes audio again after the service failed instead of losing it', async () => {
+    const { url, transcribe, onGap } = await start(undefined, { retryDelaysMs: [1, 1, 1] });
+    transcribe.mockRejectedValueOnce(new Error('503')).mockRejectedValueOnce(new Error('timeout'));
+    const client = await connect(url);
+    client.send(frame());
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalledTimes(3), { timeout: 2_000 });
+    expect(transcribe.mock.calls[2]?.[0].wav).toEqual(transcribe.mock.calls[0]?.[0].wav);
+    expect(onGap).not.toHaveBeenCalled();
+  });
+
+  it('gives up at once on audio the service refuses', async () => {
+    const { url, transcribe, onGap } = await start(undefined, { retryDelaysMs: [1, 1, 1] });
+    transcribe.mockRejectedValueOnce(Object.assign(new Error('400'), { retryable: false }));
+    const client = await connect(url);
+    client.send(frame());
+    await vi.waitFor(() => expect(onGap).toHaveBeenCalledWith('transcription_failed'), {
+      timeout: 2_000,
+    });
+    expect(transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends a long segment at a pause rather than inside a word', async () => {
+    const { url, transcribe } = await start();
+    const client = await connect(url);
+    const second = (value: number) => {
+      const audio = Buffer.alloc(32_000);
+      for (let offset = 0; offset < audio.length; offset += 2) audio.writeInt16LE(value, offset);
+      return audio;
+    };
+    const levels = [3000, 3000, 3000, 3000, 3000, 100, 3000];
+    levels.forEach((level, index) =>
+      client.send(frame({ audio: second(level), time: timestampMs + index * 1_000 })),
+    );
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalledTimes(2), { timeout: 2_000 });
+    expect(transcribe.mock.calls.map(([input]) => (input.wav.length - 44) / 32_000)).toEqual([
+      6, 1,
+    ]);
+  });
+
+  it('lets the provider reconnect while the lost socket still looks open', async () => {
+    const { url, transcribe, onGap } = await start();
+    const lost = await connect(url);
+    const second = await connect(url);
+    await once(lost, 'close');
+    second.send(frame());
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1), { timeout: 2_000 });
+    expect(onGap).toHaveBeenCalledWith('interrupted');
+  });
+
   it('reports queued audio gaps and cancels work on shutdown', async () => {
-    const { receiver, url, transcribe, onGap } = await start();
+    const { receiver, url, transcribe, onGap } = await start(undefined, { maxQueuedBytes: 1_000 });
     transcribe.mockImplementation(
       ({ signal }) =>
         new Promise((resolve) => signal.addEventListener('abort', () => resolve(), { once: true })),

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { LiveMeetingSyncRecord, LiveMeetingInsight, EventStore } from '@verity/store';
+import { parseModelJson, withModelDeadline } from './live-meeting-model.js';
 import type { MeetingInsightQuery } from './live-meeting-routes.js';
 
 const resultSchema = z.object({
@@ -20,7 +21,11 @@ const key = (text: string) => text.toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu
 /** A cheap trigger only; the model decides whether a real, complete question was asked. */
 export function questionWindow(transcript: string): string | null {
   const recent = transcript.slice(-2000);
-  const sentences = [...recent.matchAll(/[^.!?\n]+[.!?]/gu)];
+  // Recognizers often leave a finished question without punctuation. Its line end counts
+  // too, once it is long enough not to be the beginning of a sentence still being spoken.
+  const sentences = [...recent.matchAll(/[^.!?\n]+(?:[.!?]|(?=\n|$))/gu)].filter(
+    ([sentence]) => /[.!?]$/u.test(sentence) || sentence.trim().split(/\s+/u).length >= 4,
+  );
   const trigger =
     /\?|^(?:wer|wie|was|wann|wo|warum|welch\p{L}*|wieso|kann|könn\p{L}*|ist|sind|hat|haben|who|what|when|where|why|how|can|could|is|are|do|does)\b/iu;
   const last = sentences.findLastIndex(
@@ -34,6 +39,15 @@ export function questionWindow(transcript: string): string | null {
 const checkWindow = (transcript: string) =>
   questionWindow(transcript) ?? transcript.slice(-2000).trim();
 
+/** Whether everything the model read still stands. Later speech is appended on a recording
+ * device, but an online transcript is ordered by time: a late speaker lands in the middle,
+ * and a trailing gap notice moves on. Only corrected text invalidates the answer. */
+const stillSpoken = (text: string, transcript: string) =>
+  text.split('\n').every((line) => transcript.includes(line));
+
+/** Continuous speech keeps changing the window; without a limit no check would ever start. */
+const MAX_DEBOUNCES = 4;
+
 export function meetingQuestionChecks(options: {
   store: EventStore;
   query: MeetingInsightQuery | undefined;
@@ -45,6 +59,7 @@ export function meetingQuestionChecks(options: {
   type State = {
     meeting: LiveMeetingSyncRecord;
     queuedAt: number;
+    waitingSince?: number | undefined;
     timer?: ReturnType<typeof setTimeout> | undefined;
     controller?: AbortController | undefined;
     running: boolean;
@@ -63,10 +78,16 @@ export function meetingQuestionChecks(options: {
       (state.attempts.get(text) ?? 0) >= 3
     )
       return;
-    state.timer = setTimeout(() => {
-      state.timer = undefined;
-      void run(state);
-    }, delay);
+    state.waitingSince ??= Date.now();
+    const latest = state.waitingSince + MAX_DEBOUNCES * delay;
+    state.timer = setTimeout(
+      () => {
+        state.timer = undefined;
+        state.waitingSince = undefined;
+        void run(state);
+      },
+      Math.max(0, Math.min(delay, latest - Date.now())),
+    );
     state.timer.unref();
   };
   const run = async (state: State) => {
@@ -123,17 +144,17 @@ export function meetingQuestionChecks(options: {
         `Recent transcript:\n${text}`,
       ].join('\n\n');
       const queryAt = Date.now();
-      const raw = await options.query(meeting.sessionId, prompt, controller.signal);
-      if (
-        closed ||
-        controller.signal.aborted ||
-        !state.meeting.transcript.startsWith(meeting.transcript)
-      )
+      const { query } = options;
+      // Settles at the 20 s limit even if the call ignores its signal; at most two run.
+      const raw = await withModelDeadline(
+        (signal) => query(meeting.sessionId, prompt, signal),
+        20_000,
+        controller.signal,
+      );
+      if (closed || controller.signal.aborted || !stillSpoken(text, state.meeting.transcript))
         return;
       if (!raw || raw.length > 100_000) throw new Error('Invalid question check response');
-      const { questions, resolvedIds } = resultSchema.parse(
-        JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)),
-      );
+      const { questions, resolvedIds } = resultSchema.parse(parseModelJson(raw));
       const acceptedIds: string[] = [];
       const accepted: LiveMeetingInsight[] = [];
       for (const question of questions) {
@@ -159,7 +180,7 @@ export function meetingQuestionChecks(options: {
         });
       }
       const current = state.meeting;
-      if (!current.transcript.startsWith(meeting.transcript)) return;
+      if (!stillSpoken(text, current.transcript)) return;
       const reconciled = await options.store.liveMeetings.reconcileQuestions(
         current.sessionId,
         current.id,

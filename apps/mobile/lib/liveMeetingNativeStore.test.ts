@@ -460,3 +460,56 @@ it('restores command detection after replay without dispatching historical comma
   jest.mocked(liveMeetingSTT!.currentCapture!).mockResolvedValue(null);
   await endMeeting();
 });
+
+it('takes the write lock before reading, so a concurrent write cannot refuse the event', async () => {
+  const meeting = await createMeeting('lock-order', 'apple-speech');
+  const run = jest.spyOn(mockConnection, 'runAsync');
+  const read = jest.spyOn(mockConnection, 'getFirstAsync');
+  try {
+    await event(meeting.id, 1, { kind: 'segment', text: 'Hi', final: true, start: 0, end: 1 });
+    expect(run.mock.invocationCallOrder[0]).toBeLessThan(read.mock.invocationCallOrder[0]!);
+  } finally {
+    run.mockRestore();
+    read.mockRestore();
+  }
+});
+
+it('keeps every sentence of a 90-minute recording without rewriting it for health events', async () => {
+  const meeting = await createMeeting('endurance', 'apple-speech');
+  const run = jest.spyOn(mockConnection, 'runAsync');
+  let sequence = 0;
+  let contentWrites = 0;
+  const count = 900;
+  try {
+    for (let index = 0; index < count; index += 1) {
+      const start = index * 6;
+      await event(meeting.id, (sequence += 1), {
+        kind: 'segment',
+        text: `Satz ${index} im langen Gespräch.`,
+        final: true,
+        start,
+        end: start + 5,
+      });
+      await event(meeting.id, (sequence += 1), {
+        kind: 'health',
+        microphone: 'running',
+        transcription: 'listening',
+        persistence: 'saved',
+        audioSeconds: start + 5,
+        lastAudioAt: 1,
+        lastTranscriptAt: 1,
+      });
+    }
+    contentWrites = run.mock.calls.filter(([sql]) => sql.includes('timed_words =')).length;
+  } finally {
+    run.mockRestore();
+  }
+  expect(contentWrites).toBe(count);
+  const saved = (await listMeetings('endurance'))[0]!;
+  expect(saved.timedWords).toHaveLength(count);
+  expect(saved.transcript.startsWith('Satz 0 ')).toBe(true);
+  expect(saved.transcript.endsWith(`Satz ${count - 1} im langen Gespräch.`)).toBe(true);
+  // Health still reaches the server as proof of life; a restart resumes from its cursor.
+  expect(saved.revision).toBeGreaterThanOrEqual(2 * count);
+  expect((await nativeMeetingState(meeting.id))?.sequence).toBe(sequence);
+});

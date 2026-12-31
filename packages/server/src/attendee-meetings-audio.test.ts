@@ -123,7 +123,8 @@ it('routes hosted bot audio through its own Uplink share and finalizes the resul
             transcript: 'Guten Morgen, let’s look this up.',
           }),
         ),
-      { timeout: 12_000 },
+      // Well before the ten-second reconciliation, which also asks the provider.
+      { timeout: 4_000 },
     );
     ended = true;
     const stopping = service.stop('session', meetingId);

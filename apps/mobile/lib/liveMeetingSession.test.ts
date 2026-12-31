@@ -9,6 +9,7 @@ import {
   saveSpeakerEdits,
   saveTranscript,
   setMeetingState,
+  touchMeeting,
 } from './liveMeetingStore';
 import {
   clearSpeakerNameSuggestion,
@@ -1011,4 +1012,23 @@ it('releases a finished meeting but never a running one', async () => {
   expect(releaseMeeting('another-meeting')).toBe(false);
   expect(releaseMeeting(meeting.id)).toBe(true);
   expect(currentMeeting()).toBeNull();
+});
+
+// One missed timestamp used to stop the microphone, about 720 chances per recorded hour.
+it('keeps recording when a heartbeat cannot be written', async () => {
+  jest.useFakeTimers();
+  try {
+    jest.mocked(liveMeetingSTT!.addListener).mockReturnValue({ remove: jest.fn() });
+    await startMeeting('session-1');
+    const stops = jest.mocked(liveMeetingSTT!.stop).mock.calls.length;
+    const beats = jest.mocked(touchMeeting).mock.calls.length;
+    jest.mocked(touchMeeting).mockRejectedValueOnce(new Error('database is locked'));
+    await jest.advanceTimersByTimeAsync(11_000);
+    expect(jest.mocked(touchMeeting).mock.calls.length).toBe(beats + 2);
+    expect(currentMeeting()).toMatchObject({ state: 'active', error: null });
+    expect(jest.mocked(liveMeetingSTT!.stop).mock.calls).toHaveLength(stops);
+  } finally {
+    jest.useRealTimers();
+    await endMeeting();
+  }
 });

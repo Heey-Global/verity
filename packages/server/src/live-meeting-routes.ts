@@ -1,5 +1,6 @@
 import { meetingResultWorker } from './live-meeting-result.js';
 import { meetingQuestionChecks } from './live-meeting-questions.js';
+import { parseModelJson, withModelDeadline } from './live-meeting-model.js';
 import type { FastifyInstance } from 'fastify';
 import type { EventStore } from '@verity/store';
 import { z } from 'zod';
@@ -89,7 +90,24 @@ const insightCandidate = z.discriminatedUnion('kind', [
     evidenceA: z.string().min(8).max(500),
   }),
 ]);
-const analysisResult = z.object({ insights: z.array(insightCandidate).max(3) });
+const analysisResult = z.object({ insights: z.array(z.unknown()) });
+
+/** One malformed finding must not discard the valid ones next to it. */
+function analysisFindings(raw: string): Array<z.infer<typeof insightCandidate>> {
+  return analysisResult
+    .parse(parseModelJson(raw))
+    .insights.flatMap((candidate) => {
+      const parsed = insightCandidate.safeParse(candidate);
+      return parsed.success ? [parsed.data] : [];
+    })
+    .slice(0, 3);
+}
+
+/** A few hours of word timings exceed the server's default body limit; refusing them would
+ * block the recording's final upload for good. */
+const MEETING_BODY_LIMIT_BYTES = 12 * 1024 * 1024;
+const ANALYSIS_TIMEOUT_MS = 90_000;
+const MAX_CONCURRENT_ANALYSES = 3;
 
 const addressedResult = z.object({
   requests: z.array(
@@ -132,7 +150,7 @@ function verifiedAddressedRequests(
   known: Array<{ id: string; summary: string }>,
 ) {
   return addressedResult
-    .parse(JSON.parse(raw))
+    .parse(parseModelJson(raw))
     .requests.filter(
       (item) =>
         item.request.length >= 3 &&
@@ -232,6 +250,7 @@ export function registerLiveMeetingRoutes(
     ) => Promise<MeetingKnowledgeExcerpt[]>;
     delayMs?: number;
     minIntervalMs?: number;
+    analysisTimeoutMs?: number;
     /** Files a finished meeting. Called again after later notes or speaker edits, so
      * it must be idempotent. Uploads are acknowledged only after filing succeeds. */
     onFinished?: (sessionId: string, meetingId: string) => Promise<void>;
@@ -341,7 +360,7 @@ export function registerLiveMeetingRoutes(
     const runQueued = () => {
       const current = queued.get(meetingId);
       if (!current) return;
-      if (inFlight.size > 0) {
+      if (inFlight.has(meetingId) || inFlight.size >= MAX_CONCURRENT_ANALYSES) {
         current.timer = setTimeout(runQueued, Math.min(5_000, opts.delayMs ?? 5_000));
         return;
       }
@@ -364,22 +383,23 @@ export function registerLiveMeetingRoutes(
           const knowledge = opts.knowledge
             ? await opts.knowledge(current.sessionId, meetingId, current.transcript)
             : [];
-          const raw = await opts.query!(
-            current.sessionId,
-            analysisPrompt(current.transcript, knowledge),
+          const raw = await withModelDeadline(
+            (signal) =>
+              opts.query!(current.sessionId, analysisPrompt(current.transcript, knowledge), signal),
+            opts.analysisTimeoutMs ?? ANALYSIS_TIMEOUT_MS,
             controller.signal,
           );
           if (controller.signal.aborted) return;
           if (!raw) throw new Error('Meeting analysis returned no result');
           if (raw.length > 1_000_000) throw new Error('Meeting analysis response exceeds limit');
-          const result = analysisResult.parse(JSON.parse(raw));
+          const findings = analysisFindings(raw);
           const knownQuestions =
             (await store.liveMeetings.questions(current.sessionId, meetingId)) ?? [];
           const questionEvidence = new Set(
             knownQuestions.map((question) => question.evidenceA.trim().replace(/[.!?]+$/u, '')),
           );
           let rejectedPublication = false;
-          for (const candidate of result.insights) {
+          for (const candidate of findings) {
             if (controller.signal.aborted) return;
             if (!current.transcript.includes(candidate.evidenceA)) continue;
             // Explicit questions belong to the immediate classifier, even if batch output ignores its prompt.
@@ -661,7 +681,8 @@ export function registerLiveMeetingRoutes(
     return { finalized: true, recordingStopped: false };
   });
 
-  app.put('/sessions/:id/live-meetings/:meetingId', async (request, reply) => {
+  const uploadLimit = { bodyLimit: MEETING_BODY_LIMIT_BYTES };
+  app.put('/sessions/:id/live-meetings/:meetingId', uploadLimit, async (request, reply) => {
     const { id: sessionId, meetingId } = meetingParams.parse(request.params);
     if (!(await store.getSession(sessionId))) {
       reply.code(404);
@@ -792,9 +813,7 @@ export function registerLiveMeetingRoutes(
         AbortSignal.timeout(20_000),
       );
       if (!raw) throw new Error('Speaker name check returned no result');
-      // Models sometimes wrap the JSON in a code fence despite the instruction.
-      const json = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1);
-      const result = speakerNameResult.parse(JSON.parse(json));
+      const result = speakerNameResult.parse(parseModelJson(raw));
       const name = verifiedSpeakerName(text, hints, result);
       return name ? { name, quote: result.quote!.trim() } : { name: null };
     } catch (error) {

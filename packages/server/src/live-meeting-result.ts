@@ -3,6 +3,10 @@ import { z } from 'zod';
 import type { EventStore, LiveMeetingResult, LiveMeetingResultItem } from '@verity/store';
 import type { MeetingInsightQuery } from './live-meeting-routes.js';
 import { liveMeetingTranscriptLines } from './live-meeting-export.js';
+import { parseModelJson, withModelDeadline } from './live-meeting-model.js';
+
+/** Without a deadline a hung model call left the meeting without a result until a restart. */
+const RESULT_TIMEOUT_MS = 300_000;
 
 const item = z.object({
   text: z.string().trim().min(1).max(2000),
@@ -123,11 +127,16 @@ export function meetingResultWorker(opts: {
       ].join('\n\n');
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
-          if (!opts.query) throw new Error('Meeting analysis is not configured');
-          const raw = await opts.query(sessionId, prompt, controller.signal);
+          const { query } = opts;
+          if (!query) throw new Error('Meeting analysis is not configured');
+          const raw = await withModelDeadline(
+            (signal) => query(sessionId, prompt, signal),
+            RESULT_TIMEOUT_MS,
+            controller.signal,
+          );
           if (controller.signal.aborted) return;
           if (!raw || raw.length > 1_000_000) throw new Error('Invalid meeting result response');
-          const parsed = response.parse(JSON.parse(raw));
+          const parsed = response.parse(parseModelJson(raw));
           const grounded = (items: z.infer<typeof item>[]): LiveMeetingResultItem[] =>
             items.flatMap((candidate) => {
               if (!meeting.transcript.includes(candidate.quote)) return [];

@@ -267,6 +267,11 @@ export class LiveMeetingStore {
     });
   }
 
+  /**
+   * Publishes a finding. People keep talking while the model answers, so a newer revision
+   * alone does not refuse it: that dropped every finding of a running conversation. When the
+   * revision moved, the quotes must still stand in the current transcript.
+   */
   async addInsight(
     sessionId: string,
     insight: LiveMeetingInsight,
@@ -276,15 +281,19 @@ export class LiveMeetingStore {
     return this.db.transaction().execute(async (trx) => {
       const meeting = await trx
         .selectFrom('live_meetings')
-        .select(['session_id', 'revision'])
+        .select(['session_id', 'revision', 'transcript'])
         .where('id', '=', insight.meetingId)
         .forUpdate()
         .executeTakeFirst();
-      if (
-        meeting?.session_id !== sessionId ||
-        (revision !== undefined && Number(meeting.revision) !== revision)
-      )
-        return false;
+      if (meeting?.session_id !== sessionId) return false;
+      if (revision !== undefined && Number(meeting.revision) !== revision) {
+        // A quote from a project source is not part of the transcript.
+        const quotes = [
+          insight.evidenceA,
+          ...(insight.evidenceB !== null && insight.sourcePath === null ? [insight.evidenceB] : []),
+        ];
+        if (quotes.some((quote) => !meeting.transcript.includes(quote))) return false;
+      }
       if (insight.kind === 'research' && !insight.id.startsWith('question-')) {
         const questions = await trx
           .selectFrom('live_meeting_insights')

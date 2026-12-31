@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import type { EventStore } from '@verity/store';
-import { AttendeeMeetings, uplinkStartFailure } from './attendee-meetings.js';
+import { AttendeeMeetings } from './attendee-meetings.js';
+import { uplinkStartFailure } from './attendee-start-failure.js';
 import { UplinkControlClient } from './uplink-control-client.js';
 import { PreviewShareRemovalQueuedError } from './preview-share-manager.js';
 

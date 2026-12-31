@@ -11,6 +11,12 @@ import { effectiveExternalTranscription } from './server-support.js';
 const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_RESPONSE_BYTES = 128 * 1024;
 
+/** The service refused this request itself; sending the same audio again cannot help. */
+class AudioRejectedError extends MeetingTranscriptionFailedError {
+  readonly retryable = false;
+}
+const RETRYABLE_CLIENT_STATUS = new Set([408, 409, 425, 429]);
+
 export function configuredLiveAudioTranscription(
   readSettings: () => Promise<MeetingTranscriptionSettings | undefined>,
 ) {
@@ -62,6 +68,12 @@ export function configuredLiveAudioTranscription(
       });
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
+        if (
+          response.status >= 400 &&
+          response.status < 500 &&
+          !RETRYABLE_CLIENT_STATUS.has(response.status)
+        )
+          throw new AudioRejectedError();
         throw new MeetingTranscriptionFailedError();
       }
       const text = await readResponse(response);
@@ -75,8 +87,9 @@ export function configuredLiveAudioTranscription(
         throw new MeetingTranscriptionFailedError();
       }
       return result.text.trim();
-    } catch {
+    } catch (error) {
       if (signal.aborted) throw new MeetingTranscriptionCancelledError();
+      if (error instanceof AudioRejectedError) throw error;
       throw new MeetingTranscriptionFailedError();
     }
   }
