@@ -46,6 +46,15 @@ export function createSessionRepositoryPullRequests(
     ...row,
     status: { ...row.status, pipeline: 'unknown', mergeable: null, observationFailed: true },
   });
+  /** A kept row whose branch meanwhile names a newer open pull request: the older one
+   * ended, and keeping it as "open, unknown" would hide the one that replaced it. */
+  const superseded = (row: ResolvedPullRequest, current: Iterable<PullRequestStatus>) =>
+    row.status.phase === 'open' &&
+    row.head !== undefined &&
+    [...current].some(
+      (status) =>
+        status.phase === 'open' && status.headRef === row.head && status.number > row.status.number,
+    );
   const previous = new Map<string, ResolvedPullRequest[]>();
   /** Repositories whose last read missed a branch or a recorded pull request:
    * a failed branch leaves no row to keep, so the next background read reads
@@ -285,8 +294,12 @@ export function createSessionRepositoryPullRequests(
               project: target,
             }));
             if (repositoryId === undefined && !signal?.aborted) {
+              const current = [...statuses.values()].map(({ status, head }) =>
+                head === undefined ? status : { ...status, headRef: head },
+              );
               for (const row of previous.get(key) ?? []) {
                 const number = row.status.number;
+                if (superseded(row, current)) continue;
                 if (
                   !statuses.has(number) &&
                   (failed.has(number) || (discoveryFailed && !recorded.has(number)))
@@ -306,7 +319,10 @@ export function createSessionRepositoryPullRequests(
           } catch (err) {
             if (repositoryId !== undefined) throw err;
             incomplete.add(key);
-            return (previous.get(key) ?? []).map(unavailable);
+            const current = repository.isDefault && legacy ? [legacy] : [];
+            return (previous.get(key) ?? [])
+              .filter((row) => !superseded(row, current))
+              .map(unavailable);
           }
         }),
     );

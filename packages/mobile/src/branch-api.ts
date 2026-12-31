@@ -18,6 +18,8 @@ export const pullRequestSchema = z
     phase: z.enum(['open', 'merged', 'closed']),
     updatedAt: z.string().optional(),
     completedAt: z.string().optional(),
+    // The pull request's branch. ABSENT = older server, or a row not found by branch.
+    headRef: z.string().min(1).optional(),
     headSha: z.string().optional(),
     reviewHead: reviewHeadSchema,
     pipeline: z.enum(['pending', 'running', 'success', 'failure', 'unknown']),
@@ -86,8 +88,6 @@ function withKnownCodeHost(raw: unknown): unknown {
 
 const sessionPullRequestStatusSchema = pullRequestSchema.unwrap().extend({
   observationFailed: z.boolean().optional(),
-  // The pull request's branch. ABSENT = older server, or a row not found by branch.
-  headRef: z.string().min(1).optional(),
   repository: z.object({
     id: z.string().min(1),
     name: z.string().min(1),
