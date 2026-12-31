@@ -33708,12 +33708,16 @@ async function serveControl(socketPath, handlers, opts = {}) {
     }
   };
   const dispatch = (socket) => (line) => {
-    if (closing)
-      return;
     let parsed;
     try {
       parsed = JSON.parse(line);
     } catch {
+      return;
+    }
+    if (closing) {
+      if (isControlRequest(parsed) && parsed.kind === "steer" && parsed.turnId === turnId && !journal.has(parsed.commandId)) {
+        socket.write(encodeLine({ kind: "ack", commandId: parsed.commandId, injected: false }));
+      }
       return;
     }
     if (isAttachRequest(parsed)) {

@@ -176,6 +176,22 @@ describe('createPushReplyPerformer', () => {
     expect(sendTurn).toHaveBeenCalledWith('s1', { prompt: 'hi', clientReplyId: 'reply-9' });
   });
 
+  it('does not resend a reply the running agent may already have', async () => {
+    const perform = createPushReplyPerformer({
+      decidePermission: vi.fn(),
+      sendTurn: vi
+        .fn()
+        .mockRejectedValue(
+          new VerityApiError(409, 'not confirmed', { code: 'deliveryUnconfirmed' }),
+        ),
+      mergePullRequest: vi.fn(),
+      ...meetingMethods(),
+    });
+    expect(await perform({ type: 'send-turn', sessionId: 's1', prompt: 'hi' }, 'reply-9')).toBe(
+      'stale',
+    );
+  });
+
   it('treats a 4xx (already resolved) as stale — drop, do not retry', async () => {
     const settled = vi.fn();
     const statusChanged = vi.fn();

@@ -105,7 +105,8 @@ export function resolvePushResponse(input: PushResponseInput): PushReplyAction |
  *   (`stale`).
  * - `send-turn` carries the outbox entry id as `clientReplyId`, the server-side
  *   idempotency key (ADR 0008): a retry after a lost response returns the prior
- *   result instead of doubling the reply. Safe to retry on any transient failure.
+ *   result instead of doubling the reply. Safe to retry on any transient failure,
+ *   except a `deliveryUnconfirmed` 409: the agent may already have the reply.
  * - `open-session` is not a network reply — reported `done` immediately.
  *
  * A terminal 4xx (the reply can never succeed — e.g. the prompt was already
@@ -166,6 +167,9 @@ export function createPushReplyPerformer(
       return 'done';
     } catch (error) {
       if (action.type === 'send-turn' && error instanceof VerityApiError && error.status === 409) {
+        // The running agent may already have this reply, and the server forgets a
+        // failed dispatch, so an automatic retry could deliver it twice.
+        if (error.code === 'deliveryUnconfirmed') return 'stale';
         // The session is temporarily busy. The idempotency key makes a later
         // outbox retry safe; dropping it would lose the typed notification reply.
         return 'retry';

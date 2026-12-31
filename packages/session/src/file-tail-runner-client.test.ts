@@ -21,6 +21,8 @@ import {
   connectControl,
   ControlCommandRejectedError,
   ControlDeliveryUnknownError,
+  ControlNotDeliveredError,
+  serveControl,
   type ControlAck,
   type ControlSocketClient,
 } from './runner-control.js';
@@ -1041,6 +1043,75 @@ describe('FileTailRunnerClient control reconnect (ADR 0006 D5)', () => {
     expect((failure as Error).message).toMatch(
       /may have been delivered; retry it with the same id/u,
     );
+    await stop(turn);
+  });
+
+  // An unsent retry says nothing about the first attempt, which may have arrived.
+  it('keeps a steer ambiguous when only its retry was not sent', async () => {
+    const { turn } = turnWithLeases([
+      fakeControlClient({
+        steer: (_message, options) =>
+          Promise.reject(new ControlDeliveryUnknownError(options?.commandId ?? '')),
+      }),
+      fakeControlClient({
+        steer: (_message, options) =>
+          Promise.reject(new ControlNotDeliveredError(options?.commandId ?? '')),
+      }),
+    ]);
+
+    await expect(turn.steer({ text: 'keep going' })).rejects.toBeInstanceOf(
+      ControlDeliveryUnknownError,
+    );
+    await stop(turn);
+  });
+
+  // The worker exits as soon as its terminal frame is on disk, while this side may
+  // still be persisting the frames before it. Reporting that window as a failure
+  // loses the operator's message; `false` lets the Conductor queue it.
+  it('refuses a steer as queue-safe while it is still ingesting the output of an exited runner', async () => {
+    const socketPath = join(dir, 'exited.sock');
+    const eventFile = join(dir, 'exited', 'events.jsonl');
+    const steered: SteerMessage[] = [];
+    const server = await serveControl(
+      socketPath,
+      {
+        steer: (message) => {
+          steered.push(message);
+          return true;
+        },
+        cancel: () => true,
+        answerPermission: () => true,
+      },
+      { turnId: 'turn-exited' },
+    );
+    await mkdir(dirname(eventFile), { recursive: true });
+    await writeFile(eventFile, '');
+    const client = new FileTailRunnerClient(scriptedBackend().backend, {
+      store: new RecordingStore(),
+      bus: new InMemoryEventBus(),
+      allocateEventFile: () => eventFile,
+      allocateControlSocket: () => socketPath,
+      launchTurn: async () => undefined,
+      pollMs: 5,
+    });
+    const turn = client.startTurn(
+      {
+        store: {} as never,
+        worktree: WORKTREE,
+        cwd: WORKTREE,
+        storeSessionId: SESSION_ID,
+        turnId: 'turn-exited',
+      },
+      {},
+    );
+    await expect(turn.steer({ text: 'while running' })).resolves.toBe(true);
+
+    await server.close();
+    // The peer's close has to reach the client socket first.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    await expect(turn.steer({ text: 'after exit' })).resolves.toBe(false);
+    expect(steered).toEqual([{ text: 'while running' }]);
     await stop(turn);
   });
 

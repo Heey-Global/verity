@@ -1,6 +1,8 @@
 import {
   InMemoryEventBus,
   QueueFullError,
+  ControlCommandRejectedError,
+  ControlDeliveryUnknownError,
   SessionBusyError,
   UnknownSessionError,
   WorktreeMissingError,
@@ -933,6 +935,25 @@ go`,
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({
       error: expect.stringContaining('completing a stop or backend handoff'),
+    });
+  });
+
+  // The message may already be with the agent, so it is neither queued nor reported
+  // as the generic 500, which tells the sender nothing about that.
+  it.each([
+    new ControlDeliveryUnknownError('steer-1'),
+    new ControlCommandRejectedError('steer-1', 'stale-lease'),
+  ])('explains an unconfirmed steer with a 409 ($name)', async (error) => {
+    dispatchTurn.mockRejectedValueOnce(error);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/sessions/s1/turns',
+      payload: { prompt: 'go' },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({
+      error: expect.stringContaining('did not confirm'),
+      code: 'deliveryUnconfirmed',
     });
   });
 

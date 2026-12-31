@@ -17,6 +17,8 @@ import {
 import { appendExternalPromptData } from '@verity/events';
 import {
   QueueFullError,
+  ControlCommandRejectedError,
+  ControlDeliveryUnknownError,
   SessionBusyError,
   UnknownSessionError,
   worktreeExists,
@@ -393,6 +395,20 @@ export function installSessionRoutes(
         if (error instanceof SessionBusyError) {
           reply.code(409);
           return { error: `session ${id} is completing a stop or backend handoff` };
+        }
+        // The running agent may or may not have taken the message. Queueing it could
+        // run it twice, so the sender decides.
+        if (
+          error instanceof ControlDeliveryUnknownError ||
+          error instanceof ControlCommandRejectedError
+        ) {
+          request.log.warn({ err: error, sessionId: id }, 'verity: steering was not confirmed');
+          reply.code(409);
+          return {
+            error:
+              'the running agent did not confirm this message. Check whether it responds before sending it again.',
+            code: 'deliveryUnconfirmed',
+          };
         }
         // The turn start converts a legacy Documents session; one it cannot convert
         // never runs with the Documents view standing in for its checkout.

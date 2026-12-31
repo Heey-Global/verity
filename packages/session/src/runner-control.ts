@@ -122,6 +122,18 @@ export class ControlDeliveryUnknownError extends Error {
   }
 }
 
+/**
+ * The control socket was already closed when a steer was issued, so nothing was
+ * written. Unlike {@link ControlDeliveryUnknownError} this is a decided outcome: the
+ * message can safely be queued as a turn of its own.
+ */
+export class ControlNotDeliveredError extends Error {
+  constructor(readonly commandId: string) {
+    super(`control command '${commandId}' was not sent: the control socket is closed`);
+    this.name = 'ControlNotDeliveredError';
+  }
+}
+
 export class ControlCommandRejectedError extends Error {
   constructor(
     readonly commandId: string,
@@ -578,11 +590,24 @@ export async function serveControl(
   const dispatch =
     (socket: Socket) =>
     (line: string): void => {
-      if (closing) return;
       let parsed: unknown;
       try {
         parsed = JSON.parse(line);
       } catch {
+        return;
+      }
+      if (closing) {
+        // The turn is over. Dropping a steer silently would leave the controller
+        // unable to tell it from a delivered one; a command this server has never
+        // seen was certainly not applied, so say that and let it be queued.
+        if (
+          isControlRequest(parsed) &&
+          parsed.kind === 'steer' &&
+          parsed.turnId === turnId &&
+          !journal.has(parsed.commandId)
+        ) {
+          socket.write(encodeLine({ kind: 'ack', commandId: parsed.commandId, injected: false }));
+        }
         return;
       }
       if (isAttachRequest(parsed)) {
@@ -1184,6 +1209,7 @@ export async function connectControl(
               })),
             }
           : message;
+      if (socket.destroyed) throw new ControlNotDeliveredError(id);
       const reply = await request({
         kind: 'steer',
         turnId,
