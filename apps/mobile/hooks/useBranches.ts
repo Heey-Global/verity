@@ -30,8 +30,6 @@ const ANNOUNCED_BRANCH_READ_MS = 30_000;
 
 export type BranchPullRequest = NonNullable<BranchList['pullRequest']> & {
   repository?: SessionPullRequestStatus['repository'];
-  /** Its branch; absent from an older server or outside the repository rows. */
-  headRef?: string | undefined;
 };
 
 export interface UseBranches {
@@ -145,6 +143,24 @@ function pullRequestStatus(pr: NonNullable<BranchList['pullRequest']>): PullRequ
     ...(pr.completedAt === undefined ? {} : { completedAt: pr.completedAt }),
     ...(pr.updatedAt === undefined ? {} : { updatedAt: pr.updatedAt }),
   };
+}
+
+/** Whether `row` is an unconfirmed leftover of the branch `primary` is now open
+ * on: a merged pull request's branch can open the next one before the rows are
+ * read again, and the old row, last seen open, would hide the new one. */
+function isSuperseded(
+  row: SessionPullRequestStatus,
+  primary: NonNullable<BranchList['pullRequest']>,
+): boolean {
+  return (
+    row.repository.isDefault &&
+    row.phase === 'open' &&
+    row.pipeline === 'unknown' &&
+    primary.phase === 'open' &&
+    primary.headRef !== undefined &&
+    row.headRef === primary.headRef &&
+    row.number < primary.number
+  );
 }
 
 /**
@@ -335,10 +351,7 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
               setRepositoryPullRequests(
                 res.pullRequests === null
                   ? (pullRequests?.map((row) =>
-                      primary &&
-                      row.repository.isDefault &&
-                      row.number === primary.number &&
-                      (row.phase !== 'open' || primary.phase === 'open')
+                      primary && row.repository.isDefault && row.number === primary.number
                         ? withStatus(row, pullRequestStatus(primary))
                         : row.phase === 'open'
                           ? { ...row, mergeable: null, pipeline: 'unknown' as const }
@@ -659,12 +672,15 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
     () =>
       shownPr === null || repositoryPullRequests == null
         ? repositoryPullRequests
-        : repositoryPullRequests.map((row) => {
-            if (!row.repository.isDefault || row.number !== shownPr.number) return row;
-            if (row.phase === 'open' && shownPr.phase !== 'open')
-              return { ...row, mergeable: null, pipeline: 'unknown' as const };
-            return shownPr === pullRequest ? row : withStatus(row, pullRequestStatus(shownPr));
-          }),
+        : repositoryPullRequests
+            .filter((row) => !isSuperseded(row, shownPr))
+            .map((row) => {
+              if (!row.repository.isDefault || row.number !== shownPr.number) return row;
+              // A row last read open belongs to the session, so its end is shown too.
+              return shownPr === pullRequest && row.phase === shownPr.phase
+                ? row
+                : withStatus(row, pullRequestStatus(shownPr));
+            }),
     [shownPr, pullRequest, repositoryPullRequests],
   );
 

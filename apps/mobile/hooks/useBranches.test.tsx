@@ -162,6 +162,57 @@ describe('useBranches live updates', () => {
     });
   });
 
+  // The branch of a merged pull request can open the next one. Until the rows are
+  // read again the old one is only known as open; as "Status unavailable" it took
+  // the progress bar from the new one.
+  it.each([
+    ['not read yet', null],
+    ['kept as unavailable by the server', 'masked'],
+  ])('replaces a pull request by the next one of its branch, rows %s', async (_, rows) => {
+    const first = { ...branches('open', 'success').pullRequest!, headRef: 'fix/status' };
+    const repository = { id: 'app', name: 'app', owner: 'example', repo: 'repo', isDefault: true };
+    const row = { ...first, repository };
+    const next = { ...first, number: 43, pipeline: 'running' as const };
+    const masked = { ...row, pipeline: 'unknown' as const, mergeable: null };
+    const stacked = { ...masked, number: 41, headRef: 'fix/base' };
+    const getBranches = jest
+      .fn()
+      .mockResolvedValueOnce({ ...branches(), pullRequest: first, pullRequests: [row, stacked] })
+      .mockResolvedValueOnce({
+        ...branches(),
+        pullRequest: next,
+        pullRequests: rows === null ? null : [masked, stacked],
+      });
+    const client = { getBranches } as unknown as VerityClient;
+    const { result } = await renderHook(() => useBranches(client, `reused-${String(rows)}`));
+    await act(async () => {});
+    await changed();
+    expect(result.current.pullRequests.map((pr) => [pr.number, pr.headRef])).toEqual([
+      [43, 'fix/status'],
+      [41, 'fix/base'],
+    ]);
+  });
+
+  it('shows the merge of a listed pull request before the rows are read again', async () => {
+    const open = branches('open', 'success').pullRequest!;
+    const repository = { id: 'app', name: 'app', owner: 'example', repo: 'repo', isDefault: true };
+    const getBranches = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ...branches(),
+        pullRequest: open,
+        pullRequests: [{ ...open, repository }],
+      })
+      .mockResolvedValueOnce({ ...branches('merged', 'running'), pullRequests: null });
+    const client = { getBranches } as unknown as VerityClient;
+    const { result } = await renderHook(() => useBranches(client, 'merged-elsewhere'));
+    await act(async () => {});
+    await changed();
+    expect(result.current.pullRequests).toMatchObject([
+      { number: 42, phase: 'merged', pipeline: 'running' },
+    ]);
+  });
+
   // A read that failed must not leave Merge on the row it no longer refreshed.
   it('shows the status a read names on the kept row of the same pull request', async () => {
     const good = { ...branches('open', 'success').pullRequest!, mergeable: true };

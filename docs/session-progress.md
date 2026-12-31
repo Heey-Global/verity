@@ -42,7 +42,8 @@ of that branch. Without one, an open task list, commits on the branch or its rev
 mean the agent works on something new, and the lane shows no pull request; the
 earlier ones stay in the list. Only a branch without work of its own keeps the newest
 open pull request of the project's own repository, else the most recently finished
-one, so a merge stays visible through its release. Starting or ending a turn does not change which pull request
+one, so a merge stays visible through its release. When a merged pull request's branch
+opens the next one, the lane shows the new one, even before the list is read again. Starting or ending a turn does not change which pull request
 the lane shows. While the agent works through a task list on the pull request of
 its branch again, for example after CI failed, the lane returns to Code, keeps the
 previous round's CI result faint, and withholds that pull request's Merge and Fix;

@@ -478,6 +478,62 @@ it('tells a failed search from a session without pull requests', async () => {
   expect(resolve.isIncomplete('s')).toBe(false);
 });
 
+// A branch can carry the next pull request after its first one merged. A failed
+// branch read then kept the merged one as "open, unknown", and the progress bar
+// followed it instead of the open one.
+it('drops an unread pull request once its branch names a newer open one', async () => {
+  const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
+  const repository = {
+    ...project,
+    id: 'default:p',
+    projectId: 'p',
+    name: 'site',
+    isDefault: true,
+    removedAt: null,
+  };
+  const pull = (number: number, headRef: string): PullRequestStatus => ({
+    number,
+    headRef,
+    title: 'Update',
+    url: `https://github.com/team/site/pull/${String(number)}`,
+    phase: 'open',
+    pipeline: 'success',
+    mergeable: true,
+    checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+  });
+  const listProjectRepositories = vi.fn().mockResolvedValue([repository]);
+  const status = vi
+    .fn<ProjectPullRequestBackend['status']>()
+    .mockResolvedValueOnce(pull(1, 'feat/a'))
+    .mockResolvedValueOnce(pull(2, 'feat/b'))
+    .mockRejectedValue(new Error('unavailable'));
+  const resolve = createSessionRepositoryPullRequests(
+    {
+      eventStore: {
+        sessionPullRequests: {
+          listOpenObservations: async () => [],
+          recordOpenObservations: async () => {},
+        },
+        getProject: async () => project,
+        listProjectRepositories,
+        listSessionRepositoryWorkspaces: async () => [],
+      } as unknown as EventStore,
+      projectPullRequests: { list: vi.fn(), merge: vi.fn(), status },
+    },
+    async () =>
+      ({ sessionBranches: async () => ['feat/a', 'feat/b'] }) as unknown as GitBranchService,
+  );
+  const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
+  await resolve(session);
+  const rows = await resolve(session, pull(3, 'feat/a'));
+  expect(
+    sessionPullRequestBarStatuses(rows!).map((row) => [row.number, row.headRef, row.pipeline]),
+  ).toEqual([
+    [3, 'feat/a', 'success'],
+    [2, 'feat/b', 'unknown'],
+  ]);
+});
+
 // A pull request found on a branch is not recorded by number. Once it leaves
 // the open listing, its branch must be read once more, or the sweep never sees
 // it merged and its row keeps the last open state.

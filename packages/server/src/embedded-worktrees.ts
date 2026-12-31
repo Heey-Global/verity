@@ -56,10 +56,14 @@ export function createEmbeddedWorktreeStatus(
       const project = session?.projectId
         ? await eventStore.getProject(session.projectId)
         : undefined;
-      return project
-        ? readProjectStatus(project, branch)
-        : ((await forgeForWorktree(worktree))?.prServiceFor(worktree).prStatusForBranch(branch) ??
-            null);
+      const status = project
+        ? await readProjectStatus(project, branch)
+        : await (
+            await forgeForWorktree(worktree)
+          )
+            ?.prServiceFor(worktree)
+            .prStatusForBranch(branch);
+      return status ? { ...status, headRef: branch } : null;
     });
   return readWorktreeStatus;
 }

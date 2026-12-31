@@ -368,6 +368,9 @@ export interface PullRequestStatus {
    * chronologically. Omitted when absent from the row. */
   updatedAt?: string;
   completedAt?: string;
+  /** The branch it was found by, set for the session's own status: a branch can carry
+   * a new pull request after an earlier one merged, and only this ties the two. */
+  headRef?: string;
   /** Head commit SHA for the PR branch, used to dedupe per-commit automation. */
   headSha?: string;
   /** Whether Verity's review lock clears `headSha` for a merge (docs/code-review-receipts.md):

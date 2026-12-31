@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import type { EventStore, ProjectRecord, SessionRecord } from '@verity/store';
 import { expect, it } from 'vitest';
 import { createEmbeddedWorktreeStatus } from './embedded-worktrees.js';
+import type { PullRequestStatus } from './forge-provider.js';
 import { createGitHubRateBudget, trackGitHubFetch } from './github-rate-budget.js';
 import { ExternalCallObserver, type ExternalObservation } from './metrics/external-calls.js';
 
@@ -43,4 +44,19 @@ it('names the session overview as the reader of its pull request status', async 
     observer.setActive(false);
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+// The app can only tell that a branch moved on to its next pull request when the
+// status names the branch it was found by.
+it('names the branch a pull request status was found by', async () => {
+  const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
+  const read = createEmbeddedWorktreeStatus(
+    {
+      listSessions: async () => [{ worktree: '/w/s', projectId: 'p' } as SessionRecord],
+      getProject: async () => project,
+    } as unknown as EventStore,
+    async () => ({ number: 7 }) as PullRequestStatus,
+    async () => undefined,
+  );
+  expect(await read('feature', '/w/s')).toEqual({ number: 7, headRef: 'feature' });
 });
