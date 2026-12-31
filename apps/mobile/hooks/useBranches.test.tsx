@@ -213,6 +213,21 @@ describe('useBranches live updates', () => {
     ]);
   });
 
+  // The status can be the last observed one while the rows were read after the
+  // merge; taking it would offer Merge on a merged pull request.
+  it('keeps a row read as merged beside an older open status', async () => {
+    const open = { ...branches('open', 'success').pullRequest!, mergeable: true };
+    const repository = { id: 'app', name: 'app', owner: 'example', repo: 'repo', isDefault: true };
+    const row = { ...open, phase: 'merged' as const, mergeable: null, repository };
+    const getBranches = jest
+      .fn()
+      .mockResolvedValue({ ...branches(), pullRequest: open, pullRequests: [row] });
+    const client = { getBranches } as unknown as VerityClient;
+    const { result } = await renderHook(() => useBranches(client, 'merged-row'));
+    await act(async () => {});
+    expect(result.current.pullRequests).toEqual([row]);
+  });
+
   // A read that failed must not leave Merge on the row it no longer refreshed.
   it('shows the status a read names on the kept row of the same pull request', async () => {
     const good = { ...branches('open', 'success').pullRequest!, mergeable: true };

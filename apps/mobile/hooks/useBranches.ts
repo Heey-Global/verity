@@ -676,8 +676,9 @@ export function useBranches(client: VerityClient, sessionId: string, enabled = t
             .filter((row) => !isSuperseded(row, shownPr))
             .map((row) => {
               if (!row.repository.isDefault || row.number !== shownPr.number) return row;
-              // A row last read open belongs to the session, so its end is shown too.
-              return shownPr === pullRequest && row.phase === shownPr.phase
+              // The read's own status only adds the end of a row last read open; it can
+              // be older than a row already read as finished.
+              return shownPr === pullRequest && (row.phase !== 'open' || shownPr.phase === 'open')
                 ? row
                 : withStatus(row, pullRequestStatus(shownPr));
             }),
