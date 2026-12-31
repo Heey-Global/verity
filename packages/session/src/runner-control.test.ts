@@ -213,6 +213,39 @@ describe('control socket transport (ADR 0006 Stage 2.1b, standalone)', () => {
     await closing;
   });
 
+  it('answers a steer that arrives while closing as not injected', async () => {
+    let release!: () => void;
+    const parked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const steered: string[] = [];
+    let started = false;
+    const path = socketPath();
+    server = await serveControl(path, {
+      steer: (message) => {
+        steered.push(message.text);
+        return true;
+      },
+      cancel: async () => {
+        started = true;
+        await parked;
+        return true;
+      },
+      answerPermission: () => true,
+    });
+    client = await connectControl(path);
+    // An unanswered command keeps the closing server draining, so the steer lands in it.
+    const cancelled = client.cancel();
+    await waitFor(() => started);
+    const closing = server.close();
+
+    await expect(client.steer({ text: 'too late' })).resolves.toBe(false);
+    expect(steered).toEqual([]);
+    release();
+    await cancelled;
+    await closing;
+  });
+
   it('delivers control over a socket path longer than sun_path', async () => {
     // Production shape: the Runner binds the socket at a SHORT in-container path,
     // while the Server references the very same socket through a LONG bind-mount

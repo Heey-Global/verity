@@ -16,6 +16,7 @@ import { tailFrames, type RunnerFrame } from './runner-transport.js';
 import {
   connectControl,
   ControlDeliveryUnknownError,
+  ControlNotDeliveredError,
   type ControlSocketClient,
 } from './runner-control.js';
 
@@ -219,11 +220,25 @@ class ReconnectingControlChannel {
     try {
       return await client.steer(message, { commandId });
     } catch (error) {
-      if (!(error instanceof ControlDeliveryUnknownError)) throw error;
+      // The worker exits once its terminal frame is on disk, while this side may
+      // still be ingesting earlier output. A steer in that window was never sent, so
+      // it is refused (and queued by the Conductor) rather than reported as failed.
+      const notSent = error instanceof ControlNotDeliveredError;
+      if (!notSent && !(error instanceof ControlDeliveryUnknownError)) throw error;
       const reconnected = await this.reconnect(client);
       if (this.isSettled()) return false;
-      if (reconnected === undefined) throw error;
-      return await reconnected.steer(message, { commandId });
+      if (reconnected === undefined) {
+        if (notSent) return false;
+        throw error;
+      }
+      try {
+        return await reconnected.steer(message, { commandId });
+      } catch (retryError) {
+        if (!(retryError instanceof ControlNotDeliveredError)) throw retryError;
+        if (notSent) return false;
+        // The retry was not sent, but the first attempt may still have arrived.
+        throw error;
+      }
     }
   }
 
