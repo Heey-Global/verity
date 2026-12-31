@@ -951,7 +951,10 @@ go`,
       payload: { prompt: 'go' },
     });
     expect(res.statusCode).toBe(409);
-    expect(res.json()).toMatchObject({ error: expect.stringContaining('did not confirm') });
+    expect(res.json()).toMatchObject({
+      error: expect.stringContaining('did not confirm'),
+      code: 'deliveryUnconfirmed',
+    });
   });
 
   it('maps a session whose worktree is gone to 410 Gone', async () => {

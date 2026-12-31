@@ -407,6 +407,7 @@ export function installSessionRoutes(
           return {
             error:
               'the running agent did not confirm this message. Check whether it responds before sending it again.',
+            code: 'deliveryUnconfirmed',
           };
         }
         // The turn start converts a legacy Documents session; one it cannot convert
