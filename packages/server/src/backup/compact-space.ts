@@ -60,7 +60,7 @@ export function volumeBudgets(volumes: Record<Role, Volume>, needs: Record<Role,
 
 /** Other files below a Git directory, such as kept dependencies, compress like any content. */
 function compressedByGit(path: string) {
-  return /^(?:modules\/.+\/)?(?:lfs\/|annex\/)?objects\//.test(path);
+  return /^(?:(?:worktrees\/[^/]+\/)?modules\/.+\/)?(?:lfs\/|annex\/)?objects\//.test(path);
 }
 
 export class CompactEstimate {
@@ -88,15 +88,15 @@ export class CompactEstimate {
   }
   /** All bytes below Git directories, and those of them Git has not compressed. */
   private packs = 0n;
-  /** Copied, unreadable or smaller than expected: what it took is off the free space by now. */
-  attempted(path: string) {
-    this.pending.delete(path);
-  }
   private gitContent = 0n;
   private largestRepo = 0n;
   private gitNodes = 0n;
   private metadata = 0n;
   private referenced = 0n;
+  /** Copied, unreadable or smaller than expected: what it took is off the free space by now. */
+  attempted(path: string) {
+    this.pending.delete(path);
+  }
   account(path: string) {
     this.metadata += 512n + BigInt(Buffer.byteLength(path)) * 4n;
   }

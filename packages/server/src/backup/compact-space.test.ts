@@ -300,6 +300,7 @@ it('counts only Git and LFS objects as compressed, not packages kept below .git'
       ['objects/pack/one', 1000],
       ['modules/vendor/lib/objects/aa/two', 200],
       ['lfs/objects/three', 30],
+      ['worktrees/s/modules/vendor/objects/pack/five', 6000],
       ['verity-dependencies/x/node_modules/objects/index.js', 4],
       ['worktrees/s/verity-dependencies-preserved/y/four', 5],
     ] as const) {
@@ -311,7 +312,7 @@ it('counts only Git and LFS objects as compressed, not packages kept below .git'
     await size.measureGit(root, new Map([[git, 'directory']]), new CheckoutIssues(signal), signal);
     expect(size.demand(0n).breakdown).toMatchObject({
       partial: false,
-      gitBytes: '1239',
+      gitBytes: '7239',
       gitContentBytes: '9',
     });
     const packed = new CompactEstimate(),
