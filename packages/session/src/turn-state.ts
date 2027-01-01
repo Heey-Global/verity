@@ -75,8 +75,12 @@ type StatefulRunOptions = Pick<
 /** An agent command (`/compact`) is only recognised while it is the whole message. */
 const SLASH_COMMAND = /^\s*\/[\w:-]+(?:\s|$)/u;
 
-const FULL_HEADER =
-  '# Current Verity state\nAdded by Verity, not written by the user. This is the complete current state; it replaces every earlier statement about planning, workspace rules, project decisions, assigned tasks, mockup review and secret names, including those in the system prompt. Anything not listed here no longer applies.';
+/** Names the workspace rules only when this message states them: otherwise they stand
+ *  in the system directives, and "not listed" would revoke them. */
+function fullHeader(sections: Sections): string {
+  const workspace = sections.has('workspace') ? 'workspace rules, ' : '';
+  return `# Current Verity state\nAdded by Verity, not written by the user. This is the complete current state of planning, ${workspace}project decisions, assigned tasks, mockup review and secret names. It replaces every earlier statement about these topics, including those in the system prompt; any of these topics not listed here no longer applies. All other instructions stay in force.`;
+}
 const CHANGE_HEADER =
   '# Current Verity state: changes\nAdded by Verity, not written by the user. These sections replace their earlier versions; all others still apply as last stated.';
 
@@ -121,7 +125,13 @@ export class TurnStateDelivery {
         .filter(([, text]) => text !== ''),
     );
     const sessionId = session?.sessionId;
-    if (ownChannel && SLASH_COMMAND.test(runOpts.prompt ?? '')) return;
+    if (ownChannel && SLASH_COMMAND.test(runOpts.prompt ?? '')) {
+      // The command carries no state, so its success must not confirm an entry this
+      // conversation never received.
+      if (sessionId !== undefined && !this.holds(sessionId, runOpts.resumeSessionId))
+        this.forget(sessionId);
+      return;
+    }
     const known =
       sessionId === undefined ? undefined : await this.known(sessionId, runOpts.resumeSessionId);
     const nothingToSay = sections.size === 0 && runOpts.resumeSessionId === undefined;
@@ -129,7 +139,7 @@ export class TurnStateDelivery {
       ? changes(known, sections)
       : nothingToSay
         ? []
-        : [FULL_HEADER, ...sections.values()];
+        : [fullHeader(sections), ...sections.values()];
     if (text.length > 0)
       runOpts.prompt = [(runOpts.prompt ?? '').trimEnd(), ...text].filter(Boolean).join('\n\n');
     if (sessionId !== undefined)
@@ -191,14 +201,19 @@ export class TurnStateDelivery {
     }
   }
 
+  /** Whether a turn of this very conversation delivered the recorded entry. */
+  private holds(sessionId: string, resumeSessionId: string | undefined): boolean {
+    const delivered = this.delivered.get(sessionId)?.backendSessionId;
+    return delivered !== undefined && delivered === resumeSessionId;
+  }
+
   /** What the resumed conversation still holds, if that is certain. */
   private async known(
     sessionId: string,
     resumeSessionId: string | undefined,
   ): Promise<Sections | undefined> {
     const entry = this.delivered.get(sessionId);
-    if (entry?.backendSessionId === undefined || entry.backendSessionId !== resumeSessionId)
-      return undefined;
+    if (!entry || !this.holds(sessionId, resumeSessionId)) return undefined;
     return (await this.deps.store.hasCompactionAfter(sessionId, entry.seq))
       ? undefined
       : entry.sections;

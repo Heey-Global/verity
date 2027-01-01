@@ -87,6 +87,15 @@ describe.each(RUNNER_SUPERVISOR_BACKENDS)('changing state for %s', (kind) => {
     expect(runs[1]?.prompt).toContain('Assigned tasks: no longer applies.');
   });
 
+  it('revokes the workspace rules only where the message restates them', async () => {
+    const { runs, create } = setup(kind);
+    await review('open');
+    await create().sendTurn('s', 'one');
+    const [header, ...sections] = runs[0]!.prompt!.split('\n\n').slice(1);
+    expect(header).toContain(FULL);
+    expect(header!.includes('workspace rules')).toBe(sections.join().includes('Code host: '));
+  });
+
   it('adds nothing while nothing changed', async () => {
     const { runs, create } = setup(kind, { assignedTasksPrompt: () => '- #t1 First' });
     const conductor = create();
@@ -167,5 +176,18 @@ describe('an agent with its own system prompt', () => {
     expect(runs[1]?.prompt).toBe('/compact');
     expect(runs[2]?.prompt).toContain(CHANGES);
     expect(runs[2]?.prompt).toContain('- Menu: discarded');
+  });
+
+  it('does not take a command for the delivery of state a failed turn lost', async () => {
+    const { runs, turn, create } = setup(kind);
+    const conductor = create();
+    await conductor.sendTurn('s', 'one');
+    await review('discarded');
+    turn.exitCode = 1;
+    await conductor.sendTurn('s', 'lost');
+    turn.exitCode = 0;
+    await conductor.sendTurn('s', '/compact');
+    await conductor.sendTurn('s', 'two');
+    expect(runs.at(-1)?.prompt).toContain('- Menu: discarded');
   });
 });
