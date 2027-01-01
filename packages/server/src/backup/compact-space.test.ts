@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, truncate, writeFile, readFile, readdir, stat } from
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+  checkPhases,
   checkVolumes,
   volumeBudgets,
   CompactEstimate,
@@ -54,7 +55,8 @@ const file = (path: string, sizeBytes: bigint) => ({
 it('budgets packs in full, content at half and the export stream uncompressed', () => {
   const size = new CompactEstimate();
   size.add(file('workspaces/a/.git/pack', 11n * gib), true);
-  const { target, stage, spool } = size.demand(14n * gib);
+  const { target, stage, phases } = size.demand(14n * gib);
+  const spool = phases()[0]!.stage;
   // 11 GiB of packs, and 21 GiB of exported text that compresses.
   expect(target.bytes).toBeGreaterThan((43n * gib) / 2n);
   expect(target.bytes).toBeLessThan(25n * gib);
@@ -242,6 +244,8 @@ it('stops before copying once the backup cannot fit beside the private copies', 
       signal,
     );
     for (let i = 0; i < 100; i++) size.add(file('workspaces/a/' + String(i), 5n * gib));
+    // Its export waits beside all copies before it is written.
+    const database = 40n * gib;
     const shortage = async (work: Promise<unknown>) => {
       const error = await work.then(
         () => undefined,
@@ -250,10 +254,10 @@ it('stops before copying once the backup cannot fit beside the private copies', 
       expect(error).toBeInstanceOf(BackupSpaceError);
       return (error as BackupSpaceError).shortage!;
     };
-    // Enough for the copies and a retry, which is all that used to be checked this early.
-    limited.free = 200n * gib;
+    // Enough for the copies and the export, which is all that used to be checked this early.
+    limited.free = 185n * gib;
     const notify = vi.fn(async () => {});
-    const early = await shortage(store.spaceGuard(dest, root).start(size, 0n, notify));
+    const early = await shortage(store.spaceGuard(dest, root).start(size, database, notify));
     expect(early).toMatchObject({
       check: 'start',
       roles: ['target', 'stage', 'cache'],
@@ -267,20 +271,23 @@ it('stops before copying once the backup cannot fit beside the private copies', 
     // Checkout files that Git may hold already are not proof of a shortage.
     limited.free = 240n * gib;
     const guard = store.spaceGuard(dest, root);
-    await guard.start(size, 0n);
-    await guard.recheck(size, 0n);
+    await guard.start(size, database);
+    await guard.recheck(size, database);
     limited.free = 150n * gib;
     notify.mockClear();
-    expect((await shortage(guard.recheck(size, 0n, notify))).check).toBe('copy');
+    expect((await shortage(guard.recheck(size, database, notify))).check).toBe('copy');
     // Alerts and the app learn what was needed only through this.
     expect(notify).toHaveBeenCalledOnce();
-    // Finished or unreadable, a repository is no longer ahead: the free space has the rest.
+    // A finished repository is no longer ahead: the free space has the rest.
+    const copy = { stagedBytes: 50n * gib, contentBytes: 50n * gib };
+    size.recordFreeze(copy);
     size.attempted(repositories[0]!);
-    await shortage(guard.recheck(size, 0n));
+    await shortage(guard.recheck(size, database));
+    size.recordFreeze(copy);
     size.attempted(repositories[1]!);
-    await guard.recheck(size, 0n);
+    await guard.recheck(size, database);
     // Without any file in Git, the planned check has the last word.
-    expect((await shortage(guard.plan(size, 0n))).check).toBe('plan');
+    expect((await shortage(guard.plan(size, database))).check).toBe('plan');
   } finally {
     limited.free = -1n;
     await dest.close();
@@ -294,12 +301,48 @@ it('never asks for more at the start than the planned check does later', () => {
   size.add(file('knowledge/page', 2n * gib));
   for (const tracked of [0n, 5n * gib, 1000n * gib]) {
     size.reference(tracked);
-    const floor = size.floor(3n * gib),
-      planned = size.demand(3n * gib);
-    expect(floor.target.bytes).toBeLessThanOrEqual(planned.target.bytes);
-    expect(floor.cache.bytes).toBeLessThanOrEqual(planned.cache.bytes);
-    expect(floor.stage.bytes).toBeLessThanOrEqual(planned.stage.bytes);
+    const planned = size.demand(3n * gib).phases(size.copies());
+    size.floor(3n * gib).forEach((floor, phase) => {
+      for (const role of ['target', 'stage', 'cache'] as const)
+        expect(floor[role].bytes).toBeLessThanOrEqual(planned[phase]![role].bytes);
+    });
   }
+});
+it('does not budget the repositories twice on a shared disk, as each leaves staging', () => {
+  const size = new CompactEstimate();
+  for (let i = 0; i < 80; i++) size.add(file('a/.git/objects/pack/' + String(i), gib), true);
+  size.add(file('knowledge/page', 2n * gib));
+  const { target, phases } = size.demand(0n);
+  const peak = (needs: ReturnType<typeof phases>) =>
+    needs.map((need) => need.target.bytes + need.stage.bytes).reduce((a, b) => (a > b ? a : b));
+  // Nothing copied yet: once for the packs, their overhead, and one file in both places.
+  expect(peak(phases(size.copies()))).toBeGreaterThan(80n * gib);
+  expect(peak(phases(size.copies()))).toBeLessThan(95n * gib);
+  // Copied: what the backup gains, staging loses.
+  size.recordFreeze({ stagedBytes: 80n * gib + 80n * 4096n, contentBytes: 80n * gib });
+  expect(peak(phases())).toBeLessThan(15n * gib);
+  // A backup on its own disk needs room for all of it.
+  expect(phases().at(-1)!.target.bytes).toBe(target.bytes);
+  // A copy that failed frees nothing later.
+  const failed = new CompactEstimate();
+  failed.add(file('a/.git/objects/pack/p', 80n * gib), true);
+  expect(peak(failed.demand(0n).phases())).toBeGreaterThan(80n * gib);
+});
+it('reports the phase that lacks the most', () => {
+  const need = (bytes: bigint, nodes = 0n) => ({ ...demand, target: { bytes, nodes } });
+  const volumes = { target: disk, stage: disk, cache: disk };
+  expect(() => checkPhases(volumes, [need(1n), need(100n)], 'plan')).not.toThrow();
+  const missing = (...phases: ReturnType<typeof need>[]) => {
+    try {
+      checkPhases(volumes, phases, 'plan');
+    } catch (error) {
+      const { resource, missing } = (error as BackupSpaceError).shortage!;
+      return [resource, missing];
+    }
+    return undefined;
+  };
+  expect(missing(need(101n), need(150n), need(120n))).toEqual(['bytes', '50']);
+  expect(missing(need(1n, 5000n), need(101n))).toEqual(['bytes', '1']);
 });
 it('counts only Git and LFS objects as compressed, not packages kept below .git', async () => {
   const root = await mkdtemp(join(tmpdir(), 'compact-git-content-'));
@@ -372,7 +415,7 @@ it('reconciles file scopes and exact byte budgets beyond the safe integer range'
 });
 it('groups shared devices and adds each reserve only once without disclosing device IDs', () => {
   const server = { ...disk, dev: 9988n, keep: 1234n };
-  expect(volumeBudgets({ target: disk, stage: server, cache: server }, demand)).toEqual([
+  expect(volumeBudgets({ target: disk, stage: server, cache: server }, [demand])).toEqual([
     {
       roles: ['target'],
       plannedBytes: '100',

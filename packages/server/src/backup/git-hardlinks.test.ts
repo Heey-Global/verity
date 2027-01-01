@@ -58,6 +58,8 @@ it('shares only private bytes and retains full target accounting', async () => {
   await rm(b);
   await writeFile(a, Buffer.alloc(size, 42));
   await writeFile(b, Buffer.alloc(size, 42));
+  // Both names of the private file are one content to free.
+  expect(copy.contentBytes).toBe(BigInt(size));
   const separate = (await estimate()).demand(0n);
   expect(separate.target).toEqual(linked.target);
   expect(separate.stage.bytes - linked.stage.bytes).toBe(BigInt(2 * size));
@@ -69,7 +71,8 @@ it('charges a full copy when staging cannot create another link', async () => {
   const before = budget.demand(0n);
   vi.mocked(link).mockRejectedValueOnce(Object.assign(new Error(), { code: 'EMLINK' }));
   const copy = await freeze();
-  budget.recordFreeze(copy.stagedBytes!);
+  budget.recordFreeze(copy);
+  expect(copy.contentBytes).toBe(BigInt(2 * size));
   expect(budget.demand(0n).stage.bytes - before.stage.bytes).toBe(BigInt(2 * size));
   expect((await stat(join(copy.git, 'a'))).ino).not.toBe((await stat(join(copy.git, 'b'))).ino);
 });
@@ -96,15 +99,15 @@ it('keeps relocated hooks separate from ordinary files', async () => {
 
 it('accounts for a larger replacement without accumulating discarded freezes', () => {
   const budget = new CompactEstimate();
-  budget.recordFreeze(100n);
+  budget.recordFreeze({ stagedBytes: 100n });
   const initial = budget.demand(0n);
-  budget.recordFreeze(500n, 100n);
+  budget.recordFreeze({ stagedBytes: 500n }, { stagedBytes: 100n });
   const replacement = budget.demand(0n);
   expect(replacement.stage.bytes - initial.stage.bytes).toBe(800n);
   expect(replacement.target).toEqual(initial.target);
-  budget.recordFreeze(0n, 500n);
-  budget.recordFreeze(500n, 0n);
-  expect(budget.demand(0n)).toEqual(replacement);
+  budget.recordFreeze({ stagedBytes: 0n }, { stagedBytes: 500n });
+  budget.recordFreeze({ stagedBytes: 500n }, { stagedBytes: 0n });
+  expect(budget.demand(0n).breakdown).toEqual(replacement.breakdown);
 });
 
 it('checks previously observed inodes even after losing their last alias', async () => {

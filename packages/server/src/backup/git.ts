@@ -22,6 +22,8 @@ export type GitCheckReason =
   'timeout' | 'signal' | 'missing' | 'not-executable' | 'connectivity' | 'process' | 'ok';
 export interface FrozenGit {
   stagedBytes?: bigint;
+  /** File contents alone: what deleting the files of the copy is certain to free. */
+  contentBytes?: bigint;
   omitted?: { path: string; size: bigint; proof: string }[];
   check?: { reason: GitCheckReason; outputTruncated: boolean };
   directory: string;
@@ -274,7 +276,7 @@ export async function freezeGitDirectory(
   const directory = await mkdtemp(join(stagingParent, 'git-'));
   let source: FileHandle | undefined;
   const result: FrozenGit = {
-    ...(compact ? { stagedBytes: 0n } : {}),
+    ...(compact ? { stagedBytes: 0n, contentBytes: 0n } : {}),
     directory,
     git: join(directory, 'git'),
     userFiles: join(directory, 'user-files'),
@@ -349,7 +351,10 @@ export async function freezeGitDirectory(
           compact,
         )) {
           if (charge) await charge(chunk.byteLength);
-          if (compact) result.stagedBytes = (result.stagedBytes ?? 0n) + BigInt(chunk.byteLength);
+          if (compact) {
+            result.stagedBytes = (result.stagedBytes ?? 0n) + BigInt(chunk.byteLength);
+            result.contentBytes = (result.contentBytes ?? 0n) + BigInt(chunk.byteLength);
+          }
           const work = backupWork();
           if (work) await work.call('file', chunk, { fd: file.fd });
           else await file.writeFile(chunk);

@@ -1383,12 +1383,17 @@ calculation and cannot be added to the output budgets.
   a retry of the largest repository or the spool plus twice M. The spool
   budgets the larger of the export or the largest file. Cache demand is
   8 MiB plus 1 KiB per estimated page.
+- Each file of a private Git copy is deleted once the backup holds it. Staging
+  and destination therefore never hold all Git data at the same time. The
+  demand of a device is the largest of four points: all copies with a possible
+  retry, the database export beside all copies, Git files moving over one by
+  one, and the complete backup after the copies are gone.
 - The displayed target estimate includes staging and cache only where
   they share the target device. Each device needs one additional 64 MiB
   reserve. The server device also keeps 5% of its capacity up to 10 GiB.
   The per-device budgets describe the whole plan. After freezing, the
-  remaining-space check uses current free space and only the remaining
-  spool budget for staging. Inode checks apply independently.
+  remaining-space check uses current free space, the remaining spool budget
+  and the space the finished copies will give back. Inode checks apply independently.
 
 After a complete capture the separate worktree counters describe observed
 regular file bytes. Referenced bytes match the frozen index. Changed bytes
