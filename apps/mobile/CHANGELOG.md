@@ -1,5 +1,55 @@
 # Changelog
 
+## [1.104.0](https://github.com/Heey-Global/verity/compare/mobile-v1.103.0...mobile-v1.104.0) (2027-01-01)
+
+
+### Features
+
+* **backup:** keep encrypted remote copies in Verity Backup ([#3760](https://github.com/Heey-Global/verity/issues/3760)) ([77c952e](https://github.com/Heey-Global/verity/commit/77c952eca7a334dcb25764304c8f25a0b336146e))
+* **backup:** seal the recovery key between app and server ([#3757](https://github.com/Heey-Global/verity/issues/3757)) ([ce9f520](https://github.com/Heey-Global/verity/commit/ce9f52021eedfdde1f3c88bff509d887785dfe39))
+* **backup:** show compact capture progress and incomplete projects in settings ([#3743](https://github.com/Heey-Global/verity/issues/3743)) ([e22e168](https://github.com/Heey-Global/verity/commit/e22e1681da442f2b3e0cac408e4f333855cd778d))
+* **backup:** start a one-time backup and show retry and storage status ([#3727](https://github.com/Heey-Global/verity/issues/3727)) ([16eeca9](https://github.com/Heey-Global/verity/commit/16eeca9b19b4db5d119fb29fad56cffb51fe1c9c))
+* dev-server start cards answer Deny, Allow once and Allow for this session ([#3678](https://github.com/Heey-Global/verity/issues/3678)) ([51587ef](https://github.com/Heey-Global/verity/commit/51587ef55a741d68b4f921ee39f37fdb2d32f39d))
+* keep mockups in the plan and start the code from their review ([#3650](https://github.com/Heey-Global/verity/issues/3650)) ([f03c177](https://github.com/Heey-Global/verity/commit/f03c17757581682e5069481241b7308baf8746ca))
+* **mobile:** unfold the session progress bar to each step's details ([#3675](https://github.com/Heey-Global/verity/issues/3675)) ([052a292](https://github.com/Heey-Global/verity/commit/052a2929e4231015e07a58b7b66c548308c01fd2))
+* **models:** add Claude Opus 5.6 and Claude Sonnet 5.6 ([#3690](https://github.com/Heey-Global/verity/issues/3690)) ([9d5856e](https://github.com/Heey-Global/verity/commit/9d5856e279353657d97b61bc819dfffb39ebfb11))
+* one access decision bar for secrets, Docker and network requests ([#3658](https://github.com/Heey-Global/verity/issues/3658)) ([a75a93a](https://github.com/Heey-Global/verity/commit/a75a93a8edf9b333f1c058b76eeb1214348e7bc1))
+* **review:** show a missing review before merging ([#3659](https://github.com/Heey-Global/verity/issues/3659)) ([26250bf](https://github.com/Heey-Global/verity/commit/26250bff68255fc2be0fecd8633709ba762225c9))
+* **sandbox:** show update progress and protect running replacements ([#3649](https://github.com/Heey-Global/verity/issues/3649)) ([d0bae69](https://github.com/Heey-Global/verity/commit/d0bae69ab81760460a9647752c6c963b5322c729))
+* **sandbox:** show what holds a sandbox update and continue by itself ([#3790](https://github.com/Heey-Global/verity/issues/3790)) ([5235053](https://github.com/Heey-Global/verity/commit/523505336bb87ffcbca2e3de609788fca7e1adc6))
+* **server:** require approval for local network access from sandboxes ([d1553d7](https://github.com/Heey-Global/verity/commit/d1553d7edc074d9004c64456a865e2d634ff4a47))
+* **storage:** remove finished checkouts without a session ([#3788](https://github.com/Heey-Global/verity/issues/3788)) ([62eeded](https://github.com/Heey-Global/verity/commit/62eededcc8151d960f1ebdbb085e58fc5e095168))
+
+
+### Bug Fixes
+
+* **assistant:** show handoff destination and delivery status ([#3653](https://github.com/Heey-Global/verity/issues/3653)) ([a08adaf](https://github.com/Heey-Global/verity/commit/a08adafabed2abe7a0e4e18866e7f39d4a5a1358))
+* **backup:** isolate Git verification failures in compact backups ([#3783](https://github.com/Heey-Global/verity/issues/3783)) ([083186c](https://github.com/Heey-Global/verity/commit/083186c69f4950d2cc588c14fed60861274622f2))
+* **backup:** report why scheduled and pre-update captures fail ([#3712](https://github.com/Heey-Global/verity/issues/3712)) ([054b2f5](https://github.com/Heey-Global/verity/commit/054b2f5aa7df7f39d862262538b4a7131e7e4866))
+* call the project container a sandbox in user-facing text ([#3703](https://github.com/Heey-Global/verity/issues/3703)) ([37997a6](https://github.com/Heey-Global/verity/commit/37997a64e526cfaee01b2915788a00e8482050b1))
+* **control:** use session model selection and provider accounts ([#3655](https://github.com/Heey-Global/verity/issues/3655)) ([08ead15](https://github.com/Heey-Global/verity/commit/08ead15de24e491c9dd916caf3e32cb4341fa87b))
+* **egress:** keep approved destinations open through rule changes and DNS failures ([#3838](https://github.com/Heey-Global/verity/issues/3838)) ([a5b0daf](https://github.com/Heey-Global/verity/commit/a5b0dafb86ad3ea9760ea28ed1d022c7a999078f))
+* **egress:** keep the host service alive on a refused start and verify it on updates ([#3787](https://github.com/Heey-Global/verity/issues/3787)) ([d9d5951](https://github.com/Heey-Global/verity/commit/d9d595184f8e300d6269de49460428e794d50088))
+* **meetings:** keep long live meetings transcribed, saved and analyzed ([#3831](https://github.com/Heey-Global/verity/issues/3831)) ([254cc10](https://github.com/Heey-Global/verity/commit/254cc10ce135f76027fdf4f1f1f0d9454e824bf6))
+* **mobile:** answer the next approval card while the previous one is still being sent ([#3833](https://github.com/Heey-Global/verity/issues/3833)) ([7b9eec7](https://github.com/Heey-Global/verity/commit/7b9eec7d10f4b75f917c4db2d8f189aaf64ab31a))
+* **mobile:** center the merge button in the pull request strip ([#3687](https://github.com/Heey-Global/verity/issues/3687)) ([30edecb](https://github.com/Heey-Global/verity/commit/30edecb97641c23ea8c912f301d15bdc0e072a16))
+* **mobile:** clarify pull request progress colors ([#3660](https://github.com/Heey-Global/verity/issues/3660)) ([5865820](https://github.com/Heey-Global/verity/commit/5865820de039718093154c442a49e3d2eda2346c))
+* **mobile:** dismiss the local network notice per server ([#3764](https://github.com/Heey-Global/verity/issues/3764)) ([1f4b699](https://github.com/Heey-Global/verity/commit/1f4b699a95703d36db3d18e6e8322c7a0ed12e52))
+* **mobile:** hide secondary plan actions when collapsed ([#3673](https://github.com/Heey-Global/verity/issues/3673)) ([268964d](https://github.com/Heey-Global/verity/commit/268964d43e0e4535bef31c8ee3e09cad1aadb83f))
+* **mobile:** keep Rebuild available after a failed health request ([#3815](https://github.com/Heey-Global/verity/issues/3815)) ([305c7eb](https://github.com/Heey-Global/verity/commit/305c7eb45a9117933962618250a514d1c6aad5b5))
+* **mobile:** name the shared secrets on a folded card and show its approval id ([#3702](https://github.com/Heey-Global/verity/issues/3702)) ([f1c0ac1](https://github.com/Heey-Global/verity/commit/f1c0ac1671b7677fa8c0b00e736daaffadf89fba))
+* **mobile:** resolve SVG selectors with patched domutils ([#3679](https://github.com/Heey-Global/verity/issues/3679)) ([a83699d](https://github.com/Heey-Global/verity/commit/a83699d0203b6f35166cfe02664434d45e55bd54))
+* **mobile:** show a loading state and prioritize the mockup screen in view ([#3677](https://github.com/Heey-Global/verity/issues/3677)) ([ada0dfc](https://github.com/Heey-Global/verity/commit/ada0dfc463a76dea26884683ae23b117a867d6d4))
+* **mobile:** treat a merge without an answer from Core as unconfirmed ([#3674](https://github.com/Heey-Global/verity/issues/3674)) ([bbeb670](https://github.com/Heey-Global/verity/commit/bbeb6706526f1bedd58c8d06919fb8581d1870fc))
+* **planning:** show one plan card and keep the composer on screen ([#3810](https://github.com/Heey-Global/verity/issues/3810)) ([594e37c](https://github.com/Heey-Global/verity/commit/594e37c18f534703f112fb77a439a6a8912ac075))
+* **sandbox:** recover protected cold wakes after direct refresh failures ([#3768](https://github.com/Heey-Global/verity/issues/3768)) ([8fba89f](https://github.com/Heey-Global/verity/commit/8fba89fcaf29018a799ff1bec2fedab5c446b7e7))
+* **server:** apply built sandbox images instead of re-queuing and deferring them ([#3631](https://github.com/Heey-Global/verity/issues/3631)) ([52fdf6c](https://github.com/Heey-Global/verity/commit/52fdf6c1d96f0e98bcffc77f99627567f4403c3c))
+* **server:** load the local network block next to newer firewall tables ([#3770](https://github.com/Heey-Global/verity/issues/3770)) ([1031c36](https://github.com/Heey-Global/verity/commit/1031c36666d1925a2b4c3654f78af89cd8e63b0a))
+* **session:** keep the progress bar on the branch in progress and recover Merge quickly ([#3776](https://github.com/Heey-Global/verity/issues/3776)) ([4065f19](https://github.com/Heey-Global/verity/commit/4065f19ac86a4a9613569e3c5ab6a7ec13b94498))
+* **session:** show CI running beside a review and fade results of a replaced head ([#3789](https://github.com/Heey-Global/verity/issues/3789)) ([690ac35](https://github.com/Heey-Global/verity/commit/690ac35049dcecdbff44814749fb7e496feb8b69))
+* **session:** show the next pull request of a reused branch in the progress bar ([#3825](https://github.com/Heey-Global/verity/issues/3825)) ([12ddcd8](https://github.com/Heey-Global/verity/commit/12ddcd842253727c3cad222d3d1d225e003c1bf7))
+* **vulnerabilities:** open findings from Home and rescan after a merge ([#3824](https://github.com/Heey-Global/verity/issues/3824)) ([e52cb55](https://github.com/Heey-Global/verity/commit/e52cb5575090d5631ad5d361832e0aad270ccdca))
+
 ## [1.103.0](https://github.com/Heey-Global/verity/compare/mobile-v1.102.0...mobile-v1.103.0) (2026-12-21)
 
 
