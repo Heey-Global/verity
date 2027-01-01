@@ -2749,9 +2749,9 @@ describe('SessionModel — decidePermission (#149)', () => {
     await model.decidePermission('tu_1', { behavior: 'allow' });
 
     expect(decidePermission).toHaveBeenCalledWith('s1', 'tu_1', { behavior: 'allow' });
-    // While in flight, decidingPermission named the tool; it clears when settled.
-    expect(updates.some((s) => s.decidingPermission === 'tu_1')).toBe(true);
-    expect(model.state.decidingPermission).toBeUndefined();
+    // While in flight, decidingPermissions named the tool; it clears when settled.
+    expect(updates.some((s) => s.decidingPermissions.has('tu_1'))).toBe(true);
+    expect(model.state.decidingPermissions.size).toBe(0);
     expect(model.state.permissionError).toBeUndefined();
     model.stop();
   });
@@ -2890,7 +2890,7 @@ describe('SessionModel — decidePermission (#149)', () => {
 
     await model.decidePermission('tu_1', { behavior: 'allow' });
     expect(model.state.permissionError).toBeUndefined();
-    expect(model.state.decidingPermission).toBeUndefined();
+    expect(model.state.decidingPermissions.size).toBe(0);
     model.stop();
   });
 

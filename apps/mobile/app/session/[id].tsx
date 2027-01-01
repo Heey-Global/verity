@@ -601,7 +601,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
     mockupError,
     decideMockup,
     completeMockups,
-    decidingPermission,
+    decidingPermissions,
     permissionError,
     sendTurn: sendSessionTurn,
     cancel,
@@ -3756,7 +3756,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
       <PermissionPrompt
         sessionId={sessionId}
         pending={waiting}
-        deciding={decidingPermission === waiting.toolUseId}
+        deciding={decidingPermissions.has(waiting.toolUseId)}
         dead={dead && !pendingLinkedMessages.some((item) => item.id === waiting.toolUseId)}
         approvedForDelivery={pendingLinkedMessages.some(
           (item) => item.id === waiting.toolUseId && item.approved,
@@ -4366,7 +4366,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
           deciding={
             decidingPlanning ||
             (isPlanImplementationPermission(session.pendingPermission) &&
-              decidingPermission === session.pendingPermission?.toolUseId)
+              decidingPermissions.has(session.pendingPermission?.toolUseId ?? ''))
           }
           disabled={dead || readOnly || planningRevision === undefined}
           error={planningError}

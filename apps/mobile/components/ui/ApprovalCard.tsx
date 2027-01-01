@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -236,12 +237,18 @@ export function ApprovalNote({
   );
 }
 
+/** How long a tap may wait for the parent to mark it as pending. */
+const UNSENT_ANSWER_MS = 1_000;
+
 function AccessActions({ decision }: { decision: AccessDecision }) {
   // A second tap can land before the parent marks the first as pending; the ref keeps
-  // it from sending a second, possibly wider, answer. Only the end of a sent answer
-  // (it failed and the card is still open) frees the buttons again.
+  // it from sending a second, possibly wider, answer. The end of a sent answer (it
+  // failed and the card is still open) frees the buttons again. So does an answer the
+  // parent never started sending: otherwise the card looks usable but ignores every tap.
   const sent = useRef(false);
   const wasPending = useRef(false);
+  const unsent = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(unsent.current), []);
   if (decision.pending !== undefined) wasPending.current = true;
   else if (wasPending.current) {
     wasPending.current = false;
@@ -269,6 +276,10 @@ function AccessActions({ decision }: { decision: AccessDecision }) {
       )
         return;
       sent.current = true;
+      clearTimeout(unsent.current);
+      unsent.current = setTimeout(() => {
+        if (!wasPending.current) sent.current = false;
+      }, UNSENT_ANSWER_MS);
       decision.onDecide(choice);
     },
   });

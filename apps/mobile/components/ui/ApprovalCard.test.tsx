@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Text } from 'react-native';
 
 import { ACCESS_LABELS, ApprovalCard } from './index';
@@ -114,6 +114,22 @@ describe('access decisions', () => {
     await rerender(card({ onDecide }));
     await fireEvent.press(screen.getByRole('button', { name: ACCESS_LABELS.session }));
     expect(onDecide.mock.calls).toEqual([['once'], ['session']]);
+  });
+
+  // An answer the parent drops never becomes pending. Without the release the buttons
+  // look enabled but ignore every further tap until the card is remounted.
+  it('frees the buttons when the parent never starts sending the answer', async () => {
+    jest.useFakeTimers();
+    try {
+      const onDecide = jest.fn();
+      await render(card({ onDecide }));
+      await fireEvent.press(screen.getByRole('button', { name: ACCESS_LABELS.once }));
+      await act(async () => jest.advanceTimersByTime(1_000));
+      await fireEvent.press(screen.getByRole('button', { name: ACCESS_LABELS.once }));
+      expect(onDecide.mock.calls).toEqual([['once'], ['once']]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('locks every answer while one is sent and when no decision is possible', async () => {
