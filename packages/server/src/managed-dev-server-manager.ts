@@ -25,6 +25,7 @@ export type {
   ManagedLocalShares,
 } from './managed-dev-server-options.js';
 import { ManagedDevServerLiveness } from './managed-dev-server-liveness.js';
+import { MANAGED_LISTING_REUSE_MS, ManagedServerListings } from './managed-dev-server-listings.js';
 import { ManagedDevServerError } from './managed-dev-server-error.js';
 import {
   MANAGED_PROVIDER_CHANGED,
@@ -113,6 +114,7 @@ export class ManagedDevServerManager {
   private readonly checkedAt = new Map<string, number>();
   /** Projects with an instance that should be running; they must not sleep. */
   private readonly liveness: ManagedDevServerLiveness;
+  private readonly listings: ManagedServerListings;
   /** Sessions with such an instance; storage collection leaves their worktrees alone. */
   private activeSessions = new Set<string>();
   private readonly deletingSessions = new Set<string>();
@@ -122,8 +124,10 @@ export class ManagedDevServerManager {
 
   constructor(private readonly options: ManagedDevServerManagerOptions) {
     this.now = options.now ?? Date.now;
-    this.liveness = new ManagedDevServerLiveness(this.now, 3 * MONITOR_INTERVAL_MS);
-    this.timer = setInterval(() => void this.tick(), MONITOR_INTERVAL_MS);
+    const evidenceMs = MANAGED_LISTING_REUSE_MS + 3 * MONITOR_INTERVAL_MS;
+    this.liveness = new ManagedDevServerLiveness(this.now, evidenceMs);
+    this.listings = new ManagedServerListings(this.now);
+    this.timer = setInterval(() => void this.tick(true), MONITOR_INTERVAL_MS);
     this.timer.unref?.();
     void this.refreshReserved();
   }
@@ -1288,6 +1292,7 @@ export class ManagedDevServerManager {
    * Fed by every listener scan of the project.
    */
   sweepOrphans(project: ProjectRecord, processes: readonly ListeningProcess[]): Promise<void> {
+    this.listings.drop(project.id);
     const tags = new Set(
       processes.flatMap((process) => (process.instanceId ? [process.instanceId] : [])),
     );
@@ -1297,15 +1302,16 @@ export class ManagedDevServerManager {
     ).catch(() => undefined);
   }
 
-  tick(): Promise<void> {
+  /** `reuse` relies on a recent scan for servers it showed healthy. */
+  tick(reuse = false): Promise<void> {
     if (this.closed || this.options.canSupervise?.() === false) return Promise.resolve();
-    this.ticking ??= this.supervise().finally(() => {
+    this.ticking ??= this.supervise(reuse).finally(() => {
       this.ticking = undefined;
     });
     return this.ticking;
   }
 
-  private async supervise(): Promise<void> {
+  private async supervise(reuse: boolean): Promise<void> {
     for (const instance of this.pendingUnpublish.values()) {
       await this.locked(instance.projectId, async () => {
         const current = await this.servers.getInstance(instance.id);
@@ -1330,7 +1336,7 @@ export class ManagedDevServerManager {
     this.activeSessions = new Set(instances.map((instance) => instance.sessionId));
     for (const [projectId, group] of byProject) {
       try {
-        await this.locked(projectId, () => this.superviseProject(projectId, group));
+        await this.locked(projectId, () => this.superviseProject(projectId, group, reuse));
       } catch (error) {
         this.options.log?.('verity: managed dev server supervision failed', {
           projectId,
@@ -1343,20 +1349,11 @@ export class ManagedDevServerManager {
   private async superviseProject(
     projectId: string,
     instances: ManagedDevServerInstanceRecord[],
+    reuse: boolean,
   ): Promise<void> {
     const project = await this.options.store.getProject(projectId);
     if (!project || project.state !== 'active' || !project.containerName) return;
-    const listings = new Map<string, Promise<ListeningProcess[]>>();
-    const processesIn = (target: ProjectRecord): Promise<ListeningProcess[]> => {
-      let listing = listings.get(target.containerName);
-      if (listing === undefined) {
-        // Cached discovery must never renew the short activity-evidence lease.
-        listing = this.options.runtime.listListeningProcesses(target, { fresh: true });
-        if (target.containerName !== project.containerName) listing = listing.catch(() => []);
-        listings.set(target.containerName, listing);
-      }
-      return listing;
-    };
+    const listing = this.listings.pass(project, this.options.runtime, reuse);
     let changed = false;
     for (const snapshot of instances) {
       const saved = await this.servers.getInstance(snapshot.id);
@@ -1415,7 +1412,7 @@ export class ManagedDevServerManager {
         continue;
       }
       const target = await this.inSandbox(project, instance.lastRunUserId);
-      const processes = await processesIn(target);
+      const { at, processes } = await listing(target, instance);
       const tagged = processes.filter((process) => process.instanceId === instance.id);
       const onPort = tagged.find((process) => process.port === instance.sandboxPort);
       // After a Server restart its placeholders are no longer renewed: start it again.
@@ -1424,7 +1421,7 @@ export class ManagedDevServerManager {
         continue;
       }
       if (onPort) {
-        this.liveness.verify(instance.id);
+        this.liveness.verify(instance.id, at);
         this.missingSince.delete(instance.id);
         if (this.now() - (this.checkedAt.get(instance.id) ?? 0) > 60_000) {
           this.checkedAt.set(instance.id, this.now());

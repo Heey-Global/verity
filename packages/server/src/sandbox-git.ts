@@ -1,10 +1,9 @@
 import { measureDockerExec } from './docker-exec-diagnostics.js';
+import { launchExecFile } from './exec-launcher.js';
 import type { MaintenanceNetwork } from './maintenance-network.js';
 import { normalizeSecurityOptions } from './docker-security-options.js';
 import { randomUUID } from 'node:crypto';
 import { relative, isAbsolute } from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { GitOutput } from './branches.js';
 import {
   DockerError,
@@ -13,8 +12,6 @@ import {
   type DockerClient,
 } from './docker.js';
 import { containerPathFor, dockerHostFor } from './project-backend.js';
-
-const execFileAsync = promisify(execFile);
 
 /**
  * Runs git INSIDE a project's sandbox container instead of on the server.
@@ -93,7 +90,7 @@ export interface SandboxGitOptions {
 
 const defaultExec: SandboxExec = async (command, args, options) => {
   const { stdout, stderr } = await measureDockerExec('git', () =>
-    execFileAsync(command, [...args], options),
+    launchExecFile(command, args, options),
   );
   return { stdout, stderr };
 };

@@ -262,7 +262,7 @@ describe('managed dev servers', () => {
     await manager.tick();
     expect(manager.hasRunningServers('p1')).toBe(true);
     expect(manager.hasUnverifiedServers('p1')).toBe(false);
-    now += 6_001;
+    now += 16_001;
     expect(manager.hasRunningServers('p1')).toBe(false);
     expect(manager.hasUnverifiedServers('p1')).toBe(true);
     await manager.tick();
