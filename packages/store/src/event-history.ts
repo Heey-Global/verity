@@ -124,19 +124,6 @@ export class EventHistoryStore {
     };
   }
 
-  /** Whether the agent compacted its context after this event. */
-  async hasCompactionAfter(sessionId: string, afterSeq: number): Promise<boolean> {
-    const row = await this.getDb()
-      .selectFrom('events')
-      .select('id')
-      .where('session_id', '=', sessionId)
-      .where('id', '>', afterSeq)
-      .where('type', '=', 'compaction')
-      .limit(1)
-      .executeTakeFirst();
-    return row !== undefined;
-  }
-
   async latestEventSeq(sessionId: string): Promise<number> {
     const row = await this.getDb()
       .selectFrom('events')

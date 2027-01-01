@@ -10,7 +10,6 @@ export abstract class EventDataCompatibility extends ProjectCompatibility {
   protected abstract readonly eventHistory: Pick<
     EventHistoryStore,
     | 'getSessionEventStats'
-    | 'hasCompactionAfter'
     | 'latestEventSeq'
     | 'getEvents'
     | 'getBoundedHistory'
@@ -31,10 +30,6 @@ export abstract class EventDataCompatibility extends ProjectCompatibility {
   /** Constant-size log marker; a never-written session has no stats row. */
   async getSessionEventStats(sessionId: string): Promise<SessionEventStats | undefined> {
     return this.eventHistory.getSessionEventStats(sessionId);
-  }
-
-  async hasCompactionAfter(sessionId: string, afterSeq: number): Promise<boolean> {
-    return this.eventHistory.hasCompactionAfter(sessionId, afterSeq);
   }
 
   async latestEventSeq(sessionId: string): Promise<number> {

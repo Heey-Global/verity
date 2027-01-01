@@ -214,7 +214,7 @@ export class TurnStateDelivery {
   ): Promise<Sections | undefined> {
     const entry = this.delivered.get(sessionId);
     if (!entry || !this.holds(sessionId, resumeSessionId)) return undefined;
-    return (await this.deps.store.hasCompactionAfter(sessionId, entry.seq))
+    return (await this.deps.store.contextCompactions.happenedAfter(sessionId, entry.seq))
       ? undefined
       : entry.sections;
   }
