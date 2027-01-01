@@ -480,10 +480,13 @@ export class ProjectEgressFence {
           BigInt(current.continuity.lease.bootDeadlineNs) > BigInt(sample.bootAfterNs)
             ? current.continuity
             : undefined;
+        // The project shares one lease, and the earliest expiry bounds it. A grant
+        // about to end therefore closes slightly early instead of closing all of them.
+        const ending = this.deps.deadline.renew ? APPLY_BUDGET_MS + LEASE_MS / 2 : 0;
         authority = snapshot.grants.filter(
           (grant) =>
             grant.revokedAt === undefined &&
-            (grant.expiresAt === null || grant.expiresAt > capturedAt),
+            (grant.expiresAt === null || grant.expiresAt > capturedAt + ending),
         );
         const expiry = authority.reduce<number | null>(
           (earliest, grant) =>

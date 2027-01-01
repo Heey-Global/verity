@@ -5,7 +5,11 @@ import {
   type ProjectFenceBinding,
 } from './project-egress-fence.js';
 import { verifyProjectFenceAttachment } from './project-egress-attachment.js';
-import { projectDeadlineLease, type ProjectDeadlineClock } from './project-egress-deadline.js';
+import {
+  projectDeadlineLease,
+  type ProjectDeadlineClock,
+  type ProjectDeadlineLease,
+} from './project-egress-deadline.js';
 const sample: ProjectDeadlineClock = {
   bootId: 'c5bc8433-b1ee-424e-94fe-fb91b0f77f69',
   realNs: '1000000000',
@@ -495,4 +499,25 @@ it('keeps both address families when one name admits many addresses', async () =
   const answer = fence.admitted(binding, 'downloads.example.com')!.addresses;
   expect(answer.filter((address) => address.includes(':'))).toHaveLength(12);
   expect(answer.filter((address) => !address.includes(':'))).toHaveLength(16);
+});
+
+it('ends a timed grant without closing the standing ones beside it', async () => {
+  const { fence, deps, setNow } = fixture();
+  Object.assign(deps.deadline, { renew: vi.fn(async () => undefined) });
+  const arm = vi.fn(async (_binding: unknown, lease: ProjectDeadlineLease) => {
+    expect(BigInt(lease.bootDeadlineNs)).toBeGreaterThan(BigInt(lease.capturedBootNs));
+  });
+  Object.assign(deps.deadline, { arm });
+  const standing = { ...grant, id: 'standing', expiresAt: null };
+  const once = { ...grant, id: 'once', target: { ...grant.target, host: 'once.example.com' } };
+  await fence.prepare(binding);
+  await fence.refresh({ binding, revision: 1, grants: [standing, once] });
+  expect(fence.admitted(binding, 'once.example.com')).toBeDefined();
+  for (const now of [3600, 3900, 4200, 4500, 4800, 5000]) {
+    setNow(now);
+    await fence.refresh({ binding, revision: 1, grants: [standing, once] });
+    expect(fence.admitted(binding, 'once.example.com')).toBeUndefined();
+    expect(fence.admitted(binding, standing.target.host)).toBeDefined();
+  }
+  expect(arm).toHaveBeenCalled();
 });
