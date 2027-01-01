@@ -693,6 +693,27 @@ class ApiReadinessTests(unittest.TestCase):
                 guest.api('/action')
 
 
+class SandboxRegistrationTests(unittest.TestCase):
+    def test_readiness_waits_while_the_sandbox_registration_is_incomplete(self):
+        import json
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location('registration_guest', Path(__file__).with_name('boot-guest.py'))
+        guest = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guest)
+        def registry(*containers):
+            return json.dumps({'records': [{'retired': False, 'binding': {'projectId': 'p'}, 'containers': value}
+                                           for value in containers]})
+        states = [registry(), registry({}), registry({'relay': 'r'}), registry({'relay': 'r', 'sandbox': 's'})]
+        with patch.object(guest, 'descriptor', return_value={'projectId': 'p'}), \
+                patch.object(guest.Path, 'read_text', side_effect=states), \
+                patch.object(guest.time, 'sleep') as sleep, \
+                patch.object(guest, 'run', return_value='authenticated-memory-positive') as run:
+            self.assertEqual(guest.wait(guest.positive), 'authenticated-memory-positive')
+            self.assertEqual(sleep.call_count, 3)
+            run.assert_called_once()
+            self.assertIn('s', run.call_args.args)
+
+
 class ManagedStagingEvidenceTests(unittest.TestCase):
     def test_requires_real_safety_observations_without_claiming_production_acceptance(self):
         evidence = {'version': 1, 'scope': 'native-managed-staging-only',

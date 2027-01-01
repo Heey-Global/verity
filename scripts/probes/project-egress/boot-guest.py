@@ -80,7 +80,11 @@ def containers():
 def sandbox():
     registry = json.loads(Path('/var/lib/verity-egress/registry.json').read_text())
     records = [record for record in registry['records'] if record['binding']['projectId'] == descriptor()['projectId']]
+    assert records, 'Project is not registered yet'
     record = next((record for record in records if not record['retired']), records[-1])
+    # A generation is registered first and its containers follow one by one. wait()
+    # retries an AssertionError; a KeyError would end the whole proof at that moment.
+    assert 'sandbox' in record['containers'], 'Project sandbox is not registered yet'
     return record['containers']['sandbox']
 
 
