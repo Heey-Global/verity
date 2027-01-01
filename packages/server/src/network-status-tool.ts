@@ -8,6 +8,7 @@ import {
   type ProjectRecord,
 } from '@verity/store';
 import type { ProjectDestinationState } from './project-egress-lifecycle.js';
+import { isLocalNetworkTarget } from './local-network-target.js';
 import type { ServerDeps } from './server-deps.js';
 import { ControlPlaneSessionAuthorityError } from './session-handoff-tool.js';
 
@@ -38,7 +39,9 @@ export type NetworkDestinationStatus =
 
 type SandboxProtection = 'protected' | 'open' | 'stopped' | 'unknown';
 /** What an agent can do about an approved destination that is closed. */
-const INACTIVE: Record<Exclude<ProjectDestinationState, 'active'>, string> = {
+const INACTIVE: Record<Exclude<ProjectDestinationState, 'active'> | 'local_network', string> = {
+  local_network:
+    'A protected sandbox never reaches addresses on the local network or VPN. Do not retry; tell the user.',
   pending: 'It is being opened now. Retry in a few seconds.',
   not_granted: 'The sandbox has not picked up the approval yet. Retry in a few seconds.',
   dns_failed:
@@ -150,13 +153,14 @@ export function createNetworkStatusTool(deps: {
         sandbox === 'protected' &&
         generation !== undefined
       ) {
-        const [state] =
-          (await deps
-            .projectEgressDestinations?.(
-              { projectId: input.projectId, containerGeneration: generation },
-              [target],
-            )
-            .catch(() => undefined)) ?? [];
+        const [state] = isLocalNetworkTarget(target)
+          ? (['local_network'] as const)
+          : ((await deps
+              .projectEgressDestinations?.(
+                { projectId: input.projectId, containerGeneration: generation },
+                [target],
+              )
+              .catch(() => undefined)) ?? []);
         if (state !== undefined && state !== 'active')
           return {
             target,

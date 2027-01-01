@@ -249,6 +249,8 @@ it('separates admission from DNS timing without keeping an address a complete an
   // A complete private answer ends the earlier one at once: DNS rebinding.
   resolve.mockResolvedValueOnce(answer(1_000));
   time = 95_000;
+  // The known failure stands until the repeated lookup has its answer.
+  await expect(cached('a.example')).rejects.toThrow('ETIMEOUT');
   await cached('a.example');
   resolve.mockRejectedValue(Object.assign(new Error('private'), { code: EGRESS_DNS_NOT_PUBLIC }));
   time = 126_000;

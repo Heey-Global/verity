@@ -183,6 +183,13 @@ describe('createNetworkStatusTool', () => {
       { projectId: 'project-a', containerGeneration: 'g1' },
       [target],
     );
+    // The fence drops local addresses for good, so the agent must not wait for them.
+    const nas = { ...target, host: '192.168.1.20' };
+    readForAdmission.mockResolvedValueOnce(policy({ grants: [grant({ target: nas })] }));
+    await expect(tool.invoke(input({ host: nas.host }))).resolves.toMatchObject({
+      status: 'allowed_not_active',
+      reason: 'local_network',
+    });
     destinations.mockResolvedValue(['active']);
     await expect(tool.invoke(input())).resolves.toMatchObject({ status: 'allowed' });
     // An older host cannot tell; the saved rule is then all there is to report.

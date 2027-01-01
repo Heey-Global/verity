@@ -203,7 +203,9 @@ export function createEgressResolutionCache(options: {
       (entry.answer?.freshUntil ?? 0) <= monotonic() &&
       (entry.failure?.retryAt ?? 0) <= monotonic();
     if (due && !entry.pending) void start(host, entry);
-    if (!usable(entry) && entry.pending) {
+    // Only a name without any outcome is worth a wait. A repeated lookup of a failing name
+    // keeps its reason and never holds up the renewals of other projects.
+    if (!usable(entry) && !entry.failure && entry.pending) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([
         entry.pending,
@@ -219,7 +221,7 @@ export function createEgressResolutionCache(options: {
         addresses: answer.addresses,
         expiresAt: Math.floor(now() + (answer.staleUntil - monotonic())),
       };
-    if (entry.failure && !entry.pending) throw entry.failure.error;
+    if (entry.failure) throw entry.failure.error;
     throw Object.assign(new Error('Project DNS answer pending'), { code: EGRESS_DNS_PENDING });
   };
 }
