@@ -293,7 +293,7 @@ async function captureInRun(
           continue;
         }
         if (copy.stagedBytes !== undefined) {
-          size?.recordFreeze(copy.stagedBytes);
+          size?.recordFreeze(copy);
           output?.progress?.copied(copy.stagedBytes);
         }
         size?.attempted(gitPath);
@@ -350,7 +350,7 @@ async function captureInRun(
         }
         await rm(old.directory, { recursive: true, force: true });
         if (size && output && space && git.copy.stagedBytes !== undefined) {
-          size.recordFreeze(git.copy.stagedBytes, old.stagedBytes);
+          size.recordFreeze(git.copy, old);
           // A complete retry can use more disk than a partial copy even when
           // both fit the original estimate. Check current free space again.
           output.metrics = await space.plan(size, databaseBytes, notify);

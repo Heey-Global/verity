@@ -26,6 +26,9 @@ type Volume = {
   keep?: bigint;
 };
 type Demand = { bytes: bigint; nodes: bigint };
+type Needs = Record<'target' | 'stage' | 'cache', Demand>;
+type Frozen = { stagedBytes?: bigint; contentBytes?: bigint };
+type Copy = { bytes: bigint; content: bigint };
 export interface SpaceReport {
   destinationBytes: bigint;
   stagingBytes: bigint;
@@ -38,14 +41,24 @@ export interface SpaceReport {
 
 type Role = 'target' | 'stage' | 'cache';
 
+function deviceBytes(volumes: Record<Role, Volume>, needs: Needs, dev: bigint) {
+  let bytes = 0n;
+  for (const role of ['target', 'stage', 'cache'] as const)
+    if (volumes[role].dev === dev) bytes += needs[role].bytes;
+  return bytes;
+}
+
 // Group by device just as checkVolumes does. Never expose device IDs or paths.
-export function volumeBudgets(volumes: Record<Role, Volume>, needs: Record<Role, Demand>) {
+export function volumeBudgets(volumes: Record<Role, Volume>, phases: Needs[]) {
   const groups = new Map<bigint, { roles: Role[]; bytes: bigint; keep: bigint }>();
   for (const role of ['target', 'stage', 'cache'] as const) {
     const { dev, keep = 0n } = volumes[role];
     const group = groups.get(dev) ?? { roles: [], bytes: 0n, keep };
     group.roles.push(role);
-    group.bytes += needs[role].bytes;
+    for (const needs of phases) {
+      const bytes = deviceBytes(volumes, needs, dev);
+      if (bytes > group.bytes) group.bytes = bytes;
+    }
     if (keep > group.keep) group.keep = keep;
     groups.set(dev, group);
   }
@@ -77,14 +90,24 @@ export class CompactEstimate {
   private git = 0n;
   private staged = 0n;
   /** What each repository still to be copied is expected to take. */
-  private pending = new Map<string, bigint>();
+  private pending = new Map<string, Copy>();
+  /** File contents of the finished copies, freed again as each reaches the backup. */
+  private content = 0n;
+  private gitFiles = 0n;
   // A changed source or unsupported link operation can require a second copy.
   // Never lower the original budget after a failed or partial freeze.
-  recordFreeze(bytes: bigint, replaced = 0n) {
+  recordFreeze(copy: Frozen, old?: Frozen) {
+    const bytes = copy.stagedBytes ?? 0n,
+      replaced = old?.stagedBytes ?? 0n;
+    this.content += (copy.contentBytes ?? 0n) - (old?.contentBytes ?? 0n);
     // The overlap is already covered by largestRepo in demand().
     this.staged += bytes - replaced;
     if (this.staged > this.git) this.git = this.staged;
     if (bytes > this.largestRepo) this.largestRepo = bytes;
+  }
+  /** Every copy as if none existed yet, without counting what the finished ones will free. */
+  copies(): Copy {
+    return { bytes: this.git, content: this.gitFiles - this.content };
   }
   /** All bytes below Git directories, and those of them Git has not compressed. */
   private packs = 0n;
@@ -113,6 +136,7 @@ export class CompactEstimate {
     if (git) {
       // Every alias still has a directory entry and its own snapshot records.
       this.git += (entry.stagedFrom ? 0n : bytes) + 4096n;
+      if (!entry.stagedFrom) this.gitFiles += bytes;
       this.packs += bytes;
       if (!compressed) this.gitContent += bytes;
       this.gitNodes++;
@@ -130,7 +154,8 @@ export class CompactEstimate {
     for (const [path, kind] of discoveries) {
       if (kind !== 'directory') continue;
       signal.throwIfAborted();
-      const start = this.git;
+      const start = this.git,
+        files = this.gitFiles;
       try {
         const handle = await openBackupPath(root, path, true);
         try {
@@ -161,7 +186,7 @@ export class CompactEstimate {
         this.incomplete();
         issues.source(path, error);
       }
-      this.pending.set(path, this.git - start);
+      this.pending.set(path, { bytes: this.git - start, content: this.gitFiles - files });
       if (this.git - start > this.largestRepo) this.largestRepo = this.git - start;
     }
   }
@@ -188,10 +213,12 @@ export class CompactEstimate {
    * budget, a block for each entry, which can refuse a capture that would only just have fit.
    */
   floor(database: bigint) {
-    const { target, cache, spool } = this.budget(database, this.raw - this.packs);
-    let left = 0n;
-    for (const bytes of this.pending.values()) left += bytes;
-    return { target, cache, stage: { bytes: left + spool.bytes, nodes: spool.nodes } };
+    const left = { bytes: 0n, content: 0n };
+    for (const copy of this.pending.values()) {
+      left.bytes += copy.bytes;
+      left.content += copy.content;
+    }
+    return this.budget(database, this.raw - this.packs).phases(left);
   }
   private budget(database: bigint, referenced: bigint) {
     if (database < 0n) throw new Error('Invalid database size');
@@ -219,8 +246,36 @@ export class CompactEstimate {
       nodes: this.gitNodes * 2n + 128n,
     };
     const cache = { bytes: pages * 1024n + 8n * MiB, nodes: 16n };
-    // What is left of it once the repositories are copied.
-    const rest = { bytes: temporary + 16n * MiB, nodes: 128n };
+    const early = this.archives + copy;
+    const first = (early + this.metadata) / 2n + early / 16n + 16n * MiB;
+    const least = (a: bigint, b: bigint) => (a < b ? a : b);
+    // Two names of one private file: written twice, and freed only with the second.
+    const aliased = this.packs - this.gitFiles;
+    /**
+     * Needs at the three points where the most can be in use, beyond the finished copies. Each
+     * private file is deleted once the backup holds it, so the whole backup and all copies
+     * never exist together. `ahead` is what is still to be copied before that.
+     */
+    const phases = (ahead: Copy = { bytes: 0n, content: 0n }): Needs[] => {
+      const freed = this.content + ahead.content;
+      const work = this.metadata * 2n + 16n * MiB;
+      const need = (written: bigint, staged: bigint): Needs => ({
+        target: { bytes: least(written, target.bytes), nodes: target.nodes },
+        stage: { bytes: staged + work, nodes: 128n },
+        cache,
+      });
+      return [
+        // Archives and the export are written while every copy still waits.
+        need(first, ahead.bytes + spool),
+        // Git files move over one by one, each with its overhead and once in both places.
+        need(
+          first + this.packs / 16n + 2n * aliased + (this.largest * 17n) / 16n,
+          ahead.bytes + this.largest,
+        ),
+        // At the end the copies are gone, which the staging volume gains.
+        need(target.bytes, ahead.bytes - freed + this.largest),
+      ];
+    };
     const breakdown = {
       partial: this.partial,
       databaseBytes: String(database),
@@ -240,7 +295,7 @@ export class CompactEstimate {
       stagingBytes: String(stage.bytes),
       cacheBytes: String(cache.bytes),
     };
-    return { target, stage, cache, spool: rest, breakdown };
+    return { target, stage, cache, phases, breakdown };
   }
 }
 
@@ -283,6 +338,29 @@ export function checkVolumes(
       throw fail('inodes', total.nodes, 64n, freeNodes);
   }
   return totals.get(volumes.target.dev)!.bytes;
+}
+
+/** Checks every phase and reports the one that lacks the most. */
+export function checkPhases(
+  volumes: Record<Role, Volume>,
+  phases: Needs[],
+  check: SpaceShortage['check'],
+) {
+  let worst: BackupSpaceError | undefined;
+  for (const needs of phases)
+    try {
+      checkVolumes(volumes, needs, BACKUP_RESERVE, check);
+    } catch (error) {
+      if (!(error instanceof BackupSpaceError)) throw error;
+      const missing = (e: BackupSpaceError) => BigInt(e.shortage!.missing);
+      if (
+        !worst ||
+        (worst.shortage!.resource === 'inodes' && error.shortage!.resource === 'bytes') ||
+        (worst.shortage!.resource === error.shortage!.resource && missing(error) > missing(worst))
+      )
+        worst = error;
+    }
+  if (worst) throw worst;
 }
 
 export function serverReserve(size: bigint) {
@@ -355,7 +433,7 @@ export class CompactSpace {
     const none = { bytes: 0n, nodes: 0n };
     try {
       checkVolumes(this.initial, { target: none, stage, cache: none }, BACKUP_RESERVE, 'start');
-      checkVolumes(this.initial, estimate.floor(database), BACKUP_RESERVE, 'start');
+      checkPhases(this.initial, estimate.floor(database), 'start');
     } catch (error) {
       await this.report(estimate, database, notify);
       throw error;
@@ -367,7 +445,7 @@ export class CompactSpace {
   async recheck(estimate: CompactEstimate, database: bigint, notify?: Notify) {
     const volumes = await this.volumes();
     try {
-      checkVolumes(volumes, estimate.floor(database), BACKUP_RESERVE, 'copy');
+      checkPhases(volumes, estimate.floor(database), 'copy');
     } catch (error) {
       await this.report(estimate, database, notify);
       throw error;
@@ -383,8 +461,7 @@ export class CompactSpace {
     const { needs, bytes, details } = this.required(estimate, database);
     await notify?.(bytes, { ...details, phase: 'planned' });
     // The copies are on the disk by now, so its free space accounts for them.
-    const stage = estimate.demand(database).spool;
-    checkVolumes(await this.volumes(), { ...needs, stage }, BACKUP_RESERVE, 'plan');
+    checkPhases(await this.volumes(), estimate.demand(database).phases(), 'plan');
     await this.check();
     return {
       destinationBytes: needs.target.bytes,
@@ -396,14 +473,16 @@ export class CompactSpace {
     };
   }
   private required(estimate: CompactEstimate, database: bigint) {
-    const { target, stage, cache, breakdown } = estimate.demand(database);
+    const { target, stage, cache, phases, breakdown } = estimate.demand(database);
     const volumes = this.initial!;
-    const bytes =
-      target.bytes +
-      (volumes.target.dev === volumes.stage.dev ? stage.bytes : 0n) +
-      (volumes.target.dev === volumes.cache.dev ? cache.bytes : 0n);
     const needs = { target, stage, cache };
-    return { needs, bytes, details: { ...breakdown, volumes: volumeBudgets(volumes, needs) } };
+    // From before the first copy: freezing them all, then writing them off one by one.
+    const none = { bytes: 0n, nodes: 0n };
+    const all = [{ target: none, stage, cache: none }, ...phases(estimate.copies())];
+    const bytes = all
+      .map((phase) => deviceBytes(volumes, phase, volumes.target.dev))
+      .reduce((a, b) => (a > b ? a : b));
+    return { needs, bytes, details: { ...breakdown, volumes: volumeBudgets(volumes, all) } };
   }
   async check(repository?: string, headroom = interval) {
     if (

@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -320,7 +321,30 @@ it('reconstructs a real freeze with hostile config, local history, ignored files
     expect(kinds.has('git/' + repoKey + '/git/' + redundant.slice(5) + '/module')).toBe(false);
     expect(kinds.get('workspaces/project/pipe')).toBe('excluded');
     await chmod(join(project, 'session/.git'), 0o444);
-    await captureCompactInstallation(options, { store, sequence: 2 });
+    // Once in the backup, only the directories of the private copies remain.
+    const left: { files: string[]; directories: string[] }[] = [];
+    await captureCompactInstallation(
+      {
+        ...options,
+        onStage: (stage) => {
+          const capture = join(source, 'capture');
+          const files: string[] = [],
+            directories: string[] = [];
+          for (const entry of readdirSync(capture, { recursive: true, withFileTypes: true })) {
+            const path = join(entry.parentPath, entry.name).slice(capture.length);
+            if (!/^\/run-[^/]+\/git-[^/]+\/(?:git|user-files)\//.test(path)) continue;
+            (entry.isDirectory() ? directories : files).push(path);
+          }
+          if (stage === 'database' || stage === 'files') left.push({ files, directories });
+        },
+      },
+      { store, sequence: 2 },
+    );
+    const [before, after] = left.slice(-2);
+    expect(before!.files.length).toBeGreaterThan(20);
+    expect(after!.files).toEqual([]);
+    expect(after!.directories.toSorted()).toEqual(before!.directories.toSorted());
+    expect(after!.directories.some((path) => path.endsWith('/git/worktrees/session'))).toBe(true);
     const pointer = await readFile(join(project, 'session/.git'));
     const reverse = await readFile(join(project, '.git/worktrees/session/gitdir'));
     await chmod(join(project, 'session/.git'), 0o600);

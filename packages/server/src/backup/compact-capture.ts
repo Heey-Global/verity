@@ -3,6 +3,7 @@ import type { CompactSpace, SpaceReport } from './compact-space.js';
 import { gitFileTarget } from './restore-git.js';
 import { openBackupPath } from './git.js';
 import { compactMetadataSchema } from './capture-metadata.js';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CompleteCaptureOptions } from './capture.js';
 import type { CaptureMetadata } from './capture-metadata.js';
@@ -20,6 +21,18 @@ export interface CompactOutput {
   progress?: import('./compact-progress.js').CompactProgress;
   metrics?: SpaceReport;
   sequence: number;
+}
+
+/**
+ * Deletes each file of a private copy once the next is asked for, when the backup has all of
+ * it. Kept until the end, every repository would take its space twice. Directories stay:
+ * checkouts read later are checked against them, and only for whether the one they name exists.
+ */
+async function* releasing(entries: AsyncIterable<CaptureEntry>, prefix: string, dir: string) {
+  for await (const entry of entries) {
+    yield entry;
+    if (entry.kind !== 'directory') await rm(join(dir, entry.path.slice(prefix.length + 1)));
+  }
 }
 
 export async function publishCompact(
@@ -150,17 +163,18 @@ export async function publishCompact(
       for (const [name, dir] of [
         ['git', copy.git],
         ['user-files', copy.userFiles],
-      ] as const)
-        yield* encode(
-          captureTree(dir, {
-            ...common,
-            prefix: 'git/' + repoKey + '/' + name,
-            excludeRegenerable: false,
-            onExcluded: () => {
-              throw new Error('Unexpected frozen Git exclusion');
-            },
-          }),
-        );
+      ] as const) {
+        const prefix = 'git/' + repoKey + '/' + name;
+        const tree = captureTree(dir, {
+          ...common,
+          prefix,
+          excludeRegenerable: false,
+          onExcluded: () => {
+            throw new Error('Unexpected frozen Git exclusion');
+          },
+        });
+        yield* encode(releasing(tree, prefix, dir));
+      }
     }
 
     yield* encode(identity());
