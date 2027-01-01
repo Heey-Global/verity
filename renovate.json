@@ -28,10 +28,14 @@
   "prConcurrentLimit": 0,
   "rebaseWhen": "conflicted",
   "lockFileMaintenance": {
-    "enabled": true
+    "description": "Refresh indirect packages in the same nightly window as everything else. Fixes for packages that no manifest names arrive only through this update. Its built-in schedule, before 4am on Monday, replaces the repository schedule, so a single late run postponed those fixes by a week.",
+    "enabled": true,
+    "schedule": ["* 1-5 * * *"]
   },
   "vulnerabilityAlerts": {
-    "semanticCommitType": "fix"
+    "description": "`enabled: true` lets a security update through the rules below that disable routine updates, for example for Expo-governed packages. Without it a version held back for compatibility also stays vulnerable without any pull request. Those rules set `automerge: false`, so a person checks compatibility first.",
+    "semanticCommitType": "fix",
+    "enabled": true
   },
   "packageRules": [
     {
@@ -106,7 +110,8 @@
     {
       "description": "Never bump React independently. `react`, `react-dom`, and `react-test-renderer` (apps/mobile) are dictated by the Expo SDK / react-native version: React must EXACTLY match react-native's embedded `react-native-renderer` (NOT a separate npm package) or the app crashes at boot with 'Incompatible React versions'. PR #723 did exactly this — bumped react to 19.2.7 while RN 0.85.3 ships renderer 19.2.3. These move ONLY when the Expo SDK / react-native is bumped (via `expo install`), never on their own.",
       "matchPackageNames": ["react", "react-dom", "react-test-renderer"],
-      "enabled": false
+      "enabled": false,
+      "automerge": false
     },
     {
       "description": "Never bump Expo-governed native packages independently. Expo Go and the generated native projects carry the native implementations selected by the installed Expo SDK; a newer JavaScript package can pass typecheck while calling an ABI the shipped native module does not implement. React Native dictates the Metro toolchain in turn. Move these packages only as part of an Expo SDK upgrade via `expo install`, which selects a compatible set and makes the required native rebuild explicit.",
@@ -160,7 +165,8 @@
         "react-native-worklets"
       ],
       "matchFileNames": ["apps/mobile/package.json", "package.json"],
-      "enabled": false
+      "enabled": false,
+      "automerge": false
     },
     {
       "description": "Keep major mobile-test-tool upgrades aligned with the Expo Jest preset. Patch and minor updates remain enabled; a new major of Jest, its types, or React Native Testing Library needs one deliberate compatibility change after the installed `jest-expo` stack supports it.",
@@ -170,10 +176,27 @@
       "enabled": false
     },
     {
-      "description": "Never bump Metro independently. The Metro toolchain is selected by React Native, which is selected by the Expo SDK; mismatched Metro packages can break bundling before application tests start. Move these pins only with the deliberate Expo SDK upgrade.",
+      "description": "Never bump Metro independently to a new minor or major release. The Metro toolchain is selected by React Native, which is selected by the Expo SDK; mismatched Metro packages can break bundling before application tests start. Cross release lines only with the deliberate Expo SDK upgrade.",
       "matchPackageNames": ["metro", "metro-config", "metro-transform-worker"],
       "matchFileNames": ["package.json"],
-      "enabled": false
+      "enabled": false,
+      "matchUpdateTypes": ["major", "minor"],
+      "automerge": false
+    },
+    {
+      "description": "Keep Metro on the latest patch of its release line, all packages together. The root overrides force one Metro version on Expo and React Native, so a frozen pin holds back the patch Expo itself requests. A person merges it after the mobile checks.",
+      "matchPackageNames": ["metro", "metro-config", "metro-transform-worker"],
+      "matchFileNames": ["package.json"],
+      "matchUpdateTypes": ["patch"],
+      "groupName": "Metro toolchain",
+      "automerge": false
+    },
+    {
+      "description": "Keep the overridden plist parser on the maintained 0.8 line. Its consumer was written for 0.7, and the compatibility tests cover only 0.8. Without this limit Renovate only offers 0.9 and never a 0.8 fix.",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["overrides"],
+      "matchPackageNames": ["@xmldom/xmldom"],
+      "allowedVersions": "<0.9.0"
     },
     {
       "description": "Keep the verified Node runtime and type definitions on the Node 26 release line; later majors require an explicit compatibility migration.",
@@ -382,5 +405,9 @@
       "datasourceTemplate": "docker",
       "depNameTemplate": "postgres"
     }
-  ]
+  ],
+  "npm": {
+    "description": "The V1 upgrade fixture must keep its historical versions, including when `vulnerabilityAlerts` overrides disabled rules. This list replaces the inherited one for npm manifests.",
+    "ignorePaths": ["**/node_modules/**", "scripts/fixtures/**"]
+  }
 }
