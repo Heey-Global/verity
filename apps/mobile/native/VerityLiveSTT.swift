@@ -456,6 +456,8 @@ private final class LiveSTTService {
 
   private func resumeAfterInterruption(announced: Bool) {
     guard paused, pausedBySystem else { return }
+    // The announced end must not be lost to the two quiet attempts after opening Verity.
+    if announced { cancelMicrophoneRecovery() }
     // Opening Verity during a call is no reason to report a microphone problem.
     recoverMicrophone(reason: nil, delays: announced ? Self.microphoneDelays : [0.3, 1], quiet: !announced)
   }
