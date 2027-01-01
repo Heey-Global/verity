@@ -23,7 +23,7 @@ beforeEach(async () => {
 });
 
 const CHANGES = '# Current Verity state: changes';
-const FULL = 'This is the complete current state';
+const FULL = 'These are the complete current values';
 
 function setup(kind: RunnerSupervisorBackend, deps: Partial<ConductorDeps> = {}) {
   const runs: RunTurnOptions[] = [];
@@ -87,13 +87,17 @@ describe.each(RUNNER_SUPERVISOR_BACKENDS)('changing state for %s', (kind) => {
     expect(runs[1]?.prompt).toContain('Assigned tasks: no longer applies.');
   });
 
-  it('revokes the workspace rules only where the message restates them', async () => {
+  it('ends a planning mode without revoking the standing instructions', async () => {
     const { runs, create } = setup(kind);
-    await review('open');
-    await create().sendTurn('s', 'one');
-    const [header, ...sections] = runs[0]!.prompt!.split('\n\n').slice(1);
-    expect(header).toContain(FULL);
-    expect(header!.includes('workspace rules')).toBe(sections.join().includes('Code host: '));
+    const conductor = create();
+    await ctx.store.setSessionPlanning('s', 'active');
+    await conductor.sendTurn('s', 'one');
+    await ctx.store.setSessionPlanning('s', 'implemented');
+    await conductor.sendTurn('s', 'two');
+    expect(runs[0]?.prompt).toContain(
+      'including how to plan and the workspace rules, stay in force',
+    );
+    expect(runs[1]?.prompt).toContain('Active or dismissed planning mode: no longer applies.');
   });
 
   it('adds nothing while nothing changed', async () => {

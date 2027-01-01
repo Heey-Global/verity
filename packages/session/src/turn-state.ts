@@ -39,7 +39,7 @@ export function hasSystemPromptChannel(backend: Backend): boolean {
 }
 
 const SECTION_TITLES = {
-  planning: 'Planning',
+  planning: 'Active or dismissed planning mode',
   workspace: 'Code host and workspace rules',
   decisions: 'Project decision directory',
   tasks: 'Assigned tasks',
@@ -75,12 +75,10 @@ type StatefulRunOptions = Pick<
 /** An agent command (`/compact`) is only recognised while it is the whole message. */
 const SLASH_COMMAND = /^\s*\/[\w:-]+(?:\s|$)/u;
 
-/** Names the workspace rules only when this message states them: otherwise they stand
- *  in the system directives, and "not listed" would revoke them. */
-function fullHeader(sections: Sections): string {
-  const workspace = sections.has('workspace') ? 'workspace rules, ' : '';
-  return `# Current Verity state\nAdded by Verity, not written by the user. This is the complete current state of planning, ${workspace}project decisions, assigned tasks, mockup review and secret names. It replaces every earlier statement about these topics, including those in the system prompt; any of these topics not listed here no longer applies. All other instructions stay in force.`;
-}
+/** Replaces values, never rules: the planning workflow and the workspace rules stand in
+ *  the system directives, and a topic that is merely "not listed" must not revoke them. */
+const FULL_HEADER =
+  '# Current Verity state\nAdded by Verity, not written by the user. These are the complete current values for: an active or dismissed planning mode, the project decision directory, assigned tasks, a mockup review and secret names. Earlier values for these, also ones recorded when the conversation began, are outdated; a value not listed here no longer applies. Standing instructions, including how to plan and the workspace rules, stay in force.';
 const CHANGE_HEADER =
   '# Current Verity state: changes\nAdded by Verity, not written by the user. These sections replace their earlier versions; all others still apply as last stated.';
 
@@ -139,7 +137,7 @@ export class TurnStateDelivery {
       ? changes(known, sections)
       : nothingToSay
         ? []
-        : [fullHeader(sections), ...sections.values()];
+        : [FULL_HEADER, ...sections.values()];
     if (text.length > 0)
       runOpts.prompt = [(runOpts.prompt ?? '').trimEnd(), ...text].filter(Boolean).join('\n\n');
     if (sessionId !== undefined)
