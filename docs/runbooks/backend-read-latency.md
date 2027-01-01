@@ -88,6 +88,23 @@ does not prove that the pool was idle throughout the wait. Correlate repeated
 holders across a wave and inspect those callsites next. Event-loop utilization
 and pool acquisition times alone still do not identify the CPU consumer.
 
+## Cost of starting commands
+
+Node starts a child process synchronously on the main thread, and the operating
+system copies the page tables of the whole Server for it. The pause grows with
+the Server's memory and with pressure on the host. In a CPU profile it appears as
+self time in `spawn`.
+
+Frequent `docker exec` calls (the `git` and `runtime` purposes in
+`verity: docker exec activity diagnostic`) are therefore started by a small
+helper process, `exec-launcher-main.js`, which the Server starts on first use and
+replaces when it ends. If the helper cannot start, commands start directly from
+the Server for a minute before it is tried again. Commands that were running when
+the helper ended fail with the code `LAUNCHER_EXIT` and are not repeated.
+
+Secret-bearing commands that use standard input, listener watchers and sandbox
+lifecycle commands still start from the Server.
+
 ## Optional CPU capture during a latency wave
 
 Set `VERITY_LATENCY_CPU_PROFILE_DIR` to an absolute writable directory in the

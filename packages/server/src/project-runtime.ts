@@ -7,9 +7,9 @@ import {
 export type { CapacityLeaseInput, CapacityLeaseReply } from './project-runtime-capacity.js';
 import { WebListenerClassifier, WEB_LISTENER_PROBE_SCRIPT } from './web-listener-probe.js';
 import { measureDockerExec } from './docker-exec-diagnostics.js';
+import { launchExecFile } from './exec-launcher.js';
 import { execFile } from 'node:child_process';
 import { posix } from 'node:path';
-import { promisify } from 'node:util';
 import type { ProjectRecord } from '@verity/store';
 import {
   LISTENING_PORTS_SCRIPT,
@@ -22,8 +22,6 @@ import {
   projectSettingsEnv,
   type ProjectEnvironmentSettings,
 } from './project-settings-env.js';
-
-const execFileAsync = promisify(execFile);
 
 // The only secret-bearing transport is stdin; the fixed bridge has no secret argv,
 // environment or files. Neither peer errors nor partial frames are echoed.
@@ -195,16 +193,15 @@ const defaultRunner: RuntimeRunner = async (command, args, opts) => {
     );
   }
   const operation = () =>
-    execFileAsync(command, [...args], {
+    launchExecFile(command, args, {
       env: opts?.env,
       timeout: opts?.timeoutMs,
       maxBuffer: opts?.maxBuffer,
-      encoding: 'utf8',
     });
   const { stdout, stderr } = await (args[0] === 'exec'
     ? measureDockerExec('runtime', operation)
     : operation());
-  return { stdout: String(stdout), stderr: String(stderr) };
+  return { stdout, stderr };
 };
 
 export interface DockerProjectRuntimeOptions {

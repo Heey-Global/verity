@@ -19,9 +19,10 @@ export class ManagedDevServerLiveness {
     for (const instance of instances) this.want(instance.id, instance.projectId);
   }
 
-  verify(id: string): void {
+  /** `at` is when the listener was seen, so reused evidence ages from its scan. */
+  verify(id: string, at = this.now()): void {
     const entry = this.wanted.get(id);
-    if (entry) entry.verifiedAt = this.now();
+    if (entry) entry.verifiedAt = at;
   }
 
   invalidate(id: string): void {
