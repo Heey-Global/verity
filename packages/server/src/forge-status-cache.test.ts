@@ -23,6 +23,31 @@ describe('shared forge status', () => {
     await cache.read(id, 'renovate/x', load);
     expect(load).toHaveBeenCalledTimes(1);
   });
+  // Kept apart, the two readers named different pull requests of a reused branch.
+  it('answers readers that report failures from the same observation', async () => {
+    const cache = createForgeStatusCache();
+    const merged = { ...status, phase: 'merged' as const };
+    const load = vi.fn(async () => merged);
+    const [first, second] = await Promise.all([
+      cache.read(id, 'x', load),
+      cache.read(id, 'x', load, true),
+    ]);
+    expect([first, second, await cache.read(id, 'x', load, true)]).toEqual([
+      merged,
+      merged,
+      merged,
+    ]);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    const fail = async () => {
+      throw new Error('offline');
+    };
+    const failed = await Promise.allSettled([
+      cache.read(id, 'y', fail),
+      cache.read(id, 'y', fail, true),
+    ]);
+    expect(failed.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
+  });
   it('does not share status across credentials or repositories', async () => {
     const cache = createForgeStatusCache();
     const load = vi.fn(async () => status);

@@ -229,6 +229,8 @@ export interface GitBranchService {
   worktreeFingerprint?(worktreePath: string, includeBranch?: boolean): Promise<string | undefined>;
   /** Exact attached HEAD for revision-bound repair admission; detached or unreadable is unavailable. */
   headRevision?(worktreePath: string): Promise<string | undefined>;
+  /** The commit of a detached HEAD, as a merge leaves it; attached or unreadable is unavailable. */
+  detachedRevision?(worktreePath: string): Promise<string | undefined>;
   metadata?(worktreePath: string): Promise<{
     current: string;
     switchable: string[];
@@ -1400,6 +1402,15 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
       } catch {
         return undefined;
       }
+    },
+    async detachedRevision(worktreePath) {
+      const read = async (run: GitOutput) => {
+        const at = ['-C', worktreePath, 'rev-parse'];
+        if ((await run([...at, '--abbrev-ref', 'HEAD'])).trim() !== 'HEAD') return undefined;
+        const revision = (await run([...at, '--verify', 'HEAD^{commit}'])).trim();
+        return /^[0-9a-f]{40,64}$/i.test(revision) ? revision : undefined;
+      };
+      return (opts.withGit ? opts.withGit(worktreePath, read) : read(git)).catch(() => undefined);
     },
     metadata,
     current,

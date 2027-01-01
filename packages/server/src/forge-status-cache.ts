@@ -112,7 +112,7 @@ function freshFor(entry: Entry, background: boolean, headSha?: string): number {
 /** One repository read serves UI and supervision; stale failures cannot authorize repairs. */
 export function createForgeStatusCache(now: () => number = Date.now) {
   const entries = new Map<string, Entry>();
-  const pending = new Map<string, Promise<PullRequestStatus | null>>();
+  const pending = new Map<string, Promise<Pick<Entry, 'value' | 'failures'>>>();
   // Branch-scoped invalidations advance an epoch so a read already in flight when
   // its branch was invalidated cannot store its (possibly pre-activity) result.
   const branchEpochs = new Map<string, number>();
@@ -174,20 +174,22 @@ export function createForgeStatusCache(now: () => number = Date.now) {
         scopes.set(scopeKey, observation);
       }
       const generation = observation;
-      const branchKey = `${scope(id)}:branch:${branch}`;
-      const key = reportUnavailable ? `${branchKey}\0report-unavailable` : branchKey;
-      const headKey = branchKey.split('\0')[0]!;
+      // One entry for every reader: kept apart by `reportUnavailable`, the session's
+      // status already named a branch's next pull request while its list still
+      // had the merged one before it.
+      const key = `${scope(id)}:branch:${branch}`;
+      const headKey = key.split('\0')[0]!;
       const epoch = branchEpochs.get(headKey) ?? 0;
-      const running = pending.get(key);
-      if (running) return running;
-      const previous = entries.get(key);
-      const check = (value: PullRequestStatus | null, failures: number) => {
+      const check = ({ value, failures }: Pick<Entry, 'value' | 'failures'>) => {
         if (reportUnavailable && value === null && failures > 0)
           throw new Error('Forge pull request status unavailable');
-        return value;
+        return structuredClone(value);
       };
+      const running = pending.get(key);
+      if (running) return check(await running);
+      const previous = entries.get(key);
       if (previous && now() < previous.checkedAt + freshFor(previous, background, headSha))
-        return structuredClone(check(previous.value, previous.failures));
+        return check(previous);
       generation.readers++;
       pruneScopes();
       const read = (async () => {
@@ -197,7 +199,7 @@ export function createForgeStatusCache(now: () => number = Date.now) {
           await acquire();
           try {
             // A mutation may have invalidated this read while it waited for a slot.
-            if (!generation.valid) return unknown(previous?.value ?? null);
+            if (!generation.valid) return { value: unknown(previous?.value ?? null), failures: 0 };
             value = await load(generation.generation);
           } finally {
             release();
@@ -211,16 +213,16 @@ export function createForgeStatusCache(now: () => number = Date.now) {
           failures = (previous?.failures ?? 0) + 1;
         }
         const entry = { value, failures, checkedAt: now() };
-        if (!generation.valid) return unknown(value);
-        if ((branchEpochs.get(headKey) ?? 0) !== epoch) return value;
+        if (!generation.valid) return { value: unknown(value), failures: 0 };
+        if ((branchEpochs.get(headKey) ?? 0) !== epoch) return { value, failures: 0 };
         entries.set(key, entry);
         // Bound retained data even when projects or branches disappear.
         while (entries.size > 4096) entries.delete(entries.keys().next().value!);
-        return check(value, failures);
+        return entry;
       })();
       pending.set(key, read);
       try {
-        return structuredClone(await read);
+        return check(await read);
       } finally {
         if (pending.get(key) === read) pending.delete(key);
         generation.readers--;

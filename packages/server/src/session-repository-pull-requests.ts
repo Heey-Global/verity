@@ -191,6 +191,40 @@ export function createSessionRepositoryPullRequests(
                     discoveryFailed = true;
                   }
                 }
+                const attach = await (async () => {
+                  // The session's own status already found this open pull request:
+                  // on one of these branches, whose read here can still answer with
+                  // the merged one before it, or at a detached HEAD, see below.
+                  const wanted =
+                    pullRequestNumber ??
+                    (repository.isDefault && legacy?.phase === 'open' ? legacy.number : undefined);
+                  if (wanted === undefined || statuses.has(wanted) || signal.aborted) return;
+                  const known = pullRequestNumber === undefined ? legacy : undefined;
+                  if (known?.headRef !== undefined && known.headRef !== base) {
+                    if (heads.includes(known.headRef))
+                      return { status: known, head: known.headRef };
+                  } else if (known) return;
+                  // After a merge the worktree is detached and its branch deleted. Work
+                  // pushed from there has no attached branch, and the inferred name alone
+                  // proves nothing: a preview of someone else's pull request looks the
+                  // same. The session must have a recorded pull request of that branch,
+                  // and the open one must be at exactly the checked-out commit.
+                  const head = known?.headRef ?? (await branches?.current(worktree));
+                  if (!head || head === base || heads.includes(head)) return;
+                  if (![...recorded.values()].includes(head)) return;
+                  const revision = await branches?.detachedRevision?.(worktree);
+                  if (revision === undefined) return;
+                  const status = known ?? (await readStatus(head, wanted));
+                  return status?.number === wanted &&
+                    status.phase === 'open' &&
+                    status.headSha === revision
+                    ? { status, head }
+                    : undefined;
+                })().catch((error: unknown) => {
+                  branchReadFailure ??= { error };
+                  return undefined;
+                });
+                if (attach) statuses.set(attach.status.number, attach);
                 // A merged or closed pull request on a branch left unread keeps
                 // the row the last read showed, as reading it would have.
                 for (const row of previous.get(key) ?? []) {
