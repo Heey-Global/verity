@@ -112,7 +112,16 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     statfs: async (path: string, options: { bigint: true }) => {
       const actual = await original.statfs(path, options);
       if (limited.nodes >= 0n) return { ...actual, files: 10000n, ffree: limited.nodes };
-      if (limited.free >= 0n) return { ...actual, bavail: limited.free / actual.bsize };
+      if (limited.free >= 0n) {
+        // A fixed disk without an inode limit, whatever this machine has.
+        return {
+          ...actual,
+          bsize: 4096n,
+          blocks: 2n ** 28n,
+          bavail: limited.free / 4096n,
+          files: 0n,
+        };
+      }
       return limited.space ? { ...actual, bavail: 0n } : actual;
     },
   };
