@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.103.11](https://github.com/Heey-Global/verity/compare/mobile-v1.103.10...mobile-v1.103.11) (2027-01-01)
+
+
+### Bug Fixes
+
+* **deps:** update dependency minimatch to v11.0.28 ([#3818](https://github.com/Heey-Global/verity/issues/3818)) ([6006836](https://github.com/Heey-Global/verity/commit/6006836dd46d09d4e80c84ccb8aa4a2c8cfdda8c))
+* **mobile:** answer the next approval card while the previous one is still being sent ([#3833](https://github.com/Heey-Global/verity/issues/3833)) ([7b9eec7](https://github.com/Heey-Global/verity/commit/7b9eec7d10f4b75f917c4db2d8f189aaf64ab31a))
+* **session:** queue messages sent while a finished agent's output is still arriving ([#3823](https://github.com/Heey-Global/verity/issues/3823)) ([49290b0](https://github.com/Heey-Global/verity/commit/49290b0ef0bd9821cf8da99f0cde1f7882828c82))
+* **session:** show the next pull request of a reused branch in the progress bar ([#3825](https://github.com/Heey-Global/verity/issues/3825)) ([12ddcd8](https://github.com/Heey-Global/verity/commit/12ddcd842253727c3cad222d3d1d225e003c1bf7))
+* **vulnerabilities:** open findings from Home and rescan after a merge ([#3824](https://github.com/Heey-Global/verity/issues/3824)) ([e52cb55](https://github.com/Heey-Global/verity/commit/e52cb5575090d5631ad5d361832e0aad270ccdca))
+
 ## [1.103.10](https://github.com/Heey-Global/verity/compare/mobile-v1.103.9...mobile-v1.103.10) (2026-12-30)
 
 
