@@ -1164,8 +1164,7 @@ try {
   const dns = async (name: string, expected: readonly string[]) =>
     docker(
       'exec',
-      '--user',
-      '1000:1000',
+      '--user=1000:1000',
       containerId,
       'python3',
       '/probe/transport-client.py',
@@ -1183,7 +1182,6 @@ try {
   }
   await lifecycle.revokeDirect(identity);
   await directProbe('direct-revoked', false);
-  // Still granted, but without a lease: no address, and no refusal a resolver keeps.
   assert.ok((await dns(dnsName, ['closed'])).includes('dns-closed'));
   // Every answer came from the host through the broker socket, for both names.
   assert.ok(dnsLookups.has(dnsName) && dnsLookups.has('ungranted.example.com'));
