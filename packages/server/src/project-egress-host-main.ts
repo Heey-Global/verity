@@ -222,14 +222,19 @@ const fenceDependencies: Omit<ProjectFenceDependencies, 'policyCurrent' | 'deadl
       { allows: (address) => protectedAddresses.allows(address) },
       hostDestinationAllowed,
     );
+    // Closed either way, but an outdated inventory says nothing about one destination.
+    const requireCurrent = () => {
+      if (inventoryPersistenceFailed || !systemInventory.ready())
+        throw new Error('Protected destination inventory is not current');
+    };
     return {
-      directTargetAllowed: async (host: string) =>
-        !inventoryPersistenceFailed &&
-        systemInventory.ready() &&
-        (await checks.directTargetAllowed(host)),
+      directTargetAllowed: async (host: string) => {
+        requireCurrent();
+        return checks.directTargetAllowed(host);
+      },
       destinationAllowed: async (address: string) => {
-        // Closed either way, but an outdated inventory says nothing about this address.
-        if (inventoryPersistenceFailed || !systemInventory.ready() || !protectedAddresses.fresh())
+        requireCurrent();
+        if (!protectedAddresses.fresh())
           throw new Error('Protected address inventory is not current');
         return (
           !inventoryHistory.protectedAddress(address) && (await checks.destinationAllowed(address))
