@@ -183,8 +183,9 @@ export class CompactEstimate {
     return this.budget(database, this.referenced);
   }
   /**
-   * The least `demand` can come to once the repositories are copied and compared: as if Git
-   * held every other file already. What does not fit here cannot fit after the copy either.
+   * `demand` before the repositories are compared: as if Git held every other file already, so
+   * an unknown comparison never counts as a shortage. Copies still ahead keep their cautious
+   * budget, a block for each entry, which can refuse a capture that would only just have fit.
    */
   floor(database: bigint) {
     const { target, cache, spool } = this.budget(database, this.raw - this.packs);

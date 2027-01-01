@@ -1351,9 +1351,9 @@ against disk loss.
 
 A capture checks the space for the whole backup before it copies the first
 repository, and again after each one. These checks assume that Git already
-holds every checkout file, the least the planned estimate can come to, so they
-only stop a capture that could not pass the planned check either. A shortage is
-logged as `space` in `backup-capture-failed` with the check, the volume roles,
+holds every checkout file, so an unknown comparison never counts as a shortage.
+Repositories still to be copied keep their cautious staging budget, which can
+refuse a capture that would only just have fit. A shortage is logged as `space` in `backup-capture-failed` with the check, the volume roles,
 and the planned, reserved, available and missing bytes or inodes.
 
 The server logs `backup-capture-started`, `backup-capture-stage` at each change,
