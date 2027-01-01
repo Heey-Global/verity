@@ -6,6 +6,31 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.143.1](https://github.com/Heey-Global/verity/compare/v4.143.0...v4.143.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **backup:** check space for the whole backup before copying repositories ([#3835](https://github.com/Heey-Global/verity/issues/3835)) ([a22b84a](https://github.com/Heey-Global/verity/commit/a22b84af568fa4da6a2e55d0d8c7c2e7a2796ff7))
+* **deps:** resolve known vulnerabilities and keep npm overrides up to date ([#3826](https://github.com/Heey-Global/verity/issues/3826)) ([813b752](https://github.com/Heey-Global/verity/commit/813b752aca4b451773c67e606347c7ac3ed77417))
+* **deps:** update dependency graphql to v17.2.0 ([#3830](https://github.com/Heey-Global/verity/issues/3830)) ([7ec99fe](https://github.com/Heey-Global/verity/commit/7ec99fe11d9f75d2a69163d2e517e78e2c9de6ba))
+* **deps:** update dependency minimatch to v11.0.28 ([#3818](https://github.com/Heey-Global/verity/issues/3818)) ([6006836](https://github.com/Heey-Global/verity/commit/6006836dd46d09d4e80c84ccb8aa4a2c8cfdda8c))
+* **deps:** update dependency minimatch to v11.0.30 ([#3827](https://github.com/Heey-Global/verity/issues/3827)) ([debd3a5](https://github.com/Heey-Global/verity/commit/debd3a53563d2cab5117e2a736d334ecc7cd0e92))
+* **deps:** update gvisor runtime to v20261228 ([#3820](https://github.com/Heey-Global/verity/issues/3820)) ([da8ee5a](https://github.com/Heey-Global/verity/commit/da8ee5a6c955f86a6683cfb7c3741742e2f8eaf6))
+* **egress:** keep approved destinations open through rule changes and DNS failures ([#3838](https://github.com/Heey-Global/verity/issues/3838)) ([a5b0daf](https://github.com/Heey-Global/verity/commit/a5b0dafb86ad3ea9760ea28ed1d022c7a999078f))
+* **meetings:** keep long live meetings transcribed, saved and analyzed ([#3831](https://github.com/Heey-Global/verity/issues/3831)) ([254cc10](https://github.com/Heey-Global/verity/commit/254cc10ce135f76027fdf4f1f1f0d9454e824bf6))
+* **server:** keep the server responsive while it starts frequent docker commands ([#3832](https://github.com/Heey-Global/verity/issues/3832)) ([b9af7a3](https://github.com/Heey-Global/verity/commit/b9af7a3acb768247f63af747f0ef6cf118dd2648))
+* **session:** queue messages sent while a finished agent's output is still arriving ([#3823](https://github.com/Heey-Global/verity/issues/3823)) ([49290b0](https://github.com/Heey-Global/verity/commit/49290b0ef0bd9821cf8da99f0cde1f7882828c82))
+* **session:** show and merge the next pull request of a reused branch ([#3839](https://github.com/Heey-Global/verity/issues/3839)) ([9fe97e1](https://github.com/Heey-Global/verity/commit/9fe97e17bfa8e6f863b346d32577f7d484dcd4bc))
+* **session:** show the next pull request of a reused branch in the progress bar ([#3825](https://github.com/Heey-Global/verity/issues/3825)) ([12ddcd8](https://github.com/Heey-Global/verity/commit/12ddcd842253727c3cad222d3d1d225e003c1bf7))
+* **vulnerabilities:** open findings from Home and rescan after a merge ([#3824](https://github.com/Heey-Global/verity/issues/3824)) ([e52cb55](https://github.com/Heey-Global/verity/commit/e52cb5575090d5631ad5d361832e0aad270ccdca))
+
+
+### Performance Improvements
+
+* **backup:** free each private Git copy as the backup takes it over ([#3836](https://github.com/Heey-Global/verity/issues/3836)) ([97ee068](https://github.com/Heey-Global/verity/commit/97ee06811ce62cca6fa50ebe809f138d7d857d95))
+* **server:** read project worktrees once per listener refresh ([#3834](https://github.com/Heey-Global/verity/issues/3834)) ([42eb727](https://github.com/Heey-Global/verity/commit/42eb727fad10f62067e5fd3693198432800f3760))
+
 ## [4.143.0](https://github.com/Heey-Global/verity/compare/v4.142.1...v4.143.0) (2026-12-30)
 
 
