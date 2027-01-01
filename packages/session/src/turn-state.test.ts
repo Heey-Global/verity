@@ -22,7 +22,6 @@ beforeEach(async () => {
   await ctx.store.createSession({ sessionId: 's', worktree: '/wt/s', model: 'test' });
 });
 
-const CHANGES = '# Current Verity state: changes';
 const FULL = 'These are the complete current values';
 
 function setup(kind: RunnerSupervisorBackend, deps: Partial<ConductorDeps> = {}) {
@@ -170,17 +169,20 @@ describe('an agent with its own system prompt', () => {
     expect(runs[1]?.appendSystemPrompt).toBe(runs[0]?.appendSystemPrompt);
   });
 
-  it('leaves a command alone and delivers the change with the next message', async () => {
-    const { runs, create } = setup(kind);
-    const conductor = create();
-    await conductor.sendTurn('s', 'one');
-    await review('discarded');
-    await conductor.sendTurn('s', '/compact');
-    await conductor.sendTurn('s', 'two');
-    expect(runs[1]?.prompt).toBe('/compact');
-    expect(runs[2]?.prompt).toContain(CHANGES);
-    expect(runs[2]?.prompt).toContain('- Menu: discarded');
-  });
+  it.each(['/compact', '/clear'])(
+    'leaves %s alone and states everything with the next message',
+    async (command) => {
+      const { runs, create } = setup(kind);
+      const conductor = create();
+      await conductor.sendTurn('s', 'one');
+      await review('discarded');
+      await conductor.sendTurn('s', command);
+      await conductor.sendTurn('s', 'two');
+      expect(runs[1]?.prompt).toBe(command);
+      expect(runs[2]?.prompt).toContain(FULL);
+      expect(runs[2]?.prompt).toContain('- Menu: discarded');
+    },
+  );
 
   it.each(['/review the login', '/tmp is full, clean it up'])(
     'delivers the state with %j, which starts work',

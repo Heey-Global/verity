@@ -125,10 +125,9 @@ export class TurnStateDelivery {
     );
     const sessionId = session?.sessionId;
     if (ownChannel && HOUSEKEEPING_COMMAND.test(runOpts.prompt ?? '')) {
-      // The command carries no state, so its success must not confirm an entry this
-      // conversation never received.
-      if (sessionId !== undefined && !this.holds(sessionId, runOpts.resumeSessionId))
-        this.forget(sessionId);
+      // The command carries no state and may empty the context (`/clear`), so the next
+      // message states everything again.
+      if (sessionId !== undefined) this.forget(sessionId);
       return;
     }
     const known =
@@ -201,19 +200,14 @@ export class TurnStateDelivery {
     }
   }
 
-  /** Whether a turn of this very conversation delivered the recorded entry. */
-  private holds(sessionId: string, resumeSessionId: string | undefined): boolean {
-    const delivered = this.delivered.get(sessionId)?.backendSessionId;
-    return delivered !== undefined && delivered === resumeSessionId;
-  }
-
   /** What the resumed conversation still holds, if that is certain. */
   private async known(
     sessionId: string,
     resumeSessionId: string | undefined,
   ): Promise<Sections | undefined> {
     const entry = this.delivered.get(sessionId);
-    if (!entry || !this.holds(sessionId, resumeSessionId)) return undefined;
+    if (entry?.backendSessionId === undefined || entry.backendSessionId !== resumeSessionId)
+      return undefined;
     return (await this.deps.store.contextCompactions.happenedAfter(sessionId, entry.seq))
       ? undefined
       : entry.sections;
