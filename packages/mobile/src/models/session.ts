@@ -213,10 +213,9 @@ export interface SessionModelState extends Pick<SessionDetail, 'viewer'> {
   /** Last `cancel` (#79) failure, sanitized; cleared on the next cancel/send.
    * `cancelled: false` from the server is a no-op, NOT an error (left undefined). */
   cancelError: string | undefined;
-  /** The `toolUseId` of a permission decision POST currently in flight (#149), or
-   * `undefined` when none. The screen disables the approve/deny buttons + shows a
-   * spinner while a decision is being sent, so a double-tap can't double-POST. */
-  decidingPermission: string | undefined;
+  /** The `toolUseId`s whose decision POST is in flight (#149); the stream may show the
+   * next card before the last POST returns. Only a card being sent is locked. */
+  decidingPermissions: ReadonlySet<string>;
   /** Last permission-decision (#149) failure, sanitized; cleared on the next
    * decision attempt. A 404 (the prompt already went stale) is NOT surfaced as an
    * error — it just means the prompt is gone, which the stream already reflects. */
@@ -365,8 +364,8 @@ export class SessionModel {
   private _olderLoadGeneration = 0;
   private _cancelError: string | undefined;
   private _cancelRequested = false;
-  // The tool_use_id of a permission decision POST in flight (#149), or undefined.
-  private _decidingPermission: string | undefined;
+  // The tool_use_ids whose permission decision POST is in flight (#149).
+  private _decidingPermissions: ReadonlySet<string> = new Set();
   private _permissionError: string | undefined;
   // Settles when the session exists server-side (see SessionModelOptions.ready).
   // Always a promise, so the gated paths have one shape; `opts.ready === undefined`
@@ -550,7 +549,7 @@ export class SessionModel {
       olderLoadNeedsContinuation: this._olderLoadNeedsContinuation,
       olderLoadGeneration: this._olderLoadGeneration,
       cancelError: this._cancelError,
-      decidingPermission: this._decidingPermission,
+      decidingPermissions: this._decidingPermissions,
       permissionError: this._permissionError,
     };
   }
@@ -1417,7 +1416,7 @@ export class SessionModel {
    * the `permission` stream event the card is built from (they ship together), so
    * there is no card to dismiss on one. Any other non-2xx surfaces as
    * `permissionError` and LEAVES the card up, so a transient network failure stays
-   * retryable. The `_decidingPermission` guard drops a double-tap so one intent never
+   * retryable. The `_decidingPermissions` guard drops a double-tap so one intent never
    * double-POSTs.
    */
   /** End planning mode from the app: implement the latest plan, or discard it. A
@@ -1484,13 +1483,13 @@ export class SessionModel {
   }
 
   async decidePermission(toolUseId: string, decision: PermissionDecision): Promise<void> {
-    if (this._decidingPermission !== undefined) return; // a decision is already in flight
+    if (this._decidingPermissions.has(toolUseId)) return; // this card is already being sent
     const allowTiming =
       decision.behavior === 'allow'
         ? sessionSwitchTiming(this.opts.sessionId, 'permission')
         : undefined;
     markSessionSwitch(allowTiming, 'allow-model-handler');
-    this._decidingPermission = toolUseId;
+    this._decidingPermissions = new Set([...this._decidingPermissions, toolUseId]);
     this._permissionError = undefined;
     this.emit();
     try {
@@ -1500,7 +1499,7 @@ export class SessionModel {
         decision,
         ...(allowTiming ? ([{ trace: allowTiming }] as const) : []),
       );
-      this._permissionError = scopedDecisionNotice(result);
+      this._permissionError = scopedDecisionNotice(result) ?? this._permissionError;
       markSessionSwitch(allowTiming, 'allow-model-response');
       this.stream.resolvePermission(toolUseId);
       this.opts.onPermissionSettled?.(toolUseId, true);
@@ -1517,7 +1516,8 @@ export class SessionModel {
         this._permissionError = permissionDecisionFailure(error);
       }
     } finally {
-      this._decidingPermission = undefined;
+      const others = [...this._decidingPermissions].filter((id) => id !== toolUseId);
+      this._decidingPermissions = new Set(others);
       this.emit();
       // The decision may have unblocked the turn — refresh activity so the working
       // indicator updates without waiting for the next poll.
