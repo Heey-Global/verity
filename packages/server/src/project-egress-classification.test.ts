@@ -44,6 +44,7 @@ it('denies every address until a complete inventory exists and again once it is 
     maxAgeMs: 100,
     resolve: async (host) => ({ addresses: answers[host]!, expiresAt: now + 1_000 }),
   });
+  expect(inventory.fresh()).toBe(false);
   expect(inventory.allows('198.51.100.7')).toBe(false);
   await inventory.refresh();
   expect(inventory.allows('198.51.100.7')).toBe(true);

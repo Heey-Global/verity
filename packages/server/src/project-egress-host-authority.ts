@@ -75,9 +75,6 @@ export const egressHostAuthority = z.strictObject({
     .default([]),
 });
 
-/** Re-read all host addresses and every Docker subnet on each admission check.
- * Public project CIDRs and publicly addressed host control sockets are protected too.
- */
 interface EgressHostAddressSources {
   addresses(): Promise<string>;
   docker(...args: string[]): Promise<string>;
@@ -138,6 +135,9 @@ async function readHostExclusions(
   };
 }
 
+/** Re-reads all host addresses and every Docker subnet on each call. Public project
+ * CIDRs and publicly addressed host control sockets are protected too.
+ */
 export async function egressHostDestinationAllowed(
   address: string,
   io: EgressHostAddressSources = hostAddressSources,

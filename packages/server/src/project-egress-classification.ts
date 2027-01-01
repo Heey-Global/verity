@@ -112,6 +112,8 @@ export function mandatoryEgressRoute(
 export interface ProtectedAddressInventory {
   /** Re-resolve every protected host. Rejects if any built-in host stayed unresolved. */
   refresh(): Promise<void>;
+  /** False when any host's entry is missing or stale, so `allows` cannot tell. */
+  fresh(): boolean;
   /** False for protected addresses and whenever any built-in host's entry is stale. */
   allows(address: string): boolean;
 }
@@ -192,7 +194,17 @@ export function createProtectedAddressInventory(options: {
     if (failures.length)
       throw new AggregateError(failures, 'Protected destination inventory incomplete');
   };
+  const fresh = (): boolean => {
+    const at = now();
+    const current = (entry: { at: number } | undefined) =>
+      entry !== undefined && at - entry.at <= maxAgeMs;
+    return (
+      hosts.every((host) => current(entries.get(host))) &&
+      (options.configuredHosts ?? []).every((host) => current(configured.get(host)))
+    );
+  };
   return {
+    fresh,
     refresh() {
       // Serialized: a slow refresh is joined rather than overtaken by a later tick.
       pending ??= refresh().finally(() => {
@@ -201,15 +213,7 @@ export function createProtectedAddressInventory(options: {
       return pending;
     },
     allows(address) {
-      const at = now();
-      for (const host of hosts) {
-        const entry = entries.get(host);
-        if (entry === undefined || at - entry.at > maxAgeMs) return false;
-      }
-      for (const host of options.configuredHosts ?? []) {
-        const entry = configured.get(host);
-        if (entry === undefined || at - entry.at > maxAgeMs) return false;
-      }
+      if (!fresh()) return false;
       const candidate = normalize(address);
       return (
         [...configured.values()].every((entry) => !entry.addresses.includes(candidate)) &&

@@ -227,11 +227,14 @@ const fenceDependencies: Omit<ProjectFenceDependencies, 'policyCurrent' | 'deadl
         !inventoryPersistenceFailed &&
         systemInventory.ready() &&
         (await checks.directTargetAllowed(host)),
-      destinationAllowed: async (address: string) =>
-        !inventoryPersistenceFailed &&
-        systemInventory.ready() &&
-        !inventoryHistory.protectedAddress(address) &&
-        (await checks.destinationAllowed(address)),
+      destinationAllowed: async (address: string) => {
+        // Closed either way, but an outdated inventory says nothing about this address.
+        if (inventoryPersistenceFailed || !systemInventory.ready() || !protectedAddresses.fresh())
+          throw new Error('Protected address inventory is not current');
+        return (
+          !inventoryHistory.protectedAddress(address) && (await checks.destinationAllowed(address))
+        );
+      },
     };
   })(),
   // Fixed terms only: project destinations stay out of the journal, and the error can
@@ -245,7 +248,7 @@ const fenceDependencies: Omit<ProjectFenceDependencies, 'policyCurrent' | 'deadl
         : 'project destination',
       reason,
     }),
-  resolve: createEgressResolutionCache({ resolve }),
+  resolve,
   existing: async (binding) => {
     const tables = z
       .object({
@@ -275,7 +278,8 @@ const enforcement = createProjectEgressHostEnforcement({
   reportRequestFailure: (error) => console.error('Destination request was not recorded', error),
   directAuthority: () => authority !== undefined,
   inspect: inspectEgressHostDirect,
-  dependencies: fenceDependencies,
+  // Builds ask once per DNS query and need its answer; only renewals come back for it.
+  dependencies: { ...fenceDependencies, resolve: createEgressResolutionCache({ resolve }) },
 });
 
 const verifyHost = async () => {
