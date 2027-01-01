@@ -47,7 +47,7 @@ export function createProjectEgressAdmission(options: {
       if (grant.id.startsWith('system:') || grant.expiredAt !== undefined) return [];
       if (blockedHosts?.[grant.target.host]) return [];
       // Rules for local devices share this list but belong to the local network guard. The
-      // fence never admits them, and one it refuses would close the whole project.
+      // fence never admits them, so they are left out instead of reported as not open.
       if (isIP(grant.target.host) !== 0 && !isPublicEgressTarget(grant.target)) return [];
       if (grant.lifetime === undefined) return [grant];
       return grant.lifetime.sandboxGeneration === binding.generation
