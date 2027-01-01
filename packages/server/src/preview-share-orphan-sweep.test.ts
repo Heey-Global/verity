@@ -1,11 +1,8 @@
+import { sweepOrphanedPreviewShares } from './preview-share-orphan-sweep.js';
 import type { EventStore } from '@verity/store';
 import { describe, expect, it, vi } from 'vitest';
 import type { ContainerInspect, DockerClient } from './docker.js';
-import {
-  PreviewShareManager,
-  type PreviewShareManagerOptions,
-  sweepOrphanedPreviewShares,
-} from './preview-share-manager.js';
+import { PreviewShareManager, type PreviewShareManagerOptions } from './preview-share-manager.js';
 import { projectNetworkName, RUNNER_BROKER_CAPABILITIES } from './provisioner.js';
 
 const digest = `ghcr.io/heey-global/verity/preview-connector@sha256:${'a'.repeat(64)}`;

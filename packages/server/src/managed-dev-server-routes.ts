@@ -34,7 +34,7 @@ async function respond<T>(reply: FastifyReply, operation: () => Promise<T>): Pro
 /** Each server tells the app it may answer Allow once or Allow for this session. */
 const answers = <T extends object>(server: T) => ({ ...server, allowOnce: true as const });
 
-/** The Preview sheet's view of the agent-configured servers (concept 2.6). */
+/** The app's view of the agent-configured servers (concept 2.6). */
 export function registerManagedDevServerRoutes(
   app: FastifyInstance,
   deps: { manager?: ManagedDevServerManager | undefined },
@@ -222,11 +222,11 @@ export function describeForAgent(server: ManagedServerView): string {
     // host, the agent names the port on the Verity server instead.
     const url = new URL(instance.url);
     if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
-      return `${server.name}: running on port ${url.port} of your Verity server. Open it from the Preview button.`;
+      return `${server.name}: running on port ${url.port} of the Verity server. Show it to the user as a preview.`;
     return `${server.name}: running at ${url.origin}`;
   }
   if (instance.awaitingApproval)
-    return `${server.name}: running, not shared yet: tap Open on network in the Preview list`;
+    return `${server.name}: running. The user approves its command when they open its preview`;
   return `${server.name}: running${instance.detail ? `. ${instance.detail}` : ''}`;
 }
 
@@ -307,7 +307,7 @@ export function registerManagedDevServerAgentRoute(
             binding.userId,
           );
           return {
-            message: `Added ${created.name}.${created.secretBindings?.length ? ' Review and approve its command, directory and secret mappings in Preview first.' : ''} Start it with: verity-dev-server start "${created.name}"`,
+            message: `Added ${created.name}.${created.secretBindings?.length ? ' The user approves its command, directory and secret mappings when they open its preview; show it first.' : ''} Start it with: verity-dev-server start "${created.name}"`,
           };
         }
         case 'update': {
@@ -323,7 +323,7 @@ export function registerManagedDevServerAgentRoute(
             binding.userId,
           );
           return {
-            message: `Updated ${updated.name}. A running instance keeps its old configuration until restarted. Review and approve changes to the command, directory or secret mappings in Preview.`,
+            message: `Updated ${updated.name}. A running instance keeps its old configuration until restarted. The user approves changes to the command, directory or secret mappings when they next open its preview.`,
           };
         }
         case 'remove':

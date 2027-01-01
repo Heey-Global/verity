@@ -50,10 +50,14 @@ import { RequestQueue, RequestQueueError } from './request-queue.js';
 import { ReconnectWait, ReconnectTimeout, ReconnectFull } from './reconnect-wait.js';
 import { requestPathClass, requestMethod, type PreviewRequestLog } from './request-log.js';
 export type { PreviewRequestLog } from './request-log.js';
+import { cgroupThrottling } from './cgroup-throttling.js';
+export { isPagePath, PAGE_POLICY } from './page-policy.js';
+export { offlinePage, PREVIEW_LOGO_FILE, PREVIEW_PAGE_CSP, startingPage } from './preview-page.js';
 import {
   expiredPage,
   loginPage,
   reconnectingPage,
+  PREVIEW_LOGO_FILE,
   PREVIEW_PAGE_CSP,
   previewErrorPage,
 } from './preview-page.js';
@@ -61,7 +65,6 @@ import {
 const LOGIN_PATH = '/__verity/login';
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const LOGO_PATH = '/__verity/logo.png';
-const LOGO_FILE = new URL('../assets/verity-mark.png', import.meta.url);
 let logoBytes: Buffer | undefined;
 const CONNECTOR_PATH = '/__verity/connector';
 const COOKIE_NAME = '__Host-verity-preview';
@@ -79,7 +82,6 @@ const CONNECTOR_HEARTBEAT_MS = 15_000;
 const EDGE_LOOP_PROBE_MS = 500;
 const EDGE_LOOP_LAG_REPORT_MS = 1_000;
 const EDGE_LOOP_SUMMARY_MS = 10_000;
-const CGROUP_CPU_STAT = '/sys/fs/cgroup/cpu.stat';
 
 export function validWebhookPath(value: string): boolean {
   return (
@@ -327,24 +329,6 @@ export function generatePreviewSecret(bytes = 24): string {
 export function hashPreviewPin(pin: string, salt = randomBytes(16).toString('hex')): string {
   if (!/^\d{6}$/.test(pin)) throw new Error('preview PIN must contain exactly 6 digits');
   return `scrypt:${salt}:${scryptSync(pin, salt, 32).toString('hex')}`;
-}
-
-/**
- * Cumulative CFS throttling of this container (cgroup v2). A CPU limit that is
- * hit stalls the edge in slices too short for the loop probe to see one by one,
- * so the count is the only record of it from inside the process.
- */
-function cgroupThrottling(): { periods: number; usec: number } | undefined {
-  let stat: string;
-  try {
-    stat = readFileSync(CGROUP_CPU_STAT, 'utf8');
-  } catch {
-    return undefined;
-  }
-  const periods = /^nr_throttled (\d+)$/m.exec(stat)?.[1];
-  const usec = /^throttled_usec (\d+)$/m.exec(stat)?.[1];
-  if (periods === undefined || usec === undefined) return undefined;
-  return { periods: Number(periods), usec: Number(usec) };
 }
 
 export class PreviewEdge {
@@ -1084,7 +1068,7 @@ export class PreviewEdge {
           response.writeHead(405, { allow: 'GET, HEAD' }).end();
           return;
         }
-        logoBytes ??= readFileSync(LOGO_FILE);
+        logoBytes ??= readFileSync(PREVIEW_LOGO_FILE);
         response.writeHead(200, {
           'content-type': 'image/png',
           'content-length': String(logoBytes.length),
@@ -1408,6 +1392,11 @@ export class PreviewEdge {
       releaseRequest?.();
       if (streaming) this.activeStreams -= 1;
     }
+  }
+
+  /** Browsers holding a WebSocket open, such as a tab with hot reload. */
+  openSockets(): number {
+    return this.clientSockets.clients.size;
   }
 
   private expired(): boolean {

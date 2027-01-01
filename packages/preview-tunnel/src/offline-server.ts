@@ -1,19 +1,47 @@
 import { createServer } from 'node:http';
+import { offlinePage, PREVIEW_PAGE_CSP, startingPage } from './preview-page.js';
 
-/** A connector can serve this page without contacting or waking the sandbox. */
-export async function startOfflinePreviewServer(): Promise<{
+const WAKE_TIMEOUT_MS = 5_000;
+
+/** Only Verity decides whether this visit may start the preview. */
+async function requestStart(wake: { url: string; token: string }): Promise<boolean> {
+  try {
+    const response = await fetch(wake.url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${wake.token}` },
+      redirect: 'error',
+      signal: AbortSignal.timeout(WAKE_TIMEOUT_MS),
+    });
+    if (!response.ok) return false;
+    return ((await response.json()) as { starting?: unknown }).starting === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stands in for a preview that is not running. Requests arrive here only after the edge
+ * checked the PIN, so with `wake` a visit may ask Verity to start the preview; without it
+ * the connector never contacts anything.
+ */
+export async function startOfflinePreviewServer(wake?: { url: string; token: string }): Promise<{
   origin: string;
   close: () => Promise<void>;
 }> {
-  const server = createServer((_request, response) => {
-    response.writeHead(503, {
-      'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'no-store',
-      'retry-after': '5',
-    });
-    response.end(
-      '<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>Currently offline</title><h1>Currently offline</h1><p>This dev server is stopped or starting. Try again later.</p></html>',
-    );
+  const server = createServer((request, response) => {
+    void (async () => {
+      const starting = wake !== undefined && (await requestStart(wake));
+      const method = request.method ?? 'GET';
+      // A URL with a query may carry a credential and is not reloaded by itself.
+      const reload = ['GET', 'HEAD'].includes(method) && !(request.url ?? '/').includes('?');
+      response.writeHead(503, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'content-security-policy': PREVIEW_PAGE_CSP,
+        'retry-after': starting ? '2' : '5',
+      });
+      response.end(method === 'HEAD' ? undefined : starting ? startingPage(reload) : offlinePage());
+    })().catch(() => response.destroy());
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);

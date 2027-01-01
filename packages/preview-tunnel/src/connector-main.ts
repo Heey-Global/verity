@@ -6,7 +6,9 @@ const maxBodyBytes = optionalPositiveInteger('VERITY_PREVIEW_MAX_BODY_BYTES');
 const requestTimeoutMs = optionalPositiveInteger('VERITY_PREVIEW_REQUEST_TIMEOUT_MS');
 const staticRoot = process.env.VERITY_PREVIEW_STATIC_ROOT?.trim();
 const offlineServer =
-  process.env.VERITY_PREVIEW_OFFLINE === '1' ? await startOfflinePreviewServer() : undefined;
+  process.env.VERITY_PREVIEW_OFFLINE === '1'
+    ? await startOfflinePreviewServer(offlineWake())
+    : undefined;
 const staticServer = staticRoot
   ? await startStaticPreviewServer(staticRoot, required('VERITY_PREVIEW_STATIC_PATH'))
   : undefined;
@@ -42,6 +44,12 @@ await supervisePreviewConnector(connector, {
   established: () => process.stdout.write('preview connector established\n'),
   disconnected: () => process.stderr.write('preview connector disconnected; reconnecting\n'),
 });
+
+/** Where a visit to a stopped preview asks Verity to start it; absent from older Servers. */
+function offlineWake(): { url: string; token: string } | undefined {
+  const url = process.env.VERITY_PREVIEW_WAKE_URL?.trim();
+  return url ? { url, token: required('VERITY_PREVIEW_CONNECTOR_TOKEN') } : undefined;
+}
 
 function required(name: string): string {
   const value = process.env[name]?.trim();

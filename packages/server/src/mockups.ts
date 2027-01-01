@@ -156,6 +156,7 @@ export function createSessionMockups(deps: MockupDeps) {
 
   return {
     completedNote: completedMockupsNote,
+    presentedNote: presentedMockupsNote,
 
     /** Snapshot the files and open a new round. Answers the stored round. */
     async present(sessionId: string, request: PresentMockupsRequest): Promise<SessionMockups> {
@@ -336,6 +337,17 @@ function endedImplement(current: SessionMockups, revision: number): MockupAction
   if (current.revision !== revision) return { ok: false, code: 'stale' };
   if (current.state !== 'approved') return undefined;
   return current.implemented ? { ok: true, review: current } : { ok: false, code: 'ended' };
+}
+
+/** The chat renders the round from this result, so it keeps showing what was presented
+ *  after later rounds replace the session's review. */
+function presentedMockupsNote(review: SessionMockups) {
+  return {
+    presented: true,
+    mockupRevision: review.revision,
+    screens: review.screens,
+    note: 'Verity shows the mockups in the chat; the user marks each screen and explains in the chat. End your turn now and do not implement the rest of the plan until the user starts it with "Implement plan" in the review or tells you in the chat to implement.',
+  };
 }
 
 /** What the agent hears after ending the review, or after skipping a plan's mockups. */

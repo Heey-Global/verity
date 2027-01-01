@@ -2,7 +2,7 @@
 // Verity dev servers for the agent.
 //
 // Managed servers (concept 2.6): the agent sets an entry up once, Verity runs it,
-// and the operator switches it on and off in the Preview sheet. The commands talk
+// and the user opens it from its preview card (docs/PREVIEWS.md). The commands talk
 // to the Verity server over the project-bound broker with the per-container
 // capability, like `verity-memory`.
 //
@@ -21,7 +21,7 @@ const usage = `Usage:
   verity-dev-server scan
 
 The command receives its port in $PORT, or write {port} where the port goes.
-Name only the address Verity reports; the port inside the sandbox is internal.`;
+Show a running server to the user with the preview tool instead of an address.`;
 
 function fail(message, code = 1) {
   console.error(message);

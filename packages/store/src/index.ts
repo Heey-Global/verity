@@ -580,3 +580,8 @@ export {
   RUNNER_FRAME_RETENTION_MS,
   type RunnerFramePrune,
 } from './runner-frame-retention.js';
+export {
+  SessionPreviewStore,
+  type SessionPreviewKind,
+  type SessionPreviewRecord,
+} from './session-previews.js';

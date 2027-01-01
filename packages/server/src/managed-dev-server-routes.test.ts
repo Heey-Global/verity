@@ -224,10 +224,10 @@ describe('agent status line', () => {
       'Curtis Demo: running at http://verity.local:8104',
     );
     expect(describeForAgent(view({ url: 'http://localhost:8104' }))).toBe(
-      'Curtis Demo: running on port 8104 of your Verity server. Open it from the Preview button.',
+      'Curtis Demo: running on port 8104 of the Verity server. Show it to the user as a preview.',
     );
     expect(describeForAgent(view({ awaitingApproval: true }))).toBe(
-      'Curtis Demo: running, not shared yet: tap Open on network in the Preview list',
+      'Curtis Demo: running. The user approves its command when they open its preview',
     );
     expect(
       describeForAgent(view({ state: 'crashed', detail: 'The server exited with code 1' })),
@@ -382,7 +382,7 @@ it('forwards alias-only registration metadata and rejects accidental value field
     },
     binding.userId,
   );
-  expect(response.json<{ message: string }>().message).toContain('Preview first');
+  expect(response.json<{ message: string }>().message).toContain('when they open its preview');
   expect(
     (
       await post(app, {

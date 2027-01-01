@@ -1,0 +1,13 @@
+[
+  {
+    "name": "verity_preview_show",
+    "title": "Verity · Preview · Show",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": "dev-server",
+    "compatibility": {
+      "name": "verity_show_preview"
+    }
+  }
+]

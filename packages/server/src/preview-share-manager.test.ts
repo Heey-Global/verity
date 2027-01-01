@@ -104,8 +104,31 @@ async function flush(): Promise<void> {
   for (let index = 0; index < 16; index += 1) await Promise.resolve();
 }
 
+/** Lets the fixture share from a session worktree that exists on disk. */
+function serveSession(
+  manager: PreviewShareManager,
+  store: ReturnType<typeof fixture>['store'],
+  root: string,
+  worktree: string,
+): void {
+  store.getProject.mockResolvedValue({ ...project, cloneDir: 'repo' } as typeof project);
+  store.getSession.mockResolvedValue({
+    sessionId: 's1',
+    projectId: 'p1',
+    worktree,
+    model: 'test',
+    name: null,
+    lastSeenEventCount: null,
+  });
+  const options = (
+    manager as unknown as { options: { hostCloneRoot: string; dataVolumeRoot: string } }
+  ).options;
+  options.hostCloneRoot = root;
+  options.dataVolumeRoot = root;
+}
+
 describe('PreviewShareManager', () => {
-  it('allows only one active static link per session even for a different folder', async () => {
+  it('allows only one active link per shown folder of a session', async () => {
     const { manager, store, edge, record } = fixture();
     store.getSession.mockResolvedValue({
       sessionId: 's1',
@@ -119,7 +142,7 @@ describe('PreviewShareManager', () => {
       { ...record, devServerId: null, sessionId: 's1', staticPath: 'site/one', state: 'active' },
     ]);
     await expect(
-      manager.create({ sessionId: 's1', staticPath: 'site/two', pin: '123456', ttlSeconds: 3600 }),
+      manager.create({ sessionId: 's1', staticPath: 'site/one', pin: '123456', ttlSeconds: 3600 }),
     ).rejects.toThrow('target already has an active public share');
     expect(edge.create).not.toHaveBeenCalled();
   });
@@ -135,20 +158,7 @@ describe('PreviewShareManager', () => {
     await mkdir(join(worktree, '.private'));
     await symlink(join(worktree, '.private'), join(worktree, 'linked'));
     const { manager, store, docker } = fixture();
-    store.getProject.mockResolvedValue({ ...project, cloneDir: 'repo' } as typeof project);
-    store.getSession.mockResolvedValue({
-      sessionId: 's1',
-      projectId: 'p1',
-      worktree,
-      model: 'test',
-      name: null,
-      lastSeenEventCount: null,
-    });
-    const options = (
-      manager as unknown as { options: { hostCloneRoot: string; dataVolumeRoot: string } }
-    ).options;
-    options.hostCloneRoot = root;
-    options.dataVolumeRoot = root;
+    serveSession(manager, store, root, worktree);
     await expect(manager.listStaticDirectories('p1', '', 's1')).resolves.toEqual(['site']);
     await expect(manager.listStaticDirectories('p1', 'site', 's1')).resolves.toEqual(['dist']);
     await expect(manager.listStaticEntries('p1', 'site/dist', 's1')).resolves.toEqual({
@@ -179,28 +189,31 @@ describe('PreviewShareManager', () => {
       }),
     );
   });
+  it('names the one page to the connector, so an older connector refuses it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'verity-preview-page-'));
+    const worktree = join(root, 'repo', 'sessions', 's1');
+    await mkdir(join(worktree, 'out', 'folder.html'), { recursive: true });
+    await writeFile(join(worktree, 'out', 'report.html'), '<h1>report</h1>');
+    const { manager, store, docker } = fixture();
+    serveSession(manager, store, root, worktree);
+    const share = (staticPath: string) =>
+      manager.create({ sessionId: 's1', staticPath, pin: '123456', ttlSeconds: 3600 });
+    await expect(share('out/folder.html')).rejects.toThrow('not a safe directory');
+    await share('out/report.html');
+    expect(docker.createContainer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        env: expect.arrayContaining(['VERITY_PREVIEW_STATIC_PATH=public/report.html']) as string[],
+        volumeMounts: [expect.objectContaining({ subpath: 'repo/sessions/s1/out' })],
+      }),
+    );
+  });
   it('mounts the session worktree root when it is selected', async () => {
     const root = await mkdtemp(join(tmpdir(), 'verity-preview-session-root-'));
     const worktree = join(root, 'repo', 'sessions', 's1');
     await mkdir(worktree, { recursive: true });
     await writeFile(join(worktree, 'index.html'), '<h1>preview</h1>');
     const { manager, store, docker } = fixture();
-    store.getProject.mockResolvedValue({ ...project, cloneDir: 'repo' } as typeof project);
-    store.getSession.mockResolvedValue({
-      sessionId: 's1',
-      projectId: 'p1',
-      worktree,
-      model: 'test',
-      name: null,
-      lastSeenEventCount: null,
-    });
-    const options = (
-      manager as unknown as {
-        options: { hostCloneRoot: string; dataVolumeRoot: string };
-      }
-    ).options;
-    options.hostCloneRoot = root;
-    options.dataVolumeRoot = root;
+    serveSession(manager, store, root, worktree);
     await manager.create({ sessionId: 's1', staticPath: '.', pin: '123456', ttlSeconds: 3600 });
     expect(store.createPublicPreviewShare).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 's1', staticPath: '.' }),
@@ -1699,20 +1712,7 @@ describe('PreviewShareManager', () => {
     const worktree = join(root, 'repo', 'sessions', 's1');
     await mkdir(join(worktree, 'dist'), { recursive: true });
     const { manager, store, docker, edge, inspect, record } = fixture();
-    store.getProject.mockResolvedValue({ ...project, cloneDir: 'repo' } as typeof project);
-    store.getSession.mockResolvedValue({
-      sessionId: 's1',
-      projectId: 'p1',
-      worktree,
-      model: 'test',
-      name: null,
-      lastSeenEventCount: null,
-    });
-    const options = (
-      manager as unknown as { options: { hostCloneRoot: string; dataVolumeRoot: string } }
-    ).options;
-    options.hostCloneRoot = root;
-    options.dataVolumeRoot = root;
+    serveSession(manager, store, root, worktree);
     const active = {
       ...record,
       state: 'active' as const,

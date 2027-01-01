@@ -308,15 +308,15 @@ export const APP_HELP_TOPICS: readonly AppHelpTopic[] = [
   {
     id: 'preview-and-sharing',
     emptyState:
-      'Ask the agent to start your app as a Verity server. It will appear here, where you can switch it on and off. Local gives access on your trusted network without a PIN; Shared online creates a public link protected by a PIN and an expiry.',
+      'Ask the agent to show you what it built. It appears as a card in the chat and here; tap it to open it.',
     hint: {
-      text: 'Shared online creates a public preview link through Uplink. Anyone with the link and PIN can access it until it expires or you stop sharing; Local access is a separate switch.',
-      question: 'How does Shared online preview sharing work?',
+      text: 'The link works over the internet, through Uplink. Anyone with the link and PIN can open the preview until it expires or you stop sharing.',
+      question: 'How does sharing a preview over the internet work?',
     },
     title: 'Preview and sharing',
-    summary: 'Open a web app an agent is running, locally or online.',
+    summary: 'Open what an agent built, and share it with a link.',
     details:
-      "When an agent starts a development server, it appears in the session's Preview sheet. Local opens it from your own network without a login. Shared online publishes it through Uplink at a public address protected by a PIN, so treat it as visible to anyone you give the address and PIN to.",
+      "When an agent builds a page, website, app or API, it shows it as a card in the chat; the session's Preview button finds it again. Tap it to open it. An app starts when you open it, which the first time asks you to allow its command, and pauses after 30 minutes without use. While it runs, devices on your local network can open it without a PIN. Share creates a link that works over the internet with a PIN until it expires; treat it as visible to anyone you give both to.",
     appLink: 'verity://session/preview',
     docsPath: 'docs/getting-started.md',
     keywords: ['preview', 'share', 'dev server', 'web app', 'localhost', 'public', 'link', 'url'],

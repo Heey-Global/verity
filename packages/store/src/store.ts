@@ -146,6 +146,7 @@ import { SessionProcessReportStore } from './session-process-reports.js';
 import { RepairSupervisionStore } from './repair-supervision.js';
 import { ProjectEgressStore } from './project-egress.js';
 import { VulnerabilityScanStore } from './vulnerability-scan.js';
+import { SessionPreviewStore } from './session-previews.js';
 import { SessionPeopleStore } from './session-people.js';
 import { ChangeSubmissionStore } from './change-submissions.js';
 import { GitHubRepositoryIdentityStore } from './github-repository-identity.js';
@@ -377,6 +378,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     );
     this.liveMeetings = new LiveMeetingStore(rootDb, cipher);
     this.managedDevServers = new ManagedDevServerStore(rootDb);
+    this.sessionPreviews = new SessionPreviewStore(rootDb);
     this.vulnerabilityScans = new VulnerabilityScanStore(rootDb);
     this.tasks = new TaskStore(rootDb, cipher);
     this.repairs = new RepairSupervisionStore(rootDb);
@@ -447,6 +449,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   readonly sandboxRepairIntents: SandboxRepairIntentStore;
   readonly scheduling: SchedulingStore;
   readonly managedDevServers: ManagedDevServerStore;
+  readonly sessionPreviews: SessionPreviewStore;
   readonly vulnerabilityScans: VulnerabilityScanStore;
   /** Who started each session, for addressing its requests. */
   readonly sessionPeople: SessionPeopleStore;

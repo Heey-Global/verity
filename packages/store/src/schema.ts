@@ -15,6 +15,7 @@ import type { ProjectQADatabase } from './schema-project-qa.js';
 import type { ManagedDevServersTable } from './schema-managed-dev-servers.js';
 export type { ManagedDevServersTable } from './schema-managed-dev-servers.js';
 import type { WikiDatabase } from './schema-wiki.js';
+import type { SessionPreviewsDatabase } from './schema-session-previews.js';
 import type { ServerMonitoringDatabase } from './schema-server-monitoring.js';
 import type { PersonalOverviewDatabase } from './schema-personal-overview.js';
 import type { SafeSecretsDatabase } from './schema-safe-secrets.js';
@@ -1244,20 +1245,6 @@ export interface PublicPreviewPinLocksTable {
 }
 
 /** Durable local share intent; connector credentials are encrypted by EventStore. */
-export interface LocalPreviewSharesTable {
-  id: string;
-  project_id: string;
-  session_id: string;
-  managed_instance_id: string | null;
-  network_port: number;
-  url: string;
-  target_port: number | null;
-  static_path: string | null;
-  connector_secret: string;
-  state: 'active' | 'revoking';
-  expires_at: ColumnType<Date, string, never>;
-}
-
 /** One temporary public link to a generation-bound project dev server. Secret
  * material is encrypted by EventStore before it reaches the three *_secret
  * columns. */
@@ -1599,6 +1586,7 @@ export interface Database
     BrokeredApprovalDatabase,
     ProjectInquiryDatabase,
     WikiDatabase,
+    SessionPreviewsDatabase,
     ServerMonitoringDatabase,
     PersonalOverviewDatabase,
     SafeSecretsDatabase,
@@ -1722,7 +1710,6 @@ export interface Database
   dev_servers: DevServersTable;
   dev_server_detection_state: DevServerDetectionStateTable;
   public_preview_shares: PublicPreviewSharesTable;
-  local_preview_shares: LocalPreviewSharesTable;
   public_preview_pin_locks: PublicPreviewPinLocksTable;
   uplink_pending_share_removals: UplinkPendingShareRemovalsTable;
   claude_egress_ca: ClaudeEgressCaTable;

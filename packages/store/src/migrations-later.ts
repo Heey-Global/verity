@@ -1078,3 +1078,37 @@ migrations['0287_checkout_cleanup'] = {
     await sql`drop table checkout_cleanup`.execute(db);
   },
 };
+
+// What agents show the user in a session (docs/PREVIEWS.md). A preview names a file, a
+// folder or a managed server; removing the server removes its preview with it.
+migrations['0288_session_previews'] = {
+  async up(db: Kysely<unknown>) {
+    await sql`create table session_previews (
+ id text primary key,
+ session_id text not null references sessions(session_id) on delete cascade,
+ name text not null,
+ kind text not null check (kind in ('page','folder','website','api','helper')),
+ path text,
+ server_id text references managed_dev_servers(id) on delete cascade,
+ start_page text not null default '/',
+ created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
+ unique (session_id, name),
+ check ((path is null) <> (server_id is null))
+ )`.execute(db);
+    await sql`create table preview_usage (
+ target text primary key,
+ session_id text not null references sessions(session_id) on delete cascade,
+ last_used_at timestamptz not null
+ )`.execute(db);
+    await sql`create table preview_reminders (
+ session_id text not null references sessions(session_id) on delete cascade,
+ server_key text not null, reminded_at timestamptz not null default now(),
+ primary key (session_id, server_key)
+ )`.execute(db);
+  },
+  async down(db: Kysely<unknown>) {
+    await sql`drop table preview_reminders`.execute(db);
+    await sql`drop table preview_usage`.execute(db);
+    await sql`drop table session_previews`.execute(db);
+  },
+};
