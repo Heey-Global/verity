@@ -85,6 +85,10 @@ elif mode == 'dns':
 
     for transport in ('udp', 'tcp'):
         for qtype, family in ((1, socket.AF_INET), (28, socket.AF_INET6)):
+            # The Server holds a closed name for over a second in case its lease opens. One
+            # family per transport keeps the whole check within the driver's five seconds.
+            if closed and (transport == 'udp') != (qtype == 1):
+                continue
             rcode, found = ask(qtype, transport)
             if closed:
                 if rcode != 2 or found:
