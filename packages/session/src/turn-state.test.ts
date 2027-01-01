@@ -182,6 +182,17 @@ describe('an agent with its own system prompt', () => {
     expect(runs[2]?.prompt).toContain('- Menu: discarded');
   });
 
+  it.each(['/review the login', '/tmp is full, clean it up'])(
+    'delivers the state with %j, which starts work',
+    async (message) => {
+      const { runs, create } = setup(kind);
+      await ctx.store.setSessionPlanning('s', 'active');
+      await create().sendTurn('s', message);
+      expect(runs[0]?.prompt?.startsWith(message)).toBe(true);
+      expect(runs[0]?.prompt).toContain(PLANNING_ACTIVE_SYSTEM_PROMPT);
+    },
+  );
+
   it('does not take a command for the delivery of state a failed turn lost', async () => {
     const { runs, turn, create } = setup(kind);
     const conductor = create();

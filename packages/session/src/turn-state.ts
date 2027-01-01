@@ -72,8 +72,9 @@ type StatefulRunOptions = Pick<
   'prompt' | 'appendSystemPrompt' | 'resumeSessionId' | 'toolless' | 'gatewayToolsOnly'
 >;
 
-/** An agent command (`/compact`) is only recognised while it is the whole message. */
-const SLASH_COMMAND = /^\s*\/[\w:-]+(?:\s|$)/u;
+/** Built-in commands that start no work and would read added text as their argument.
+ *  Anything else with a leading slash (`/review`, a path) runs a turn and needs the state. */
+const HOUSEKEEPING_COMMAND = /^\s*\/(?:compact|clear|context|cost|usage)(?:\s|$)/u;
 
 /** Replaces values, never rules: the planning workflow and the workspace rules stand in
  *  the system directives, and a topic that is merely "not listed" must not revoke them. */
@@ -123,7 +124,7 @@ export class TurnStateDelivery {
         .filter(([, text]) => text !== ''),
     );
     const sessionId = session?.sessionId;
-    if (ownChannel && SLASH_COMMAND.test(runOpts.prompt ?? '')) {
+    if (ownChannel && HOUSEKEEPING_COMMAND.test(runOpts.prompt ?? '')) {
       // The command carries no state, so its success must not confirm an entry this
       // conversation never received.
       if (sessionId !== undefined && !this.holds(sessionId, runOpts.resumeSessionId))
@@ -169,7 +170,8 @@ export class TurnStateDelivery {
 
   /**
    * The names of the project's brokered secrets, or `undefined` when the session has
-   * no project, the deployment wires no resolver, or the lookup fails.
+   * no project or the deployment wires no resolver. A failed lookup is `'unavailable'`,
+   * so that it does not read as the secrets being gone.
    *
    * Gated on whether the backend can reach the tools at all, NOT on which of the two
    * channels carries them. The names answer "which `secretAlias` may I pass", and every
