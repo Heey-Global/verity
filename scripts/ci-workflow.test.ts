@@ -1014,14 +1014,14 @@ describe('native iOS compile gate', () => {
     expect(smokes).toHaveLength(4);
     const cases = smokes.map((step) => {
       expect(step.run?.trim().split('\n')).toHaveLength(1);
-      expect(step['timeout-minutes']).toBeGreaterThan(0);
-      expect(step['timeout-minutes']).toBeLessThanOrEqual(10);
       expect(step.if).toBe(
         "needs.changes.outputs.compile == 'true' || needs.changes.outputs.tunnel == 'true'",
       );
       expect(steps.indexOf(step)).toBeGreaterThan(prebuild);
       const command = step.run?.match(/run-apple\.sh (macos|ios) (h1|h2)$/u);
       expect(command).not.toBeNull();
+      // After a cold boot, ten minutes end before the smoke's watchdogs can report a hang.
+      expect(step['timeout-minutes']).toBe(command?.[1] === 'ios' ? 20 : 10);
       return command?.slice(1).join(' ');
     });
     expect(cases.sort()).toEqual(['ios h1', 'ios h2', 'macos h1', 'macos h2']);

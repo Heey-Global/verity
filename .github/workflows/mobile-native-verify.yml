@@ -398,12 +398,14 @@ jobs:
 
       - name: Verify native Remote Control tunnel on iOS (HTTP/1.1)
         if: needs.changes.outputs.compile == 'true' || needs.changes.outputs.tunnel == 'true'
-        timeout-minutes: 10
+        # Simulator boot and build take up to eight minutes. Leave room for the
+        # smoke's own watchdogs (150 s and 180 s) to report why it hung.
+        timeout-minutes: 20
         run: bash scripts/remote-control-tunnel/run-apple.sh ios h1
 
       - name: Verify native Remote Control tunnel on iOS (HTTP/2)
         if: needs.changes.outputs.compile == 'true' || needs.changes.outputs.tunnel == 'true'
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: bash scripts/remote-control-tunnel/run-apple.sh ios h2
 
       - name: Probe Staging Remote Control through the native tunnels
