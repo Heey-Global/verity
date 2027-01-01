@@ -180,6 +180,8 @@ it('resolves historical and module PRs, and merges an equal-number PR only in th
     );
     const guardBase = vi.fn(async () => 'main');
     backend.defaultBranch = guardBase;
+    // Detached at another commit than the pull request's: nothing ties the two.
+    branches.headRevision = async () => 'b'.repeat(40);
     const numberOnly = await merge();
     expect(numberOnly.statusCode).toBe(503);
     expect(numberOnly.json()).toMatchObject({ code: 'merge_status_unavailable' });
@@ -194,6 +196,7 @@ it('resolves historical and module PRs, and merges an equal-number PR only in th
       fresh: true,
     });
     merged = false;
+    branches.headRevision = async () => sha;
     backend.defaultBranch = async () => {
       throw new Error('Metadata unavailable');
     };
@@ -532,6 +535,79 @@ it('drops an unread pull request once its branch names a newer open one', async 
     [3, 'feat/a', 'success'],
     [2, 'feat/b', 'unknown'],
   ]);
+});
+
+// The session's own status names the next pull request of a branch whose list read
+// does not: shown as "Status unavailable", it had no Merge although GitHub allowed it.
+it.each([
+  ['its branch still answers with the merged one before', ['feat/a'], 'b', 'feat/a', true],
+  ['the worktree is detached at its commit', [], 'b', 'feat/a', true],
+  ['the worktree is detached at another commit', [], 'c', 'feat/a', false],
+  ['the worktree previews a branch the session never used', [], 'b', 'feat/own', false],
+])('reads an open pull request when %s', async (_, heads, revision, recorded, readable) => {
+  const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
+  const pull = (number: number, phase: 'open' | 'merged', sha: string): PullRequestStatus => ({
+    number,
+    title: 'Update',
+    url: `https://github.com/team/site/pull/${String(number)}`,
+    phase,
+    headSha: sha,
+    pipeline: 'success',
+    mergeable: phase === 'open' ? true : null,
+    checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+  });
+  const merged = pull(1, 'merged', 'a');
+  const open = { ...pull(2, 'open', 'b'), headRef: 'feat/a' };
+  const resolve = createSessionRepositoryPullRequests(
+    {
+      eventStore: {
+        sessionPullRequests: {
+          listOpenObservations: async () => [],
+          recordOpenObservations: async () => {},
+        },
+        getProject: async () => project,
+        getSessionPrVisibility: async () => undefined,
+        listProjectRepositories: async () => [
+          {
+            ...project,
+            id: 'default:p',
+            projectId: 'p',
+            name: 'site',
+            isDefault: true,
+            removedAt: null,
+          },
+        ],
+        listSessionRepositoryWorkspaces: async () => [
+          { repositoryId: 'default:p', pullRequests: [{ number: 1, head: recorded }] },
+        ],
+      } as unknown as EventStore,
+      projectPullRequests: {
+        list: vi.fn(),
+        merge: vi.fn(),
+        defaultBranch: async () => 'main',
+        status: async (_project, _head, number) => (number === 2 ? open : merged),
+      },
+    },
+    async () =>
+      ({
+        sessionBranches: async () => heads,
+        current: async () => 'feat/a',
+        headRevision: async () => revision,
+      }) as unknown as GitBranchService,
+  );
+  const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
+  const shown = sessionPullRequestBarStatuses((await resolve(session, open))!);
+  expect(shown.find((row) => row.number === 2)).toMatchObject({
+    headRef: 'feat/a',
+    ...(readable
+      ? { pipeline: 'success', mergeable: true }
+      : { pipeline: 'unknown', mergeable: null }),
+  });
+  // Merge resolves the pull request by number; it must find what the bar offers.
+  const target = await resolve(session, undefined, undefined, 'default:p', 2);
+  expect(target?.find((row) => row.status.number === 2)?.head).toBe(
+    readable ? 'feat/a' : undefined,
+  );
 });
 
 // A pull request found on a branch is not recorded by number. Once it leaves
