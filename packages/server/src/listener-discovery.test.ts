@@ -20,6 +20,122 @@ vi.mock('node:child_process', async (importOriginal) => ({
 }));
 
 describe('independent listener discovery', () => {
+  it.each([1, 10, 100])('reads one project snapshot for %i sessions', async (count) => {
+    const project = {
+      id: 'p',
+      owner: 'org',
+      repo: 'repo',
+      containerName: 'sandbox',
+      state: 'active',
+    } as ProjectRecord;
+    const sessions = Array.from({ length: count }, (_, i) => ({
+      sessionId: String(i),
+      projectId: 'p',
+      worktree: '/data/org-repo/' + i,
+    }));
+    const all = [
+      ...sessions,
+      ...sessions.map((s) => ({ ...s, projectId: 'q', sessionId: 'q' + s.sessionId })),
+    ];
+    const store = {
+      getProject: async () => project,
+      listSessions: vi.fn(async () => all),
+      listProjectSessionWorktrees: vi.fn(async (id: string) =>
+        all.filter((s) => s.projectId === id),
+      ),
+      getLatestDevServersEvent: vi.fn(async () => undefined),
+    };
+    const discovery = new ListenerDiscovery({
+      eventStore: store as unknown as EventStore,
+      bus: new InMemoryEventBus(),
+      hostCloneRoot: '/data',
+      scan: async () => [],
+    });
+    try {
+      for (let pass = 1; pass <= 2; pass++) {
+        await discovery.refreshProject(project);
+        expect(store.listSessions).not.toHaveBeenCalled();
+        expect(store.listProjectSessionWorktrees).toHaveBeenCalledTimes(pass);
+        expect(store.listProjectSessionWorktrees).toHaveBeenLastCalledWith(project.id);
+        expect(store.getLatestDevServersEvent).toHaveBeenCalledTimes(count);
+      }
+    } finally {
+      discovery.close();
+    }
+  });
+  it('uses the longest worktree unless tagged and clears a lost worktree on the next refresh', async () => {
+    const project = {
+      id: 'p',
+      owner: 'org',
+      repo: 'repo',
+      containerName: 'sandbox',
+      state: 'active',
+    } as ProjectRecord;
+    const parent = { sessionId: 'a', worktree: '/data/org-repo/a' };
+    const child = { sessionId: 'b', worktree: '/data/org-repo/a/b' };
+    const listener = {
+      pid: 1,
+      port: 5173,
+      cwd: '/work/a/b/src',
+      command: 'vite',
+      webProtocol: 'http',
+      bind: 'any',
+    } as const;
+    const appendEvent = vi.fn(async () => ({ seq: 1, ts: 1 }));
+    const store = {
+      getProject: async () => project,
+      getSession: async () => ({ ...parent, projectId: 'p' }),
+      listProjectSessionWorktrees: vi.fn(async () => [parent, child]),
+      getLatestDevServersEvent: async () => undefined,
+      appendEvent,
+    };
+    const discovery = new ListenerDiscovery({
+      eventStore: store as unknown as EventStore,
+      bus: new InMemoryEventBus(),
+      hostCloneRoot: '/data',
+      scan: async () => [
+        listener,
+        { ...listener, port: 5174, cwd: '/tmp' },
+        { ...listener, port: 5175, sessionId: 'a' },
+      ],
+    });
+    try {
+      await discovery.refreshProject(project);
+      expect(appendEvent.mock.calls).toMatchObject([
+        [
+          'a',
+          {
+            devServers: [
+              { port: 5174, scope: 'project' },
+              { port: 5175, sessionId: 'a' },
+            ],
+          },
+        ],
+        [
+          'b',
+          {
+            devServers: [
+              { port: 5173, sessionId: 'b' },
+              { port: 5174, scope: 'project' },
+            ],
+          },
+        ],
+      ]);
+      await expect(discovery.listSessionDevServers('a')).resolves.toMatchObject([
+        { port: 5174 },
+        { port: 5175 },
+      ]);
+      expect(store.listProjectSessionWorktrees).toHaveBeenCalledTimes(2);
+      child.worktree = '';
+      await discovery.refreshProject(project);
+      expect(appendEvent.mock.calls.slice(2)).toMatchObject([
+        ['a', { devServers: [{ port: 5173, sessionId: 'a' }, { port: 5174 }, { port: 5175 }] }],
+        ['b', { devServers: [] }],
+      ]);
+    } finally {
+      discovery.close();
+    }
+  });
   it('reuses watched snapshots across polls and tool results, but refreshes on changes, actions and maximum age', async () => {
     const project = {
       id: 'p',
@@ -31,7 +147,7 @@ describe('independent listener discovery', () => {
     const store = {
       getProject: vi.fn(async () => project),
       getSession: vi.fn(async () => ({ projectId: project.id })),
-      listSessions: vi.fn(async () => []),
+      listProjectSessionWorktrees: vi.fn(async () => []),
     } as unknown as EventStore;
     const bus = new InMemoryEventBus();
     const scan = vi.fn(async () => [] as ListeningProcess[]);
@@ -89,7 +205,7 @@ describe('independent listener discovery', () => {
     } as ProjectRecord;
     const store = {
       getProject: vi.fn(async () => project),
-      listSessions: vi.fn(async () => []),
+      listProjectSessionWorktrees: vi.fn(async () => []),
     } as unknown as EventStore;
     const scan = vi.fn(async () => [] as ListeningProcess[]);
     const discovery = new ListenerDiscovery({
@@ -133,7 +249,7 @@ describe('independent listener discovery', () => {
     } as ProjectRecord;
     const store = {
       getProject: vi.fn(async () => project),
-      listSessions: vi.fn(async () => []),
+      listProjectSessionWorktrees: vi.fn(async () => []),
     } as unknown as EventStore;
     let release!: (processes: ListeningProcess[]) => void;
     const scan = vi
@@ -189,7 +305,7 @@ describe('independent listener discovery', () => {
     const store = {
       getSession: vi.fn(async () => session),
       getProject: vi.fn(async () => project),
-      listSessions: vi.fn(async () => [session]),
+      listProjectSessionWorktrees: vi.fn(async () => [session]),
       getLatestDevServersEvent: vi.fn(async () => undefined),
       appendEvent: vi.fn(async () => ({ seq: 1, ts: 0 })),
     } as unknown as EventStore;
@@ -264,7 +380,7 @@ describe('independent listener discovery', () => {
     const store = {
       getSession: vi.fn(async () => session),
       getProject: vi.fn(async () => project),
-      listSessions: vi.fn(async () => [session]),
+      listProjectSessionWorktrees: vi.fn(async () => [session]),
       getLatestDevServersEvent: vi.fn(async () => undefined),
       appendEvent: vi.fn(async () => ({ seq: 1, ts: 0 })),
     } as unknown as EventStore;
@@ -330,7 +446,7 @@ describe('independent listener discovery', () => {
     const store = {
       getSession: vi.fn(async () => session),
       getProject: vi.fn(async () => ({ ...project })),
-      listSessions: vi.fn(async () => [session]),
+      listProjectSessionWorktrees: vi.fn(async () => [session]),
       listProjects: vi.fn(async () => [{ ...project }]),
       getLatestDevServersEvent: vi.fn(async () => undefined),
       appendEvent: vi.fn(async () => ({ seq: 1, ts: 0 })),
@@ -405,7 +521,7 @@ describe('independent listener discovery', () => {
     const store = {
       getSession: vi.fn(async (id: string) => sessions.find((s) => s.sessionId === id)),
       getProject: vi.fn(async () => project),
-      listSessions: vi.fn(async () => sessions),
+      listProjectSessionWorktrees: vi.fn(async () => sessions),
     } as unknown as EventStore;
     const discovery = new ListenerDiscovery({
       eventStore: store,
@@ -466,7 +582,7 @@ describe('independent listener discovery', () => {
     });
     const store = {
       getProject: vi.fn(async () => project),
-      listSessions: vi.fn(async () => sessions),
+      listProjectSessionWorktrees: vi.fn(async () => sessions),
       listProjects: vi.fn(async () => [project]),
       getLatestDevServersEvent: vi.fn(async () => persisted),
       appendEvent,
@@ -527,7 +643,7 @@ describe('independent listener discovery', () => {
       .mockResolvedValue({ seq: 1, ts: Date.now() });
     const store = {
       getProject: vi.fn(async () => project),
-      listSessions: vi.fn(async () => [
+      listProjectSessionWorktrees: vi.fn(async () => [
         { sessionId: 'a', projectId: 'p', worktree: '/data/org-repo/a' },
       ]),
       listProjects: vi.fn(async () => [project]),
@@ -574,7 +690,7 @@ describe('independent listener discovery', () => {
     const store = {
       getSession: vi.fn(async () => sessions[0]),
       getProject: vi.fn(async () => project),
-      listSessions: vi.fn(async () => sessions),
+      listProjectSessionWorktrees: vi.fn(async () => sessions),
       listProjects: vi.fn(async () => [project]),
       appendEvent,
       getLatestDevServersEvent: vi.fn(async () => undefined),
@@ -644,7 +760,7 @@ it('uses strict fresh evidence for shares while retaining cached discovery for t
   const store = {
     getProject: async () => project,
     getSession: async () => session,
-    listSessions: async () => [session],
+    listProjectSessionWorktrees: async () => [session],
   } as unknown as EventStore;
   const listener = {
     port: 3000,
@@ -714,7 +830,9 @@ it('rechecks HTTP readiness on an unchanged socket and forgets offers after watc
   const store = {
     getProject: async () => project,
     getSession: async () => ({ projectId: 'p' }),
-    listSessions: async () => [{ sessionId: 'a', projectId: 'p', worktree: '/data/org-repo/a' }],
+    listProjectSessionWorktrees: async () => [
+      { sessionId: 'a', projectId: 'p', worktree: '/data/org-repo/a' },
+    ],
     listProjects: async () => [project],
     getLatestDevServersEvent: async () => undefined,
     appendEvent: vi.fn(async () => ({ seq: 1, ts: Date.now() })),

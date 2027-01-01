@@ -67,6 +67,18 @@ export class SessionLifecycleStore {
     return row && sessionFromRow(row);
   }
 
+  listProjectSessionWorktrees(
+    projectId: string,
+  ): Promise<Pick<SessionRecord, 'sessionId' | 'worktree'>[]> {
+    return this.db
+      .selectFrom('sessions')
+      .select(['session_id as sessionId', 'worktree'])
+      .where('project_id', '=', projectId)
+      .orderBy('created_at', 'asc')
+      .orderBy('session_id', 'asc')
+      .execute();
+  }
+
   async listSessions(): Promise<SessionRecord[]> {
     const rows = await this.db
       .selectFrom('sessions')
