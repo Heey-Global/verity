@@ -2,10 +2,12 @@ import { expect, it, vi } from 'vitest';
 import { Resolver } from 'node:dns/promises';
 import { createSocket } from 'node:dgram';
 import {
+  createEgressResolutionCache,
   createProjectEgressResolver,
   createProjectEgressResolvers,
   EGRESS_DNS_MIXED,
   EGRESS_DNS_NOT_PUBLIC,
+  EGRESS_DNS_PENDING,
 } from './project-egress-resolver.js';
 
 function fixture() {
@@ -225,4 +227,39 @@ it('refreshes protected DNS addresses without host inventory commands while admi
     publicAddresses: ['2606:4700:4700::1111'],
   });
   expect(destinationAllowed).toHaveBeenCalledTimes(2);
+});
+
+it('separates admission from DNS timing without keeping an address a complete answer ended', async () => {
+  let time = 0;
+  const answer = (ttlMs: number) => ({ addresses: ['8.8.8.8'], expiresAt: time + ttlMs });
+  const resolve = vi.fn(async () => answer(1_000));
+  const cached = createEgressResolutionCache({ resolve, now: () => time, monotonic: () => time });
+  expect((await cached('a.example')).expiresAt).toBe(90_000);
+  time = 29_000;
+  await cached('a.example');
+  expect(resolve).toHaveBeenCalledOnce();
+  // A transient failure keeps the known address, and is not repeated on every renewal.
+  resolve.mockRejectedValue(new Error('queryA ETIMEOUT'));
+  time = 31_000;
+  await cached('a.example');
+  await cached('a.example');
+  expect(resolve).toHaveBeenCalledTimes(2);
+  time = 89_000;
+  await expect(cached('a.example')).rejects.toThrow('ETIMEOUT');
+  // A complete private answer ends the earlier one at once: DNS rebinding.
+  resolve.mockResolvedValueOnce(answer(1_000));
+  time = 95_000;
+  await cached('a.example');
+  resolve.mockRejectedValue(Object.assign(new Error('private'), { code: EGRESS_DNS_NOT_PUBLIC }));
+  time = 126_000;
+  await cached('a.example');
+  await expect(cached('a.example')).rejects.toThrow('private');
+});
+
+it('waits only briefly for a first answer', async () => {
+  const cached = createEgressResolutionCache({
+    resolve: () => new Promise(() => undefined),
+    waitMs: 5,
+  });
+  await expect(cached('slow.example')).rejects.toMatchObject({ code: EGRESS_DNS_PENDING });
 });

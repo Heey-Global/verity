@@ -16,7 +16,7 @@ import { createPostgresDb, ProjectEgressStore } from '@verity/store';
 import {
   readEgressHostConfiguration,
   egressHostAuthority,
-  egressHostDestinationAllowed,
+  createEgressHostDestinationCheck,
   egressHostDirectChecks,
   unavailableEgressAuthority,
   verifyEgressHostAuthorityReady,
@@ -24,7 +24,10 @@ import {
 import { createProjectEgressHostEnforcement } from './project-egress-host-enforcement.js';
 import { hostProjectDeadlineEnforcer } from './project-egress-deadline.js';
 import { inspectProjectFenceAttachment } from './project-egress-attachment.js';
-import { createProjectEgressResolvers } from './project-egress-resolver.js';
+import {
+  createEgressResolutionCache,
+  createProjectEgressResolvers,
+} from './project-egress-resolver.js';
 import {
   createProtectedAddressInventory,
   SYSTEM_DIRECT_TARGETS,
@@ -114,6 +117,8 @@ const policyStore: Pick<ProjectEgressStore, 'readForAdmission'> = {
     );
   },
 };
+// One reading of host and Docker networks serves every address of a refresh.
+const hostDestinationAllowed = createEgressHostDestinationCheck();
 const { resolve, resolveProtected } =
   authority === undefined
     ? {
@@ -122,7 +127,7 @@ const { resolve, resolveProtected } =
       }
     : createProjectEgressResolvers({
         servers: authority.dnsServers,
-        destinationAllowed: egressHostDestinationAllowed,
+        destinationAllowed: hostDestinationAllowed,
       });
 const inventoryHistory = await openProjectEgressInventoryHistory('/var/lib/verity-egress');
 let inventoryPersistenceFailed = false;
@@ -212,9 +217,11 @@ const fenceDependencies: Omit<ProjectFenceDependencies, 'policyCurrent' | 'deadl
     refreshStep('docker-attachment-inspection', () => inspectProjectFenceAttachment(binding)),
   apply: (rules) => refreshStep('netfilter-apply', () => applyProjectFenceRules(rules)),
   ...(() => {
-    const checks = egressHostDirectChecks(authority, {
-      allows: (address) => protectedAddresses.allows(address),
-    });
+    const checks = egressHostDirectChecks(
+      authority,
+      { allows: (address) => protectedAddresses.allows(address) },
+      hostDestinationAllowed,
+    );
     return {
       directTargetAllowed: async (host: string) =>
         !inventoryPersistenceFailed &&
@@ -227,9 +234,18 @@ const fenceDependencies: Omit<ProjectFenceDependencies, 'policyCurrent' | 'deadl
         (await checks.destinationAllowed(address)),
     };
   })(),
-  reportSystemFailure: (target, error) =>
-    console.error(`System destination ${target.host} was not admitted`, error),
-  resolve,
+  // Fixed terms only: project destinations stay out of the journal, and the error can
+  // quote resolver or Docker output. The app names the destination and this reason.
+  reportExclusion: (target, reason) =>
+    console.warn('verity: granted destination is not open', {
+      destination: SYSTEM_DIRECT_TARGETS.some(
+        (system) => system.host === target.host && system.port === target.port,
+      )
+        ? target.host
+        : 'project destination',
+      reason,
+    }),
+  resolve: createEgressResolutionCache({ resolve }),
   existing: async (binding) => {
     const tables = z
       .object({

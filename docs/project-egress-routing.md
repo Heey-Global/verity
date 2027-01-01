@@ -101,6 +101,15 @@ controller lease remains an independent requirement. This primitive does not
 connect DNS or destination admission to the host control service, enable sandbox
 DNS, or activate production enforcement.
 
+Admission renews a one-second lease about four times a second and must not depend
+on the timing of one DNS reply. The host service therefore reads names through
+`createEgressResolutionCache`. An answer stays usable for its TTL, but at least
+30 seconds, and for 60 more seconds while only transient failures follow it. A
+complete answer that is empty, private or mixed ends the earlier answer at once.
+Cached addresses are checked against host, project and protected addresses on
+every renewal. A first answer is awaited for 100 ms; after that the destination
+opens with a later renewal.
+
 ### Experimental policy admission composition
 
 `createProjectEgressAdmission` binds one trusted registrar identity to a fence.

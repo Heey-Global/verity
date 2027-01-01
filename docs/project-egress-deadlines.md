@@ -209,8 +209,11 @@ Docker network subnets, including publicly addressed project networks.
 
 After a connected acknowledgement with direct authority, the Server lifecycle
 refreshes sequentially, waiting 250 ms after each completed refresh; the kernel
-lease still lasts at most 1000 ms from its original clock capture. Refresh errors
-stop renewal and attempt direct revocation. Prepare, retirement and Server close
+lease still lasts at most 1000 ms from its original clock capture. A refused
+refresh, for example because a rule changed while it ran, leaves direct access
+closed; the Server then asks again after 250 ms, 1, 5 and 15 seconds, and each
+attempt reads the current rules. Errors with an unknown outcome stop renewal and
+attempt direct revocation. Prepare, retirement and Server close
 cancel renewal; the host does not renew on behalf of a lost Server. Renewal does
 not revive expired connection epochs or extend temporary grant budgets. Unchanged
 policy and resolved tuples retain their conntrack label only when a host-only

@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ProjectEgressError, type ProjectEgressStore } from '@verity/store';
+import { ProjectEgressError, type EgressGrant, type ProjectEgressStore } from '@verity/store';
+import type { ProjectDestinationState } from './project-egress-lifecycle.js';
 import { isPublicEgressTarget } from './project-egress-policy.js';
 import { mandatoryEgressRoute } from './project-egress-classification.js';
 import type { ProjectEgressResume } from './project-egress-resume.js';
@@ -40,6 +41,42 @@ class BrokerRequiredError extends Error {
     super('broker required');
   }
 }
+/** Renewals apply a new rule within moments; only a longer wait is worth showing. */
+const SETTLING_MS = 10_000;
+const SHOWN_STATES = 200;
+/** Marks live internet rules the running sandbox does not have, so a saved rule is never
+ * shown as working while connections fail. Unknown stays unmarked. */
+async function markInactive(
+  grants: readonly EgressGrant[],
+  states: (targets: EgressGrant['target'][]) => Promise<ProjectDestinationState[] | undefined>,
+): Promise<(EgressGrant & { inactive?: Exclude<ProjectDestinationState, 'active'> })[]> {
+  const now = Date.now();
+  const live = grants
+    .filter(
+      (grant) =>
+        grant.revokedAt === undefined &&
+        grant.expiredAt === undefined &&
+        (grant.lifetime !== undefined || grant.expiresAt === null || grant.expiresAt > now) &&
+        !isLocalNetworkTarget(grant.target),
+    )
+    .slice(0, SHOWN_STATES);
+  const found = live.length
+    ? await states(live.map((grant) => grant.target)).catch(() => undefined)
+    : undefined;
+  if (!found) return [...grants];
+  const inactive = new Map<string, Exclude<ProjectDestinationState, 'active'>>();
+  for (const [index, grant] of live.entries()) {
+    const state = found[index];
+    if (state === undefined || state === 'active') continue;
+    const settling = state === 'pending' || state === 'not_granted';
+    if (settling && grant.approvedAt > now - SETTLING_MS) continue;
+    inactive.set(grant.id, state);
+  }
+  return grants.map((grant) => {
+    const state = inactive.get(grant.id);
+    return state ? { ...grant, inactive: state } : grant;
+  });
+}
 const directEligible = (input: z.infer<typeof target>, local: boolean): void => {
   if (local && isLocalNetworkTarget(input)) return;
   if (!isPublicEgressTarget(input)) throw new ProjectEgressError('invalid');
@@ -61,6 +98,11 @@ export function registerProjectEgressRoutes(
     status(projectId: string): Promise<ReturnType<LocalNetworkGuard['status']>>;
     problem: LocalNetworkGuard['problem'];
   },
+  /** What the running protected sandbox really has; undefined when there is none. */
+  destinations?: (
+    projectId: string,
+    targets: EgressGrant['target'][],
+  ) => Promise<ProjectDestinationState[] | undefined>,
 ): void {
   const local = localNetwork !== undefined;
   /** A saved rule is enforced before the answer, so a retry right after it already works. */
@@ -87,7 +129,16 @@ export function registerProjectEgressRoutes(
       const { id } = params.parse(request.params);
       const policy = await store.read(id, user(request));
       const includeStatus = z.object({ status: z.literal('1').optional() }).parse(request.query);
-      const read = status && includeStatus.status ? { ...policy, ...(await status(id)) } : policy;
+      const current = status && includeStatus.status ? await status(id) : undefined;
+      const read = {
+        ...policy,
+        ...current,
+        ...(destinations && current?.sandboxProtection === 'protected'
+          ? {
+              grants: await markInactive(policy.grants, (targets) => destinations(id, targets)),
+            }
+          : {}),
+      };
       const covered = await localNetwork?.status(id);
       // Tells newer apps this server accepts "Allow once"; older apps ignore the field.
       return {

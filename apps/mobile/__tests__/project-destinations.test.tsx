@@ -279,3 +279,19 @@ it('shows requests that arrived while the screen was in the background on return
   expect(await screen.findByText('later.example.com')).toBeTruthy();
   expect(client.getProjectEgress).toHaveBeenCalledTimes(2);
 });
+
+it('says that an allowed destination is not open in the running sandbox', async () => {
+  const getProjectEgress = jest.fn().mockResolvedValue({
+    ...policy,
+    protection: 'on',
+    sandboxProtection: 'protected',
+    grants: [{ ...grant, inactive: 'dns_failed' }],
+  });
+  await render(
+    <ProjectDestinations
+      client={{ getProjectEgress } as unknown as VerityClient}
+      projectId="project-a"
+    />,
+  );
+  expect(await screen.findByText('Always allowed · Not open: name lookup failed')).toBeTruthy();
+});

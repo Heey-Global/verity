@@ -241,7 +241,7 @@ it('admits host-owned system targets beside project grants without breaking curr
   );
   await admission.prepare();
   await admission.refresh();
-  expect(f.dependencies.resolve.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
+  expect(f.dependencies.resolve.mock.calls.map((call) => (call as unknown[])[0]).sort()).toEqual([
     'downloads.example.com',
     'mcp.exa.ai',
   ]);
@@ -268,31 +268,41 @@ it('admits host-owned system targets beside project grants without breaking curr
   expect(f.dependencies.resolve).not.toHaveBeenCalledWith('evil.example.com');
 });
 
-it('drops only an unreachable system target, never the project grants', async () => {
+it('closes only the destination that fails, never the other grants', async () => {
   const f = fixture();
-  const reportSystemFailure = vi.fn();
+  const reportExclusion = vi.fn();
+  const other = { host: 'other.example.com', protocol: 'tcp' as const, port: 443 };
+  const policy = await f.store.readForAdmission('project');
+  f.setPolicy({
+    ...policy,
+    grants: [...policy.grants, { ...policy.grants[0]!, id: 'b', target: other }],
+  });
   const admission = createProjectEgressAdmission({
     binding: f.binding,
     store: f.store,
     systemTargets: [{ host: 'mcp.exa.ai', protocol: 'tcp', port: 443 }],
-    dependencies: { ...f.dependencies, reportSystemFailure },
+    dependencies: { ...f.dependencies, reportExclusion },
   });
+  let down = ['mcp.exa.ai'];
   f.dependencies.resolve.mockImplementation(async (...args: unknown[]) => {
-    if (args[0] === 'mcp.exa.ai') throw new Error('Exa DNS outage');
+    if (down.includes(args[0] as string)) throw new Error('DNS outage');
     return { addresses: ['8.8.8.8'], expiresAt: 30000 };
   });
   await admission.prepare();
   await admission.refresh();
   expect(admission.admitted('downloads.example.com')?.addresses).toEqual(['8.8.8.8']);
   expect(admission.admitted('mcp.exa.ai')).toBeUndefined();
-  expect(reportSystemFailure).toHaveBeenCalledWith(
-    { host: 'mcp.exa.ai', protocol: 'tcp', port: 443 },
-    new Error('Exa DNS outage'),
-  );
-  // A failing project grant still fails the whole refresh closed.
-  f.dependencies.resolve.mockRejectedValue(new Error('project DNS outage'));
-  await expect(admission.refresh()).rejects.toThrow('project DNS outage');
-  expect(f.dependencies.apply.mock.calls.at(-1)![0]).not.toContain('elements =');
+  // A lasting failure is reported once, not four times a second.
+  await admission.refresh();
+  expect(reportExclusion).toHaveBeenCalledOnce();
+  down = ['downloads.example.com'];
+  await admission.refresh();
+  expect(admission.admitted('other.example.com')?.addresses).toEqual(['8.8.8.8']);
+  expect(admission.admitted('downloads.example.com')).toBeUndefined();
+  expect(admission.destination(other)).toBe('active');
+  expect(admission.destination({ ...other, host: 'downloads.example.com' })).toBe('dns_failed');
+  expect(admission.grantedName('downloads.example.com')).toBe('unavailable');
+  expect(admission.destination({ ...other, port: 80 })).toBeUndefined();
 });
 
 it('applies temporary authority only to its original sandbox generation', async () => {

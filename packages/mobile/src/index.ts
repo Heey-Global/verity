@@ -1032,6 +1032,7 @@ export {
 export {
   projectEgressPolicySchema,
   type LocalNetworkProblem,
+  type ProjectDestinationInactive,
   type ProjectEgressPolicy,
 } from './projectEgress.js';
 export type {

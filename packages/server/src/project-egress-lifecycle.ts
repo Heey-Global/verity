@@ -6,11 +6,24 @@ import {
 } from './project-egress-health.js';
 import type { DockerClient } from './docker.js';
 import type { SandboxGenerationRef } from './internal-listener.js';
-import type {
-  ProjectEgressHostRequest,
-  ProjectEgressHostResponse,
-  ProjectEgressNetworkBinding,
+import type { EgressTarget } from '@verity/store';
+import {
+  DIRECT_STATUS_TARGETS,
+  type ProjectEgressHostRequest,
+  type ProjectEgressHostResponse,
+  type ProjectEgressNetworkBinding,
 } from './project-egress-host.js';
+
+export type ProjectDestinationState = Extract<
+  ProjectEgressHostResponse,
+  { state: 'direct-status' }
+>['targets'][number];
+/** Pauses after refused renewals. The first ones are short, because a rule change during
+ * a renewal refuses it; a lasting cause is then retried without flooding the host. */
+const REFUSED_RENEWAL_MS = [250, 1000, 5000, 15_000] as const;
+/** The relay gives up on a name after two seconds. */
+const PENDING_NAME_ATTEMPTS = 6;
+const PENDING_NAME_MS = 250;
 
 interface TransportWatch {
   identity: SandboxGenerationRef;
@@ -153,6 +166,7 @@ export class ProjectEgressLifecycle {
         this.stopRenewal(identity);
       }
     };
+    let refusals = 0;
     const tick = async (phase: 'startup' | 'recovery' | 'renewal' = 'renewal') => {
       if (!active()) return;
       const started = performance.now();
@@ -160,6 +174,8 @@ export class ProjectEgressLifecycle {
         if (phase !== 'renewal') await this.initialRefresh(identity, active);
         else await this.refreshDirect(identity);
         state.ready = true;
+        if (refusals) console.info('verity: direct network access is renewed again');
+        refusals = 0;
       } catch (error) {
         if (active()) {
           state.ready = false;
@@ -170,7 +186,21 @@ export class ProjectEgressLifecycle {
           if (active()) {
             if (phase !== 'startup' && (hostInterrupted(error) || hostInterrupted(failure)))
               return schedule(recover, 2000);
-            else this.stopRenewal(identity);
+            // The host closed direct access and kept the relay. Stopping here would leave
+            // every approved destination refused until the sandbox restarts, so ask again:
+            // each attempt reads the current rules and admits nothing on its own.
+            if (phase !== 'startup' && containedRefusal(error) && !(failure instanceof Error)) {
+              if (!refusals)
+                console.warn('verity: direct network access was not renewed; retrying', {
+                  projectId: identity.projectId,
+                  reason: error.hostReason,
+                  correlationId: error.correlationId,
+                });
+              const pause =
+                REFUSED_RENEWAL_MS[Math.min(refusals++, REFUSED_RENEWAL_MS.length - 1)]!;
+              return schedule(tick, pause);
+            }
+            this.stopRenewal(identity);
           }
         }
         throw error;
@@ -193,17 +223,7 @@ export class ProjectEgressLifecycle {
         if (!active()) throw new Error('Direct admission superseded');
         return;
       } catch (error) {
-        if (
-          !delay ||
-          !active() ||
-          !(error instanceof ProjectEgressHealthError) ||
-          error.operation !== 'refresh-direct' ||
-          error.httpStatus !== 409 ||
-          error.hostReason !== 'direct_refresh_transient' ||
-          error.outcomeUnknown ||
-          error.rejectedBeforeDispatch
-        )
-          throw error;
+        if (!delay || !active() || !containedRefusal(error)) throw error;
         deadline ??= performance.now() + 5000;
         if (performance.now() + delay >= deadline) throw error;
         await new Promise<void>((resolve) => setTimeout(resolve, delay));
@@ -432,16 +452,47 @@ export class ProjectEgressLifecycle {
     name: string,
   ): Promise<{ addresses: readonly string[]; ttlSeconds: number } | undefined> {
     if (this.closed) return undefined;
-    const reply = await this.command({
-      operation: 'resolve-direct',
-      ...this.reference(identity),
-      name,
-    });
-    if (reply.state === 'unresolved' && reply.generation === identity.containerGeneration)
-      return undefined;
+    let reply: ProjectEgressHostResponse;
+    for (let attempt = 1; ; attempt++) {
+      reply = await this.command({
+        operation: 'resolve-direct',
+        ...this.reference(identity),
+        name,
+      });
+      if (reply.state !== 'unresolved' || reply.generation !== identity.containerGeneration) break;
+      if (!reply.granted) return undefined;
+      // An approved name must not read as refused: resolvers take that as final. Its lease
+      // usually opens with the next renewal; otherwise the caller reports a failure.
+      if (reply.granted === 'unavailable' || attempt >= PENDING_NAME_ATTEMPTS || this.closed)
+        throw new Error('Granted name is not open');
+      await new Promise<void>((resolve) => setTimeout(resolve, PENDING_NAME_MS));
+    }
     if (reply.state !== 'resolved' || reply.generation !== identity.containerGeneration)
       throw new Error('Direct name answer was not acknowledged');
     return { addresses: reply.addresses, ttlSeconds: reply.ttlSeconds };
+  }
+  /** What is in force for granted destinations of exactly this generation, in order. */
+  async destinationStates(
+    identity: SandboxGenerationRef,
+    targets: readonly EgressTarget[],
+  ): Promise<ProjectDestinationState[]> {
+    const states: ProjectDestinationState[] = [];
+    for (let offset = 0; offset < targets.length; offset += DIRECT_STATUS_TARGETS) {
+      const batch = targets.slice(offset, offset + DIRECT_STATUS_TARGETS);
+      const reply = await this.command({
+        operation: 'direct-status',
+        ...this.reference(identity),
+        targets: batch.map(({ host, protocol, port }) => ({ host, protocol, port })),
+      });
+      if (
+        reply.state !== 'direct-status' ||
+        reply.generation !== identity.containerGeneration ||
+        reply.targets.length !== batch.length
+      )
+        throw new Error('Mismatched destination status');
+      states.push(...reply.targets);
+    }
+    return states;
   }
   async retire(identity: SandboxGenerationRef, preserveSandbox = false): Promise<void> {
     this.stopRenewal(identity);
@@ -472,6 +523,19 @@ export class ProjectEgressLifecycle {
     if (result.state !== state || result.generation !== generation)
       throw new Error('Mismatched host acknowledgement');
   }
+}
+
+/** A completed refusal after which the host confirmed that direct access is closed. */
+function containedRefusal(error: unknown): error is ProjectEgressHealthError {
+  return (
+    error instanceof ProjectEgressHealthError &&
+    error.operation === 'refresh-direct' &&
+    error.httpStatus === 409 &&
+    (error.hostReason === 'direct_refresh_transient' ||
+      error.hostReason === 'direct_refresh_failed') &&
+    !error.outcomeUnknown &&
+    !error.rejectedBeforeDispatch
+  );
 }
 
 function hostInterrupted(error: unknown): boolean {

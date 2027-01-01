@@ -102,9 +102,9 @@ it('closes previous access before failed resolution, including private and mixed
     const { deps, fence } = fixture();
     await fence.prepare(binding);
     deps.resolve.mockResolvedValue({ addresses, expiresAt: 11000 });
-    await expect(fence.refresh({ binding, revision: 1, grants: [grant] })).rejects.toThrow(
-      'resolution',
-    );
+    await fence.refresh({ binding, revision: 1, grants: [grant] });
+    expect(fence.destination(binding, grant.target)).toBe('not_public');
+    expect(deps.deadline.arm).not.toHaveBeenCalled();
     expect(deps.apply.mock.calls.at(-1)![0]).not.toContain('elements =');
   }
 });
@@ -112,7 +112,8 @@ it('does not resolve before policy classification and rejects attachment changes
   const { deps, fence } = fixture();
   await fence.prepare(binding);
   deps.directTargetAllowed.mockResolvedValue(false);
-  await expect(fence.refresh({ binding, revision: 1, grants: [grant] })).rejects.toThrow('broker');
+  await fence.refresh({ binding, revision: 1, grants: [grant] });
+  expect(fence.destination(binding, grant.target)).toBe('broker_required');
   expect(deps.resolve).not.toHaveBeenCalled();
   deps.directTargetAllowed.mockResolvedValue(true);
   deps.resolve.mockImplementation(async () => {
@@ -128,9 +129,9 @@ it('rejects foreign-project destinations and does not renew revoked or expired g
   const { deps, fence, setNow } = fixture();
   await fence.prepare(binding);
   deps.destinationAllowed.mockResolvedValue(false);
-  await expect(fence.refresh({ binding, revision: 1, grants: [grant] })).rejects.toThrow(
-    'Protected',
-  );
+  await fence.refresh({ binding, revision: 1, grants: [grant] });
+  expect(fence.destination(binding, grant.target)).toBe('protected_address');
+  expect(deps.apply.mock.calls.at(-1)![0]).not.toContain('elements =');
   deps.resolve.mockClear();
   setNow(5000);
   await fence.refresh({
@@ -209,9 +210,8 @@ it('bounds destination leases by DNS expiry and denies stale answers', async () 
   await fence.refresh({ binding, revision: 1, grants: [grant] });
   expect(deps.apply.mock.calls.at(-1)![0]).toContain('8.8.8.8 . tcp . 443 timeout 500ms');
   deps.resolve.mockResolvedValue({ addresses: ['8.8.8.8'], expiresAt: 1000 });
-  await expect(fence.refresh({ binding, revision: 2, grants: [grant] })).rejects.toThrow(
-    'resolution',
-  );
+  await fence.refresh({ binding, revision: 2, grants: [grant] });
+  expect(fence.destination(binding, grant.target)).toBe('not_public');
   expect(deps.apply.mock.calls.at(-1)![0]).not.toContain('elements =');
 });
 

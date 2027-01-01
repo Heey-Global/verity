@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import {
   egressHostAuthority,
   egressBuildProtectedNetworks,
+  createEgressHostDestinationCheck,
   egressHostDestinationAllowed,
   egressHostDirectChecks,
   readEgressHostConfiguration,
@@ -171,4 +172,28 @@ it('collects complete host-connected and Docker exclusions for public build acce
   await expect(egressBuildProtectedNetworks(io)).rejects.toThrow('Incomplete');
   io.docker.mockResolvedValueOnce('');
   await expect(egressBuildProtectedNetworks(io)).rejects.toThrow('Invalid');
+});
+
+it('reads the host networks once for the addresses of one refresh, never reusing a failure', async () => {
+  // A reading per address spent the one-second lease on subprocesses: a few more approved
+  // destinations and every one of them closed.
+  let time = 0;
+  const io = {
+    addresses: vi.fn(async () => JSON.stringify([{ addr_info: [{ local: '8.8.8.8' }] }])),
+    docker: vi.fn(async (...args: string[]) =>
+      args[1] === 'ls'
+        ? 'a'.repeat(64)
+        : JSON.stringify([{ IPAM: { Config: [{ Subnet: '11.77.1.0/24' }] } }]),
+    ),
+  };
+  const allowed = createEgressHostDestinationCheck(io, () => time);
+  expect(
+    await Promise.all(['8.8.8.8', '11.77.1.2', '1.1.1.1', '10.0.0.1'].map((a) => allowed(a))),
+  ).toEqual([false, false, true, false]);
+  expect(io.addresses).toHaveBeenCalledOnce();
+  time = 250;
+  io.docker.mockResolvedValueOnce('');
+  await expect(allowed('1.1.1.1')).rejects.toThrow('inventory');
+  expect(await allowed('1.1.1.1')).toBe(true);
+  expect(io.addresses).toHaveBeenCalledTimes(3);
 });

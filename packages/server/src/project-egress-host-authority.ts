@@ -78,36 +78,38 @@ export const egressHostAuthority = z.strictObject({
 /** Re-read all host addresses and every Docker subnet on each admission check.
  * Public project CIDRs and publicly addressed host control sockets are protected too.
  */
-export async function egressHostDestinationAllowed(
-  address: string,
-  io = {
-    addresses: async () =>
-      (
-        await promisify(execFile)('/sbin/ip', ['-j', 'address', 'show'], {
-          timeout: 1000,
-          maxBuffer: 2 * 1024 * 1024,
-        })
-      ).stdout,
-    docker: projectEgressHostDocker,
-  },
-): Promise<boolean> {
-  const candidate = ipaddr.parse(address);
-  if (candidate.range() !== 'unicast') return false;
+interface EgressHostAddressSources {
+  addresses(): Promise<string>;
+  docker(...args: string[]): Promise<string>;
+}
+const hostAddressSources: EgressHostAddressSources = {
+  addresses: async () =>
+    (
+      await promisify(execFile)('/sbin/ip', ['-j', 'address', 'show'], {
+        timeout: 1000,
+        maxBuffer: 2 * 1024 * 1024,
+      })
+    ).stdout,
+  docker: projectEgressHostDocker,
+};
+
+/** One complete reading of the host's own addresses and every Docker subnet. */
+async function readHostExclusions(
+  io: EgressHostAddressSources,
+): Promise<(address: string) => boolean> {
   const interfaces = z
     .array(z.object({ addr_info: z.array(z.object({ local: z.string() })) }))
     .parse(JSON.parse(await io.addresses()));
-  if (
-    interfaces.some((item) =>
-      item.addr_info.some((info) => ipaddr.parse(info.local).toString() === candidate.toString()),
-    )
-  )
-    return false;
+  const local = new Set(
+    interfaces.flatMap((item) => item.addr_info.map((info) => ipaddr.parse(info.local).toString())),
+  );
   const ids = (await io.docker('network', 'ls', '-q', '--no-trunc'))
     .trim()
     .split(/\s+/u)
     .filter(Boolean);
   if (!ids.length || ids.length > 10000 || ids.some((id) => !/^[a-f0-9]{64}$/u.test(id)))
     throw new Error('Invalid host network inventory');
+  const ranges: ReturnType<typeof ipaddr.parseCIDR>[] = [];
   // Bound daemon argument and response sizes independently of project count.
   for (let offset = 0; offset < ids.length; offset += 64) {
     const networks = z
@@ -122,17 +124,50 @@ export async function egressHostDestinationAllowed(
     if (networks.length !== Math.min(64, ids.length - offset))
       throw new Error('Incomplete host network inventory');
     for (const network of networks)
-      for (const subnet of network.IPAM.Config ?? []) {
-        if (!subnet.Subnet) continue;
-        const range = ipaddr.parseCIDR(subnet.Subnet);
-        if (candidate instanceof ipaddr.IPv4 && range[0] instanceof ipaddr.IPv4) {
-          if (candidate.match(range[0], range[1])) return false;
-        } else if (candidate instanceof ipaddr.IPv6 && range[0] instanceof ipaddr.IPv6) {
-          if (candidate.match(range[0], range[1])) return false;
-        }
-      }
+      for (const subnet of network.IPAM.Config ?? [])
+        if (subnet.Subnet) ranges.push(ipaddr.parseCIDR(subnet.Subnet));
   }
-  return true;
+  return (address) => {
+    const candidate = ipaddr.parse(address);
+    if (local.has(candidate.toString())) return true;
+    return ranges.some((range) =>
+      candidate instanceof ipaddr.IPv4
+        ? range[0] instanceof ipaddr.IPv4 && candidate.match(range[0], range[1])
+        : range[0] instanceof ipaddr.IPv6 && candidate.match(range[0], range[1]),
+    );
+  };
+}
+
+export async function egressHostDestinationAllowed(
+  address: string,
+  io: EgressHostAddressSources = hostAddressSources,
+): Promise<boolean> {
+  if (ipaddr.parse(address).range() !== 'unicast') return false;
+  return !(await readHostExclusions(io))(address);
+}
+
+/** How long one reading may answer for further addresses. Shorter than a packet lease. */
+const HOST_EXCLUSIONS_MS = 250;
+/** The same check for many addresses of one refresh. A reading per address would spend
+ * the one-second packet lease on subprocesses, so a few more grants close all of them.
+ * A failed reading is never reused.
+ */
+export function createEgressHostDestinationCheck(
+  io: EgressHostAddressSources = hostAddressSources,
+  monotonic: () => number = () => performance.now(),
+): (address: string) => Promise<boolean> {
+  let reading: { at: number; excluded: Promise<(address: string) => boolean> } | undefined;
+  return async (address) => {
+    if (ipaddr.parse(address).range() !== 'unicast') return false;
+    if (!reading || monotonic() - reading.at >= HOST_EXCLUSIONS_MS) {
+      const next = { at: monotonic(), excluded: readHostExclusions(io) };
+      reading = next;
+      next.excluded.catch(() => {
+        if (reading === next) reading = undefined;
+      });
+    }
+    return !(await reading.excluded)(address);
+  };
 }
 
 /** Absence is a closed direct path, not a legacy-network fallback. */

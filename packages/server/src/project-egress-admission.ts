@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import type { EgressGrant, EgressPolicy, EgressTarget, ProjectEgressStore } from '@verity/store';
+import type { ProjectFenceExclusion } from './project-egress-exclusion.js';
 import { isPublicEgressTarget } from './project-egress-policy.js';
 import {
   ProjectEgressFence,
@@ -26,6 +27,8 @@ export function createProjectEgressAdmission(options: {
   revoke(): Promise<void>;
   retire(): Promise<void>;
   admitted(name: string): { addresses: readonly string[]; ttlSeconds: number } | undefined;
+  destination(target: EgressTarget): 'active' | ProjectFenceExclusion | undefined;
+  grantedName(name: string): 'pending' | 'unavailable' | undefined;
 } {
   const binding = structuredClone(options.binding);
   const store = options.store;
@@ -96,7 +99,6 @@ export function createProjectEgressAdmission(options: {
             binding,
             revision: policy.revision,
             grants: withSystem(policy),
-            // An unreachable system target excludes only itself, never the project's grants.
             system: system.map((grant) => grant.id),
           });
         } catch (error) {
@@ -116,5 +118,7 @@ export function createProjectEgressAdmission(options: {
     revoke: () => invalidate(() => fence.revoke(binding)),
     retire: () => invalidate(() => fence.retire(binding)),
     admitted: (name) => fence.admitted(binding, name),
+    destination: (target) => fence.destination(binding, target),
+    grantedName: (name) => fence.grantedName(binding, name),
   };
 }

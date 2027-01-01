@@ -168,6 +168,14 @@ export function createProjectEgressHostEnforcement(options: {
       const state = generations.get(key(binding));
       return state?.ready ? state.admission.admitted(name) : undefined;
     },
+    destination(binding, target) {
+      // A generation without readiness holds no lease, whatever its last check said.
+      const state = generations.get(key(binding));
+      if (!state) return undefined;
+      const result = state.admission.destination(target);
+      return result === 'active' && !state.ready ? 'pending' : result;
+    },
+    grantedName: (binding, name) => generations.get(key(binding))?.admission.grantedName(name),
     async revoke(binding) {
       return current(binding).admission.revoke();
     },

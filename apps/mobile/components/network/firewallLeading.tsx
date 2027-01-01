@@ -6,6 +6,7 @@ export type FirewallVerdict =
   | 'requested'
   | 'allowed'
   | 'allowed_for_now'
+  | 'allowed_not_active'
   | 'denied'
   | 'blocked'
   | 'removed'
@@ -16,6 +17,7 @@ const MARKS: Record<FirewallVerdict, { tone: TileMarkTone; glyph: TileMarkGlyph 
   requested: { tone: 'action', glyph: '?' },
   allowed: { tone: 'success', glyph: 'check' },
   allowed_for_now: { tone: 'success', glyph: 'clock' },
+  allowed_not_active: { tone: 'attention', glyph: 'clock' },
   denied: { tone: 'attention', glyph: 'x' },
   blocked: { tone: 'attention', glyph: 'slash' },
   removed: { tone: 'muted', glyph: 'minus' },

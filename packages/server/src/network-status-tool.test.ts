@@ -159,4 +159,34 @@ describe('createNetworkStatusTool', () => {
     sandboxProtection.mockRejectedValueOnce(new Error('docker down'));
     await expect(tool.invoke(input())).resolves.toMatchObject({ sandbox: 'unknown' });
   });
+
+  it('never calls a saved approval allowed while the sandbox does not have it', async () => {
+    const readForAdmission = vi.fn().mockResolvedValue(policy({ grants: [grant()] }));
+    const destinations = vi.fn().mockResolvedValue(['dns_failed']);
+    const tool = createNetworkStatusTool({
+      eventStore: {
+        getSession: vi.fn().mockResolvedValue({ id: 'session-a', projectId: 'project-a' }),
+        getProject: vi.fn().mockResolvedValue({ id: 'project-a' }),
+        projectEgress: { readForAdmission },
+      } as unknown as Pick<EventStore, 'getSession' | 'getProject' | 'projectEgress'>,
+      projectSandboxProtection: async () => 'protected',
+      projectEgressGeneration: async () => 'g1',
+      projectEgressDestinations: destinations,
+      now: () => NOW,
+    });
+    await expect(tool.invoke(input())).resolves.toMatchObject({
+      status: 'allowed_not_active',
+      reason: 'dns_failed',
+      note: expect.stringContaining('Another approval does not help'),
+    });
+    expect(destinations).toHaveBeenCalledWith(
+      { projectId: 'project-a', containerGeneration: 'g1' },
+      [target],
+    );
+    destinations.mockResolvedValue(['active']);
+    await expect(tool.invoke(input())).resolves.toMatchObject({ status: 'allowed' });
+    // An older host cannot tell; the saved rule is then all there is to report.
+    destinations.mockRejectedValue(new Error('protocol_mismatch'));
+    await expect(tool.invoke(input())).resolves.toMatchObject({ status: 'allowed' });
+  });
 });
