@@ -106,6 +106,8 @@ export interface AttendeeMeetingsLog {
 const SNAPSHOT_LOG_INTERVAL_MS = 60_000;
 /** Collects the segments of several speakers before they are published together. */
 const HEARD_PUBLISH_DELAY_MS = 1_000;
+/** How long an ending meeting may hold the queue it shares with all other meetings. */
+const DRAIN_IN_QUEUE_MS = 3_000;
 function failureFields(error: unknown) {
   return {
     error: error instanceof Error ? error.name : 'unknown',
@@ -122,6 +124,7 @@ interface AudioConnection {
   segments: AttendeeUtterance[];
   gap: boolean;
   disconnected?: boolean;
+  drained?: Promise<void>;
 }
 
 const terminal = new Set(['ended', 'fatal_error']);
@@ -668,6 +671,21 @@ export class AttendeeMeetings {
       throw error;
     }
     connection.segments.splice(0, received.length);
+  }
+
+  /** Waits briefly for the last transcriptions; a slow service must not hold up other meetings. */
+  private async audioDrained(id: string): Promise<boolean> {
+    const connection = this.audioConnections.get(id);
+    if (!connection) return true;
+    const drained = (connection.drained ??= connection.receiver.finish());
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), DRAIN_IN_QUEUE_MS);
+    });
+    const done = await Promise.race([drained.then(() => true), late]);
+    clearTimeout(timer);
+    if (!done) void drained.then(() => this.poll()).catch(() => undefined);
+    return done;
   }
 
   private async audioSnapshot(state: OnlineMeeting, final: boolean, joined = false) {
@@ -1396,6 +1414,8 @@ export class AttendeeMeetings {
       await this.save(state);
     }
     const final = terminal.has(bot.state);
+    // Keeps the event; the reconciliation after the drain finishes this meeting.
+    if (final && !discard && !(await this.audioDrained(state.meeting.id))) return;
     const snapshot = discard
       ? []
       : state.audio

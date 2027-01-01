@@ -74,10 +74,11 @@ const REJECTION_DELAY_MS = 30_000;
 const MAX_REJECTION_DELAY_MS = 300_000;
 const rejectedUntil = new Map<string, { at: number; delay: number; finished: boolean }>();
 
-/** Each upload carries the whole transcript, so a long meeting sends it less often. It stays
- * below the ten seconds after which the server reports the recorder as unreachable. */
+/** Each upload carries the whole transcript, so a long meeting sends it less often. The
+ * server reports the recorder as unreachable after ten seconds, and the timer that checks this
+ * interval adds up to two before the transfer even starts. */
 export function meetingUploadIntervalMs(words: number): number {
-  return Math.min(8_000, 2_000 + words);
+  return Math.min(6_000, 2_000 + words);
 }
 
 async function uploadMeeting(

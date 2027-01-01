@@ -685,5 +685,6 @@ it('sends the finished meeting once more after an earlier revision was refused',
 
 it('sends a long meeting less often, but before the server calls the recorder unreachable', () => {
   expect(meetingUploadIntervalMs(0)).toBeLessThanOrEqual(2_000);
-  expect(meetingUploadIntervalMs(50_000)).toBeLessThan(10_000);
+  // The two-second timer and a slow transfer have to fit in as well.
+  expect(meetingUploadIntervalMs(50_000) + 2_000).toBeLessThanOrEqual(8_000);
 });

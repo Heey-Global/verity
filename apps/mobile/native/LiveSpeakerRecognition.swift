@@ -97,7 +97,7 @@ actor LiveSpeakerModels {
   private var cached: [SpeakerModelVariant: LoadedSpeakerModel] = [:]
   private var cacheGeneration = 0
 
-  func load(_ variant: SpeakerModelVariant) async throws -> LoadedSpeakerModel {
+  fileprivate func load(_ variant: SpeakerModelVariant) async throws -> LoadedSpeakerModel {
     if let model = cached[variant] { return model }
     let pending: Pending
     if let existing = loading[variant] {
