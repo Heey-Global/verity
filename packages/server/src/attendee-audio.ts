@@ -144,6 +144,8 @@ export class AttendeeAudioReceiver {
   private pendingBytes = 0;
   private receivedAudio = false;
   private readonly abort = new AbortController();
+  /** Wakes retries that are waiting when the meeting ends. */
+  private readonly ending = new AbortController();
   private readonly reported = new Set<AttendeeAudioGap>();
   private socket: WebSocket | undefined;
   private disconnectedNormallyAt: number | undefined;
@@ -416,7 +418,8 @@ export class AttendeeAudioReceiver {
           return;
         }
         // The meeting is over and its last words have a deadline: do not sleep through it.
-        await pause(this.stopping ? Math.min(delay, FINAL_RETRY_DELAY_MS) : delay, signal);
+        if (this.stopping) await pause(Math.min(delay, FINAL_RETRY_DELAY_MS), signal);
+        else await pause(delay, AbortSignal.any([signal, this.ending.signal]));
       }
     }
   }
@@ -443,6 +446,7 @@ export class AttendeeAudioReceiver {
       });
     }
     this.stopping = true;
+    this.ending.abort();
     const expected = this.options.botId();
     if (expected) this.flushPending(expected);
     for (const track of this.tracks.values()) this.enqueue(track);

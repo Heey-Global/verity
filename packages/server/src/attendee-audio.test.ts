@@ -130,6 +130,22 @@ describe('Attendee audio receiver', () => {
     expect(onGap).not.toHaveBeenCalled();
   });
 
+  it('wakes a waiting retry when the meeting ends', async () => {
+    const { receiver, url, transcribe, onGap } = await start(undefined, {
+      retryDelaysMs: [120_000, 1],
+    });
+    transcribe.mockRejectedValueOnce(new Error('503'));
+    const client = await connect(url);
+    client.send(frame());
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1), { timeout: 2_000 });
+    const finished = receiver.finish();
+    client.close(1000);
+    await finished;
+    // Sleeping on would use up the drain and drop the last words as a gap.
+    expect(transcribe).toHaveBeenCalledTimes(2);
+    expect(onGap).not.toHaveBeenCalled();
+  });
+
   it('gives up at once on audio the service refuses', async () => {
     const { url, transcribe, onGap } = await start(undefined, { retryDelaysMs: [1, 1, 1] });
     transcribe.mockRejectedValueOnce(Object.assign(new Error('400'), { retryable: false }));

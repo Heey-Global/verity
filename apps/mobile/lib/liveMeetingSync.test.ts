@@ -647,6 +647,31 @@ it.each([403, 404, 413])(
   },
 );
 
+it('sends a refused meeting at once when it ends, then waits between attempts', async () => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(2_000_000);
+  const id = 'meeting-refused-at-end';
+  try {
+    client.putLiveMeeting.mockRejectedValue(new VerityApiError(404, 'refused'));
+    jest.mocked(pendingMeetings).mockResolvedValue([{ ...meeting, id }]);
+    await syncMeetingSession('session-1');
+    jest
+      .mocked(pendingMeetings)
+      .mockResolvedValue([{ ...meeting, id, state: 'ended' as const, revision: 9 }]);
+    await syncMeetingSession('session-1');
+    expect(client.putLiveMeeting).toHaveBeenCalledTimes(2);
+    // Without the wait, the whole transcript went out every two seconds for good.
+    await syncMeetingSession('session-1');
+    now.mockReturnValue(2_059_000);
+    await syncMeetingSession('session-1');
+    expect(client.putLiveMeeting).toHaveBeenCalledTimes(2);
+    now.mockReturnValue(2_061_000);
+    await syncMeetingSession('session-1');
+    expect(client.putLiveMeeting).toHaveBeenCalledTimes(3);
+  } finally {
+    now.mockRestore();
+  }
+});
+
 it('sends the finished meeting once more after an earlier revision was refused', async () => {
   jest
     .mocked(pendingMeetings)

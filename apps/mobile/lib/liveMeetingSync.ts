@@ -72,7 +72,7 @@ const TEMPORARY_REJECTIONS = [403, 404, 413];
 const RETRY_AT_ONCE = -1;
 const REJECTION_DELAY_MS = 30_000;
 const MAX_REJECTION_DELAY_MS = 300_000;
-const rejectedUntil = new Map<string, { at: number; delay: number }>();
+const rejectedUntil = new Map<string, { at: number; delay: number; finished: boolean }>();
 
 /** Each upload carries the whole transcript, so a long meeting sends it less often. It stays
  * below the ten seconds after which the server reports the recorder as unreachable. */
@@ -104,7 +104,9 @@ async function uploadMeeting(
     throw new Error(uploadFailureMessage);
   const waitKey = failureKey(serverId, meeting.id);
   const waiting = rejectedUntil.get(waitKey);
-  if (waiting && meeting.state === 'active' && Date.now() < waiting.at)
+  const finished = meeting.state !== 'active';
+  // The end of a meeting is worth one attempt at once; after that a finished meeting waits too.
+  if (waiting && waiting.finished === finished && Date.now() < waiting.at)
     throw new Error(uploadFailureMessage);
   try {
     await client.putLiveMeeting(meeting);
@@ -116,7 +118,7 @@ async function uploadMeeting(
           MAX_REJECTION_DELAY_MS,
           waiting ? waiting.delay * 2 : REJECTION_DELAY_MS,
         );
-        rejectedUntil.set(waitKey, { at: Date.now() + delay, delay });
+        rejectedUntil.set(waitKey, { at: Date.now() + delay, delay, finished });
       }
       const failure = {
         revision: temporary ? RETRY_AT_ONCE : meeting.revision,
