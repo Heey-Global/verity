@@ -289,13 +289,15 @@ async function captureInRun(
         } catch (error) {
           if (!output || !(error instanceof GitSourceError)) throw error;
           issues.source(gitPath, error.original);
+          size?.attempted(gitPath);
           continue;
         }
         if (copy.stagedBytes !== undefined) {
           size?.recordFreeze(copy.stagedBytes);
           output?.progress?.copied(copy.stagedBytes);
         }
-        if (size) await space?.recheck(size, databaseBytes);
+        size?.attempted(gitPath);
+        if (size) await space?.recheck(size, databaseBytes, notify);
         if (copy.check)
           options.onGitCheck?.(project.id, copy.check.reason, copy.check.outputTruncated);
         if (!output)

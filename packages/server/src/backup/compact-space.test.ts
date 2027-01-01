@@ -1,6 +1,6 @@
 import { it, expect, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile, readFile, readdir, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, truncate, writeFile, readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -215,8 +215,23 @@ it('stops before copying once the backup cannot fit beside the private copies', 
     const { host } = await generateBackupKeys();
     const store = new CompactStore(root, join(root, 'cache'), name, host);
     const size = new CompactEstimate();
-    for (let i = 0; i < 20; i++)
-      size.add(file('workspaces/a/.git/objects/pack/' + String(i), 5n * gib), true);
+    // Sparse, and only ever measured here: 100 GiB in two repositories.
+    const repositories = ['workspaces/a/.git', 'workspaces/b/.git'];
+    for (const path of repositories) {
+      await mkdir(join(root, path, 'objects/pack'), { recursive: true });
+      for (let i = 0; i < 10; i++) {
+        const pack = join(root, path, 'objects/pack', String(i));
+        await writeFile(pack, '');
+        await truncate(pack, Number(5n * gib));
+      }
+    }
+    const signal = new AbortController().signal;
+    await size.measureGit(
+      root,
+      new Map(repositories.map((path) => [path, 'directory'])),
+      new CheckoutIssues(signal),
+      signal,
+    );
     for (let i = 0; i < 100; i++) size.add(file('workspaces/a/' + String(i), 5n * gib));
     const shortage = async (work: Promise<unknown>) => {
       const error = await work.then(
@@ -246,9 +261,14 @@ it('stops before copying once the backup cannot fit beside the private copies', 
     await guard.start(size, 0n);
     await guard.recheck(size, 0n);
     limited.free = 150n * gib;
-    expect((await shortage(guard.recheck(size, 0n))).check).toBe('copy');
-    // The finished copy is no longer ahead, and the free space reflects it.
-    size.recordFreeze(100n * gib + 20n * 4096n);
+    notify.mockClear();
+    expect((await shortage(guard.recheck(size, 0n, notify))).check).toBe('copy');
+    // Alerts and the app learn what was needed only through this.
+    expect(notify).toHaveBeenCalledOnce();
+    // Finished or unreadable, a repository is no longer ahead: the free space has the rest.
+    size.attempted(repositories[0]!);
+    await shortage(guard.recheck(size, 0n));
+    size.attempted(repositories[1]!);
     await guard.recheck(size, 0n);
     // Without any file in Git, the planned check has the last word.
     expect((await shortage(guard.plan(size, 0n))).check).toBe('plan');

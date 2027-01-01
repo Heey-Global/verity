@@ -76,6 +76,8 @@ export class CompactEstimate {
   /** With a block for each file, as the private copy takes them. */
   private git = 0n;
   private staged = 0n;
+  /** What each repository still to be copied is expected to take. */
+  private pending = new Map<string, bigint>();
   // A changed source or unsupported link operation can require a second copy.
   // Never lower the original budget after a failed or partial freeze.
   recordFreeze(bytes: bigint, replaced = 0n) {
@@ -86,6 +88,10 @@ export class CompactEstimate {
   }
   /** All bytes below Git directories, and those of them Git has not compressed. */
   private packs = 0n;
+  /** Copied, unreadable or smaller than expected: what it took is off the free space by now. */
+  attempted(path: string) {
+    this.pending.delete(path);
+  }
   private gitContent = 0n;
   private largestRepo = 0n;
   private gitNodes = 0n;
@@ -155,6 +161,7 @@ export class CompactEstimate {
         this.incomplete();
         issues.source(path, error);
       }
+      this.pending.set(path, this.git - start);
       if (this.git - start > this.largestRepo) this.largestRepo = this.git - start;
     }
   }
@@ -181,7 +188,8 @@ export class CompactEstimate {
    */
   floor(database: bigint) {
     const { target, cache, spool } = this.budget(database, this.raw - this.packs);
-    const left = this.git > this.staged ? this.git - this.staged : 0n;
+    let left = 0n;
+    for (const bytes of this.pending.values()) left += bytes;
     return { target, cache, stage: { bytes: left + spool.bytes, nodes: spool.nodes } };
   }
   private budget(database: bigint, referenced: bigint) {
@@ -348,16 +356,26 @@ export class CompactSpace {
       checkVolumes(this.initial, { target: none, stage, cache: none }, BACKUP_RESERVE, 'start');
       checkVolumes(this.initial, estimate.floor(database), BACKUP_RESERVE, 'start');
     } catch (error) {
-      const { bytes, details } = this.required(estimate, database);
-      await notify?.(bytes, { ...details, phase: 'inventory' });
+      await this.report(estimate, database, notify);
       throw error;
     }
     await this.destination.checkWritable();
     await this.check();
   }
   /** Between two repositories: others use the disk too, and a copy can exceed its estimate. */
-  async recheck(estimate: CompactEstimate, database: bigint) {
-    checkVolumes(await this.volumes(), estimate.floor(database), BACKUP_RESERVE, 'copy');
+  async recheck(estimate: CompactEstimate, database: bigint, notify?: Notify) {
+    const volumes = await this.volumes();
+    try {
+      checkVolumes(volumes, estimate.floor(database), BACKUP_RESERVE, 'copy');
+    } catch (error) {
+      await this.report(estimate, database, notify);
+      throw error;
+    }
+  }
+  /** A capture that stops early still has to tell the alerts and the app what it needed. */
+  private async report(estimate: CompactEstimate, database: bigint, notify?: Notify) {
+    const { bytes, details } = this.required(estimate, database);
+    await notify?.(bytes, { ...details, phase: 'inventory' });
   }
   /** With the repositories copied: whether the rest of the backup is likely to fit. */
   async plan(estimate: CompactEstimate, database: bigint, notify?: Notify): Promise<SpaceReport> {
