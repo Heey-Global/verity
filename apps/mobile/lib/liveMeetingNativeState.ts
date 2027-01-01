@@ -31,6 +31,21 @@ export const emptyNativeMeetingState: NativeMeetingState = {
   error: null,
 };
 
+/** Whether two states hold the same meeting content, apart from cursor and clock. */
+export function sameMeetingContent(a: NativeMeetingState, b: NativeMeetingState): boolean {
+  return (
+    a.transcript === b.transcript &&
+    a.words === b.words &&
+    a.turns === b.turns &&
+    a.gaps === b.gaps &&
+    a.captureStatus === b.captureStatus &&
+    a.terminal === b.terminal &&
+    a.error === b.error &&
+    a.endedAt === b.endedAt &&
+    a.confirmedAudioThrough === b.confirmedAudioThrough
+  );
+}
+
 /** Replayed events replace by audio range, never append the same phrase twice. */
 export function reduceNativeMeetingEvent(
   state: NativeMeetingState,
@@ -70,7 +85,12 @@ export function reduceNativeMeetingEvent(
       word.end > word.start,
   );
   if (valid.length) {
-    const keys = new Set(state.words.map((word) => JSON.stringify(word)));
+    // Only a word with the same start can be a repetition; comparing all of them made every
+    // sentence slower than the one before.
+    const starts = new Set(valid.map((word) => word.start));
+    const keys = new Set(
+      state.words.filter((word) => starts.has(word.start)).map((word) => JSON.stringify(word)),
+    );
     next.words = [
       ...state.words,
       ...valid.filter((word) => {
@@ -114,7 +134,12 @@ export function reduceNativeMeetingEvent(
     } else if (event.state === 'stopped') {
       next.terminal = 'ended';
       next.endedAt = recordedAt;
-    } else next.captureStatus = event.state;
+    } else {
+      next.captureStatus = event.state;
+      // Recording is running again: the interruption stays listed as a gap, not as a problem.
+      if (event.state === 'listening' && state.error === state.gaps.at(-1)?.message)
+        next.error = null;
+    }
   }
   return next;
 }

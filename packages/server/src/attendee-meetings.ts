@@ -4,7 +4,6 @@ import { PreviewConnector, hashPreviewPin } from '@verity/preview-tunnel';
 import type { EventStore, LiveMeetingSyncRecord } from '@verity/store';
 import { z } from 'zod';
 import {
-  PREVIEW_CREATE_FAILURE_CODES,
   PreviewShareRemovalQueuedError,
   type PreviewEdgeControl,
   type PreviewEdgeBinding,
@@ -25,65 +24,8 @@ import {
   type OnlineJoinStatus,
 } from './attendee-join-status.js';
 import { ATTENDEE_AUDIO_PATH, AttendeeAudioReceiver } from './attendee-audio.js';
+import { uplinkStartFailure, type MeetingStartDiagnostic } from './attendee-start-failure.js';
 import { meetingCallKey, meetingPlatform, type MeetingPlatform } from './calendar-meeting-links.js';
-
-interface MeetingStartDiagnostic {
-  requestId?: string;
-  meetingId: string;
-  phase:
-    PreviewCreateDiagnostic['phase'] | 'connector_connect' | 'connector_ready' | 'provider_setup';
-  code: string;
-  shareCreateSent: boolean;
-  bindingPresent: boolean;
-  botCreateAttempted: boolean;
-  event: 'progress' | 'failed';
-}
-const UPLINK_SHARE_REFUSALS: Record<string, string> = {
-  webhook_unsupported: 'The Uplink refused a webhook share for this server.',
-  limit_reached: 'The Uplink share limit is reached. End another online meeting or preview first.',
-  not_entitled: 'Online sharing is not included in the Uplink plan of this server.',
-  unavailable: 'The Uplink cannot create a share right now.',
-  invalid_request: 'The Uplink rejected the share request as invalid.',
-};
-
-/**
- * Names the Uplink step that failed before the bot was created. Phases and codes come from
- * the bounded diagnostic vocabulary, so the text never carries raw upstream errors.
- */
-export function uplinkStartFailure(phase: MeetingStartDiagnostic['phase'], code: string) {
-  const hint = 'Check Uplink / Online Sharing and retry.';
-  // Only codes this server knows reach the message; anything else is reported as `unknown`.
-  const shown = PREVIEW_CREATE_FAILURE_CODES.has(code) ? code : 'unknown';
-  const step = `(Uplink step: ${phase}${code === 'pending' || code === 'ready' ? '' : ` · ${shown}`})`;
-  const reason = ((): string => {
-    switch (phase) {
-      case 'ensure_sharing':
-        return 'Could not enable online sharing on the Uplink.';
-      case 'capability_check':
-        return code === 'webhook_not_negotiated'
-          ? 'The current Uplink connection has not confirmed webhook support. Reconnecting Uplink renegotiates it.'
-          : 'Online sharing is not available on the Uplink connection.';
-      case 'share_create':
-        return code === 'pending'
-          ? 'The Uplink share request did not complete: no answer or an unusable reply.'
-          : (Object.hasOwn(UPLINK_SHARE_REFUSALS, shown) && UPLINK_SHARE_REFUSALS[shown]) ||
-              'The Uplink refused the webhook share.';
-      case 'connector_connect':
-        return 'The webhook share was created, but its connector could not connect to the Uplink.';
-      case 'share_ready':
-        return 'Online sharing stopped while the webhook share was being created.';
-      case 'connector_ready':
-      case 'provider_setup':
-        // The Uplink steps finished; the failure lies in local setup before the bot request.
-        return 'The webhook share is ready, but preparing the meeting failed before Verity contacted the provider.';
-      default: {
-        const unhandled: never = phase;
-        return `Online meeting start failed at ${String(unhandled)}.`;
-      }
-    }
-  })();
-  return `${reason} ${hint} ${step}`;
-}
 
 /** Safe startup guidance that the API may expose without internal error details. */
 export class OnlineMeetingStartError extends Error {}
@@ -162,6 +104,10 @@ export interface AttendeeMeetingsLog {
   warn(entry: Record<string, unknown>, message: string): void;
 }
 const SNAPSHOT_LOG_INTERVAL_MS = 60_000;
+/** Collects the segments of several speakers before they are published together. */
+const HEARD_PUBLISH_DELAY_MS = 1_000;
+/** How long an ending meeting may hold the queue it shares with all other meetings. */
+const DRAIN_IN_QUEUE_MS = 3_000;
 function failureFields(error: unknown) {
   return {
     error: error instanceof Error ? error.name : 'unknown',
@@ -178,6 +124,7 @@ interface AudioConnection {
   segments: AttendeeUtterance[];
   gap: boolean;
   disconnected?: boolean;
+  drained?: Promise<void>;
 }
 
 const terminal = new Set(['ended', 'fatal_error']);
@@ -231,6 +178,7 @@ export class AttendeeMeetings {
   private readonly researchJobs = new Map<string, Promise<void>>();
   private readonly audioConnections = new Map<string, AudioConnection>();
   private readonly connectors = new Map<string, PreviewConnector>();
+  private readonly heardTimers = new Map<string, NodeJS.Timeout>();
   private readonly snapshotLogs = new Map<string, { utterances: number; at: number }>();
   /** Last logged reconciliation failure per meeting, so a stuck meeting warns once per kind. */
   private readonly failureLogs = new Map<string, string>();
@@ -455,6 +403,8 @@ export class AttendeeMeetings {
     this.closed = true;
     this.unsubscribeSharing?.();
     clearInterval(this.timer);
+    for (const timer of this.heardTimers.values()) clearTimeout(timer);
+    this.heardTimers.clear();
     await this.polling;
     await this.tail;
     await Promise.all(this.researchJobs.values());
@@ -577,6 +527,7 @@ export class AttendeeMeetings {
             duration_ms: (wav.length - 44) / 32,
             transcription: { transcript },
           });
+          this.publishHeardSoon(id);
         } finally {
           finish();
           await previous;
@@ -608,6 +559,41 @@ export class AttendeeMeetings {
       connection?.connector.close();
       await receiver.close();
       throw error;
+    }
+  }
+
+  private publishHeardSoon(id: string) {
+    if (this.closed || this.heardTimers.has(id)) return;
+    const timer = setTimeout(() => {
+      this.heardTimers.delete(id);
+      void this.serial(() => this.publishHeard(id)).catch((error: unknown) => {
+        // The segments stay queued; the next reconciliation publishes them.
+        this.options.log?.warn(
+          { meetingId: id, ...failureFields(error) },
+          'Publishing heard speech failed',
+        );
+      });
+    }, HEARD_PUBLISH_DELAY_MS);
+    timer.unref();
+    this.heardTimers.set(id, timer);
+  }
+
+  /** Publishes new speech without asking the provider, so text and live checks neither wait
+   * for the next reconciliation nor stop while the provider's status API is unavailable. */
+  private async publishHeard(id: string) {
+    if (this.closed) return;
+    const state = await this.options.store.getAttendeeState<OnlineMeeting>(`meeting:${id}`);
+    if (!state?.audio || state.phase !== 'running' || state.stopRequested) return;
+    if (state.discarded || state.audio.disabled || state.audio.finalized) return;
+    const { sessionId } = state.meeting;
+    if (sessionId !== null && !(await this.options.store.getSession(sessionId))) return;
+    const snapshot = await this.audioSnapshot(state, false);
+    const previous = JSON.stringify(state.meeting);
+    this.applyTranscript(state, snapshot);
+    if (previous !== JSON.stringify(state.meeting)) await this.publish(state);
+    if (this.collectSpoken(state, snapshot, false)) {
+      await this.save(state);
+      this.schedulePendingRequests(state);
     }
   }
 
@@ -685,6 +671,21 @@ export class AttendeeMeetings {
       throw error;
     }
     connection.segments.splice(0, received.length);
+  }
+
+  /** Waits briefly for the last transcriptions; a slow service must not hold up other meetings. */
+  private async audioDrained(id: string): Promise<boolean> {
+    const connection = this.audioConnections.get(id);
+    if (!connection) return true;
+    const drained = (connection.drained ??= connection.receiver.finish());
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), DRAIN_IN_QUEUE_MS);
+    });
+    const done = await Promise.race([drained.then(() => true), late]);
+    clearTimeout(timer);
+    if (!done) void drained.then(() => this.poll()).catch(() => undefined);
+    return done;
   }
 
   private async audioSnapshot(state: OnlineMeeting, final: boolean, joined = false) {
@@ -1209,6 +1210,65 @@ export class AttendeeMeetings {
       });
     }
   }
+  /** Derives transcript, turns and names from everything heard so far. */
+  private applyTranscript(state: OnlineMeeting, snapshot: AttendeeUtterance[]) {
+    if (state.timeOriginMs === undefined && snapshot.length) {
+      state.timeOriginMs = state.audio
+        ? state.meeting.startedAt
+        : snapshot.reduce((earliest, item) => Math.min(earliest, item.timestamp_ms), Infinity);
+    }
+    const normalized = normalizeAttendeeTranscript(snapshot, state.identities, state.timeOriginMs);
+    if (state.audio?.gap)
+      normalized.transcript = [
+        normalized.transcript,
+        '[Audio gap: some speech could not be transcribed.]',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    Object.assign(state.meeting, normalized, {
+      speakerNames: { ...normalized.speakerNames, ...state.speakerNameOverrides },
+    });
+  }
+
+  /** Collects requests addressed to Verity; false when this meeting does not listen for them. */
+  private collectSpoken(
+    state: OnlineMeeting,
+    snapshot: AttendeeUtterance[],
+    final: boolean,
+  ): boolean {
+    if (!state.listenForVerity || !this.options.spoken) return false;
+    state.pendingRequests ??= {};
+    state.processedRequests ??= {};
+    const current = new Set<string>();
+    const context = state.audio
+      ? [...snapshot].sort((a, b) => a.timestamp_ms - b.timestamp_ms)
+      : snapshot;
+    for (const [index, utterance] of context.entries()) {
+      let text = utterance.transcription.transcript;
+      if (!/\bverity\b/iu.test(text)) continue;
+      if (state.audio && /\bverity[\s,.!?;:]*$/iu.test(text)) {
+        const following = context
+          .slice(index + 1)
+          .find((other) => other.speaker_uuid === utterance.speaker_uuid);
+        if (
+          following &&
+          following.timestamp_ms <= utterance.timestamp_ms + utterance.duration_ms + 2_000
+        )
+          text += ` ${following.transcription.transcript}`;
+        else if (!final) continue;
+      }
+      const identity = createHash('sha256')
+        .update(JSON.stringify([utterance.speaker_uuid, utterance.timestamp_ms, text]))
+        .digest('hex');
+      current.add(identity);
+      if (!state.processedRequests[identity]) state.pendingRequests[identity] = text;
+    }
+    for (const identity of Object.keys(state.pendingRequests)) {
+      if (!current.has(identity)) delete state.pendingRequests[identity];
+    }
+    return true;
+  }
+
   /** Utterance count and newest provider timestamp, at most once a minute while it grows. */
   private logSnapshot(
     state: OnlineMeeting,
@@ -1354,6 +1414,8 @@ export class AttendeeMeetings {
       await this.save(state);
     }
     const final = terminal.has(bot.state);
+    // Keeps the event; the reconciliation after the drain finishes this meeting.
+    if (final && !discard && !(await this.audioDrained(state.meeting.id))) return;
     const snapshot = discard
       ? []
       : state.audio
@@ -1361,26 +1423,8 @@ export class AttendeeMeetings {
         : await client.transcript(state.botId);
     if (!discard) this.logSnapshot(state, bot.state, snapshot, final);
     if (!discard) {
-      if (state.timeOriginMs === undefined && snapshot.length) {
-        state.timeOriginMs = state.audio
-          ? state.meeting.startedAt
-          : snapshot.reduce((earliest, item) => Math.min(earliest, item.timestamp_ms), Infinity);
-        await this.save(state);
-      }
-      const normalized = normalizeAttendeeTranscript(
-        snapshot,
-        state.identities,
-        state.timeOriginMs,
-      );
       const previous = JSON.stringify(state.meeting);
-      const speakerNames = { ...normalized.speakerNames, ...state.speakerNameOverrides };
-      if (state.audio?.gap)
-        normalized.transcript = [
-          normalized.transcript,
-          '[Audio gap: some speech could not be transcribed.]',
-        ]
-          .filter(Boolean)
-          .join('\n');
+      this.applyTranscript(state, snapshot);
       const audioReceiver = this.audioConnections.get(state.meeting.id)?.receiver;
       if (
         state.audio &&
@@ -1392,11 +1436,10 @@ export class AttendeeMeetings {
         !state.audio.receivedAudio &&
         !audioReceiver?.hasAudio
       ) {
-        normalized.transcript = [normalized.transcript, '[Waiting for meeting audio.]']
+        state.meeting.transcript = [state.meeting.transcript, '[Waiting for meeting audio.]']
           .filter(Boolean)
           .join('\n');
       }
-      Object.assign(state.meeting, normalized, { speakerNames });
       state.meeting.captureStatus = (
         state.audio
           ? join.status === 'joined' &&
@@ -1415,38 +1458,7 @@ export class AttendeeMeetings {
         const meeting = assigned(state.meeting);
         if (meeting) await this.options.ingest(meeting);
       }
-      if (state.listenForVerity && this.options.spoken) {
-        state.pendingRequests ??= {};
-        state.processedRequests ??= {};
-        const current = new Set<string>();
-        const context = state.audio
-          ? [...snapshot].sort((a, b) => a.timestamp_ms - b.timestamp_ms)
-          : snapshot;
-        for (const [index, utterance] of context.entries()) {
-          let text = utterance.transcription.transcript;
-          if (!/\bverity\b/iu.test(text)) continue;
-          if (state.audio && /\bverity[\s,.!?;:]*$/iu.test(text)) {
-            const following = context
-              .slice(index + 1)
-              .find((other) => other.speaker_uuid === utterance.speaker_uuid);
-            if (
-              following &&
-              following.timestamp_ms <= utterance.timestamp_ms + utterance.duration_ms + 2_000
-            )
-              text += ` ${following.transcription.transcript}`;
-            else if (!final) continue;
-          }
-          const identity = createHash('sha256')
-            .update(JSON.stringify([utterance.speaker_uuid, utterance.timestamp_ms, text]))
-            .digest('hex');
-          current.add(identity);
-          if (!state.processedRequests[identity]) state.pendingRequests[identity] = text;
-        }
-        for (const identity of Object.keys(state.pendingRequests)) {
-          if (!current.has(identity)) delete state.pendingRequests[identity];
-        }
-        await this.save(state);
-      }
+      if (this.collectSpoken(state, snapshot, final)) await this.save(state);
     }
     if (final) {
       if (state.audio) {

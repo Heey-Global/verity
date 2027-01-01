@@ -360,3 +360,50 @@ it('publishes valid question evidence while speech is appended during classifica
   expect(s.query).toHaveBeenCalledTimes(2);
   s.controller.close();
 });
+it('keeps a question whose check overlaps later speech, a gap notice and a late speaker', async () => {
+  vi.useFakeTimers();
+  let finish!: (text: string) => void;
+  const s = setup(
+    vi.fn().mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+    ),
+  );
+  const question = 'Was kostet. Der Plan?';
+  s.controller.ingest(meeting(`${question}\n[Audio gap: some speech could not be transcribed.]`));
+  await vi.advanceTimersByTimeAsync(20);
+  // An online transcript is ordered by time: later text lands before the trailing notice.
+  s.controller.ingest(
+    meeting(
+      `Einwurf.\n${question}\nWeiter im Text.\n[Audio gap: some speech could not be transcribed.]`,
+      2,
+    ),
+  );
+  finish(JSON.stringify({ questions: [{ question: 'Was kostet der Plan?', quote: question }] }));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(s.reconcileQuestions).toHaveBeenCalledWith(
+    'session',
+    'meeting',
+    2,
+    expect.objectContaining({ insights: [expect.objectContaining({ evidenceA: question })] }),
+  );
+  s.controller.close();
+});
+it('checks during uninterrupted speech instead of waiting for a pause', async () => {
+  vi.useFakeTimers();
+  const s = setup();
+  let transcript = 'Was kostet. Der Plan?';
+  for (let revision = 1; revision <= 200; revision += 1) {
+    transcript += ' Wort.';
+    s.controller.ingest(meeting(transcript, revision));
+    await vi.advanceTimersByTimeAsync(5);
+  }
+  expect(s.query).toHaveBeenCalled();
+  s.controller.close();
+});
+it('notices a finished question the recognizer left without punctuation', () => {
+  expect(questionWindow('Wie hoch ist denn der Eiffelturm')).toContain('Eiffelturm');
+  expect(questionWindow('Ein ganz normaler Satz ohne Punkt')).toBeNull();
+});

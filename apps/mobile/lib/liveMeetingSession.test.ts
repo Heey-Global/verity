@@ -9,6 +9,7 @@ import {
   saveSpeakerEdits,
   saveTranscript,
   setMeetingState,
+  touchMeeting,
 } from './liveMeetingStore';
 import {
   clearSpeakerNameSuggestion,
@@ -598,6 +599,70 @@ it('creates one meeting when two screens start at the same time', async () => {
   await endMeeting();
 });
 
+// Ending used to wait for the model and then saved an empty meeting as if it had been recorded.
+it('cancels the preparation when the meeting is ended before the microphone runs', async () => {
+  jest.mocked(liveMeetingSTT!.addListener).mockReturnValue({ remove: jest.fn() });
+  let failStart!: (reason: Error) => void;
+  jest
+    .mocked(liveMeetingSTT!.start)
+    .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => (failStart = reject)));
+  jest.mocked(liveMeetingSTT!.stop).mockImplementationOnce(async () => {
+    failStart(new Error('The STT test was stopped while preparing the model.'));
+  });
+  const started = startMeeting('session-1');
+  const rejected = expect(started).rejects.toThrow('Nothing was recorded');
+  await waitFor(() => expect(liveMeetingSTT!.start).toHaveBeenCalled());
+  await endMeeting();
+  await rejected;
+  expect(currentMeeting()).toMatchObject({
+    state: 'interrupted',
+    error: 'The meeting was ended before the microphone was ready. Nothing was recorded.',
+  });
+  expect(setMeetingState).toHaveBeenLastCalledWith(
+    'meeting-1',
+    'interrupted',
+    expect.stringContaining('Nothing was recorded'),
+  );
+});
+
+// The recorder cannot interrupt a model download: its start settles minutes after the stop.
+it('ends at once while the model is still downloading', async () => {
+  jest.mocked(liveMeetingSTT!.addListener).mockReturnValue({ remove: jest.fn() });
+  jest.mocked(liveMeetingSTT!.stop).mockResolvedValue(undefined);
+  let finishStart!: () => void;
+  jest
+    .mocked(liveMeetingSTT!.start)
+    .mockImplementationOnce(() => new Promise<void>((resolve) => (finishStart = resolve)));
+  const rejected = expect(startMeeting('session-1')).rejects.toThrow('Nothing was recorded');
+  await waitFor(() => expect(liveMeetingSTT!.start).toHaveBeenCalled());
+  await endMeeting();
+  await rejected;
+  expect(currentMeeting()?.state).toBe('interrupted');
+  const stops = jest.mocked(liveMeetingSTT!.stop).mock.calls.length;
+  finishStart();
+  await waitFor(() =>
+    expect(jest.mocked(liveMeetingSTT!.stop).mock.calls.length).toBeGreaterThan(stops),
+  );
+});
+
+it('stops a microphone that started although the meeting was already ended', async () => {
+  jest.mocked(liveMeetingSTT!.addListener).mockReturnValue({ remove: jest.fn() });
+  jest.mocked(liveMeetingSTT!.stop).mockResolvedValue(undefined);
+  let finishStart!: () => void;
+  jest
+    .mocked(liveMeetingSTT!.start)
+    .mockImplementationOnce(() => new Promise<void>((resolve) => (finishStart = resolve)));
+  const started = startMeeting('session-1');
+  const rejected = expect(started).rejects.toThrow('Nothing was recorded');
+  await waitFor(() => expect(liveMeetingSTT!.start).toHaveBeenCalled());
+  const ended = endMeeting();
+  const stopsBefore = jest.mocked(liveMeetingSTT!.stop).mock.calls.length;
+  finishStart();
+  await Promise.all([ended, rejected]);
+  expect(jest.mocked(liveMeetingSTT!.stop).mock.calls.length).toBeGreaterThan(stopsBefore);
+  expect(currentMeeting()?.state).toBe('interrupted');
+});
+
 it('waits for failed capture shutdown before starting another meeting', async () => {
   let onEvent!: (event: STTEvent) => void;
   let releaseStop!: () => void;
@@ -1011,4 +1076,23 @@ it('releases a finished meeting but never a running one', async () => {
   expect(releaseMeeting('another-meeting')).toBe(false);
   expect(releaseMeeting(meeting.id)).toBe(true);
   expect(currentMeeting()).toBeNull();
+});
+
+// One missed timestamp used to stop the microphone, about 720 chances per recorded hour.
+it('keeps recording when a heartbeat cannot be written', async () => {
+  jest.useFakeTimers();
+  try {
+    jest.mocked(liveMeetingSTT!.addListener).mockReturnValue({ remove: jest.fn() });
+    await startMeeting('session-1');
+    const stops = jest.mocked(liveMeetingSTT!.stop).mock.calls.length;
+    const beats = jest.mocked(touchMeeting).mock.calls.length;
+    jest.mocked(touchMeeting).mockRejectedValueOnce(new Error('database is locked'));
+    await jest.advanceTimersByTimeAsync(11_000);
+    expect(jest.mocked(touchMeeting).mock.calls.length).toBe(beats + 2);
+    expect(currentMeeting()).toMatchObject({ state: 'active', error: null });
+    expect(jest.mocked(liveMeetingSTT!.stop).mock.calls).toHaveLength(stops);
+  } finally {
+    jest.useRealTimers();
+    await endMeeting();
+  }
 });

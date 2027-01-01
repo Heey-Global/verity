@@ -19,7 +19,8 @@ export type STTEvent = STTEventBody & {
 export type MeetingCaptureHealth = {
   kind: 'health';
   microphone: 'running' | 'paused' | 'stalled';
-  transcription: 'listening' | 'paused';
+  /** `recovering`: recording continues while speech recognition restarts. */
+  transcription: 'listening' | 'paused' | 'recovering';
   persistence: 'saved';
   audioSeconds: number;
   lastAudioAt: number | null;

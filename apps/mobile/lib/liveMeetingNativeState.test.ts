@@ -64,6 +64,28 @@ describe('durable native meeting event state', () => {
     expect(first.words).toHaveLength(1);
   });
 
+  it('clears an interruption once recording runs again but keeps it listed', () => {
+    const message = 'Audio interrupted by another app or a call.';
+    let state = reduceNativeMeetingEvent(emptyNativeMeetingState, 1, {
+      kind: 'gap',
+      at: 9,
+      message,
+    });
+    state = reduceNativeMeetingEvent(state, 2, { kind: 'status', state: 'paused' });
+    expect(state.error).toBe(message);
+    state = reduceNativeMeetingEvent(state, 3, { kind: 'status', state: 'listening' });
+    expect(state).toMatchObject({ error: null, captureStatus: 'listening' });
+    expect(state.gaps).toEqual([{ at: 9, message }]);
+    // Unrelated problems are not solved by a running microphone.
+    state = reduceNativeMeetingEvent(state, 4, {
+      kind: 'buffer-status',
+      state: 'failed',
+      message: 'Audio safety buffer stopped.',
+    });
+    state = reduceNativeMeetingEvent(state, 5, { kind: 'status', state: 'listening' });
+    expect(state.error).toBe('Audio safety buffer stopped.');
+  });
+
   it('validates speaker identities for the selected participant group', () => {
     const event: STTEvent = { kind: 'speaker', speaker: 7, start: 2, end: 3 };
     expect(reduceNativeMeetingEvent(emptyNativeMeetingState, 1, event, 4).turns).toEqual([]);

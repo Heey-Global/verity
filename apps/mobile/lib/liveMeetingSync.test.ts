@@ -26,6 +26,7 @@ import {
   finalizeMeetingOnServer,
   readMeetingControl,
   stopMeetingElsewhere,
+  meetingUploadIntervalMs,
 } from './liveMeetingSync';
 
 jest.mock('./client', () => ({
@@ -619,4 +620,71 @@ describe('stopping a meeting recorded on another device', () => {
     expect(control.serverEnded).toBe(false);
     expect(client.finalizeLiveMeeting).not.toHaveBeenCalled();
   });
+});
+
+it.each([403, 404, 413])(
+  'repeats an upload refused with %i later instead of blocking the meeting',
+  async (status) => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const id = `meeting-${status}`;
+    try {
+      jest.mocked(pendingMeetings).mockResolvedValue([{ ...meeting, id }]);
+      client.putLiveMeeting.mockRejectedValueOnce(new VerityApiError(status, 'refused'));
+      await syncMeetingSession('session-1');
+      expect(saveMeetingUploadFailure).toHaveBeenCalledWith(
+        'server-1',
+        id,
+        expect.objectContaining({ revision: -1, status }),
+      );
+      await syncMeetingSession('session-1');
+      expect(client.putLiveMeeting).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(1_031_000);
+      expect(await syncMeetingSession('session-1')).toEqual({ pending: false });
+      expect(acknowledgeMeeting).toHaveBeenCalledWith('server-1', id, meeting.revision);
+    } finally {
+      now.mockRestore();
+    }
+  },
+);
+
+it('sends a refused meeting at once when it ends, then waits between attempts', async () => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(2_000_000);
+  const id = 'meeting-refused-at-end';
+  try {
+    client.putLiveMeeting.mockRejectedValue(new VerityApiError(404, 'refused'));
+    jest.mocked(pendingMeetings).mockResolvedValue([{ ...meeting, id }]);
+    await syncMeetingSession('session-1');
+    jest
+      .mocked(pendingMeetings)
+      .mockResolvedValue([{ ...meeting, id, state: 'ended' as const, revision: 9 }]);
+    await syncMeetingSession('session-1');
+    expect(client.putLiveMeeting).toHaveBeenCalledTimes(2);
+    // Without the wait, the whole transcript went out every two seconds for good.
+    await syncMeetingSession('session-1');
+    now.mockReturnValue(2_059_000);
+    await syncMeetingSession('session-1');
+    expect(client.putLiveMeeting).toHaveBeenCalledTimes(2);
+    now.mockReturnValue(2_061_000);
+    await syncMeetingSession('session-1');
+    expect(client.putLiveMeeting).toHaveBeenCalledTimes(3);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it('sends the finished meeting once more after an earlier revision was refused', async () => {
+  jest
+    .mocked(pendingMeetings)
+    .mockResolvedValue([{ ...meeting, state: 'ended' as const, revision: 9 }]);
+  jest
+    .mocked(meetingUploadFailure)
+    .mockResolvedValue({ revision: 4, status: 400, serverFinalized: false });
+  expect(await syncMeetingSession('session-1')).toEqual({ pending: false });
+  expect(client.putLiveMeeting).toHaveBeenCalledTimes(1);
+});
+
+it('sends a long meeting less often, but before the server calls the recorder unreachable', () => {
+  expect(meetingUploadIntervalMs(0)).toBeLessThanOrEqual(2_000);
+  // The two-second timer and a slow transfer have to fit in as well.
+  expect(meetingUploadIntervalMs(50_000) + 2_000).toBeLessThanOrEqual(8_000);
 });

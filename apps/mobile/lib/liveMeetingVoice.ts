@@ -14,6 +14,9 @@ const SENTENCE_END = /[!?\n]|(?<=\p{L}{3}|\d)\.(?=\s|$)|\.(?=\s+Verity\b)/giu;
 // Partial transcripts often lack punctuation; bound the sentence so one run-on line stays small.
 const MAX_BEFORE = 200;
 const MAX_UTTERANCE = 600;
+// Around a period only the neighbouring words matter; reading back to the start of the
+// transcript for each of them made an hour of speech hundreds of times slower than a minute.
+const WORD_CONTEXT = 80;
 
 function hasWords(text: string): boolean {
   return /\p{L}{2}/u.test(text.replace(WAKE_WORD, ''));
@@ -50,8 +53,12 @@ export function voiceMeetingCommands(transcript: string): VoiceMeetingCommand[] 
   const ends = [...transcript.matchAll(SENTENCE_END)]
     .filter((match) => {
       if (match[0] !== '.') return true;
-      const before = transcript.slice(0, match.index!).match(/(?:^|\s)(\p{Lu}\p{L}*)$/u)?.[1];
-      const after = transcript.slice(match.index! + 1).match(/^\s+(\p{Lu}\p{L}*)/u)?.[1];
+      const before = transcript
+        .slice(Math.max(0, match.index! - WORD_CONTEXT), match.index!)
+        .match(/(?:^|\s)(\p{Lu}\p{L}*)$/u)?.[1];
+      const after = transcript
+        .slice(match.index! + 1, match.index! + 1 + WORD_CONTEXT)
+        .match(/^\s+(\p{Lu}\p{L}*)/u)?.[1];
       return !(before && before.length <= 4 && after && after.toLowerCase() !== 'verity');
     })
     .map((match) => match.index!);

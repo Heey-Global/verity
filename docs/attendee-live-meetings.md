@@ -33,10 +33,14 @@ the share PIN and a meeting-specific token. Verity checks the bot ID on audio
 frames. New bots disable Attendee transcription and recording files.
 
 Verity buffers bounded PCM segments in memory and sends them to the configured
-audio endpoint. It polls the bot state and publishes completed text on its
-ten-second reconciliation cycle. Signed participant events provide names when
-available. User speaker edits take precedence. Unavailable audio or failed
-transcription produces a gap notice in the transcript.
+audio endpoint. A segment ends at a pause after about four seconds of speech, at
+the latest after eight. A failed or timed-out request is repeated for about two
+minutes while up to 16 MB of further audio (about eight minutes of speech) waits
+in memory; only requests the endpoint refuses outright are not repeated. Completed
+text is published about one second after it arrives. The bot state is polled
+every ten seconds, independently of that. Signed participant events provide names
+when available. User speaker edits take precedence. Audio that stays unavailable
+or cannot be transcribed produces a gap notice in the transcript.
 
 The app can close while processing continues. Core restores saved bot IDs,
 share credentials and completed segments after restart. In-flight audio can

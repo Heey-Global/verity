@@ -164,6 +164,8 @@ function persistNativeEvent(envelope: MeetingJournalEnvelope): Promise<void> {
     if (active?.id !== envelope.meetingId) return;
     transcript = saved.transcript;
     const event = envelope.event;
+    // A stop this app forced after a failed save stays explained when the microphone confirms it.
+    const failed = active.state === 'interrupted' && active.error ? active : null;
     active = {
       ...active,
       transcript: transcriptText(transcript),
@@ -174,6 +176,9 @@ function persistNativeEvent(envelope: MeetingJournalEnvelope): Promise<void> {
       error: saved.error,
       ...(saved.terminal
         ? { state: saved.terminal, endedAt: saved.endedAt ?? active.endedAt ?? Date.now() }
+        : {}),
+      ...(failed && saved.terminal && !saved.error
+        ? { state: failed.state, error: failed.error }
         : {}),
       ...(event.kind === 'health' ? { captureHealth: event } : {}),
       ...(event.kind === 'speaker-status' ? { speakerStatus: event.state } : {}),
@@ -893,6 +898,10 @@ export function subscribeMeeting(listener: Listener): () => void {
 }
 
 let startInFlightSignal: AbortSignal | undefined;
+/** Ends the start in progress; set only while the recorder is still being prepared. */
+let cancelPreparation: { meetingId: string; cancel: () => void } | null = null;
+const ENDED_BEFORE_RECORDING =
+  'The meeting was ended before the microphone was ready. Nothing was recorded.';
 
 export function startMeeting(
   sessionId: string,
@@ -983,6 +992,7 @@ async function startMeetingUnlocked(
   subscription = liveMeetingSTT.addListener('onSTTEvent', onEvent);
   publish();
   let canceled = false;
+  let endedEarly = false;
   let stopping: Promise<void> | undefined;
   const cancelStartup = () => {
     canceled = true;
@@ -990,7 +1000,24 @@ async function startMeetingUnlocked(
       shutdownFailed = true;
     });
   };
+  let leavePreparation!: (reason: Error) => void;
+  const ended = new Promise<never>((_resolve, reject) => (leavePreparation = reject));
+  ended.catch(() => undefined);
+  cancelPreparation = {
+    meetingId: meeting.id,
+    cancel: () => {
+      endedEarly = true;
+      cancelStartup();
+      void stopping?.then(() => leavePreparation(new Error(ENDED_BEFORE_RECORDING)));
+    },
+  };
   const assertStartup = () => {
+    if (endedEarly) {
+      // The stop may have come before the native start and then stopped nothing.
+      stopping = undefined;
+      cancelStartup();
+      throw new Error(ENDED_BEFORE_RECORDING);
+    }
     try {
       options.assertAccess?.();
     } catch (error) {
@@ -1009,15 +1036,23 @@ async function startMeetingUnlocked(
       options.audioSafetyBuffer ?? false,
     );
     assertStartup();
-    await liveMeetingSTT.start(engine, 'de-DE', ['Verity'], expectedParticipants ?? 4);
+    const starting = liveMeetingSTT.start(engine, 'de-DE', ['Verity'], expectedParticipants ?? 4);
+    // A model download only notices the stop once it is through, which can take minutes.
+    await Promise.race([starting, ended]).catch((error: unknown) => {
+      // Should the microphone start after all, nobody would be left to stop it.
+      if (endedEarly) void starting.then(() => liveMeetingSTT?.stop()).catch(() => undefined);
+      throw error;
+    });
     assertStartup();
+    cancelPreparation = null;
     heartbeat = setInterval(() => {
       if (active?.id !== meeting.id || active.state !== 'active') return;
-      void enqueueWrite(() => touchMeeting(meeting.id)).catch((error) =>
-        failLocalSave(meeting.id, error),
-      );
+      // Only refreshes a timestamp. Losing one says nothing about the recorded speech, whose
+      // own writes report their failures; stopping here once ended an otherwise fine recording.
+      void enqueueWrite(() => touchMeeting(meeting.id)).catch(() => undefined);
     }, 5000);
-  } catch (error) {
+  } catch (reason) {
+    const error = endedEarly ? new Error(ENDED_BEFORE_RECORDING) : reason;
     stopVoiceDetector();
     subscription?.remove();
     subscription = null;
@@ -1027,19 +1062,25 @@ async function startMeetingUnlocked(
         await liveMeetingSTT.discardMeetingData?.(meeting.id).catch(() => undefined);
     }
     // Sync may already know about the provisional row; send a terminal update.
-    active = { ...meeting, state: 'interrupted', endedAt: Date.now(), error: String(error) };
+    const message = endedEarly ? ENDED_BEFORE_RECORDING : String(error);
+    active = { ...meeting, state: 'interrupted', endedAt: Date.now(), error: message };
     publish();
-    await enqueueWrite(() => setMeetingState(meeting.id, 'interrupted', String(error))).catch(
+    await enqueueWrite(() => setMeetingState(meeting.id, 'interrupted', message)).catch(
       () => undefined,
     );
     throw error;
   } finally {
+    cancelPreparation = null;
     options.startSignal?.removeEventListener('abort', cancelStartup);
   }
   return active;
 }
 
 export async function endMeeting(expectedMeetingId?: string): Promise<void> {
+  // Loading a model can take minutes. Waiting for it only to stop right away left an empty
+  // meeting that looked recorded, so ending now cancels the preparation and says so.
+  if (!expectedMeetingId || cancelPreparation?.meetingId === expectedMeetingId)
+    cancelPreparation?.cancel();
   if (startInFlight) await startInFlight.catch(() => undefined);
   const meeting = active;
   if (expectedMeetingId && meeting?.id !== expectedMeetingId)

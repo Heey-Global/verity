@@ -53,6 +53,7 @@ import {
   subscribeVoiceMeetingRequest,
   updateSpeakerEdits,
 } from '../../lib/liveMeetingSession';
+import { captureProblem } from '../../lib/liveMeetingCaptureProblem';
 import { liveMeetingSTT, type STTEngine, type STTEngineId } from '../../lib/liveMeetingSTT';
 import {
   listMeetings,
@@ -1290,11 +1291,10 @@ export default function MeetingScreen() {
   const syncFailure = meeting?.serverId
     ? getMeetingSyncFailure(meeting.serverId, meeting.id)
     : null;
+  const capture = captureProblem(meeting?.captureHealth);
   // The live header shows only what needs attention, in one fixed slot so nothing moves.
   const liveProblem =
-    (meeting?.captureHealth?.microphone === 'stalled'
-      ? 'Microphone interrupted · audio is not arriving; transcript may have a gap.'
-      : null) ??
+    (capture ? `${capture.title} · ${capture.message}` : null) ??
     error ??
     meeting?.error ??
     (noteUnsaved ? 'Note not saved yet. Use retry in the note field.' : null) ??
@@ -1703,12 +1703,7 @@ export default function MeetingScreen() {
   const statusLines = (
     <>
       {syncRecoveryCard}
-      {meeting?.captureHealth?.microphone === 'stalled' ? (
-        <HintBox
-          title="Microphone interrupted"
-          message="Audio is not currently arriving. Open the meeting to check the microphone; this period may be missing from the transcript."
-        />
-      ) : null}
+      {capture ? <HintBox title={capture.title} message={capture.message} /> : null}
       {captureGapNotes}
       {meeting ? audioRecoveryCards(meeting.id) : null}
       {error || meeting?.error ? <Text style={styles.error}>{error ?? meeting?.error}</Text> : null}

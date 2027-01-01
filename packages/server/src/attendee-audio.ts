@@ -12,11 +12,19 @@ const MAX_FRAME_BYTES = 64 * 1024;
 const MAX_PARTICIPANTS = 32;
 const MAX_PENDING_BYTES = 256 * 1024;
 const MAX_PENDING_FRAMES = 32;
-const MAX_QUEUE = 8;
+/** About eight minutes of speech, so an outage of the service delays text, not loses it. */
+const MAX_QUEUED_BYTES = 16 * 1024 * 1024;
 const MAX_TRANSCRIPTIONS = 5;
+/** From here a segment ends at the next quiet moment, so words are not cut in half ... */
 const CHUNK_BYTES = 4 * BYTES_PER_SECOND;
+/** ... and at the latest here, when nobody pauses. */
+const MAX_CHUNK_BYTES = 8 * BYTES_PER_SECOND;
+const QUIET_RATIO = 0.3;
+/** Waits between attempts for the same audio: about two minutes in total. */
+const RETRY_DELAYS_MS = [500, 1_000, 2_000, 5_000, 10_000, 20_000, 30_000, 45_000];
+const FINAL_RETRY_DELAY_MS = 5_000;
 const IDLE_MS = 650;
-const DRAIN_TIMEOUT_MS = 20_000;
+const DRAIN_TIMEOUT_MS = 60_000;
 
 const audioMessage = z.object({
   bot_id: z.string(),
@@ -42,6 +50,8 @@ interface AttendeeAudioInput {
 interface AudioChunk {
   pcm: Buffer[];
   bytes: number;
+  /** Sum of frame loudness weighted by frame size, for the segment's average. */
+  loudness: number;
   timestampMs: number;
   participantId?: string;
 }
@@ -58,13 +68,42 @@ interface AttendeeAudioOptions {
   botId: () => string | undefined;
   transcribe: (input: AttendeeAudioInput) => Promise<void>;
   onGap: (reason: AttendeeAudioGap) => void;
+  maxQueuedBytes?: number;
+  retryDelaysMs?: readonly number[];
+}
+
+/** Mean absolute amplitude over every fourth sample; enough to tell a pause from speech. */
+function frameLoudness(pcm: Buffer): number {
+  let sum = 0;
+  let samples = 0;
+  for (let offset = 0; offset + 1 < pcm.length; offset += 4 * BYTES_PER_SAMPLE) {
+    sum += Math.abs(pcm.readInt16LE(offset));
+    samples += 1;
+  }
+  return samples ? sum / samples : 0;
+}
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener('abort', done, { once: true });
+  });
 }
 
 function hashToken(token: string): Buffer {
   return createHash('sha256').update(token).digest();
 }
 
-function encodeWav(chunk: AudioChunk): Buffer {
+function encodeWav(chunk: Pick<AudioChunk, 'pcm' | 'bytes'>): Buffer {
   const wav = Buffer.allocUnsafe(44 + chunk.bytes);
   wav.write('RIFF', 0);
   wav.writeUInt32LE(36 + chunk.bytes, 4);
@@ -87,7 +126,6 @@ export function attendeeAudioProbe(): Buffer {
   return encodeWav({
     pcm: [Buffer.alloc(BYTES_PER_SECOND)],
     bytes: BYTES_PER_SECOND,
-    timestampMs: 0,
   });
 }
 
@@ -101,10 +139,13 @@ export class AttendeeAudioReceiver {
   });
   private readonly tracks = new Map<string | undefined, Track>();
   private readonly queued: AudioChunk[] = [];
+  private queuedBytes = 0;
   private readonly pending: Buffer[] = [];
   private pendingBytes = 0;
   private receivedAudio = false;
   private readonly abort = new AbortController();
+  /** Wakes retries that are waiting when the meeting ends. */
+  private readonly ending = new AbortController();
   private readonly reported = new Set<AttendeeAudioGap>();
   private socket: WebSocket | undefined;
   private disconnectedNormallyAt: number | undefined;
@@ -126,7 +167,6 @@ export class AttendeeAudioReceiver {
       const tokens = url.searchParams.getAll('token');
       if (
         this.stopping ||
-        this.socket ||
         url.pathname !== ATTENDEE_AUDIO_PATH ||
         tokens.length !== 1 ||
         !timingSafeEqual(hashToken(tokens[0] ?? ''), tokenHash)
@@ -135,18 +175,26 @@ export class AttendeeAudioReceiver {
         return;
       }
       this.websocket.handleUpgrade(request, socket, head, (client) => {
+        // The provider reconnects after a network loss this side may not have noticed yet.
+        // Refusing it because of the dead socket would lose the rest of the meeting.
+        const replaced = this.socket;
         this.socket = client;
+        if (replaced) {
+          this.gap('interrupted');
+          replaced.terminate();
+        }
         if (this.disconnectedNormallyAt !== undefined) {
           this.disconnectedNormallyAt = undefined;
           this.gap('interrupted');
         }
         client.on('message', (data: WebSocket.RawData, binary: boolean) => {
-          if (!this.stopping) this.receive(data, binary);
+          if (!this.stopping && this.socket === client) this.receive(data, binary);
         });
         client.on('error', () => {
           if (!this.stopping) this.gap('interrupted');
         });
         client.on('close', (code: number) => {
+          if (this.socket !== client) return;
           this.socket = undefined;
           if (this.stopping) return;
           // The provider closes normally while its terminal state webhook is still in flight.
@@ -273,18 +321,28 @@ export class AttendeeAudioReceiver {
       delete track.silenceBytes;
     }
 
-    if (track.chunk && track.chunk.bytes + pcm.length > CHUNK_BYTES) {
+    if (track.chunk && track.chunk.bytes + pcm.length > MAX_CHUNK_BYTES) {
       this.enqueue(track);
       if (silent) return;
     }
     track.chunk ??= {
       pcm: [],
       bytes: 0,
+      loudness: 0,
       timestampMs,
       ...(participantId === undefined ? {} : { participantId }),
     };
     track.chunk.pcm.push(pcm);
     track.chunk.bytes += pcm.length;
+    const loudness = frameLoudness(pcm);
+    track.chunk.loudness += loudness * pcm.length;
+    if (
+      track.chunk.bytes >= CHUNK_BYTES &&
+      loudness < (QUIET_RATIO * track.chunk.loudness) / track.chunk.bytes
+    ) {
+      this.enqueue(track);
+      return;
+    }
     clearTimeout(track.idle);
     track.idle = setTimeout(() => this.enqueue(track), IDLE_MS);
   }
@@ -313,11 +371,15 @@ export class AttendeeAudioReceiver {
     const chunk = track.chunk;
     delete track.chunk;
     if (!chunk) return;
-    if (!this.stopping && this.queued.length >= MAX_QUEUE) {
+    if (
+      !this.stopping &&
+      this.queuedBytes + chunk.bytes > (this.options.maxQueuedBytes ?? MAX_QUEUED_BYTES)
+    ) {
       this.gap('overloaded');
       return;
     }
     this.queued.push(chunk);
+    this.queuedBytes += chunk.bytes;
     if (this.working.size >= MAX_TRANSCRIPTIONS) return;
     const work = this.processQueue().finally(() => {
       this.working.delete(work);
@@ -328,15 +390,39 @@ export class AttendeeAudioReceiver {
   private async processQueue(): Promise<void> {
     let chunk: AudioChunk | undefined;
     while (!this.abort.signal.aborted && (chunk = this.queued.shift())) {
+      this.queuedBytes -= chunk.bytes;
+      await this.transcribeChunk(chunk);
+    }
+  }
+
+  /** One refused or timed-out request used to lose its seconds of speech for good. */
+  private async transcribeChunk(chunk: AudioChunk): Promise<void> {
+    const { signal } = this.abort;
+    const delays = this.options.retryDelaysMs ?? RETRY_DELAYS_MS;
+    const wav = encodeWav(chunk);
+    for (let attempt = 0; !signal.aborted; attempt += 1) {
       try {
         await this.options.transcribe({
-          wav: encodeWav(chunk),
+          wav,
           timestampMs: chunk.timestampMs,
           ...(chunk.participantId === undefined ? {} : { participantId: chunk.participantId }),
-          signal: this.abort.signal,
+          signal,
         });
-      } catch {
-        this.gap('transcription_failed');
+        return;
+      } catch (error) {
+        // At the end the drain limits the retries, not their number: the last words of a
+        // meeting would otherwise be given up seconds before the service recovers.
+        const delay = this.stopping
+          ? Math.min(delays[attempt] ?? FINAL_RETRY_DELAY_MS, FINAL_RETRY_DELAY_MS)
+          : delays[attempt];
+        const permanent =
+          error instanceof Error && 'retryable' in error && error.retryable === false;
+        if (permanent || delay === undefined) {
+          this.gap('transcription_failed');
+          return;
+        }
+        if (this.stopping) await pause(delay, signal);
+        else await pause(delay, AbortSignal.any([signal, this.ending.signal]));
       }
     }
   }
@@ -363,6 +449,7 @@ export class AttendeeAudioReceiver {
       });
     }
     this.stopping = true;
+    this.ending.abort();
     const expected = this.options.botId();
     if (expected) this.flushPending(expected);
     for (const track of this.tracks.values()) this.enqueue(track);
@@ -394,6 +481,7 @@ export class AttendeeAudioReceiver {
     for (const track of this.tracks.values()) clearTimeout(track.idle);
     this.tracks.clear();
     this.queued.length = 0;
+    this.queuedBytes = 0;
     this.pending.length = 0;
     this.pendingBytes = 0;
     this.socket?.terminate();

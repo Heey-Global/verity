@@ -16,6 +16,17 @@ final class LiveMeetingAudioBuffer: @unchecked Sendable {
     let locale: String
     var confirmedThrough: Double
     var segments: [Segment]
+    /// Optional: manifests written by earlier versions do not have it.
+    var missing: LiveMeetingMissingAudio?
+
+    func unheard(_ segment: Segment, to end: Double, confirmed: Double? = nil) -> [LiveMeetingMissingAudio.Part] {
+      (missing ?? LiveMeetingMissingAudio()).unheard(
+        from: segment.start, to: end, confirmed: max(confirmedThrough, confirmed ?? 0))
+    }
+
+    func isTranscribed(_ segment: Segment) -> Bool {
+      segment.end <= confirmedThrough && unheard(segment, to: segment.end).isEmpty
+    }
   }
 
   private struct Packet: @unchecked Sendable {
@@ -77,6 +88,18 @@ final class LiveMeetingAudioBuffer: @unchecked Sendable {
     }
   }
 
+  /// Keeps audio that is missing in the transcript, even when later speech is confirmed.
+  func keep(_ part: LiveMeetingMissingAudio.Part) {
+    queue.async {
+      guard !self.failed else { return }
+      var missing = self.manifest.missing ?? LiveMeetingMissingAudio()
+      missing.add(part)
+      self.manifest.missing = missing
+      do { try self.persist() }
+      catch { self.fail("Could not update the audio safety buffer: \(error.localizedDescription)") }
+    }
+  }
+
   /// Call only after the corresponding final transcript has been durably journaled.
   func confirm(through: Double) {
     queue.async {
@@ -85,7 +108,7 @@ final class LiveMeetingAudioBuffer: @unchecked Sendable {
       do {
         // Keep the open file: recognition can finalize before the next audio buffer arrives.
         let openId = self.file == nil ? nil : self.manifest.segments.last?.id
-        let expired = self.manifest.segments.filter { $0.id != openId && $0.end <= through }
+        let expired = self.manifest.segments.filter { $0.id != openId && self.manifest.isTranscribed($0) }
         // Persist the transcript boundary, but keep file identities until deletion succeeds.
         try self.persist()
         for segment in expired { try self.remove(segment) }
@@ -99,7 +122,7 @@ final class LiveMeetingAudioBuffer: @unchecked Sendable {
     queue.async {
       self.file = nil
       do {
-        let expired = self.manifest.segments.filter { $0.end <= self.manifest.confirmedThrough }
+        let expired = self.manifest.segments.filter { self.manifest.isTranscribed($0) }
         // Persist the transcript boundary, but keep file identities until deletion succeeds.
         try self.persist()
         for segment in expired { try self.remove(segment) }
@@ -190,8 +213,8 @@ final class LiveMeetingAudioBuffer: @unchecked Sendable {
         let duration = manifest.segments.reduce(0.0) { total, segment in
           let url = directory.appendingPathComponent(segment.id).appendingPathExtension("caf")
           guard let audio = try? AVAudioFile(forReading: url) else { return total }
-          return total + max(0, segment.start + Double(audio.length) / audio.processingFormat.sampleRate
-            - max(segment.start, manifest.confirmedThrough))
+          let end = segment.start + Double(audio.length) / audio.processingFormat.sampleRate
+          return manifest.unheard(segment, to: end).reduce(total) { $0 + $1.end - $1.start }
         }
         return ["meetingId": manifest.meetingId, "locale": manifest.locale,
           "segments": manifest.segments.count, "duration": duration]
@@ -241,17 +264,16 @@ final class LiveMeetingAudioBuffer: @unchecked Sendable {
         let source = try AVAudioFile(forReading:
           directory.appendingPathComponent(segment.id).appendingPathExtension("caf"))
         let endSeconds = segment.start + Double(source.length) / source.processingFormat.sampleRate
-        let recoveryStart = max(segment.start, max(manifest.confirmedThrough, confirmedThrough))
-        guard recoveryStart < endSeconds else {
+        let parts = manifest.unheard(segment, to: endSeconds, confirmed: confirmedThrough)
+        guard let first = parts.first, let last = parts.last else {
           await analyzer.cancelAndFinishNow()
           collect.cancel()
-          recovered.append(["id": segment.id, "text": "", "start": recoveryStart, "end": endSeconds])
+          recovered.append(["id": segment.id, "text": "", "start": endSeconds, "end": endSeconds])
           continue
         }
-        // Cut at the durable boundary before recognition, avoiding duplicate words even when
-        // SpeechAnalyzer groups a whole phrase into one attributed range.
-        source.framePosition = AVAudioFramePosition(
-          max(0, recoveryStart - segment.start) * source.processingFormat.sampleRate)
+        // Cut out what the transcript lacks before recognition, avoiding duplicate words even
+        // when SpeechAnalyzer groups a whole phrase into one attributed range.
+        let rate = source.processingFormat.sampleRate
         guard let buffer = AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: 4096)
         else { throw BufferError.unavailable("Could not prepare the saved audio for recovery.") }
         var writer: AVAudioFile? = try AVAudioFile(forWriting: temporary,
@@ -260,10 +282,14 @@ final class LiveMeetingAudioBuffer: @unchecked Sendable {
           interleaved: source.processingFormat.isInterleaved)
         try FileManager.default.setAttributes(
           [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: temporary.path)
-        while source.framePosition < source.length {
-          try source.read(into: buffer)
-          guard buffer.frameLength > 0 else { break }
-          try writer?.write(from: buffer)
+        for part in parts {
+          source.framePosition = AVAudioFramePosition((part.start - segment.start) * rate)
+          let limit = min(source.length, AVAudioFramePosition(((part.end - segment.start) * rate).rounded()))
+          while source.framePosition < limit {
+            try source.read(into: buffer, frameCount: AVAudioFrameCount(min(4096, limit - source.framePosition)))
+            guard buffer.frameLength > 0 else { break }
+            try writer?.write(from: buffer)
+          }
         }
         writer = nil
         let file = try AVAudioFile(forReading: temporary)
@@ -272,7 +298,7 @@ final class LiveMeetingAudioBuffer: @unchecked Sendable {
         } else { await analyzer.cancelAndFinishNow() }
         let text = try await collect.value
         recovered.append(["id": segment.id, "text": text,
-          "start": recoveryStart, "end": endSeconds])
+          "start": first.start, "end": last.end])
       } catch {
         await analyzer.cancelAndFinishNow()
         collect.cancel()

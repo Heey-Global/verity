@@ -1035,7 +1035,7 @@ describe('native iOS compile gate', () => {
     const steps = workflow.jobs['verify-ios'].steps;
     const named = (name: string) => steps.find((step) => step.name === name);
 
-    for (const area of ['compile', 'enrollment', 'tls', 'tunnel']) {
+    for (const area of ['compile', 'enrollment', 'tls', 'tunnel', 'relay']) {
       expect(workflow.jobs.changes.outputs?.[area]).toContain(`steps.native.outputs.${area}`);
       expect(detector).toContain(`${area}=false`);
       expect(detector).toContain(`${area}=true`);
