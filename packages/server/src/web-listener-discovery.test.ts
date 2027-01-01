@@ -30,7 +30,9 @@ describe('web classification freshness through discovery', () => {
     const store = {
       getProject: async () => project,
       getSession: async () => ({ projectId: 'p' }),
-      listSessions: async () => [{ sessionId: 's', projectId: 'p', worktree: '/data/org-repo/s' }],
+      listProjectSessionWorktrees: async () => [
+        { sessionId: 's', projectId: 'p', worktree: '/data/org-repo/s' },
+      ],
     } as unknown as EventStore;
     let web = true;
     const output =

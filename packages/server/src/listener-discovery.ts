@@ -83,7 +83,7 @@ export class ListenerDiscovery {
       const healthy = this.healthy.get(project.id);
       processes = healthy?.containerName === project.containerName ? healthy.processes : [];
     }
-    return this.attribute(project, sessionId, processes);
+    return (await this.attribute(project, processes, sessionId)).get(sessionId) ?? [];
   }
 
   /** Shared by discovery, managed-server supervision, and preview consumers. */
@@ -180,13 +180,17 @@ export class ListenerDiscovery {
 
   private async attribute(
     project: ProjectRecord,
-    sessionId: string,
     processes: readonly ListeningProcess[],
-  ): Promise<SessionDevServer[]> {
-    const sessions = (await this.options.eventStore.listSessions()).filter(
-      (s) => s.projectId === project.id && s.worktree,
-    );
+    onlySession?: string,
+  ): Promise<Map<string, SessionDevServer[]>> {
+    const sessions = await this.options.eventStore.listProjectSessionWorktrees(project.id);
+    // Keep sessions without a usable path so a refresh clears their old snapshot.
+    const results = new Map<string, SessionDevServer[]>();
+    for (const { sessionId } of sessions) {
+      if (onlySession === undefined || sessionId === onlySession) results.set(sessionId, []);
+    }
     const paths = sessions
+      .filter((s) => s.worktree)
       .flatMap((session) => {
         try {
           return [
@@ -203,32 +207,33 @@ export class ListenerDiscovery {
         }
       })
       .sort((a, b) => b.path.length - a.path.length);
-    const own = paths.find((path) => path.id === sessionId);
-    if (!own) return [];
-    const attributed = processes.map((process) => {
+    const byId = new Map(paths.map((path) => [path.id, path]));
+    // Preserve scan order when project and session listeners are interleaved.
+    for (const process of processes) {
       const owner =
-        paths.find((path) => path.id === process.sessionId) ??
-        paths.find((path) => process.cwd === path.path || process.cwd.startsWith(`${path.path}/`));
-      return { process, owner };
-    });
-    return attributed.flatMap(({ process, owner }) => {
-      if (owner && owner.id !== sessionId) return [];
+        (process.sessionId === undefined ? undefined : byId.get(process.sessionId)) ??
+        paths.find((path) => process.cwd === path.path || process.cwd.startsWith(path.path + '/'));
+      if (owner && !results.has(owner.id)) continue;
       const server = webSessionDevServers(
-        [{ ...process, sessionId }],
+        [owner ? { ...process, sessionId: owner.id } : process],
         owner?.path ?? process.cwd,
-        sessionId,
+        owner?.id,
       )[0];
-      return server
-        ? [
-            {
-              ...server,
-              reachable: process.bind === 'loopback' || server.reachable,
-              scope: owner ? ('session' as const) : ('project' as const),
-              ...(owner ? { sessionId: owner.id } : {}),
-            },
-          ]
-        : [];
-    });
+      if (!server) continue;
+      const entry: SessionDevServer = {
+        ...server,
+        reachable: process.bind === 'loopback' || server.reachable,
+        scope: owner ? 'session' : 'project',
+        ...(owner ? { sessionId: owner.id } : {}),
+      };
+      if (owner) results.get(owner.id)?.push(entry);
+      else {
+        for (const [id, servers] of results) {
+          if (byId.has(id)) servers.push(entry);
+        }
+      }
+    }
+    return results;
   }
 
   private async refreshSession(sessionId: string): Promise<void> {
@@ -275,26 +280,21 @@ export class ListenerDiscovery {
       } catch {
         return;
       }
-      for (const session of (await this.options.eventStore.listSessions()).filter(
-        (s) => s.projectId === project.id,
-      )) {
-        const devServers = await this.attribute(project, session.sessionId, processes);
+      for (const [sessionId, devServers] of await this.attribute(project, processes)) {
         const snapshot = JSON.stringify(devServers);
-        let previous = this.snapshots.get(session.sessionId);
+        let previous = this.snapshots.get(sessionId);
         if (previous === undefined) {
           // Re-emitting the first scan after every restart silently marks all
           // sessions unread even though their listeners have not changed.
-          const persisted = await this.options.eventStore.getLatestDevServersEvent(
-            session.sessionId,
-          );
+          const persisted = await this.options.eventStore.getLatestDevServersEvent(sessionId);
           previous = JSON.stringify(persisted?.devServers ?? []);
-          this.snapshots.set(session.sessionId, previous);
+          this.snapshots.set(sessionId, previous);
         }
         if (previous === snapshot || this.closed) continue;
         const event = { t: 'dev_servers_changed' as const, devServers };
-        const { seq, ts } = await this.options.eventStore.appendEvent(session.sessionId, event);
-        this.snapshots.set(session.sessionId, snapshot);
-        this.options.bus.publish(session.sessionId, { seq, ts, event });
+        const { seq, ts } = await this.options.eventStore.appendEvent(sessionId, event);
+        this.snapshots.set(sessionId, snapshot);
+        this.options.bus.publish(sessionId, { seq, ts, event });
       }
     })()
       .catch(() => {})

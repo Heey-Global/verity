@@ -685,6 +685,12 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     return new CalendarWatchStore(this.db, this.cipher);
   }
 
+  listProjectSessionWorktrees(
+    projectId: string,
+  ): Promise<Pick<SessionRecord, 'sessionId' | 'worktree'>[]> {
+    return this.sessionLifecycle.listProjectSessionWorktrees(projectId);
+  }
+
   async listSessions(): Promise<SessionRecord[]> {
     return this.sessionLifecycle.listSessions();
   }
