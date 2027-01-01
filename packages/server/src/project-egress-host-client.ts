@@ -254,7 +254,9 @@ export function createProjectEgressHostClient(options: {
                               ? ['retired']
                               : command.operation === 'resolve-direct'
                                 ? ['resolved', 'unresolved']
-                                : ['denied'];
+                                : command.operation === 'direct-status'
+                                  ? ['direct-status']
+                                  : ['denied'];
                 if (
                   !expectedStates.includes(result.state) ||
                   result.state === 'current' ||

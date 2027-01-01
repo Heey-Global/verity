@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { EGRESS_ONCE_MS, EventStore } from '@verity/store';
 import { createTestDb } from '@verity/store/testing';
 import { evaluateProjectEgress } from './project-egress-policy.js';
+import type { ProjectDestinationState } from './project-egress-lifecycle.js';
 import { registerProjectEgressRoutes } from './project-egress-routes.js';
 import type { ProjectEgressResume } from './project-egress-resume.js';
 import { authorizePairedRoute } from './paired-route-policy.js';
@@ -11,6 +12,9 @@ const admin = '00000000-0000-4000-8000-000000000001';
 let ctx: Awaited<ReturnType<typeof createTestDb>>;
 const app = Fastify();
 let userId: string | undefined = admin;
+const destinations = vi.fn<
+  (id: string, targets: { host: string }[]) => Promise<ProjectDestinationState[] | undefined>
+>(async () => undefined);
 const resume = vi.fn<ProjectEgressResume>(async () => true);
 beforeAll(async () => {
   ctx = await createTestDb();
@@ -25,6 +29,8 @@ beforeAll(async () => {
     new EventStore(ctx.db).projectEgress,
     () => Promise.resolve({ protection: 'off', sandboxProtection: 'protected' }),
     resume,
+    undefined,
+    destinations,
   );
   await app.ready();
 });
@@ -323,4 +329,47 @@ it('continues the deciding session only after an approval, and keeps the decisio
   expect((await store.read('a', admin)).grants).toContainEqual(
     expect.objectContaining({ target: expect.objectContaining({ host: 'kept.example.com' }) }),
   );
+});
+
+it('marks saved rules the running sandbox does not have', async () => {
+  const store = new EventStore(ctx.db).projectEgress;
+  const hosts = ['open.example.com', 'closed.example.com', 'new.example.com'];
+  for (const host of hosts)
+    await store.setPermanent(
+      'a',
+      admin,
+      { host, protocol: 'tcp', port: 443 },
+      (await store.read('a', admin)).revision,
+    );
+  destinations.mockImplementation(async (_id, targets) =>
+    targets.map(({ host }) =>
+      host === 'closed.example.com'
+        ? 'dns_failed'
+        : host === 'new.example.com'
+          ? 'pending'
+          : 'active',
+    ),
+  );
+  const read = async (url: string) => {
+    const { policy } = (await app.inject({ method: 'GET', url })).json<{
+      policy: { grants: { target: { host: string }; inactive?: string }[] };
+    }>();
+    return Object.fromEntries(
+      policy.grants
+        .filter((grant) => hosts.includes(grant.target.host))
+        .map((grant) => [grant.target.host, grant.inactive]),
+    );
+  };
+  // A rule saved a moment ago is still being applied, so it carries no warning yet.
+  expect(await read('/projects/a/egress?status=1')).toEqual({
+    'open.example.com': undefined,
+    'closed.example.com': 'dns_failed',
+    'new.example.com': undefined,
+  });
+  // A host that cannot tell leaves the rules as saved.
+  destinations.mockRejectedValue(new Error('unreachable'));
+  expect((await read('/projects/a/egress?status=1'))['closed.example.com']).toBeUndefined();
+  destinations.mockClear();
+  await read('/projects/a/egress');
+  expect(destinations).not.toHaveBeenCalled();
 });

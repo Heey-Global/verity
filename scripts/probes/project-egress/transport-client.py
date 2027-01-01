@@ -51,6 +51,8 @@ elif mode == 'external':
 elif mode == 'dns':
     # Real queries to the relay's controlled answerer: UDP and TCP, both families.
     name, expected = sys.argv[3], sys.argv[4:]
+    # A granted name without a lease fails; only an ungranted one is refused.
+    closed = expected == ['closed']
 
     def ask(qtype, transport):
         query = (bytes.fromhex('5ee501000001000000000000')
@@ -83,14 +85,21 @@ elif mode == 'dns':
 
     for transport in ('udp', 'tcp'):
         for qtype, family in ((1, socket.AF_INET), (28, socket.AF_INET6)):
+            # The Server holds a closed name for over a second in case its lease opens. One
+            # family per transport keeps the whole check within the driver's five seconds.
+            if closed and (transport == 'udp') != (qtype == 1):
+                continue
             rcode, found = ask(qtype, transport)
-            if expected:
+            if closed:
+                if rcode != 2 or found:
+                    raise RuntimeError(('dns closed mismatch', transport, qtype, rcode, found))
+            elif expected:
                 wanted = [a for a in expected if (':' in a) == (family == socket.AF_INET6)]
                 if rcode != 0 or found != wanted:
                     raise RuntimeError(('dns granted mismatch', transport, qtype, rcode, found))
             elif rcode != 5 or found:
                 raise RuntimeError(('dns refusal mismatch', transport, qtype, rcode, found))
-    print('dns-granted' if expected else 'dns-refused', flush=True)
+    print('dns-closed' if closed else 'dns-granted' if expected else 'dns-refused', flush=True)
 elif mode == 'stream':
     channels = []
     for port in ports:

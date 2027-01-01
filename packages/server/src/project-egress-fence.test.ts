@@ -5,7 +5,11 @@ import {
   type ProjectFenceBinding,
 } from './project-egress-fence.js';
 import { verifyProjectFenceAttachment } from './project-egress-attachment.js';
-import { projectDeadlineLease, type ProjectDeadlineClock } from './project-egress-deadline.js';
+import {
+  projectDeadlineLease,
+  type ProjectDeadlineClock,
+  type ProjectDeadlineLease,
+} from './project-egress-deadline.js';
 const sample: ProjectDeadlineClock = {
   bootId: 'c5bc8433-b1ee-424e-94fe-fb91b0f77f69',
   realNs: '1000000000',
@@ -102,9 +106,9 @@ it('closes previous access before failed resolution, including private and mixed
     const { deps, fence } = fixture();
     await fence.prepare(binding);
     deps.resolve.mockResolvedValue({ addresses, expiresAt: 11000 });
-    await expect(fence.refresh({ binding, revision: 1, grants: [grant] })).rejects.toThrow(
-      'resolution',
-    );
+    await fence.refresh({ binding, revision: 1, grants: [grant] });
+    expect(fence.destination(binding, grant.target)).toBe('not_public');
+    expect(deps.deadline.arm).not.toHaveBeenCalled();
     expect(deps.apply.mock.calls.at(-1)![0]).not.toContain('elements =');
   }
 });
@@ -112,7 +116,8 @@ it('does not resolve before policy classification and rejects attachment changes
   const { deps, fence } = fixture();
   await fence.prepare(binding);
   deps.directTargetAllowed.mockResolvedValue(false);
-  await expect(fence.refresh({ binding, revision: 1, grants: [grant] })).rejects.toThrow('broker');
+  await fence.refresh({ binding, revision: 1, grants: [grant] });
+  expect(fence.destination(binding, grant.target)).toBe('broker_required');
   expect(deps.resolve).not.toHaveBeenCalled();
   deps.directTargetAllowed.mockResolvedValue(true);
   deps.resolve.mockImplementation(async () => {
@@ -128,9 +133,9 @@ it('rejects foreign-project destinations and does not renew revoked or expired g
   const { deps, fence, setNow } = fixture();
   await fence.prepare(binding);
   deps.destinationAllowed.mockResolvedValue(false);
-  await expect(fence.refresh({ binding, revision: 1, grants: [grant] })).rejects.toThrow(
-    'Protected',
-  );
+  await fence.refresh({ binding, revision: 1, grants: [grant] });
+  expect(fence.destination(binding, grant.target)).toBe('protected_address');
+  expect(deps.apply.mock.calls.at(-1)![0]).not.toContain('elements =');
   deps.resolve.mockClear();
   setNow(5000);
   await fence.refresh({
@@ -209,9 +214,8 @@ it('bounds destination leases by DNS expiry and denies stale answers', async () 
   await fence.refresh({ binding, revision: 1, grants: [grant] });
   expect(deps.apply.mock.calls.at(-1)![0]).toContain('8.8.8.8 . tcp . 443 timeout 500ms');
   deps.resolve.mockResolvedValue({ addresses: ['8.8.8.8'], expiresAt: 1000 });
-  await expect(fence.refresh({ binding, revision: 2, grants: [grant] })).rejects.toThrow(
-    'resolution',
-  );
+  await fence.refresh({ binding, revision: 2, grants: [grant] });
+  expect(fence.destination(binding, grant.target)).toBe('not_public');
   expect(deps.apply.mock.calls.at(-1)![0]).not.toContain('elements =');
 });
 
@@ -495,4 +499,25 @@ it('keeps both address families when one name admits many addresses', async () =
   const answer = fence.admitted(binding, 'downloads.example.com')!.addresses;
   expect(answer.filter((address) => address.includes(':'))).toHaveLength(12);
   expect(answer.filter((address) => !address.includes(':'))).toHaveLength(16);
+});
+
+it('ends a timed grant without closing the standing ones beside it', async () => {
+  const { fence, deps, setNow } = fixture();
+  Object.assign(deps.deadline, { renew: vi.fn(async () => undefined) });
+  const arm = vi.fn(async (_binding: unknown, lease: ProjectDeadlineLease) => {
+    expect(BigInt(lease.bootDeadlineNs)).toBeGreaterThan(BigInt(lease.capturedBootNs));
+  });
+  Object.assign(deps.deadline, { arm });
+  const standing = { ...grant, id: 'standing', expiresAt: null };
+  const once = { ...grant, id: 'once', target: { ...grant.target, host: 'once.example.com' } };
+  await fence.prepare(binding);
+  await fence.refresh({ binding, revision: 1, grants: [standing, once] });
+  expect(fence.admitted(binding, 'once.example.com')).toBeDefined();
+  for (const now of [3600, 3900, 4200, 4500, 4800, 5000]) {
+    setNow(now);
+    await fence.refresh({ binding, revision: 1, grants: [standing, once] });
+    expect(fence.admitted(binding, 'once.example.com')).toBeUndefined();
+    expect(fence.admitted(binding, standing.target.host)).toBeDefined();
+  }
+  expect(arm).toHaveBeenCalled();
 });

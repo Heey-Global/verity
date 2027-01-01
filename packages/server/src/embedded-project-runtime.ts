@@ -36,6 +36,7 @@ export function createEmbeddedProjectRuntimeBindings(ctx: {
   | 'projectSandboxProtection'
   | 'projectEgressGeneration'
   | 'projectEgressResolve'
+  | 'projectEgressDestinations'
   | 'localNetwork'
   | 'sandboxUpdates'
   | 'workspaceDir'
@@ -59,7 +60,10 @@ export function createEmbeddedProjectRuntimeBindings(ctx: {
   return {
     ...(ctx.localNetwork ? { localNetwork: ctx.localNetwork } : {}),
     ...(ctx.projectEgress
-      ? { projectEgressResolve: ctx.projectEgress.resolveDirect.bind(ctx.projectEgress) }
+      ? {
+          projectEgressResolve: ctx.projectEgress.resolveDirect.bind(ctx.projectEgress),
+          projectEgressDestinations: ctx.projectEgress.destinationStates.bind(ctx.projectEgress),
+        }
       : {}),
     projectEgressGeneration: async (projectId) =>
       (await ctx.projectEgress?.current(projectId))?.generation,

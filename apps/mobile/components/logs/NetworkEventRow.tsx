@@ -22,6 +22,7 @@ const VERDICTS: Record<FirewallVerdict, { label: string; intent: StatusIntent }>
   requested: { label: 'Requested', intent: 'action' },
   allowed: { label: 'Allowed', intent: 'ready' },
   allowed_for_now: { label: 'Allowed', intent: 'ready' },
+  allowed_not_active: { label: 'Not open', intent: 'needsSetup' },
   denied: { label: 'Denied', intent: 'needsSetup' },
   blocked: { label: 'Blocked', intent: 'needsSetup' },
   removed: { label: 'Removed', intent: 'optional' },

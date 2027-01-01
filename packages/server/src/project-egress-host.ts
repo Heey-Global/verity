@@ -13,6 +13,8 @@ import {
   type EgressTransport,
 } from './project-egress-transport.js';
 import { createHash, randomBytes } from 'node:crypto';
+import type { EgressTarget } from '@verity/store';
+import { fenceExclusions, type ProjectFenceExclusion } from './project-egress-exclusion.js';
 import { z } from 'zod';
 
 // Only a read failure before a confirmed revocation can be replayed. Never
@@ -41,6 +43,14 @@ const hostname = z
   .string()
   .max(253)
   .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/u);
+/** Keeps a request and its answer within the control transport's size limits. */
+export const DIRECT_STATUS_TARGETS = 50;
+const directTarget = z.strictObject({
+  host: z.union([hostname, z.ipv4(), z.ipv6()]),
+  protocol: z.enum(['tcp', 'udp']),
+  port: z.number().int().min(1).max(65535),
+});
+const directState = z.enum(['active', 'not_granted', ...fenceExclusions]);
 export const projectEgressHostRequest = z.discriminatedUnion('operation', [
   z.strictObject({ operation: z.literal('health') }),
   z.strictObject({ operation: z.literal('inventory-begin'), token: z.uuid() }),
@@ -81,6 +91,11 @@ export const projectEgressHostRequest = z.discriminatedUnion('operation', [
     preserveSandbox: z.literal(true).optional(),
   }),
   z.strictObject({ operation: z.literal('resolve-direct'), ...reference, name: hostname }),
+  z.strictObject({
+    operation: z.literal('direct-status'),
+    ...reference,
+    targets: z.array(directTarget).min(1).max(DIRECT_STATUS_TARGETS),
+  }),
 ]);
 export const projectEgressHostResponse = z.discriminatedUnion('state', [
   z.strictObject({
@@ -112,7 +127,18 @@ export const projectEgressHostResponse = z.discriminatedUnion('state', [
       .max(32),
     ttlSeconds: z.number().int().min(1).max(5),
   }),
-  z.strictObject({ state: z.literal('unresolved'), generation: identity }),
+  z.strictObject({
+    state: z.literal('unresolved'),
+    generation: identity,
+    /** The name is granted but has no open lease; absent for every ungranted name. */
+    granted: z.enum(['pending', 'unavailable']).optional(),
+  }),
+  z.strictObject({
+    state: z.literal('direct-status'),
+    generation: identity,
+    /** One entry per requested target, in the same order. */
+    targets: z.array(directState).max(DIRECT_STATUS_TARGETS),
+  }),
   z.strictObject({
     state: z.enum(['connected', 'started-connected']),
     generation: identity,
@@ -159,6 +185,15 @@ export interface ProjectEgressHostEnforcement {
     binding: ProjectEgressNetworkBinding,
     name: string,
   ): { addresses: readonly string[]; ttlSeconds: number } | undefined;
+  /** Read-only: what the last check of this generation's grants said about a destination. */
+  destination?(
+    binding: ProjectEgressNetworkBinding,
+    target: EgressTarget,
+  ): 'active' | ProjectFenceExclusion | undefined;
+  grantedName?(
+    binding: ProjectEgressNetworkBinding,
+    name: string,
+  ): 'pending' | 'unavailable' | undefined;
   /** A name the Sandbox asked for without a grant becomes a pending destination request.
    * Recorded before returning refusal; no admission, bounded by the control transport deadline. */
   requestDirect?(binding: ProjectEgressNetworkBinding, name: string): void | Promise<void>;
@@ -648,8 +683,13 @@ export class ProjectEgressHost {
         this.deps.enforcement?.admitted(record.binding, request.name);
       // Persist a pending request before DNS failure lets the calling turn finish.
       // This never grants admission; the control transport retains its total deadline.
-      const recorded =
+      // A granted name without a lease already has its approval; asking again is no answer.
+      const granted =
         record && !answer
+          ? this.deps.enforcement?.grantedName?.(record.binding, request.name)
+          : undefined;
+      const recorded =
+        record && !answer && !granted
           ? this.deps.enforcement?.requestDirect?.(record.binding, request.name)
           : undefined;
       return Promise.resolve(recorded).then(() =>
@@ -660,8 +700,27 @@ export class ProjectEgressHost {
               addresses: [...answer.addresses],
               ttlSeconds: answer.ttlSeconds,
             }
-          : { state: 'unresolved', generation: request.generation },
+          : {
+              state: 'unresolved',
+              generation: request.generation,
+              ...(granted ? { granted } : {}),
+            },
       );
+    }
+    if (request.operation === 'direct-status') {
+      // Like a name answer: reads what is in force without queueing or renewing anything.
+      const record = this.state.records.find(
+        (record) => !record.retired && key(record.binding) === key(request),
+      );
+      const ready = this.deps.systemInventory?.ready() !== false;
+      return Promise.resolve({
+        state: 'direct-status',
+        generation: request.generation,
+        targets: request.targets.map((target) => {
+          const state = record && this.deps.enforcement?.destination?.(record.binding, target);
+          return state === 'active' && !ready ? 'pending' : (state ?? 'not_granted');
+        }),
+      });
     }
     if (
       !(request.operation === 'connect' && request.restoredOnly) &&

@@ -43,6 +43,18 @@ const projectEgressRequestSchema = z.object({
   decidedAt: z.number().optional(),
   sandboxGeneration: z.string().optional(),
 });
+const destinationInactive = z
+  .enum([
+    'pending',
+    'not_granted',
+    'dns_failed',
+    'not_public',
+    'broker_required',
+    'protected_address',
+    'check_failed',
+  ])
+  .catch('pending');
+export type ProjectDestinationInactive = z.infer<typeof destinationInactive>;
 export const projectEgressPolicySchema = z.object({
   protection: z.enum(['on', 'off', 'unavailable']).optional(),
   sandboxProtection: z.enum(['protected', 'open', 'stopped', 'unknown']).optional(),
@@ -65,6 +77,8 @@ export const projectEgressPolicySchema = z.object({
       expiresAt: z.number().nullable(),
       revokedAt: z.number().optional(),
       lifetime: z.object({ sessionId: z.string(), sandboxGeneration: z.string() }).optional(),
+      /** Why the running sandbox does not have this rule; a newer reason reads as `pending`. */
+      inactive: destinationInactive.optional(),
     }),
   ),
 });

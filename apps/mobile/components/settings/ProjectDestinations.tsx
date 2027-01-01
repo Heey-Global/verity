@@ -1,4 +1,9 @@
-import { type ProjectEgressPolicy, type VerityClient, VerityApiError } from '@verity/mobile';
+import {
+  type ProjectDestinationInactive,
+  type ProjectEgressPolicy,
+  type VerityClient,
+  VerityApiError,
+} from '@verity/mobile';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
@@ -11,6 +16,17 @@ import { ProjectNetworkActivity } from './ProjectNetworkActivity';
 import { AllowLocalDevice } from './AllowLocalDevice';
 import { NetworkProtectionStatus } from './NetworkProtectionStatus';
 import { SettingsGroup, SettingsListPanel } from './SettingsChrome';
+
+/** Why an allowed destination still cannot be reached from the running sandbox. */
+const INACTIVE: Record<ProjectDestinationInactive, string> = {
+  pending: 'Not open yet',
+  not_granted: 'Not open yet',
+  dns_failed: 'Not open: name lookup failed',
+  not_public: 'Not open: no public address',
+  broker_required: 'Not open: only through its Verity connection',
+  protected_address: 'Not open: protected address',
+  check_failed: 'Not open: check failed',
+};
 
 /** Destination rules are project settings; saving one never activates the host fence.
  *  Deciding, reopening and revoking need manage; anyone else sees the rules only. */
@@ -296,7 +312,13 @@ export function ProjectDestinations({
               <Row
                 key={grant.id}
                 title={portLabel(grant.target)}
-                leading={firewallLeading(grant.lifetime ? 'allowed_for_now' : 'allowed')}
+                leading={firewallLeading(
+                  grant.inactive
+                    ? 'allowed_not_active'
+                    : grant.lifetime
+                      ? 'allowed_for_now'
+                      : 'allowed',
+                )}
                 subtitle={[
                   localNetworkLabel(host),
                   grant.lifetime
@@ -304,6 +326,7 @@ export function ProjectDestinations({
                     : grant.expiresAt === null
                       ? 'Always allowed'
                       : `Expires ${new Date(grant.expiresAt).toLocaleString()}`,
+                  grant.inactive && INACTIVE[grant.inactive],
                 ]
                   .filter(Boolean)
                   .join(' · ')}

@@ -26,7 +26,11 @@ immediately before installing leases. Each kernel lease is bounded by both grant
 expiry (with a one-second executor reserve) and one second of kernel lifetime,
 so controller death cannot leave permanent permission. Grants with no remaining
 budget are omitted, rather than installed with a zero timeout.
-Failed resolution, classification or inspection leaves access denied. The host
+A failed resolution, classification or destination check leaves that destination
+closed and the others open. A failed attachment, policy or clock check concerns
+the whole project and closes all of them. The host reports a fixed reason for
+each closed destination through `direct-status`, which the app and the network
+status tool show instead of a plain approval. The host
 executor invokes a fixed nft binary without a shell and has a one-second timeout.
 The trusted apply contract requires commit within that budget or no commit. A
 Node timer and SIGKILL alone are not a hard scheduling guarantee: host suspension

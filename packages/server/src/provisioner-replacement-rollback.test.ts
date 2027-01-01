@@ -591,7 +591,8 @@ it.each([
         case 'refresh-direct':
           expect(parked).toBe(true);
           expect(removeStoppedContainer).not.toHaveBeenCalled();
-          if (++refreshes === 1 && !relayDown)
+          // A start asks three times: a lasting refusal outlives them, a passing one does not.
+          if (++refreshes <= (transient ? 1 : 3) && !relayDown)
             throw new ProjectEgressHealthError('host_not_ready', {
               operation: 'refresh-direct',
               httpStatus: 409,
@@ -678,7 +679,7 @@ it.each([
         expect(calls.filter((call) => call.method === 'removeContainer')).toEqual([
           { method: 'removeContainer', payload: 'candidate' },
         ]);
-        expect(refreshes).toBe(1);
+        expect(refreshes).toBe(relayDown ? 1 : 3);
         expect(preserved).toEqual(registered ? ['g1'] : []);
         expect((await provisioner.ensureProjectSandboxAwake(id)).state).toBe('active');
         expect(provisioner.sandboxUpdateStates().get(id)?.wakeFailure).toBeUndefined();

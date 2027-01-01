@@ -2,9 +2,20 @@ import { transportRules, type EgressTransport } from './project-egress-transport
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { isIP } from 'node:net';
+import type { ProjectFenceExclusion } from './project-egress-exclusion.js';
 import ipaddr from 'ipaddr.js';
-import type { ProjectEgressResolution } from './project-egress-resolver.js';
-import { canonicalEgressTarget, type EgressGrant, type EgressTarget } from '@verity/store';
+import {
+  EGRESS_DNS_MIXED,
+  EGRESS_DNS_NOT_PUBLIC,
+  EGRESS_DNS_PENDING,
+  type ProjectEgressResolution,
+} from './project-egress-resolver.js';
+import {
+  canonicalEgressTarget,
+  egressTargetKey,
+  type EgressGrant,
+  type EgressTarget,
+} from '@verity/store';
 import {
   projectDeadlineLease,
   type ProjectDeadlineEnforcer,
@@ -25,10 +36,34 @@ export interface ProjectFenceSnapshot {
   binding: ProjectFenceBinding;
   revision: number;
   grants: readonly EgressGrant[];
-  /** Host-owned system grant ids: exempt from the project target inventory, and a
-   * failed check excludes that grant alone instead of failing the refresh. */
+  /** Host-owned system grant ids: exempt from the project target inventory. */
   system?: readonly string[];
 }
+class FenceExclusionError extends Error {
+  constructor(
+    readonly reason: ProjectFenceExclusion,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+function exclusionReason(error: unknown, resolving: boolean): ProjectFenceExclusion {
+  if (error instanceof FenceExclusionError) return error.reason;
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === EGRESS_DNS_PENDING) return 'pending';
+  if (code === EGRESS_DNS_NOT_PUBLIC || code === EGRESS_DNS_MIXED) return 'not_public';
+  return resolving ? 'dns_failed' : 'check_failed';
+}
+/** A stored target that is no longer valid still needs a stable key to be reported once. */
+function grantKey(target: EgressTarget): string {
+  try {
+    return egressTargetKey(target);
+  } catch {
+    return JSON.stringify(target);
+  }
+}
+/** Grants checked at once; the whole refresh shares one second of lease. */
+const CHECKED_TOGETHER = 16;
 export interface ProjectFenceRelay {
   transport: EgressTransport;
   flowLabel: string;
@@ -46,8 +81,8 @@ export interface ProjectFenceDependencies {
   directTargetAllowed(host: string): Promise<boolean>;
   /** Host-owned resolver called only for a valid, explicitly granted target. */
   resolve(host: string): Promise<ProjectEgressResolution>;
-  /** Told when a host-owned system target was excluded from a refresh. */
-  reportSystemFailure?(target: EgressTarget, error: unknown): void;
+  /** Told when a granted destination is left out, once per changed reason. */
+  reportExclusion?(target: EgressTarget, reason: ProjectFenceExclusion, error: unknown): void;
   /** Excludes host addresses and every project network, including public ranges. */
   destinationAllowed(address: string): Promise<boolean>;
   /** Recheck durable revision, current generation and sponsor authority at admission. */
@@ -310,6 +345,8 @@ export class ProjectEgressFence {
     {
       binding: ProjectFenceBinding;
       revision: number;
+      /** What the last completed check said about each granted destination. */
+      granted?: ReadonlyMap<string, { target: EgressTarget; excluded?: ProjectFenceExclusion }>;
       continuity?: {
         lease: ProjectDeadlineLease;
         flowLabel: string;
@@ -443,10 +480,13 @@ export class ProjectEgressFence {
           BigInt(current.continuity.lease.bootDeadlineNs) > BigInt(sample.bootAfterNs)
             ? current.continuity
             : undefined;
+        // The project shares one lease, and the earliest expiry bounds it. A grant
+        // about to end therefore closes slightly early instead of closing all of them.
+        const ending = this.deps.deadline.renew ? APPLY_BUDGET_MS + LEASE_MS / 2 : 0;
         authority = snapshot.grants.filter(
           (grant) =>
             grant.revokedAt === undefined &&
-            (grant.expiresAt === null || grant.expiresAt > capturedAt),
+            (grant.expiresAt === null || grant.expiresAt > capturedAt + ending),
         );
         const expiry = authority.reduce<number | null>(
           (earliest, grant) =>
@@ -480,24 +520,32 @@ export class ProjectEgressFence {
       const leases: Lease[] = [];
       const names = new Map<string, string[]>();
       const system = new Set(snapshot.system ?? []);
-      // Never reconsider excluded grants after an asynchronous wall-clock rollback.
-      for (const grant of authority) {
-        const admitted: Lease[] = [];
-        const named: string[] = [];
+      const granted = new Map<string, { target: EgressTarget; excluded?: ProjectFenceExclusion }>();
+      const errors = new Map<string, unknown>();
+      // Each grant stands alone: one that cannot be checked stays closed without taking
+      // the project's other destinations with it. Checks that concern the whole project,
+      // its attachment and its policy, still fail the refresh.
+      const check = async (grant: EgressGrant): Promise<(() => void) | undefined> => {
+        if (
+          grant.revokedAt !== undefined ||
+          (grant.expiresAt !== null && grant.expiresAt <= this.now())
+        )
+          return undefined;
+        let resolving = false;
         try {
-          if (
-            grant.revokedAt !== undefined ||
-            (grant.expiresAt !== null && grant.expiresAt <= this.now())
-          )
-            continue;
           if (grant.expiresAt !== null && !Number.isFinite(grant.expiresAt))
             throw new Error('Invalid grant expiry');
           const target = canonicalEgressTarget(grant.target);
           if (!system.has(grant.id) && !(await this.deps.directTargetAllowed(target.host)))
-            throw new Error('Destination requires a broker or system route');
+            throw new FenceExclusionError(
+              'broker_required',
+              'Destination requires a broker or system route',
+            );
+          resolving = true;
           const resolution = isIP(target.host)
             ? { addresses: [target.host], expiresAt: Infinity }
             : await this.deps.resolve(target.host);
+          resolving = false;
           const { addresses } = resolution;
           if (
             !addresses.length ||
@@ -506,38 +554,49 @@ export class ProjectEgressFence {
             (!isIP(target.host) &&
               (!Number.isSafeInteger(resolution.expiresAt) || resolution.expiresAt <= this.now()))
           )
-            throw new Error('Nonpublic project fence resolution');
-          // The local network guard lets a person allow this host by its own address. That rule
-          // stays without effect here; failing would close the project's other destinations.
-          if (
-            isIP(target.host) &&
-            !system.has(grant.id) &&
-            !(await this.deps.destinationAllowed(target.host))
-          )
-            continue;
+            throw new FenceExclusionError('not_public', 'Nonpublic project fence resolution');
           for (const address of addresses)
             if (!(await this.deps.destinationAllowed(address)))
-              throw new Error('Protected project or host destination');
+              throw new FenceExclusionError(
+                'protected_address',
+                'Protected project or host destination',
+              );
           const expiresAt = Math.min(
             (grant.expiresAt ?? Infinity) - APPLY_BUDGET_MS,
             resolution.expiresAt - APPLY_BUDGET_MS,
             this.now() + LEASE_MS,
           );
-          for (const address of addresses)
-            admitted.push({ address, protocol: target.protocol, port: target.port, expiresAt });
-          if (!isIP(target.host)) named.push(target.host, ...addresses);
+          return () => {
+            granted.set(egressTargetKey(target), { target });
+            for (const address of addresses)
+              leases.push({ address, protocol: target.protocol, port: target.port, expiresAt });
+            if (!isIP(target.host))
+              names.set(target.host, [
+                ...new Set([...(names.get(target.host) ?? []), ...addresses]),
+              ]);
+          };
         } catch (error) {
-          // A host-owned system target never takes the project's own grants down.
-          if (system.has(grant.id)) {
-            this.deps.reportSystemFailure?.(grant.target, error);
-            continue;
-          }
-          throw error;
+          const excluded = exclusionReason(error, resolving);
+          const key = grantKey(grant.target);
+          return () => {
+            // Another grant for the same destination may have admitted it.
+            if (granted.has(key)) return;
+            granted.set(key, { target: grant.target, excluded });
+            errors.set(key, error);
+          };
         }
-        leases.push(...admitted);
-        const [host, ...addresses] = named;
-        if (host) names.set(host, [...new Set([...(names.get(host) ?? []), ...addresses])]);
-      }
+      };
+      // Never reconsider excluded grants after an asynchronous wall-clock rollback.
+      for (let offset = 0; offset < authority.length; offset += CHECKED_TOGETHER)
+        for (const settle of await Promise.all(
+          authority.slice(offset, offset + CHECKED_TOGETHER).map(check),
+        ))
+          settle?.();
+      // Reported once every grant of a destination has settled, and only when it changed.
+      for (const [key, { target, excluded }] of granted)
+        if (excluded && current.granted?.get(key)?.excluded !== excluded)
+          this.deps.reportExclusion?.(target, excluded, errors.get(key));
+      current.granted = granted;
       const targets = JSON.stringify(
         leases.map((lease) => [lease.address, lease.protocol, lease.port]).sort(),
       );
@@ -637,6 +696,33 @@ export class ProjectEgressFence {
       ),
       ttlSeconds: Math.max(1, Math.min(5, Math.floor(remaining / 1000))),
     };
+  }
+  /** Whether one granted destination is open right now, and why not. Undefined when the
+   * last completed check knew no such grant. Read-only, like `admitted`. */
+  destination(
+    binding: ProjectFenceBinding,
+    target: EgressTarget,
+  ): 'active' | ProjectFenceExclusion | undefined {
+    const current = this.active.get(binding.projectId);
+    if (!current || bindingKey(current.binding) !== bindingKey(binding)) return undefined;
+    const entry = current.granted?.get(egressTargetKey(target));
+    if (!entry) return undefined;
+    if (entry.excluded) return entry.excluded;
+    // Checked and found admissible, but the lease itself is closed until the next renewal.
+    return (current.continuity?.validUntil ?? 0) > this.now() ? 'active' : 'pending';
+  }
+  /** Whether a name the fence does not answer is granted all the same: `pending` opens
+   * by itself with a later renewal, `unavailable` needs another cause to change first. */
+  grantedName(binding: ProjectFenceBinding, host: string): 'pending' | 'unavailable' | undefined {
+    const current = this.active.get(binding.projectId);
+    if (!current || bindingKey(current.binding) !== bindingKey(binding)) return undefined;
+    const entries = [...(current.granted?.values() ?? [])].filter(
+      (entry) => entry.target.host === host,
+    );
+    if (!entries.length) return undefined;
+    return entries.some((entry) => !entry.excluded || entry.excluded === 'pending')
+      ? 'pending'
+      : 'unavailable';
   }
   retire(binding: ProjectFenceBinding): Promise<void> {
     binding = { ...binding };

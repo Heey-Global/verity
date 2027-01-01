@@ -168,6 +168,14 @@ export function createProjectEgressHostEnforcement(options: {
       const state = generations.get(key(binding));
       return state?.ready ? state.admission.admitted(name) : undefined;
     },
+    destination(binding, target) {
+      // A generation without readiness holds no lease, whatever its last check said.
+      const state = generations.get(key(binding));
+      if (!state) return undefined;
+      const result = state.admission.destination(target);
+      return result === 'active' && !state.ready ? 'pending' : result;
+    },
+    grantedName: (binding, name) => generations.get(key(binding))?.admission.grantedName(name),
     async revoke(binding) {
       return current(binding).admission.revoke();
     },
@@ -180,37 +188,42 @@ export function createProjectEgressHostEnforcement(options: {
         options.systemTargets?.some((target) => target.host === name)
       )
         return;
-      return options.dependencies
-        .directTargetAllowed(name)
-        .then((allowed) => {
-          const id = `${binding.projectId}|${binding.generation}|${name}`;
-          const now = Date.now();
-          if (allowed && recording.has(id)) return recording.get(id);
-          // Broker and system names never become cards that could not take effect.
-          if (!allowed || (requested.get(id) ?? -Infinity) > now - REQUEST_INTERVAL_MS) return;
-          const times = (recent.get(binding.projectId) ?? []).filter(
-            (at) => at > now - REQUEST_INTERVAL_MS,
-          );
-          if (times.length >= REQUESTS_PER_INTERVAL) return;
-          recent.set(binding.projectId, [...times, now]);
-          for (const [entry, at] of requested)
-            if (at <= now - REQUEST_INTERVAL_MS) requested.delete(entry);
-          requested.set(id, now);
-          // A DNS query names no port; the card asks for HTTPS, the common provider case.
-          const pending = Promise.resolve().then(() =>
-            requests.requestFromSandbox(
-              binding.projectId,
-              { host: name, protocol: 'tcp', port: 443 },
-              binding.generation,
-            ),
-          );
-          recording.set(id, pending);
-          return pending.finally(() => {
-            if (recording.get(id) === pending) recording.delete(id);
-          });
-        })
-        .then(() => undefined)
-        .catch((error: unknown) => options.reportRequestFailure?.(error));
+      return (
+        options.dependencies
+          .directTargetAllowed(name)
+          // Unknown while the inventory is replaced. Skipped quietly: this runs for every
+          // lookup, before any limit, and the next lookup asks again.
+          .catch(() => false)
+          .then((allowed) => {
+            const id = `${binding.projectId}|${binding.generation}|${name}`;
+            const now = Date.now();
+            if (allowed && recording.has(id)) return recording.get(id);
+            // Broker and system names never become cards that could not take effect.
+            if (!allowed || (requested.get(id) ?? -Infinity) > now - REQUEST_INTERVAL_MS) return;
+            const times = (recent.get(binding.projectId) ?? []).filter(
+              (at) => at > now - REQUEST_INTERVAL_MS,
+            );
+            if (times.length >= REQUESTS_PER_INTERVAL) return;
+            recent.set(binding.projectId, [...times, now]);
+            for (const [entry, at] of requested)
+              if (at <= now - REQUEST_INTERVAL_MS) requested.delete(entry);
+            requested.set(id, now);
+            // A DNS query names no port; the card asks for HTTPS, the common provider case.
+            const pending = Promise.resolve().then(() =>
+              requests.requestFromSandbox(
+                binding.projectId,
+                { host: name, protocol: 'tcp', port: 443 },
+                binding.generation,
+              ),
+            );
+            recording.set(id, pending);
+            return pending.finally(() => {
+              if (recording.get(id) === pending) recording.delete(id);
+            });
+          })
+          .then(() => undefined)
+          .catch((error: unknown) => options.reportRequestFailure?.(error))
+      );
     },
   };
 }

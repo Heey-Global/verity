@@ -1164,8 +1164,7 @@ try {
   const dns = async (name: string, expected: readonly string[]) =>
     docker(
       'exec',
-      '--user',
-      '1000:1000',
+      '--user=1000:1000',
       containerId,
       'python3',
       '/probe/transport-client.py',
@@ -1183,7 +1182,7 @@ try {
   }
   await lifecycle.revokeDirect(identity);
   await directProbe('direct-revoked', false);
-  assert.ok((await dns(dnsName, [])).includes('dns-refused'));
+  assert.ok((await dns(dnsName, ['closed'])).includes('dns-closed'));
   // Every answer came from the host through the broker socket, for both names.
   assert.ok(dnsLookups.has(dnsName) && dnsLookups.has('ungranted.example.com'));
   results.push(
@@ -1193,6 +1192,7 @@ try {
   directEnabled = false;
   await lifecycle.refreshDirect(identity);
   await directProbe('authority-empty', false);
+  assert.ok((await dns(dnsName, [])).includes('dns-refused'));
   directEnabled = true;
   await delay(2500);
   await writeFile(

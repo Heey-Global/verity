@@ -67,6 +67,12 @@ export function installConnections(app: FastifyInstance, ctx: ServerContext): vo
           ? undefined
           : localNetwork.status(),
     },
+    async (id, targets) => {
+      const containerGeneration = await ctx.deps.projectEgressGeneration?.(id);
+      return containerGeneration === undefined
+        ? undefined
+        : ctx.deps.projectEgressDestinations?.({ projectId: id, containerGeneration }, targets);
+    },
   );
   const networkShares = {
     store: ctx.deps.eventStore,

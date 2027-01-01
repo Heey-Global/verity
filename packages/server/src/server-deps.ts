@@ -163,6 +163,9 @@ export interface ServerDeps {
         name: string,
       ) => Promise<{ addresses: readonly string[]; ttlSeconds: number } | undefined>)
     | undefined;
+  /** What the host currently enforces for granted destinations of one sandbox generation. */
+  projectEgressDestinations?:
+    import('./project-egress-lifecycle.js').ProjectEgressLifecycle['destinationStates'] | undefined;
   /** Whether the host egress service answers; network protection can only be enabled then. */
   projectEgressAvailable?: ((fresh?: boolean) => Promise<boolean>) | undefined;
   projectSandboxProtection?:

@@ -129,3 +129,99 @@ export function createProjectEgressResolvers(
     }),
   };
 }
+
+/** The first answer for a newly approved name is still on its way. */
+export const EGRESS_DNS_PENDING = 'EGRESS_DNS_PENDING';
+const definitive = new Set([
+  'ENOTFOUND',
+  'ENODATA',
+  EGRESS_DNS_NOT_PUBLIC,
+  EGRESS_DNS_MIXED,
+] as readonly unknown[]);
+
+/** Separates admission, which renews a one-second lease four times a second, from DNS.
+ *
+ * An upstream cache counts a TTL down to zero and sometimes answers slowly. Neither says
+ * that an approved name lost its address, so an answer stays usable for at least
+ * `minFreshMs`, and for `staleMs` more while only transient failures follow it. A complete
+ * answer without public addresses, or a mixed one, ends the earlier answer at once. The
+ * caller still checks every returned address against host and project networks each time.
+ */
+export function createEgressResolutionCache(options: {
+  resolve(host: string): Promise<ProjectEgressResolution>;
+  now?: () => number;
+  /** Ages entries, so a wall-clock step cannot extend one. */
+  monotonic?: () => number;
+  /** How long one admission waits for a first answer. */
+  waitMs?: number;
+  minFreshMs?: number;
+  staleMs?: number;
+}): (host: string) => Promise<ProjectEgressResolution> {
+  const now = options.now ?? Date.now;
+  const monotonic = options.monotonic ?? (() => performance.now());
+  const { waitMs = 100, minFreshMs = 30_000, staleMs = 60_000 } = options;
+  interface Entry {
+    answer?: { addresses: readonly string[]; freshUntil: number; staleUntil: number };
+    failure?: { error: unknown; retryAt: number };
+    pending?: Promise<void>;
+  }
+  const entries = new Map<string, Entry>();
+  // An answer about to run out would shorten the whole project's packet lease with it.
+  const usable = (entry: Entry) =>
+    entry.answer && entry.answer.staleUntil - monotonic() > 2_000 ? entry.answer : undefined;
+  const start = (host: string, entry: Entry) => {
+    const startedAt = monotonic();
+    entry.pending = options
+      .resolve(host)
+      .then(
+        ({ addresses, expiresAt }) => {
+          const freshUntil = Math.max(monotonic() + (expiresAt - now()), startedAt + minFreshMs);
+          entry.answer = { addresses, freshUntil, staleUntil: freshUntil + staleMs };
+          delete entry.failure;
+        },
+        (error: unknown) => {
+          const final = definitive.has((error as NodeJS.ErrnoException | undefined)?.code);
+          if (final) delete entry.answer;
+          entry.failure = { error, retryAt: monotonic() + (final ? 5_000 : 1_000) };
+        },
+      )
+      .finally(() => {
+        delete entry.pending;
+      });
+    return entry.pending;
+  };
+  return async (host) => {
+    let entry = entries.get(host);
+    if (!entry) {
+      // Names nobody asks for any more: their answer or last failure has run out.
+      for (const [name, old] of entries)
+        if (!old.pending && !usable(old) && (old.failure?.retryAt ?? 0) <= monotonic())
+          entries.delete(name);
+      entries.set(host, (entry = {}));
+    }
+    const due =
+      (entry.answer?.freshUntil ?? 0) <= monotonic() &&
+      (entry.failure?.retryAt ?? 0) <= monotonic();
+    if (due && !entry.pending) void start(host, entry);
+    // Only a name without any outcome is worth a wait. A repeated lookup of a failing name
+    // keeps its reason and never holds up the renewals of other projects.
+    if (!usable(entry) && !entry.failure && entry.pending) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        entry.pending,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, waitMs);
+        }),
+      ]);
+      clearTimeout(timer);
+    }
+    const answer = usable(entry);
+    if (answer)
+      return {
+        addresses: answer.addresses,
+        expiresAt: Math.floor(now() + (answer.staleUntil - monotonic())),
+      };
+    if (entry.failure) throw entry.failure.error;
+    throw Object.assign(new Error('Project DNS answer pending'), { code: EGRESS_DNS_PENDING });
+  };
+}

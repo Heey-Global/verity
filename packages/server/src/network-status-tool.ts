@@ -7,6 +7,9 @@ import {
   type EventStore,
   type ProjectRecord,
 } from '@verity/store';
+import type { ProjectDestinationState } from './project-egress-lifecycle.js';
+import { isLocalNetworkTarget } from './local-network-target.js';
+import type { ServerDeps } from './server-deps.js';
 import { ControlPlaneSessionAuthorityError } from './session-handoff-tool.js';
 
 export const networkStatusRequestSchema = z
@@ -21,20 +24,43 @@ export const networkStatusRequestSchema = z
 export const NETWORK_STATUS_TOOL_DESCRIPTION =
   "Read whether this project's sandbox may connect to one exact destination (host, port, protocol; protocol defaults to tcp). " +
   'Use it after a DNS lookup or connection fails while network protection may be active. ' +
-  'Returns status allowed, allowed_for_now, pending, denied, blocked or not_requested, plus whether the running sandbox is protected. ' +
+  'Returns status allowed, allowed_for_now, allowed_not_active, pending, denied, blocked or not_requested, plus whether the running sandbox is protected. ' +
   'The tool is read-only: it cannot request, approve or unblock a destination. Only a person can approve, in the Verity app. ' +
   'When the status is pending, tell the user which host and port are waiting and retry only after they approve. Do not retry denied or blocked destinations, and do not work around them through another host, port or proxy.';
 
 export type NetworkDestinationStatus =
-  'allowed' | 'allowed_for_now' | 'pending' | 'denied' | 'blocked' | 'not_requested';
+  | 'allowed'
+  | 'allowed_for_now'
+  | 'allowed_not_active'
+  | 'pending'
+  | 'denied'
+  | 'blocked'
+  | 'not_requested';
 
 type SandboxProtection = 'protected' | 'open' | 'stopped' | 'unknown';
+/** What an agent can do about an approved destination that is closed. */
+const INACTIVE: Record<Exclude<ProjectDestinationState, 'active'> | 'local_network', string> = {
+  local_network:
+    'A protected sandbox never reaches addresses on the local network or VPN. Do not retry; tell the user.',
+  pending: 'It is being opened now. Retry in a few seconds.',
+  not_granted: 'The sandbox has not picked up the approval yet. Retry in a few seconds.',
+  dns_failed:
+    'The host could not resolve the name. It keeps trying; retry later and tell the user.',
+  not_public: 'The name does not resolve to public internet addresses. Tell the user.',
+  broker_required:
+    'Verity reaches this service only through its own connection, never directly. Tell the user.',
+  protected_address:
+    'The name resolves to an address Verity protects, for example its own host or a service with its own connection. Tell the user.',
+  check_failed: 'The host could not check the destination. It keeps trying; retry later.',
+};
 type Input = { projectId: string; sessionId: string; turnId: string; request: unknown };
 
 const NOTES: Record<NetworkDestinationStatus, string> = {
   allowed: 'This destination is approved for the project.',
   allowed_for_now:
     'This destination is approved until the session it was approved in ends or the sandbox restarts.',
+  allowed_not_active:
+    'This destination is approved, but network protection has not opened it, so connections still fail. Another approval does not help.',
   pending:
     'A person must approve this destination in the Verity app. Tell the user and retry only after approval.',
   denied: 'A person denied this destination. Do not retry it; ask the user how to proceed.',
@@ -79,6 +105,7 @@ export function createNetworkStatusTool(deps: {
   projectSandboxProtection?: ((project: ProjectRecord) => Promise<SandboxProtection>) | undefined;
   /** The generation the host egress service fences; undefined without protection. */
   projectEgressGeneration?: ((projectId: string) => Promise<string | undefined>) | undefined;
+  projectEgressDestinations?: ServerDeps['projectEgressDestinations'];
   now?: () => number;
 }) {
   const authorize = async (input: Input) => {
@@ -120,6 +147,29 @@ export function createNetworkStatusTool(deps: {
         project && deps.projectSandboxProtection
           ? await deps.projectSandboxProtection(project).catch(() => 'unknown' as const)
           : 'unknown';
+      // A saved rule is not an open connection: ask the host what this sandbox really has.
+      if (
+        (status === 'allowed' || status === 'allowed_for_now') &&
+        sandbox === 'protected' &&
+        generation !== undefined
+      ) {
+        const [state] = isLocalNetworkTarget(target)
+          ? (['local_network'] as const)
+          : ((await deps
+              .projectEgressDestinations?.(
+                { projectId: input.projectId, containerGeneration: generation },
+                [target],
+              )
+              .catch(() => undefined)) ?? []);
+        if (state !== undefined && state !== 'active')
+          return {
+            target,
+            status: 'allowed_not_active' as const,
+            reason: state,
+            sandbox,
+            note: `${NOTES.allowed_not_active} ${INACTIVE[state]}`,
+          };
+      }
       return { target, status, sandbox, note: NOTES[status] };
     },
   };
