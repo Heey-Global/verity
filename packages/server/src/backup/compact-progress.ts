@@ -14,6 +14,8 @@ export class CompactProgress {
   private affected = new Map<string, number>();
   private reasons = new Set<Extract<CompactRecord, { type: 'incomplete' }>['reason']>();
   private projects = 0;
+  private repositories = 0;
+  private copiedBytes = 0n;
   private added: bigint | undefined;
   estimate?: bigint;
   details?: import('./compact-space.js').EstimateDetails;
@@ -43,6 +45,19 @@ export class CompactProgress {
         if (this.affected.has(item.id)) this.affected.set(item.id, this.projects);
         break;
     }
+  }
+  copied(bytes: bigint) {
+    this.repositories++;
+    this.copiedBytes += bytes;
+  }
+  /** Counters for the server log; `read` is what the app receives. */
+  counters() {
+    return {
+      repositories: this.repositories,
+      copiedBytes: String(this.copiedBytes),
+      files: this.direct + this.rebuilt,
+      bytes: String(this.directBytes + this.rebuiltBytes),
+    };
   }
   published(bytes: bigint) {
     this.added = bytes;

@@ -1349,6 +1349,18 @@ against disk loss.
 
 ### Compact space estimates
 
+A capture checks the space for the whole backup before it copies the first
+repository, and again after each one. These checks assume that Git already
+holds every checkout file, so an unknown comparison never counts as a shortage.
+Repositories still to be copied keep their cautious staging budget, which can
+refuse a capture that would only just have fit. A shortage is logged as `space` in `backup-capture-failed` with the check, the volume roles,
+and the planned, reserved, available and missing bytes or inodes.
+
+The server logs `backup-capture-started`, `backup-capture-stage` at each change,
+`backup-capture-progress` every five minutes and `backup-capture-ended` with the
+seconds spent per stage. Each line carries the run, event loop delay and resident
+memory of the server since the previous line, never a path or project.
+
 The process-local status exposes aggregate byte counts as decimal strings.
 An early staging failure can only report the inventory phase, before Git
 comparison. A planned estimate uses the frozen indexes. A partial inventory
@@ -1363,7 +1375,9 @@ calculation and cannot be added to the output budgets.
   non-Git bytes. Subtract the estimated reference discount (90% of measured
   tracked blob sizes, capped at the non-Git total). Add the estimated database
   export (1.5 times physical database bytes) to get content C.
-- Count all inventoried Git bytes G in full. Metadata M includes path costs.
+- Count Git and LFS objects G in full, they are compressed already. Other files
+  below Git directories, such as kept dependencies, belong to content C.
+  Metadata M includes path costs.
   Destination bytes are (C + M) / 2 + G + (C + G) / 16 + 16 MiB.
 - Staging includes the private Git copy budget, 16 MiB and the larger of
   a retry of the largest repository or the spool plus twice M. The spool

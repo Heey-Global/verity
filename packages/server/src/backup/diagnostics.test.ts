@@ -1,5 +1,5 @@
-import { it, expect } from 'vitest';
-import { diagnose, diagnosticSchema, origin } from './diagnostics.js';
+import { it, expect, vi } from 'vitest';
+import { recordFailure, diagnose, diagnosticSchema, origin } from './diagnostics.js';
 import { BackupDestinationError, BackupSpaceError } from './destination.js';
 import { BackupFileChangedError, BackupPathError } from './capture-errors.js';
 import { BackupLockBusyError } from './repository-lock.js';
@@ -29,6 +29,26 @@ it('rejects arbitrary persisted reasons and separates deadline, cancellation and
   expect(diagnose(Object.assign(new Error(), { code: 'ENOSPC' }), 'git').reason).toBe(
     'staging-space',
   );
+});
+it('logs what a failed space check compared', () => {
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    const space = {
+      check: 'start' as const,
+      roles: ['target' as const],
+      resource: 'bytes' as const,
+      planned: '100',
+      reserve: '10',
+      available: '90',
+      missing: '20',
+    };
+    const error = Object.assign(new BackupSpaceError('full'), { shortage: space });
+    const signal = new AbortController().signal;
+    recordFailure('scheduled', 1, error, 'destination', signal);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ reason: 'space', space });
+  } finally {
+    log.mockRestore();
+  }
 });
 it('names class, code and code location of a failure, but nothing the message quotes', () => {
   const message = "open '/work/private\n    at secret (leak.js:1:1)'";

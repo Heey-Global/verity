@@ -6,6 +6,7 @@ import {
   BackupSpaceError,
   BackupDestinationError,
   type BackupDestination,
+  type SpaceShortage,
 } from './destination.js';
 import type { CaptureEntry } from './repository.js';
 import { captureTree } from './filesystem.js';
@@ -57,6 +58,11 @@ export function volumeBudgets(volumes: Record<Role, Volume>, needs: Record<Role,
   }));
 }
 
+/** Other files below a Git directory, such as kept dependencies, compress like any content. */
+function compressedByGit(path: string) {
+  return /^(?:(?:worktrees\/[^/]+\/)?modules\/.+\/)?(?:lfs\/|annex\/)?objects\//.test(path);
+}
+
 export class CompactEstimate {
   private worktrees = 0n;
   private knowledge = 0n;
@@ -70,6 +76,8 @@ export class CompactEstimate {
   /** With a block for each file, as the private copy takes them. */
   private git = 0n;
   private staged = 0n;
+  /** What each repository still to be copied is expected to take. */
+  private pending = new Map<string, bigint>();
   // A changed source or unsupported link operation can require a second copy.
   // Never lower the original budget after a failed or partial freeze.
   recordFreeze(bytes: bigint, replaced = 0n) {
@@ -78,15 +86,21 @@ export class CompactEstimate {
     if (this.staged > this.git) this.git = this.staged;
     if (bytes > this.largestRepo) this.largestRepo = bytes;
   }
+  /** All bytes below Git directories, and those of them Git has not compressed. */
   private packs = 0n;
+  private gitContent = 0n;
   private largestRepo = 0n;
   private gitNodes = 0n;
   private metadata = 0n;
   private referenced = 0n;
+  /** Copied, unreadable or smaller than expected: what it took is off the free space by now. */
+  attempted(path: string) {
+    this.pending.delete(path);
+  }
   account(path: string) {
     this.metadata += 512n + BigInt(Buffer.byteLength(path)) * 4n;
   }
-  add(entry: CaptureEntry & { stagedFrom?: string }, git = false) {
+  add(entry: CaptureEntry & { stagedFrom?: string }, git = false, compressed = git) {
     this.account(entry.path);
     const bytes =
       entry.kind === 'directory'
@@ -100,6 +114,7 @@ export class CompactEstimate {
       // Every alias still has a directory entry and its own snapshot records.
       this.git += (entry.stagedFrom ? 0n : bytes) + 4096n;
       this.packs += bytes;
+      if (!compressed) this.gitContent += bytes;
       this.gitNodes++;
     } else if (entry.path.startsWith('workspaces/') || entry.path.startsWith('sessions/'))
       this.worktrees += bytes;
@@ -138,7 +153,7 @@ export class CompactEstimate {
               issues.source(name, error);
             },
           }))
-            this.add(entry, true);
+            this.add(entry, true, compressedByGit(entry.path.slice(path.length + 1)));
         } finally {
           await handle.close();
         }
@@ -146,6 +161,7 @@ export class CompactEstimate {
         this.incomplete();
         issues.source(path, error);
       }
+      this.pending.set(path, this.git - start);
       if (this.git - start > this.largestRepo) this.largestRepo = this.git - start;
     }
   }
@@ -159,26 +175,41 @@ export class CompactEstimate {
   /**
    * What a backup is likely to need, not the most it could. It compresses pages and stores
    * nothing twice, but neither shows before everything has been read. Half is what mixed
-   * workspaces and database text came to at worst; packs are compressed already. A wrong
+   * workspaces and database text came to at worst; Git objects are compressed already. A wrong
    * guess is safe: free space is checked while writing, and a run that stops for lack of it
    * removes what it wrote.
    */
   demand(database: bigint) {
+    return this.budget(database, this.referenced);
+  }
+  /**
+   * `demand` before the repositories are compared: as if Git held every other file already, so
+   * an unknown comparison never counts as a shortage. Copies still ahead keep their cautious
+   * budget, a block for each entry, which can refuse a capture that would only just have fit.
+   */
+  floor(database: bigint) {
+    const { target, cache, spool } = this.budget(database, this.raw - this.packs);
+    let left = 0n;
+    for (const bytes of this.pending.values()) left += bytes;
+    return { target, cache, stage: { bytes: left + spool.bytes, nodes: spool.nodes } };
+  }
+  private budget(database: bigint, referenced: bigint) {
     if (database < 0n) throw new Error('Invalid database size');
     // COPY text may exceed physical database size. Budget expansion and a
     // single rewindable stream, which is not compressed.
     const copy = (database * 3n) / 2n;
     const spool = copy > this.largest ? copy : this.largest;
     const files = this.raw - this.packs;
-    const content = (files > this.referenced ? files - this.referenced : 0n) + copy;
-    const payload = content + this.packs;
+    const content = (files > referenced ? files - referenced : 0n) + copy + this.gitContent;
+    const objects = this.packs - this.gitContent;
+    const payload = content + objects;
     // pack isolates base64 data records above 64 KiB, flushing any
     // preceding metadata page. Allow both pages per 47 KiB of input
     // (including JSON framing), plus small records and reference blocks.
     const pages = 2n * (payload / (47n * 1024n)) + this.metadata / (MiB / 4n) + 512n;
     const target = {
       // An encrypted object holds at least 64 KiB of content and rounds up to a block.
-      bytes: (content + this.metadata) / 2n + this.packs + payload / 16n + 16n * MiB,
+      bytes: (content + this.metadata) / 2n + objects + payload / 16n + 16n * MiB,
       nodes: pages + pages / 4096n + 260n,
     };
     // A retry can hold the old and new freeze together, but it precedes COPY.
@@ -195,11 +226,12 @@ export class CompactEstimate {
       databaseBytes: String(database),
       exportBytes: String(copy),
       gitBytes: String(this.packs),
+      gitContentBytes: String(this.gitContent),
       worktreeBytes: String(this.worktrees),
       knowledgeBytes: String(this.knowledge),
       archiveBytes: String(this.archives),
       unknownBytes: String(files - this.worktrees - this.knowledge - this.archives),
-      referenceDiscountBytes: String(files < this.referenced ? files : this.referenced),
+      referenceDiscountBytes: String(files < referenced ? files : referenced),
       metadataBytes: String(this.metadata),
       stagingGitBytes: String(this.git),
       retryBytes: String(this.largestRepo),
@@ -216,6 +248,7 @@ export function checkVolumes(
   volumes: Record<'target' | 'stage' | 'cache', Volume>,
   needs: Record<'target' | 'stage' | 'cache', Demand>,
   reserve = BACKUP_RESERVE,
+  check: SpaceShortage['check'] = 'write',
 ) {
   const totals = new Map<bigint, Demand>();
   for (const key of ['target', 'stage', 'cache'] as const) {
@@ -229,10 +262,25 @@ export function checkVolumes(
     const { dev, available, freeNodes, keep = 0n } = volumes[key];
     const total = totals.get(dev)!;
     const ErrorType = dev === volumes.target.dev ? BackupSpaceError : StagingSpaceError;
+    const fail = (resource: 'bytes' | 'inodes', planned: bigint, kept: bigint, free: bigint) => {
+      const error = new ErrorType(
+        'Insufficient compact backup ' + (resource === 'bytes' ? 'space' : 'inodes'),
+      );
+      error.shortage = {
+        check,
+        roles: (['target', 'stage', 'cache'] as const).filter((role) => volumes[role].dev === dev),
+        resource,
+        planned: String(planned),
+        reserve: String(kept),
+        available: String(free),
+        missing: String(planned + kept - free),
+      };
+      return error;
+    };
     if (available < total.bytes + reserve + keep)
-      throw new ErrorType('Insufficient compact backup space');
+      throw fail('bytes', total.bytes, reserve + keep, available);
     if (freeNodes !== null && freeNodes < total.nodes + 64n)
-      throw new ErrorType('Insufficient compact backup inodes');
+      throw fail('inodes', total.nodes, 64n, freeNodes);
   }
   return totals.get(volumes.target.dev)!.bytes;
 }
@@ -296,21 +344,39 @@ export class CompactSpace {
       throw new BackupDestinationError('Compact backup filesystem changed');
     return volumes;
   }
-  /** Before anything is written: whether the private copies of the repositories fit. */
+  /**
+   * Before anything is written: whether the private copies of the repositories fit, and the
+   * backup beside them. Copying takes hours, so a shortage certain by now must not wait.
+   */
   async start(estimate: CompactEstimate, database: bigint, notify?: Notify, source = this.run) {
     this.server = (await stat(source, { bigint: true })).dev;
     this.initial = await this.volumes();
     const { stage } = estimate.demand(database);
     const none = { bytes: 0n, nodes: 0n };
     try {
-      checkVolumes(this.initial, { target: none, stage, cache: none });
+      checkVolumes(this.initial, { target: none, stage, cache: none }, BACKUP_RESERVE, 'start');
+      checkVolumes(this.initial, estimate.floor(database), BACKUP_RESERVE, 'start');
     } catch (error) {
-      const { bytes, details } = this.required(estimate, database);
-      await notify?.(bytes, { ...details, phase: 'inventory' });
+      await this.report(estimate, database, notify);
       throw error;
     }
     await this.destination.checkWritable();
     await this.check();
+  }
+  /** Between two repositories: others use the disk too, and a copy can exceed its estimate. */
+  async recheck(estimate: CompactEstimate, database: bigint, notify?: Notify) {
+    const volumes = await this.volumes();
+    try {
+      checkVolumes(volumes, estimate.floor(database), BACKUP_RESERVE, 'copy');
+    } catch (error) {
+      await this.report(estimate, database, notify);
+      throw error;
+    }
+  }
+  /** A capture that stops early still has to tell the alerts and the app what it needed. */
+  private async report(estimate: CompactEstimate, database: bigint, notify?: Notify) {
+    const { bytes, details } = this.required(estimate, database);
+    await notify?.(bytes, { ...details, phase: 'inventory' });
   }
   /** With the repositories copied: whether the rest of the backup is likely to fit. */
   async plan(estimate: CompactEstimate, database: bigint, notify?: Notify): Promise<SpaceReport> {
@@ -318,7 +384,7 @@ export class CompactSpace {
     await notify?.(bytes, { ...details, phase: 'planned' });
     // The copies are on the disk by now, so its free space accounts for them.
     const stage = estimate.demand(database).spool;
-    checkVolumes(await this.volumes(), { ...needs, stage });
+    checkVolumes(await this.volumes(), { ...needs, stage }, BACKUP_RESERVE, 'plan');
     await this.check();
     return {
       destinationBytes: needs.target.bytes,
