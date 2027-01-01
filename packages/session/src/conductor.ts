@@ -9,13 +9,12 @@ import { ConductorLiveness, BACKGROUND_WORK_LOST_NOTICE } from './conductor-live
 import { ConductorTurnMarkers } from './conductor-turn-markers.js';
 import { buildRunOpts, buildStartOpts } from './conductor-run-options.js';
 import {
-  assignedTasksPrompt,
   codeHostForSession,
   codeHostForSpawn,
-  mockupReviewSection,
   projectKnowledgePrompt,
   projectMemoryPrompt,
 } from './conductor-context-prompts.js';
+import { hasSystemPromptChannel, TurnStateDelivery } from './turn-state.js';
 import { QA_ANALYSIS_SYSTEM_PROMPT } from '@verity/events';
 import type { ConductorDeps } from './conductor-deps.js';
 export type { ConductorDeps } from './conductor-deps.js';
@@ -179,9 +178,7 @@ export {
 } from './turn-system-prompt.js';
 import {
   EXTERNAL_PERMISSION_ABORT_MESSAGE,
-  carriesBrokeredSecretTools,
   turnSystemPrompt,
-  withBackendSystemPrompt,
   type ExternalPermissionAnswer,
   type TurnCodeHost,
   type PermissionDecisionSource,
@@ -551,6 +548,7 @@ export class Conductor {
     string,
     { fingerprint: string; prompt: string; compact?: boolean }
   >();
+  private readonly turnState: TurnStateDelivery;
   private readonly dispatchTails = new Map<string, Promise<void>>();
   private readonly failedSteeringPersistence = new Set<string>();
   private readonly pendingUserDispatches = new Map<string, number>();
@@ -903,6 +901,7 @@ export class Conductor {
     this.openCodeBackend = deps.openCodeBackend;
     this.codexBackend = deps.codexBackend;
     this.permissionControl = deps.permissionControl ?? false;
+    this.turnState = new TurnStateDelivery(deps);
     this.runnerFor = deps.runner ?? ((backend) => new LoopbackRunnerClient(backend));
   }
 
@@ -1139,7 +1138,9 @@ export class Conductor {
     // rewrites it, which is correct: the retry may have fallen back to another
     // transport, and the grant channel must follow the process actually running.
     handle.grantChannel = brokeredGrantChannel(backend);
-    const includeRuntimePrompt = resumeSessionId === undefined;
+    // A recorded system prompt is read again only after a compaction, so it must always
+    // be the complete one: the short resume form would then replace the policy.
+    const includeRuntimePrompt = hasSystemPromptChannel(backend) || resumeSessionId === undefined;
     // A project can acquire a code host while its backend context is still live.
     const codeHost = await codeHostForSession(this.deps.store, session);
     const planning = session.planning === 'active';
@@ -1201,7 +1202,7 @@ export class Conductor {
       signal: handle.controller.signal,
     };
     // Resumed turns keep the memory from their existing backend context.
-    if (resumeSessionId === undefined) {
+    if (includeRuntimePrompt || resumeSessionId === undefined) {
       const sessionSystemPrompt = (await this.deps.sessionSystemPrompt?.(session))?.trim();
       if (sessionSystemPrompt) runOpts.appendSystemPrompt += `\n\n${sessionSystemPrompt}`;
       // The assistant keeps its tools; its role is the stored session id, as for QA.
@@ -1216,13 +1217,14 @@ export class Conductor {
       () => this.agentContexts.get(session.sessionId)?.compact === true,
       backendKind === 'opencode' && !runOpts.planning && !runOpts.gatewayToolsOnly,
     );
-    runOpts.appendSystemPrompt += await assignedTasksPrompt(session, this.deps);
-    runOpts.appendSystemPrompt += mockupReviewSection(session);
-    runOpts.appendSystemPrompt = withBackendSystemPrompt(
-      runOpts.appendSystemPrompt,
+    await this.turnState.apply(runOpts, {
+      session,
       backend,
-      await this.brokeredAliasesFor(session.projectId, backend, handle.initiatedBy),
-    );
+      codeHost,
+      planning,
+      compact: this.agentContexts.get(sessionId)?.compact === true,
+      initiatedBy: handle.initiatedBy,
+    });
     // ADR 0006 Stage 4: allocate this attempt's durable turn identity and bind it
     // onto the in-flight marker BEFORE the Runner launches (D2), so a crash-then-
     // recover can discover the turn on the Sandbox supervisor and repeat the
@@ -1326,6 +1328,8 @@ export class Conductor {
         result.exitCode !== 0 && result.sessionId === resumeSessionId
           ? undefined
           : result.sessionId;
+      if (result.exitCode === 0 && !result.aborted)
+        this.turnState.confirm(sessionId, backendSessionId ?? settled);
       return { result, backendSessionId: backendSessionId ?? settled, backend };
     } finally {
       stopNetworkMonitor();
@@ -3060,7 +3064,7 @@ export class Conductor {
       if (
         turn &&
         (await turn.steer({
-          text: prompt + (currentSession ? mockupReviewSection(currentSession) : ''),
+          text: prompt + this.turnState.steeringSection(currentSession),
           ...(opts.attachments ? { attachments: opts.attachments } : {}),
         }))
       ) {
@@ -4301,6 +4305,7 @@ export class Conductor {
         const selected = opts.backend ?? this.modelBackend(runOpts.model);
         const backend = opts.backendWrapper?.(selected) ?? selected;
         let contextProjectId: string | null = null;
+        let stateSession: SessionRecord | undefined;
         if (opts.sessionId !== undefined) {
           const session = await this.deps.store.getSession(opts.sessionId);
           if (session !== undefined) {
@@ -4321,8 +4326,7 @@ export class Conductor {
               () => this.agentContexts.get(session.sessionId)?.compact === true,
               backend.runnerSupervisorBackend === 'opencode-acp',
             );
-            runOpts.appendSystemPrompt += await assignedTasksPrompt(session, this.deps);
-            runOpts.appendSystemPrompt += mockupReviewSection(session);
+            stateSession = session;
             contextProjectId = session.projectId;
           }
         }
@@ -4331,11 +4335,14 @@ export class Conductor {
         // `startTurn` can raise a prompt (ADR 0014 D3). Without it a project-scoped
         // grant would stop auto-approving on a session's very first turn.
         handle.grantChannel = brokeredGrantChannel(backend);
-        runOpts.appendSystemPrompt = withBackendSystemPrompt(
-          runOpts.appendSystemPrompt,
+        await this.turnState.apply(runOpts, {
+          session: stateSession,
           backend,
-          await this.brokeredAliasesFor(contextProjectId, backend, opts.initiatedBy),
-        );
+          codeHost,
+          planning: false,
+          compact: false,
+          initiatedBy: opts.initiatedBy,
+        });
         const workspaceSession =
           opts.sessionId === undefined
             ? undefined
@@ -4698,36 +4705,5 @@ export class Conductor {
 
   private maybeAutoTitle(sessionId: string): void {
     this.autoTitle.maybeAutoTitle(sessionId);
-  }
-
-  /**
-   * The names of the project's brokered secrets, or `undefined` when the session has
-   * no project, the deployment wires no resolver, or the lookup fails.
-   *
-   * Gated on whether the backend can reach the tools at all, NOT on which of the two
-   * channels carries them. The names answer "which `secretAlias` may I pass", and every
-   * ACP turn reaching the tools through the loopback MCP gateway has to answer it.
-   * Omitting them leaves ACP sessions guessing names, and a guess is indistinguishable from the
-   * secret not existing, which pushes an agent toward reading Doppler itself.
-   *
-   * Skipping the lookup for a backend that carries no brokered tools also spares it a
-   * provider round trip whose answer nothing would read.
-   *
-   * Fail-soft on purpose: the alias list is an aid, not an authorization step. The
-   * broker re-checks every alias at call time, so a missing list costs discoverability
-   * and nothing else, and a provider outage must not fail the turn.
-   */
-  private async brokeredAliasesFor(
-    projectId: string | null | undefined,
-    backend: Backend,
-    initiatedBy: { readonly userId: string } | undefined,
-  ): Promise<readonly string[] | undefined> {
-    if (!carriesBrokeredSecretTools(backend)) return undefined;
-    if (projectId == null || this.deps.brokeredSecretAliases === undefined) return undefined;
-    try {
-      return await this.deps.brokeredSecretAliases(projectId, initiatedBy);
-    } catch {
-      return undefined;
-    }
   }
 }

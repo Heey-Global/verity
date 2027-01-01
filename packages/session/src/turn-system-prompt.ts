@@ -330,29 +330,3 @@ function assertNoBrokeredToolChannel(backend: never): boolean {
   void backend;
   return false;
 }
-
-/**
- * Append the brokered-secret context this backend still needs, on top of whatever the
- * turn already assembled.
- *
- * The NAMES go to every transport that can reach the tools. Secret names are not secret
- * (ADR 0011 D3), and a session that cannot see them can only guess — which is
- * indistinguishable from the secret not existing, and is what sends an agent looking for
- * Doppler credentials instead of reporting that it lacks a name.
- *
- * The RULES for using the tools arrive through the MCP tool
- * descriptions served next to the schemas (`BROKERED_HTTP_TOOL_DESCRIPTION` /
- * `TRUSTED_CLI_TOOL_DESCRIPTION`), so repeating them here would ship a second copy of
- * the same security rules — paid for in every turn, and free to drift from the copy
- * the agent actually reads beside the tool it is calling.
- */
-export function withBackendSystemPrompt(
-  prompt: string | undefined,
-  backend: Backend,
-  secretAliases?: readonly string[],
-): string {
-  const base = prompt ?? '';
-  if (!carriesBrokeredSecretTools(backend)) return base;
-  const names = formatBrokeredSecretAliases(secretAliases);
-  return `${base}${names}`;
-}

@@ -116,7 +116,7 @@ it('refreshes the decision directory on fresh and resumed turns and reports unav
   const load = vi.fn(async () => directory);
   const backend: Backend = {
     run: async (opts) => {
-      seen.push(opts.appendSystemPrompt ?? '');
+      seen.push(opts.prompt ?? '');
       await opts.onSession?.('decision-thread');
       return { sessionId: opts.storeSessionId, exitCode: 0, stderr: '', aborted: false };
     },
@@ -233,7 +233,7 @@ it('names advertised focused planning tools in compact contexts', async () => {
     store: ctx.store,
     backend: {
       run: async (opts) => {
-        prompt = opts.appendSystemPrompt ?? '';
+        prompt = `${opts.appendSystemPrompt}\n${opts.prompt}`;
         await opts.onSession?.('planning-thread');
         return { sessionId: 's', exitCode: 0, stderr: '', aborted: false };
       },

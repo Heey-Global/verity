@@ -1,4 +1,4 @@
-import { runScript, scriptedBackend, type TurnScript } from './conductor-test-backend.js';
+import { runScript, scriptedBackend, userText, type TurnScript } from './conductor-test-backend.js';
 import { APPROVAL_WAITING_SYSTEM_PROMPT, resumePolicy } from './turn-system-prompt.js';
 import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -447,7 +447,7 @@ describe('Conductor.sendTurn', () => {
       resumeSessionId: 's1',
       storeSessionId: 's1',
       model: 'm',
-      prompt: 'keep going',
+      prompt: expect.stringMatching(/^keep going\n/),
       steerable: true,
     });
     expect(fake.last().permissionMode).toBeUndefined();
@@ -1203,13 +1203,13 @@ describe('Conductor.sendTurn', () => {
     await conductor.sendTurn('s1', 'go', { permissionMode: 'acceptEdits' });
     expect(fake.last().permissionMode).toBe(PLANNING_PERMISSION_MODE);
     expect(fake.last().planning).toBe(true);
-    expect(fake.last().appendSystemPrompt).toContain(PLANNING_ACTIVE_SYSTEM_PROMPT);
+    expect(fake.last().prompt).toContain(PLANNING_ACTIVE_SYSTEM_PROMPT);
 
     await ctx.store.setSessionPlanning('s1', 'implemented');
     await conductor.sendTurn('s1', 'go on', { permissionMode: 'acceptEdits' });
     expect(fake.last().permissionMode).toBe('acceptEdits');
     expect(fake.last().planning).toBeUndefined();
-    expect(fake.last().appendSystemPrompt).not.toContain(PLANNING_ACTIVE_SYSTEM_PROMPT);
+    expect(fake.last().prompt).not.toContain(PLANNING_ACTIVE_SYSTEM_PROMPT);
   });
 
   it('keeps a dismissed plan as history without authorizing its implementation on resumed turns', async () => {
@@ -1228,8 +1228,8 @@ describe('Conductor.sendTurn', () => {
     // A resumed backend may still carry the old planning instructions and plan.
     for (const message of ['Discuss another approach', 'What about step 1?']) {
       await conductor.sendTurn('s1', message);
-      expect(fake.last().appendSystemPrompt).toContain(DISMISSED_PLAN_SYSTEM_PROMPT);
-      expect(fake.last().appendSystemPrompt).not.toContain(PLANNING_ACTIVE_SYSTEM_PROMPT);
+      expect(fake.calls[0]?.prompt).toContain(DISMISSED_PLAN_SYSTEM_PROMPT);
+      expect(fake.last().prompt).not.toContain(PLANNING_ACTIVE_SYSTEM_PROMPT);
       expect(fake.last().planning).toBeUndefined();
       expect(fake.last().permissionMode).toBe('auto');
     }
@@ -1249,14 +1249,14 @@ describe('Conductor.sendTurn', () => {
 
     await conductor.sendTurn('s1', 'first');
     expect(fake.last().resumeSessionId).toBeUndefined();
-    expect(fake.last().appendSystemPrompt).toContain('- #t1 Rotate tokens');
+    expect(fake.last().prompt).toContain('- #t1 Rotate tokens');
 
     // The list is rebuilt from the store each turn: a resumed context sees the
-    // current state, and an empty list leaves no stale section behind.
+    // current state, and an empty list retracts the earlier section.
     assigned = '';
     await conductor.sendTurn('s1', 'second');
     expect(fake.last().resumeSessionId).toBe('thread');
-    expect(fake.last().appendSystemPrompt).not.toContain('# Assigned tasks');
+    expect(fake.last().prompt).toContain('Assigned tasks: no longer applies.');
   });
 
   it('threads per-turn allow/deny tool lists into the turn options', async () => {
@@ -1291,7 +1291,7 @@ describe('Conductor.dispatchTurn', () => {
     const backend: Backend = {
       run: async (opts) => {
         attempts += 1;
-        prompts.push(opts.prompt ?? '');
+        prompts.push(userText(opts));
         if (attempts === 1) {
           // Died before producing anything — the stranding case (no session init,
           // a refused token, a worker killed at spawn).
@@ -1351,7 +1351,7 @@ describe('Conductor.dispatchTurn', () => {
         }
         await ctx.store.appendEvent('s-order', {
           t: 'text',
-          delta: opts.prompt === 'first' ? 'first answer' : 'second answer',
+          delta: userText(opts) === 'first' ? 'first answer' : 'second answer',
         });
         return { sessionId: opts.storeSessionId, exitCode: 0, stderr: '', aborted: false };
       },
@@ -2676,7 +2676,7 @@ describe('Conductor durable queue: persist, retract, recover (#80)', () => {
     const seenPrompts: string[] = [];
     const backend: Backend = {
       run: async (opts) => {
-        seenPrompts.push(opts.prompt ?? '');
+        seenPrompts.push(userText(opts));
         return { sessionId: 's1', exitCode: 0, stderr: '', aborted: false };
       },
     };
@@ -5511,7 +5511,7 @@ describe('Conductor.startSession', () => {
 
   /** Launch a project session's first turn on `supervisor`'s transport and return the
    *  runtime prompt it was launched with. */
-  async function brokeredTurnSystemPrompt(
+  async function brokeredTurnText(
     sessionId: string,
     supervisor: RunnerSupervisorBackend | undefined,
     // An object rather than a bare resolver: "wired to a resolver that rejects" and
@@ -5551,7 +5551,7 @@ describe('Conductor.startSession', () => {
       ...deps,
     });
     await conductor.sendTurn(sessionId, 'go');
-    return captured?.appendSystemPrompt ?? '';
+    return `${captured?.appendSystemPrompt}\n${captured?.prompt}`;
   }
 
   // The names are the answer to "which `secretAlias` may I pass", and every transport
@@ -5569,7 +5569,7 @@ describe('Conductor.startSession', () => {
   ] as const satisfies readonly RunnerSupervisorBackend[])(
     'lists the project secret names on the %s transport',
     async (supervisor) => {
-      const appended = await brokeredTurnSystemPrompt(`s-alias-${supervisor}`, supervisor);
+      const appended = await brokeredTurnText(`s-alias-${supervisor}`, supervisor);
 
       expect(appended).toContain('ASC_API_KEY, EXAMPLE_TOKEN');
     },
@@ -5584,7 +5584,7 @@ describe('Conductor.startSession', () => {
   it('omits the project secret names for a backend that declares no transport', async () => {
     const brokeredSecretAliases = vi.fn(() => Promise.resolve(['ASC_API_KEY', 'EXAMPLE_TOKEN']));
 
-    const appended = await brokeredTurnSystemPrompt('s-alias-none', undefined, {
+    const appended = await brokeredTurnText('s-alias-none', undefined, {
       brokeredSecretAliases,
     });
 
@@ -5609,7 +5609,7 @@ describe('Conductor.startSession', () => {
   it('omits the project secret names for a supervised backend nobody has admitted', async () => {
     const brokeredSecretAliases = vi.fn(() => Promise.resolve(['ASC_API_KEY', 'EXAMPLE_TOKEN']));
 
-    const appended = await brokeredTurnSystemPrompt(
+    const appended = await brokeredTurnText(
       's-alias-unadmitted',
       'unadmitted-acp' as RunnerSupervisorBackend,
       { brokeredSecretAliases },
@@ -5634,7 +5634,7 @@ describe('Conductor.startSession', () => {
   ] as const satisfies readonly RunnerSupervisorBackend[])(
     'leaves the brokered-tool rules to the MCP tool descriptions on %s',
     async (supervisor) => {
-      const appended = await brokeredTurnSystemPrompt(`s-rules-${supervisor}`, supervisor);
+      const appended = await brokeredTurnText(`s-rules-${supervisor}`, supervisor);
 
       expect(appended).toContain(TERMINOLOGY_SYSTEM_PROMPT); // the turn did reach the backend
       expect(appended).not.toContain(BROKERED_RULES_HEADING);
@@ -5644,7 +5644,7 @@ describe('Conductor.startSession', () => {
   // Best-effort by design: the broker re-checks every alias at call time, so a provider
   // outage costs discoverability and must not cost the turn.
   it('runs the turn without a name list when the lookup fails', async () => {
-    const appended = await brokeredTurnSystemPrompt('s-alias-down', 'claude-acp', {
+    const appended = await brokeredTurnText('s-alias-down', 'claude-acp', {
       brokeredSecretAliases: () => Promise.reject(new Error('doppler unreachable')),
     });
 
@@ -5653,7 +5653,7 @@ describe('Conductor.startSession', () => {
   });
 
   it('omits the name list when the deployment wires no resolver', async () => {
-    const appended = await brokeredTurnSystemPrompt('s-alias-unwired', 'claude-acp', {});
+    const appended = await brokeredTurnText('s-alias-unwired', 'claude-acp', {});
 
     expect(appended).toContain(TERMINOLOGY_SYSTEM_PROMPT); // the turn did reach the backend
     expect(appended).not.toContain('Secret names available in this project');
@@ -7260,7 +7260,7 @@ describe('Conductor.cancelTurn (#79)', () => {
     await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
     const prompts: string[] = [];
     const fake = scriptedBackend((opts, attempt) => {
-      prompts.push(opts.prompt ?? '');
+      prompts.push(userText(opts));
       // The first turn stays in flight until the cancel aborts it; the queued one
       // runs normally.
       return attempt === 1 ? { abortable: true } : {};
@@ -7824,7 +7824,7 @@ describe('Conductor — backend seam (#143)', () => {
 
     const result = await conductor.sendTurn('s1', 'go');
 
-    expect(captured?.prompt).toBe('go');
+    expect(userText(captured!)).toBe('go');
     expect(captured?.storeSessionId).toBe('s1');
     expect(captured?.resumeSessionId).toBe('s1');
     expect(result).toMatchObject({ sessionId: 's1', exitCode: 0, aborted: false });
