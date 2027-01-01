@@ -56,7 +56,9 @@ it('charges a preserved tree again when the sealed reference changes or is a lin
     await chmod(copy, mode);
     await chmod(file, 0o644);
     const mutable = await measure();
-    expect(mutable.target.bytes - proven.target.bytes).toBeGreaterThan(65536n);
+    expect(
+      BigInt(mutable.breakdown.gitContentBytes) - BigInt(proven.breakdown.gitContentBytes),
+    ).toBeGreaterThan(65536n);
     // The divergent tree adds metadata but its module shares private staging bytes.
     expect(mutable.stage.bytes).toBeGreaterThan(proven.stage.bytes);
     expect(mutable.stage.bytes - proven.stage.bytes).toBeLessThan(65536n);
@@ -200,7 +202,7 @@ it('budgets sparse files across subdirectories before hashing them', async () =>
       new CheckoutIssues(signal),
       signal,
     );
-    expect(estimate.demand(0n).target.bytes).toBeGreaterThan(2n * 1024n ** 3n);
+    expect(BigInt(estimate.demand(0n).breakdown.gitContentBytes)).toBeGreaterThan(2n * 1024n ** 3n);
     expect(vi.mocked(open).mock.calls.some(([file]) => String(file).endsWith('/large'))).toBe(
       false,
     );

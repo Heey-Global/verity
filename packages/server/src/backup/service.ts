@@ -1,5 +1,7 @@
 import { GitDiagnostics } from './git-diagnostics.js';
 import type { CompactProgress } from './compact-progress.js';
+import { CaptureLog } from './capture-log.js';
+import { IncompleteBackupError } from './capture-errors.js';
 import {
   maintainBackupGenerations,
   registerBackupGeneration,
@@ -538,7 +540,7 @@ export class BackupService {
   }
   private async capture(
     signal: AbortSignal,
-    onStage: (stage: CaptureStage) => void,
+    reportStage: (stage: CaptureStage) => void,
     kind: BackupKind,
     deadline: number,
     onGitCheck: GitDiagnostics['observe'],
@@ -551,6 +553,33 @@ export class BackupService {
     const current = await this.configured();
     const combined = AbortSignal.any([signal, this.shutdown.signal]);
     this.compact = undefined;
+    const log = new CaptureLog(kind, () => this.compact?.progress);
+    const onStage = (stage: CaptureStage): void => {
+      reportStage(stage);
+      log.stage(stage);
+    };
+    try {
+      await this.captureStages(current, combined, onStage, kind, deadline, onGitCheck);
+      log.end('complete');
+    } catch (error) {
+      log.end(
+        combined.aborted
+          ? 'interrupted'
+          : error instanceof IncompleteBackupError
+            ? 'incomplete'
+            : 'failed',
+      );
+      throw error;
+    }
+  }
+  private async captureStages(
+    current: BackupState,
+    combined: AbortSignal,
+    onStage: (stage: CaptureStage) => void,
+    kind: BackupKind,
+    deadline: number,
+    onGitCheck: GitDiagnostics['observe'],
+  ): Promise<void> {
     onStage('identity');
     const caCiphertext = await this.identity(current, combined);
     onStage('staging');

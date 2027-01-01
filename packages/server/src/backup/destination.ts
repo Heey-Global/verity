@@ -5,7 +5,20 @@ import { join } from 'node:path';
 
 export const BACKUP_RESERVE = 64n * 1024n * 1024n;
 export class BackupDestinationError extends Error {}
-export class BackupSpaceError extends Error {}
+/** What a failed space check compared. Aggregates only, safe to log. */
+export interface SpaceShortage {
+  check: 'start' | 'copy' | 'plan' | 'write';
+  /** What the volume holds: the backup, its private copies or its local cache. */
+  roles: ('target' | 'stage' | 'cache')[];
+  resource: 'bytes' | 'inodes';
+  planned: string;
+  reserve: string;
+  available: string;
+  missing: string;
+}
+export class BackupSpaceError extends Error {
+  shortage?: SpaceShortage;
+}
 
 /** Pin the mounted directory, and recheck both its pathname and installer marker before writes. */
 export class BackupDestination {

@@ -154,6 +154,7 @@ export function recordFailure(
       ...diagnostic,
       ...git?.log(),
       ...origin(error),
+      ...(error instanceof BackupSpaceError && error.shortage ? { space: error.shortage } : {}),
     }),
   );
   return diagnostic;
