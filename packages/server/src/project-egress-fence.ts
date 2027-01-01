@@ -521,6 +521,7 @@ export class ProjectEgressFence {
       const names = new Map<string, string[]>();
       const system = new Set(snapshot.system ?? []);
       const granted = new Map<string, { target: EgressTarget; excluded?: ProjectFenceExclusion }>();
+      const errors = new Map<string, unknown>();
       // Each grant stands alone: one that cannot be checked stays closed without taking
       // the project's other destinations with it. Checks that concern the whole project,
       // its attachment and its policy, still fail the refresh.
@@ -577,11 +578,11 @@ export class ProjectEgressFence {
         } catch (error) {
           const excluded = exclusionReason(error, resolving);
           const key = grantKey(grant.target);
-          if (current.granted?.get(key)?.excluded !== excluded)
-            this.deps.reportExclusion?.(grant.target, excluded, error);
           return () => {
             // Another grant for the same destination may have admitted it.
-            if (!granted.has(key)) granted.set(key, { target: grant.target, excluded });
+            if (granted.has(key)) return;
+            granted.set(key, { target: grant.target, excluded });
+            errors.set(key, error);
           };
         }
       };
@@ -591,6 +592,10 @@ export class ProjectEgressFence {
           authority.slice(offset, offset + CHECKED_TOGETHER).map(check),
         ))
           settle?.();
+      // Reported once every grant of a destination has settled, and only when it changed.
+      for (const [key, { target, excluded }] of granted)
+        if (excluded && current.granted?.get(key)?.excluded !== excluded)
+          this.deps.reportExclusion?.(target, excluded, errors.get(key));
       current.granted = granted;
       const targets = JSON.stringify(
         leases.map((lease) => [lease.address, lease.protocol, lease.port]).sort(),

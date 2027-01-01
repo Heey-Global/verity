@@ -295,6 +295,22 @@ it('closes only the destination that fails, never the other grants', async () =>
   // A lasting failure is reported once, not four times a second.
   await admission.refresh();
   expect(reportExclusion).toHaveBeenCalledOnce();
+  // Nor is a destination another grant opens: an old project rule for a system target.
+  down = [];
+  const exa = { host: 'mcp.exa.ai', protocol: 'tcp' as const, port: 443 };
+  f.dependencies.directTargetAllowed.mockImplementation(
+    async (...args: unknown[]) => args[0] !== exa.host,
+  );
+  const stored = await f.store.readForAdmission('project');
+  f.setPolicy({
+    ...stored,
+    revision: 2,
+    grants: [{ ...stored.grants[0]!, id: 'old', target: exa }, ...stored.grants],
+  });
+  await admission.refresh();
+  await admission.refresh();
+  expect(admission.destination(exa)).toBe('active');
+  expect(reportExclusion).toHaveBeenCalledOnce();
   down = ['downloads.example.com'];
   await admission.refresh();
   expect(admission.admitted('other.example.com')?.addresses).toEqual(['8.8.8.8']);
