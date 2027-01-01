@@ -241,8 +241,8 @@ it('stops before copying once the backup cannot fit beside the private copies', 
       expect(error).toBeInstanceOf(BackupSpaceError);
       return (error as BackupSpaceError).shortage!;
     };
-    // Enough for the copies alone, which is all that used to be checked this early.
-    limited.free = 150n * gib;
+    // Enough for the copies and a retry, which is all that used to be checked this early.
+    limited.free = 200n * gib;
     const notify = vi.fn(async () => {});
     const early = await shortage(store.spaceGuard(dest, root).start(size, 0n, notify));
     expect(early).toMatchObject({
