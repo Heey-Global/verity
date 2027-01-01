@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { expect, it } from 'vitest';
 import { createTestDb } from './testing.js';
 
@@ -25,6 +26,10 @@ it('lists only the requested project worktrees in creation order', async () => {
         worktree: '/wt/' + sessionId,
       });
     }
+    // Keep creation order distinct from ID order even on a coarse database clock.
+    await sql`update sessions set created_at = created_at - interval '1 day' where session_id = 'z'`.execute(
+      ctx.db,
+    );
     await expect(ctx.store.listProjectSessionWorktrees('p')).resolves.toEqual([
       { sessionId: 'z', worktree: '/wt/z' },
       { sessionId: 'a', worktree: '/wt/a' },
