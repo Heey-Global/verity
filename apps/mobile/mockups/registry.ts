@@ -43,6 +43,7 @@ import { openCodeUnifiedSpec } from './opencode-unified';
 import { meetingRecoverySpec } from './meeting-recovery';
 import { planCardSpec } from './plan-card';
 import { planMockupsFlowSpec } from './plan-mockups-flow';
+import { previewsSpec } from './previews';
 import { projectDeleteSpec } from './project-delete';
 import { projectInquiryApprovalSpec } from './project-inquiry-approval';
 import { projectNamesSpec } from './project-names';
@@ -65,6 +66,7 @@ import { knowledgeAnswersSpec } from './knowledge-answers';
 /** Every spec with mockups. A new spec folder is added here. */
 export const MOCKUP_SPECS: readonly MockupSpec[] = [
   devServerAccessSpec,
+  previewsSpec,
   offsiteBackupSpec,
   projectDeleteSpec,
   approvalCardsSpec,
