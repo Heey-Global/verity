@@ -196,4 +196,16 @@ it('reads the host networks once for the addresses of one refresh, never reusing
   await expect(allowed('1.1.1.1')).rejects.toThrow('inventory');
   expect(await allowed('1.1.1.1')).toBe(true);
   expect(io.addresses).toHaveBeenCalledTimes(3);
+  // A reading slower than the window still serves the addresses checked after it.
+  time = 10_000;
+  io.addresses.mockImplementationOnce(async () => {
+    time += 400;
+    return '[]';
+  });
+  for (const address of ['1.1.1.1', '1.0.0.1', '9.9.9.9', '8.8.4.4'])
+    expect(await allowed(address)).toBe(true);
+  expect(io.addresses).toHaveBeenCalledTimes(4);
+  time = 11_000;
+  await allowed('1.1.1.1');
+  expect(io.addresses).toHaveBeenCalledTimes(5);
 });

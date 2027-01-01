@@ -146,8 +146,11 @@ export async function egressHostDestinationAllowed(
   return !(await readHostExclusions(io))(address);
 }
 
-/** How long one reading may answer for further addresses. Shorter than a packet lease. */
+/** How long a finished reading may answer for further addresses. Counted from its end:
+ * on a slow host it would otherwise be outdated before the next address asks. */
 const HOST_EXCLUSIONS_MS = 250;
+/** The oldest state any answer may rest on, no longer than a packet lease. */
+const HOST_EXCLUSIONS_TOTAL_MS = 1000;
 /** The same check for many addresses of one refresh. A reading per address would spend
  * the one-second packet lease on subprocesses, so a few more grants close all of them.
  * A failed reading is never reused.
@@ -156,15 +159,30 @@ export function createEgressHostDestinationCheck(
   io: EgressHostAddressSources = hostAddressSources,
   monotonic: () => number = () => performance.now(),
 ): (address: string) => Promise<boolean> {
-  let reading: { at: number; excluded: Promise<(address: string) => boolean> } | undefined;
+  let reading:
+    | { startedAt: number; endedAt?: number; excluded: Promise<(address: string) => boolean> }
+    | undefined;
   return async (address) => {
     if (ipaddr.parse(address).range() !== 'unicast') return false;
-    if (!reading || monotonic() - reading.at >= HOST_EXCLUSIONS_MS) {
-      const next = { at: monotonic(), excluded: readHostExclusions(io) };
+    const time = monotonic();
+    if (
+      !reading ||
+      time - reading.startedAt >= HOST_EXCLUSIONS_TOTAL_MS ||
+      (reading.endedAt !== undefined && time - reading.endedAt >= HOST_EXCLUSIONS_MS)
+    ) {
+      const next: NonNullable<typeof reading> = {
+        startedAt: time,
+        excluded: readHostExclusions(io),
+      };
       reading = next;
-      next.excluded.catch(() => {
-        if (reading === next) reading = undefined;
-      });
+      next.excluded.then(
+        () => {
+          next.endedAt = monotonic();
+        },
+        () => {
+          if (reading === next) reading = undefined;
+        },
+      );
     }
     return !(await reading.excluded)(address);
   };
