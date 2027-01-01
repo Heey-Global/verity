@@ -317,6 +317,7 @@ it('records one Sandbox HTTPS request per ungranted name and caps a project', as
     const request = vi.fn(async () => ({ covered: true as const }));
     const reportRequestFailure = vi.fn();
     let authority = true;
+    let outdated = false;
     const enforcement = createProjectEgressHostEnforcement({
       deadline: f.deadline,
       store: { readForAdmission: f.readForAdmission },
@@ -329,7 +330,10 @@ it('records one Sandbox HTTPS request per ungranted name and caps a project', as
         inspect: async (b) => ({ ...b }),
         apply: f.apply,
         // `random.example.com` stands in for a broker-only name.
-        directTargetAllowed: async (host) => host !== 'random.example.com',
+        directTargetAllowed: async (host) => {
+          if (outdated) throw new Error('inventory');
+          return host !== 'random.example.com';
+        },
         destinationAllowed: async () => true,
         resolve: async () => {
           throw new Error('Unexpected DNS');
@@ -358,6 +362,11 @@ it('records one Sandbox HTTPS request per ungranted name and caps a project', as
     await enforcement.requestDirect!(network, 'down.example.com');
     expect(request).toHaveBeenCalledTimes(2);
     authority = true;
+    // An outdated inventory must not let a Sandbox fill the host journal.
+    outdated = true;
+    await enforcement.requestDirect!(network, 'down.example.com');
+    expect(reportRequestFailure).not.toHaveBeenCalled();
+    outdated = false;
     request.mockRejectedValueOnce(new Error('store down'));
     await enforcement.requestDirect!(network, 'down.example.com');
     expect(reportRequestFailure).toHaveBeenCalledWith(new Error('store down'));
