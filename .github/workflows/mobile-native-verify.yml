@@ -215,6 +215,14 @@ jobs:
             scripts/remote-control-tunnel/Diagnostics.swift -o "$RUNNER_TEMP/data-diagnostics-test"
           "$RUNNER_TEMP/data-diagnostics-test"
 
+      - name: Verify the live meeting audio relay
+        if: needs.changes.outputs.compile == 'true'
+        timeout-minutes: 5
+        run: |
+          xcrun swiftc -O -parse-as-library apps/mobile/native/LiveMeetingAudioRelay.swift \
+            scripts/live-meeting-relay/Probe.swift -o "$RUNNER_TEMP/live-meeting-relay"
+          "$RUNNER_TEMP/live-meeting-relay"
+
       - name: Verify native protocol guard detects Boolean mutation
         if: needs.changes.outputs.compile == 'true' || needs.changes.outputs.tunnel == 'true'
         timeout-minutes: 6

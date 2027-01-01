@@ -107,13 +107,16 @@ describe('native prepared dictation lifecycle guards', () => {
 });
 
 describe('native shared CoreML loading guards', () => {
-  const read = () => readFileSync('apps/mobile/native/VerityLiveSTT.swift', 'utf8');
+  const read = () =>
+    ['LiveSpeakerRecognition.swift', 'VerityLiveSTT.swift']
+      .map((file) => readFileSync(`apps/mobile/native/${file}`, 'utf8'))
+      .join('\n');
 
   it('retains an uncancelled shared speaker load when a recording waiter ends', () => {
     const source = read();
     const coordinator = source.slice(
-      source.indexOf('private actor LiveSpeakerModels {'),
-      source.indexOf('private actor LiveSpeakerProcessor {'),
+      source.indexOf('actor LiveSpeakerModels {'),
+      source.indexOf('actor LiveSpeakerProcessor {'),
     );
     const publish = coordinator.indexOf('loading[variant] = pending');
     const wait = coordinator.indexOf('await pending.task.value');
@@ -139,8 +142,8 @@ describe('native shared CoreML loading guards', () => {
   it('gates speaker and explicit ASR CoreML loads through one process-wide permit', () => {
     const source = read();
     const coordinator = source.slice(
-      source.indexOf('private actor LiveSpeakerModels {'),
-      source.indexOf('private actor LiveSpeakerProcessor {'),
+      source.indexOf('actor LiveSpeakerModels {'),
+      source.indexOf('actor LiveSpeakerProcessor {'),
     );
     expect(coordinator).toMatch(
       /await LiveModelLoadGate.shared.acquire\(\)[\s\S]*defer \{ Task \{ await LiveModelLoadGate.shared.release\(\)/,
@@ -178,14 +181,14 @@ describe('native shared CoreML loading guards', () => {
     // SortformerModels includes mutable MLMultiArray buffers, so caching its whole value is unsafe.
     const weights = source.slice(
       source.indexOf('private final class LoadedSpeakerModel:'),
-      source.indexOf('private actor LiveSpeakerModels {'),
+      source.indexOf('actor LiveSpeakerModels {'),
     );
     expect(weights).toContain('case sortformer(MLModel)');
     expect(weights).not.toContain('case sortformer(SortformerModels)');
     expect(nativeMethod(source, 'withPredictionLock')).toContain(
       'defer { predictionLock.unlock() }',
     );
-    const processor = source.slice(source.indexOf('private actor LiveSpeakerProcessor {'));
+    const processor = source.slice(source.indexOf('actor LiveSpeakerProcessor {'));
     expect(nativeMethod(processor, 'process')).toContain('loadedModel.withPredictionLock');
     expect(nativeMethod(processor, 'finish')).toContain('loadedModel.withPredictionLock');
   });

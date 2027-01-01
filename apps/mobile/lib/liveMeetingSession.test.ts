@@ -599,6 +599,50 @@ it('creates one meeting when two screens start at the same time', async () => {
   await endMeeting();
 });
 
+// Ending used to wait for the model and then saved an empty meeting as if it had been recorded.
+it('cancels the preparation when the meeting is ended before the microphone runs', async () => {
+  jest.mocked(liveMeetingSTT!.addListener).mockReturnValue({ remove: jest.fn() });
+  let failStart!: (reason: Error) => void;
+  jest
+    .mocked(liveMeetingSTT!.start)
+    .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => (failStart = reject)));
+  jest.mocked(liveMeetingSTT!.stop).mockImplementationOnce(async () => {
+    failStart(new Error('The STT test was stopped while preparing the model.'));
+  });
+  const started = startMeeting('session-1');
+  const rejected = expect(started).rejects.toThrow('Nothing was recorded');
+  await waitFor(() => expect(liveMeetingSTT!.start).toHaveBeenCalled());
+  await endMeeting();
+  await rejected;
+  expect(currentMeeting()).toMatchObject({
+    state: 'interrupted',
+    error: 'The meeting was ended before the microphone was ready. Nothing was recorded.',
+  });
+  expect(setMeetingState).toHaveBeenLastCalledWith(
+    'meeting-1',
+    'interrupted',
+    expect.stringContaining('Nothing was recorded'),
+  );
+});
+
+it('stops a microphone that started although the meeting was already ended', async () => {
+  jest.mocked(liveMeetingSTT!.addListener).mockReturnValue({ remove: jest.fn() });
+  jest.mocked(liveMeetingSTT!.stop).mockResolvedValue(undefined);
+  let finishStart!: () => void;
+  jest
+    .mocked(liveMeetingSTT!.start)
+    .mockImplementationOnce(() => new Promise<void>((resolve) => (finishStart = resolve)));
+  const started = startMeeting('session-1');
+  const rejected = expect(started).rejects.toThrow('Nothing was recorded');
+  await waitFor(() => expect(liveMeetingSTT!.start).toHaveBeenCalled());
+  const ended = endMeeting();
+  const stopsBefore = jest.mocked(liveMeetingSTT!.stop).mock.calls.length;
+  finishStart();
+  await Promise.all([ended, rejected]);
+  expect(jest.mocked(liveMeetingSTT!.stop).mock.calls.length).toBeGreaterThan(stopsBefore);
+  expect(currentMeeting()?.state).toBe('interrupted');
+});
+
 it('waits for failed capture shutdown before starting another meeting', async () => {
   let onEvent!: (event: STTEvent) => void;
   let releaseStop!: () => void;

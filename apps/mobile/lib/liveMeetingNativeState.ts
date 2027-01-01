@@ -134,7 +134,12 @@ export function reduceNativeMeetingEvent(
     } else if (event.state === 'stopped') {
       next.terminal = 'ended';
       next.endedAt = recordedAt;
-    } else next.captureStatus = event.state;
+    } else {
+      next.captureStatus = event.state;
+      // Recording is running again: the interruption stays listed as a gap, not as a problem.
+      if (event.state === 'listening' && state.error === state.gaps.at(-1)?.message)
+        next.error = null;
+    }
   }
   return next;
 }

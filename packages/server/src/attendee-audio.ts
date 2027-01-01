@@ -410,15 +410,18 @@ export class AttendeeAudioReceiver {
         });
         return;
       } catch (error) {
-        const delay = delays[attempt];
+        // At the end the drain limits the retries, not their number: the last words of a
+        // meeting would otherwise be given up seconds before the service recovers.
+        const delay = this.stopping
+          ? Math.min(delays[attempt] ?? FINAL_RETRY_DELAY_MS, FINAL_RETRY_DELAY_MS)
+          : delays[attempt];
         const permanent =
           error instanceof Error && 'retryable' in error && error.retryable === false;
         if (permanent || delay === undefined) {
           this.gap('transcription_failed');
           return;
         }
-        // The meeting is over and its last words have a deadline: do not sleep through it.
-        if (this.stopping) await pause(Math.min(delay, FINAL_RETRY_DELAY_MS), signal);
+        if (this.stopping) await pause(delay, signal);
         else await pause(delay, AbortSignal.any([signal, this.ending.signal]));
       }
     }

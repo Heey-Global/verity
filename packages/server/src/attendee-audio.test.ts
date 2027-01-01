@@ -146,6 +146,22 @@ describe('Attendee audio receiver', () => {
     expect(onGap).not.toHaveBeenCalled();
   });
 
+  it('keeps trying the last words until the drain ends', async () => {
+    const { receiver, url, transcribe, onGap } = await start(undefined, {
+      retryDelaysMs: [120_000],
+    });
+    // Woken from its last pause, the first attempt fails again: no delay is left in the list.
+    transcribe.mockRejectedValueOnce(new Error('503')).mockRejectedValueOnce(new Error('503'));
+    const client = await connect(url);
+    client.send(frame());
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1), { timeout: 2_000 });
+    const finished = receiver.finish();
+    client.close(1000);
+    await finished;
+    expect(transcribe).toHaveBeenCalledTimes(3);
+    expect(onGap).not.toHaveBeenCalled();
+  });
+
   it('gives up at once on audio the service refuses', async () => {
     const { url, transcribe, onGap } = await start(undefined, { retryDelaysMs: [1, 1, 1] });
     transcribe.mockRejectedValueOnce(Object.assign(new Error('400'), { retryable: false }));
