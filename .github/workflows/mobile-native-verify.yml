@@ -40,6 +40,7 @@ on:
       - 'scripts/remote-control-integration/**'
       - 'scripts/remote-control-staging/**'
       - 'scripts/enrollment-proof/**'
+      - 'scripts/live-meeting-relay/**'
       - 'docs/protocols/uplink-enrollment-v1.md'
       - 'docs/protocols/uplink-enrollment-storage-v1.md'
   workflow_dispatch:
@@ -98,6 +99,7 @@ jobs:
       enrollment: ${{ steps.native.outputs.enrollment }}
       tls: ${{ steps.native.outputs.tls }}
       tunnel: ${{ steps.native.outputs.tunnel }}
+      relay: ${{ steps.native.outputs.relay }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,7 +119,7 @@ jobs:
           set -euo pipefail
           signer=apps/mobile/modules/verity-approval-signer/android/build.gradle
           if [ "${{ github.event_name }}" != pull_request ]; then
-            for check in required compile enrollment tls tunnel; do
+            for check in required compile enrollment tls tunnel relay; do
               echo "$check=true" >> "$GITHUB_OUTPUT"
             done
             android=false
@@ -129,6 +131,7 @@ jobs:
           enrollment=false
           tls=false
           tunnel=false
+          relay=false
           if ! git diff --quiet "$BASE_SHA" HEAD -- scripts/enrollment-proof \
             docs/protocols/uplink-enrollment-v1.md \
             docs/protocols/uplink-enrollment-storage-v1.md; then
@@ -139,6 +142,9 @@ jobs:
           fi
           if ! git diff --quiet "$BASE_SHA" HEAD -- scripts/remote-control-tunnel scripts/remote-control-staging scripts/remote-control-integration; then
             tunnel=true
+          fi
+          if ! git diff --quiet "$BASE_SHA" HEAD -- scripts/live-meeting-relay; then
+            relay=true
           fi
           native_changes="$(node scripts/mobile-native-compatibility.mjs "$BASE_SHA" HEAD)"
           if [ -n "$native_changes" ]; then
@@ -157,10 +163,10 @@ jobs:
           fi
           required=false
           if [ "$compile" = true ] || [ "$enrollment" = true ] || \
-            [ "$tls" = true ] || [ "$tunnel" = true ]; then
+            [ "$tls" = true ] || [ "$tunnel" = true ] || [ "$relay" = true ]; then
             required=true
           fi
-          for check in required compile android enrollment tls tunnel; do
+          for check in required compile android enrollment tls tunnel relay; do
             echo "$check=${!check}" >> "$GITHUB_OUTPUT"
           done
 
@@ -216,7 +222,7 @@ jobs:
           "$RUNNER_TEMP/data-diagnostics-test"
 
       - name: Verify the live meeting audio relay
-        if: needs.changes.outputs.compile == 'true'
+        if: needs.changes.outputs.compile == 'true' || needs.changes.outputs.relay == 'true'
         timeout-minutes: 5
         run: |
           xcrun swiftc -O -parse-as-library apps/mobile/native/LiveMeetingAudioRelay.swift \

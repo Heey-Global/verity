@@ -11,8 +11,8 @@ recognition as two parts that can fail separately. Neither ends the meeting on i
 - **Changed or disconnected inputs**, such as a headset, restart the microphone on the current
   input. The meeting continues.
 - **No audio for 15 seconds** also restarts the microphone, because some changes are not announced.
-- If the microphone does not return within about 30 seconds, the recording is paused, not ended,
-  and a notification asks to open Verity and tap Resume.
+- A restart only counts once audio arrives again. If that does not happen within about 50 seconds,
+  the recording is paused, not ended, and a notification asks to open Verity and tap Resume.
 
 ## Speech recognition
 

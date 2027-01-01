@@ -424,7 +424,8 @@ private final class LiveSTTService {
       // Preparation has no microphone to pause; activation will validate audio availability.
       guard let audioEngine else { return }
       if type == AVAudioSession.InterruptionType.began.rawValue {
-        guard !paused else { return }
+        // A recovery may already have started the engine while still paused.
+        guard !paused || microphoneRecovery != nil else { return }
         cancelMicrophoneRecovery()
         audioEngine.pause()
         paused = true
@@ -481,6 +482,9 @@ private final class LiveSTTService {
         guard !Task.isCancelled, let self, self.generation == expected else { return }
         do {
           try self.rebuildMicrophone()
+          let arrived = await self.progress.audioArrives(within: 3)
+          guard !Task.isCancelled, self.generation == expected else { return }
+          guard arrived else { throw LiveSTTError.unavailable("No audio arrived.") }
           self.microphoneRecovery = nil
           self.microphoneResumed()
           return
@@ -490,6 +494,7 @@ private final class LiveSTTService {
       }
       guard !Task.isCancelled, let self, self.generation == expected else { return }
       self.microphoneRecovery = nil
+      self.audioEngine?.pause()
       if quiet { return }
       let message = "The microphone could not be restarted. Open Verity and tap Resume."
       self.reportGap(message)
@@ -504,6 +509,8 @@ private final class LiveSTTService {
   private func microphoneResumed() {
     paused = false
     pausedBySystem = false
+    microphoneStartedAt = Date()
+    microphoneStalled = false
     emit?(["kind": "status", "state": "listening", "engine": activeEngine ?? ""])
   }
 
@@ -674,6 +681,7 @@ private final class LiveSTTService {
       try await startRecognizer(generation: startGeneration)
       guard generation == startGeneration else { return }
       captureReady = true
+      microphoneStartedAt = Date()
       recognitionStartedAt = Date()
       self.emit?(["kind": "status", "state": "listening", "engine": engine])
       if owner == nil, let meetingId {
@@ -908,7 +916,8 @@ private final class LiveSTTService {
     }
     cancelMicrophoneRecovery()
     guard !paused else {
-      // The user wants it paused: the end of a call must not resume it.
+      // The user wants it paused: neither the end of a call nor a recovery may resume it.
+      audioEngine.pause()
       pausedBySystem = false
       return
     }
@@ -1377,7 +1386,7 @@ private final class LiveSTTService {
     let captureGeneration = generation
     let reportLevel = dictationOwner != nil
     input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
-      guard let copy = Self.copyBuffer(buffer) else { return }
+      guard let copy = buffer.copied() else { return }
       let audioStart = audioProgress.capture(frames: copy.frameLength, sampleRate: copy.format.sampleRate)
       safetyBuffer?.append(copy, at: audioStart)
       let capturedAt = Date().timeIntervalSince1970
@@ -1415,24 +1424,10 @@ private final class LiveSTTService {
     do {
       try engine.start()
       audioEngine = engine
-      microphoneStartedAt = Date()
-      microphoneStalled = false
     } catch {
       input.removeTap(onBus: 0)
       throw error
     }
-  }
-
-  nonisolated private static func copyBuffer(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-    guard let copy = AVAudioPCMBuffer(
-      pcmFormat: buffer.format, frameCapacity: buffer.frameLength),
-      let source = buffer.floatChannelData, let target = copy.floatChannelData
-    else { return nil }
-    copy.frameLength = buffer.frameLength
-    for channel in 0..<Int(buffer.format.channelCount) {
-      target[channel].update(from: source[channel], count: Int(buffer.frameLength))
-    }
-    return copy
   }
 
   private func stopMicrophone() {
