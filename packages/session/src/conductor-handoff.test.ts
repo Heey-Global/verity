@@ -1,5 +1,6 @@
 import { createIsolatedTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { userText } from './conductor-test-backend.js';
 import { Conductor } from './conductor.js';
 import { type Backend } from './backend.js';
 
@@ -411,7 +412,7 @@ describe('Conductor — cross-backend context handoff via context_seq', () => {
     // Claude-origin → still implicitly resumes its own thread (the Verity session id);
     // same backend it was spawned on, so no handoff preamble.
     expect(resumeId).toBe('s1');
-    expect(captured).toBe('wie geht es?');
+    expect(userText({ prompt: captured })).toBe('wie geht es?');
   });
 
   it('prepends only the gap learned on another backend when resuming a stale native thread', async () => {
@@ -499,6 +500,6 @@ describe('Conductor — cross-backend context handoff via context_seq', () => {
     await conductor.sendTurn('s1', 'next question');
 
     // No gap past the cursor → the prompt goes out plain, no handoff preamble (hot path).
-    expect(captured).toBe('next question');
+    expect(userText({ prompt: captured })).toBe('next question');
   });
 });

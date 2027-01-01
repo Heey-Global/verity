@@ -145,3 +145,8 @@ export function scriptedBackend(
     },
   };
 }
+
+/** What the user wrote, without the state Verity adds to the message (turn-state.ts). */
+export function userText(opts: { prompt?: string | undefined }): string {
+  return (opts.prompt ?? '').split('\n\n# Current Verity state')[0]!;
+}

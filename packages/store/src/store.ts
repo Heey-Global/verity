@@ -195,6 +195,7 @@ import { SessionAutomationStore } from './session-automations.js';
 import { SessionPullRequestStore } from './session-pull-requests.js';
 import { SessionIssueLinkStore } from './session-issue-links.js';
 import { CodeReviewStore } from './code-reviews.js';
+import { ContextCompactionStore } from './context-compactions.js';
 import type { Database } from './schema.js';
 import { ManagedDevServerStore } from './managed-dev-servers.js';
 import { ProjectSettingsStore } from './project-settings.js';
@@ -409,6 +410,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   /** Hand-made corrections of the issue each session works on. */
   readonly sessionIssueLinks = new SessionIssueLinkStore(() => this.db);
   readonly codeReviews = new CodeReviewStore(() => this.db);
+  readonly contextCompactions = new ContextCompactionStore(() => this.db);
   protected readonly sessionAutomations: SessionAutomationStore;
   protected readonly veritySettings: VeritySettingsStore;
   protected readonly projectSettings: ProjectSettingsStore;

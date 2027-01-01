@@ -47,8 +47,8 @@ export interface ConductorDeps {
    * receive hidden capabilities on its first real turn without a synthetic turn. */
   sessionSystemPrompt?: ((session: SessionRecord) => string | Promise<string>) | undefined;
   /** The "Assigned tasks" section for a session (docs/TASKS_AND_QUICK_CAPTURE_CONCEPT.md
-   * §6.2). Rebuilt on EVERY turn, resumed contexts included, so compaction or a
-   * backend switch cannot lose the list; empty when nothing is assigned. */
+   * §6.2). Read on EVERY turn and sent when it changed, or again after a
+   * compaction or backend switch (turn-state.ts); empty when nothing is assigned. */
   assignedTasksPrompt?: ((session: SessionRecord) => string | Promise<string>) | undefined;
   /** Secret alias NAMES eligible for `verity_http_request` / `verity_secret_run` in a
    * project (ADR 0011 D3); best-effort — failures or absence simply omit the list from

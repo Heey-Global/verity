@@ -20,6 +20,20 @@ type RunOptionDependencies = Pick<
   | 'env'
 >;
 
+/** What the session's planning state asks of this turn; empty outside planning. */
+export function planningDirective(
+  session: SessionRecord,
+  planning: boolean,
+  compact: boolean,
+): string {
+  if (!planning) return session.planning === 'discarded' ? DISMISSED_PLAN_SYSTEM_PROMPT : '';
+  if (!compact) return PLANNING_ACTIVE_SYSTEM_PROMPT;
+  return PLANNING_ACTIVE_SYSTEM_PROMPT.replaceAll('verity_start_planning', 'verity_planning_start')
+    .replaceAll('verity_present_plan', 'verity_planning_present')
+    .replaceAll('verity_end_planning', 'verity_planning_implement')
+    .replace('call the same tool with action "discard"', 'call `verity_planning_discard`');
+}
+
 export function buildRunOpts(
   deps: RunOptionDependencies,
   {
@@ -48,12 +62,6 @@ export function buildRunOpts(
     ? PLANNING_PERMISSION_MODE
     : (opts.permissionMode ?? deps.permissionMode);
   const timeoutMs = opts.timeoutMs ?? deps.timeoutMs;
-  const planningPrompt = compact
-    ? PLANNING_ACTIVE_SYSTEM_PROMPT.replaceAll('verity_start_planning', 'verity_planning_start')
-        .replaceAll('verity_present_plan', 'verity_planning_present')
-        .replaceAll('verity_end_planning', 'verity_planning_implement')
-        .replace('call the same tool with action "discard"', 'call `verity_planning_discard`')
-    : PLANNING_ACTIVE_SYSTEM_PROMPT;
   const systemPrompt = includeRuntimePrompt
     ? turnSystemPrompt(codeHost, compact)
     : resumeSystemPrompt(codeHost, compact);
@@ -67,11 +75,8 @@ export function buildRunOpts(
     // Resumed contexts already carry the heavy runtime policy, but still receive
     // compact convergence directives that must affect existing long-lived
     // sessions: user-facing terminology and visible-media output contracts.
-    appendSystemPrompt: planning
-      ? `${systemPrompt}\n\n${planningPrompt}`
-      : session.planning === 'discarded'
-        ? `${systemPrompt}\n\n${DISMISSED_PLAN_SYSTEM_PROMPT}`
-        : systemPrompt,
+    // Planning, tasks and other state that changes between turns: see turn-state.ts.
+    appendSystemPrompt: systemPrompt,
     model: opts.model ?? session.model,
     storeSessionId: sessionId,
     // Hold stdin open so a mid-turn operator message can be folded into THIS

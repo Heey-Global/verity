@@ -237,9 +237,10 @@ Every write bumps `revision` and emits the event in §6.5.
 
 ### 6.2 Prompt injection
 
-`buildRunOpts` in `packages/session/src/conductor.ts` appends a short
-**Assigned tasks** section to the system prompt on every turn, also on resumed
-contexts, when the session has open or in-progress tasks:
+`TurnStateDelivery` in `packages/session/src/turn-state.ts` adds a short
+**Assigned tasks** section to the user's message, on fresh and resumed contexts,
+when the session has open or in-progress tasks and the section changed since the
+conversation last received it:
 
 ```
 # Assigned tasks (verity_tasks)
@@ -250,10 +251,12 @@ Open tasks for this session. Update their status with verity_tasks as you work.
 
 Only tasks with `session_id = this session` are injected; project backlog and
 legacy unassigned tasks stay out of the prompt and are available through `list`. The section is
-capped (titles and ids only, at most 30 rows, then "… n more"). Because the
-section is rebuilt from the database each turn, compaction or a backend switch
-cannot lose it. The approach mirrors how `PLANNING_ACTIVE_SYSTEM_PROMPT` is
-attached today.
+capped (titles and ids only, at most 30 rows, then "… n more"). The
+section is rebuilt from the database each turn. It is sent again after a
+recorded compaction, a failed turn, a server restart or a backend switch, and
+withdrawn explicitly once no task is open. It does not belong in the system
+prompt, which an agent may keep unchanged for the whole conversation. Planning
+state travels the same way.
 
 Changes made in the app between turns are summarised in the same section
 ("The user marked #2 done and dropped #5"), computed from `revision` since the
