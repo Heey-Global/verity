@@ -23,15 +23,14 @@ export function questionWindow(transcript: string): string | null {
   const recent = transcript.slice(-2000);
   // Recognizers often leave a finished question without punctuation. Its line end counts
   // too, once it is long enough not to be the beginning of a sentence still being spoken.
-  const sentences = [...recent.matchAll(/[^.!?\n]+(?:[.!?]|(?=\n|$))/gu)].filter(
-    ([sentence]) => /[.!?]$/u.test(sentence) || sentence.trim().split(/\s+/u).length >= 4,
-  );
+  // Splitting after each end, instead of matching up to it, never rescans a long run.
+  const sentences = recent
+    .split(/(?<=[.!?\n])/u)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => /[.!?]$/u.test(sentence) || sentence.split(/\s+/u).length >= 4);
   const trigger =
     /\?|^(?:wer|wie|was|wann|wo|warum|welch\p{L}*|wieso|kann|könn\p{L}*|ist|sind|hat|haben|who|what|when|where|why|how|can|could|is|are|do|does)\b/iu;
-  const last = sentences.findLastIndex(
-    (sentence) => sentence[0].trim().length >= 8 && trigger.test(sentence[0].trim()),
-  );
-  if (last < 0) return null;
+  if (!sentences.some((sentence) => sentence.length >= 8 && trigger.test(sentence))) return null;
   return recent.trim();
 }
 
