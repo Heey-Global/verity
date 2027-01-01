@@ -28,6 +28,7 @@ const renovate = readJson<{
     matchFileNames?: string[];
     matchPackageNames?: string[];
     matchUpdateTypes?: string[];
+    separateMinorPatch?: boolean;
   }>;
 }>('renovate.json');
 
@@ -98,7 +99,13 @@ describe('npm overrides', () => {
       'major',
       'minor',
     ]);
-    expect(rules.find((rule) => rule.matchUpdateTypes?.includes('patch'))?.enabled).not.toBe(false);
+    // By default Renovate proposes only the newest patch or minor. Once a newer
+    // minor exists, the disabled minor would take the patch with it. The option
+    // has no effect in a rule that matches update types.
+    const separated = rules.filter((rule) => rule.separateMinorPatch === true);
+    expect(separated).toHaveLength(1);
+    expect(separated[0].matchUpdateTypes).toBeUndefined();
+    expect(separated[0].enabled).not.toBe(false);
   });
 
   it('limits the plist parser to the release line its consumer supports', () => {
