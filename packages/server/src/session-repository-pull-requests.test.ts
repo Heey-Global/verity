@@ -1,6 +1,10 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { EventStore, ProjectRecord, SessionRecord } from '@verity/store';
 import Fastify from 'fastify';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { createGitBranchService, type GitBranchService } from './branches.js';
 import type { PullRequestStatus } from './forge-provider.js';
 import type { ProjectPullRequestBackend } from './project-pull-requests.js';
@@ -180,8 +184,6 @@ it('resolves historical and module PRs, and merges an equal-number PR only in th
     );
     const guardBase = vi.fn(async () => 'main');
     backend.defaultBranch = guardBase;
-    // Detached at another commit than the pull request's: nothing ties the two.
-    branches.headRevision = async () => 'b'.repeat(40);
     const numberOnly = await merge();
     expect(numberOnly.statusCode).toBe(503);
     expect(numberOnly.json()).toMatchObject({ code: 'merge_status_unavailable' });
@@ -196,7 +198,6 @@ it('resolves historical and module PRs, and merges an equal-number PR only in th
       fresh: true,
     });
     merged = false;
-    branches.headRevision = async () => sha;
     backend.defaultBranch = async () => {
       throw new Error('Metadata unavailable');
     };
@@ -539,12 +540,32 @@ it('drops an unread pull request once its branch names a newer open one', async 
 
 // The session's own status names the next pull request of a branch whose list read
 // does not: shown as "Status unavailable", it had no Merge although GitHub allowed it.
+// Real git on purpose: a stub offered a revision the service never gives when detached.
 it.each([
-  ['its branch still answers with the merged one before', ['feat/a'], 'b', 'feat/a', true],
-  ['the worktree is detached at its commit', [], 'b', 'feat/a', true],
-  ['the worktree is detached at another commit', [], 'c', 'feat/a', false],
-  ['the worktree previews a branch the session never used', [], 'b', 'feat/own', false],
-])('reads an open pull request when %s', async (_, heads, revision, recorded, readable) => {
+  ['its branch still answers with the merged one before', 'attached', 'feat/a', true],
+  ['the worktree is detached at its commit', 'detached', 'feat/a', true],
+  ['the worktree is detached at another commit', 'elsewhere', 'feat/a', false],
+  ['the worktree previews a branch the session never used', 'detached', 'feat/own', false],
+])('reads an open pull request when %s', async (_, checkout, recorded, readable) => {
+  const repo = mkdtempSync(join(tmpdir(), 'verity-reused-branch-'));
+  onTestFinished(() => rmSync(repo, { recursive: true, force: true }));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', env }).trim();
+  const commit = (message: string) => {
+    const identity = ['-c', 'user.name=t', '-c', 'user.email=t@example.com'];
+    git(...identity, 'commit', '--allow-empty', '--no-verify', '--no-gpg-sign', '-qm', message);
+    return git('rev-parse', 'HEAD');
+  };
+  git('init', '-q', '-b', 'main');
+  const mergedSha = commit('merged');
+  git('checkout', '-q', ...(checkout === 'attached' ? ['-b', 'feat/a'] : ['--detach']));
+  const openSha = commit('next');
+  git('update-ref', 'refs/remotes/origin/feat/a', openSha);
+  if (checkout === 'elsewhere') commit('not pushed');
+  const branches = createGitBranchService({
+    git: async (args) => execFileSync('git', [...args], { encoding: 'utf8', env }),
+  });
   const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
   const pull = (number: number, phase: 'open' | 'merged', sha: string): PullRequestStatus => ({
     number,
@@ -556,8 +577,8 @@ it.each([
     mergeable: phase === 'open' ? true : null,
     checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
   });
-  const merged = pull(1, 'merged', 'a');
-  const open = { ...pull(2, 'open', 'b'), headRef: 'feat/a' };
+  const merged = pull(1, 'merged', mergedSha);
+  const open = { ...pull(2, 'open', openSha), headRef: 'feat/a' };
   const resolve = createSessionRepositoryPullRequests(
     {
       eventStore: {
@@ -588,14 +609,9 @@ it.each([
         status: async (_project, _head, number) => (number === 2 ? open : merged),
       },
     },
-    async () =>
-      ({
-        sessionBranches: async () => heads,
-        current: async () => 'feat/a',
-        headRevision: async () => revision,
-      }) as unknown as GitBranchService,
+    async () => branches,
   );
-  const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
+  const session = { sessionId: 's', projectId: 'p', worktree: repo } as SessionRecord;
   const shown = sessionPullRequestBarStatuses((await resolve(session, open))!);
   expect(shown.find((row) => row.number === 2)).toMatchObject({
     headRef: 'feat/a',

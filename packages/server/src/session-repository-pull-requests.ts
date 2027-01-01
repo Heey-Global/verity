@@ -212,7 +212,7 @@ export function createSessionRepositoryPullRequests(
                   const head = known?.headRef ?? (await branches?.current(worktree));
                   if (!head || head === base || heads.includes(head)) return;
                   if (![...recorded.values()].includes(head)) return;
-                  const revision = await branches?.headRevision?.(worktree);
+                  const revision = await branches?.detachedRevision?.(worktree);
                   if (revision === undefined) return;
                   const status = known ?? (await readStatus(head, wanted));
                   return status?.number === wanted &&
