@@ -88,7 +88,7 @@ const crash = () => {
 describe('supervision between scans of a healthy server', () => {
   // Without this every other test here passes while the Server scans on each pass.
   it('is what the periodic pass asks for', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const timers = vi.spyOn(globalThis, 'setInterval');
     const periodic = new ManagedDevServerManager({
       store: ctx.store,
       runtime: {} as ManagedDevServerRuntime,
@@ -97,11 +97,12 @@ describe('supervision between scans of a healthy server', () => {
     });
     try {
       const tick = vi.spyOn(periodic, 'tick').mockResolvedValue();
-      vi.advanceTimersByTime(2_000);
+      const pass = timers.mock.calls.at(-1)![0] as () => void;
+      pass();
       expect(tick).toHaveBeenCalledExactlyOnceWith(true);
     } finally {
       await periodic.close();
-      vi.useRealTimers();
+      timers.mockRestore();
     }
   });
 
