@@ -1,5 +1,35 @@
 import Foundation
 
+/// Parts of a recording, in seconds, that never reached the transcript although later speech did.
+struct LiveMeetingMissingAudio: Codable, Sendable {
+  struct Part: Codable, Sendable, Equatable {
+    var start: Double
+    var end: Double
+  }
+
+  private(set) var parts: [Part] = []
+
+  mutating func add(_ part: Part) {
+    guard part.end > part.start else { return }
+    var merged = part
+    while let last = parts.last, merged.start <= last.end {
+      merged = Part(start: min(last.start, merged.start), end: max(last.end, merged.end))
+      parts.removeLast()
+    }
+    parts.append(merged)
+  }
+
+  /// What a saved piece of audio still holds that the transcript, complete up to `confirmed`, lacks.
+  func unheard(from start: Double, to end: Double, confirmed: Double) -> [Part] {
+    var result = LiveMeetingMissingAudio()
+    for part in parts {
+      result.add(Part(start: max(part.start, start), end: min(part.end, end, confirmed)))
+    }
+    result.add(Part(start: max(start, confirmed), end: end))
+    return result.parts
+  }
+}
+
 /// Sits between the microphone and speech recognition, so neither has to stop for the other.
 ///
 /// Audio stays here until the recognizer has confirmed it. A recognizer that fails is replaced
@@ -26,6 +56,16 @@ final class LiveMeetingAudioRelay<Audio>: @unchecked Sendable {
   /// Index of the first chunk the current reader has not taken.
   private var unread = 0
   private var confirmed: Double = 0
+  /// End of the audio that had to make room before it was confirmed.
+  private var expiredThrough: Double = 0
+  private var missing = LiveMeetingMissingAudio()
+  private var missingThrough: Double = 0
+  /// Recognizers in a row that read audio and failed without confirming any of it.
+  private var failedReaders = 0
+  private var confirmedBefore: Double = 0
+  private var readerRead = false
+  private var readerExcused = false
+  private static var readersPerAudio: Int { 3 }
   private var readerId = 0
   private var waiter: CheckedContinuation<Chunk?, Never>?
   private var finished = false
@@ -43,11 +83,16 @@ final class LiveMeetingAudioRelay<Audio>: @unchecked Sendable {
     chunks.append(chunk)
     let waiting = waiter
     waiter = nil
-    if waiting != nil { unread = chunks.count }
+    if waiting != nil {
+      unread = chunks.count
+      readerRead = true
+    }
     var expired = 0
     while expired < chunks.count - 1, chunk.end - chunks[expired].start > capacity { expired += 1 }
     let lost = expired > unread
     if expired > 0 {
+      expiredThrough = chunks[expired - 1].end
+      if lost { missing.add(.init(start: chunks[unread].start, end: expiredThrough)) }
       chunks.removeFirst(expired)
       unread = max(0, unread - expired)
     }
@@ -67,22 +112,50 @@ final class LiveMeetingAudioRelay<Audio>: @unchecked Sendable {
     unread -= done
   }
 
-  /// Hands the audio to a new recognizer. Without `replaying` it starts with the next live audio,
-  /// which is the way out when the recognizer keeps failing on the retained part.
-  func makeReader(replaying: Bool) -> Reader {
+  /// The current recognizer's end says nothing about the audio: it never started, or ran for long.
+  func excuseReader() {
+    lock.lock()
+    readerExcused = true
+    lock.unlock()
+  }
+
+  /// Parts no recognizer will read anymore, each returned once.
+  func takeMissing() -> [LiveMeetingMissingAudio.Part] {
+    lock.lock()
+    defer { lock.unlock() }
+    let parts = missing.parts
+    missing = LiveMeetingMissingAudio()
+    return parts
+  }
+
+  /// Hands the unconfirmed audio to a new recognizer. Audio that several in a row failed on is
+  /// given up, so that the recording continues with what is said from now on.
+  func makeReader() -> Reader {
     lock.lock()
     readerId += 1
     let id = readerId
     let waiting = waiter
     waiter = nil
-    if replaying {
-      // A chunk reaching back into confirmed speech would overlap a finished sentence and
-      // could repeat or replace it. It lasts less than a tenth of a second.
-      let boundary = confirmed
-      chunks.removeAll { $0.start < boundary - 0.001 }
-    } else {
+    if confirmed > confirmedBefore {
+      failedReaders = 0
+    } else if readerRead, !readerExcused {
+      failedReaders += 1
+    }
+    confirmedBefore = confirmed
+    readerRead = false
+    readerExcused = false
+    // A chunk reaching back into confirmed speech would overlap a finished sentence and
+    // could repeat or replace it. It lasts less than a tenth of a second.
+    let boundary = confirmed
+    chunks.removeAll { $0.start < boundary - 0.001 }
+    if failedReaders >= Self.readersPerAudio {
+      failedReaders = 0
+      expiredThrough = max(expiredThrough, chunks.last?.end ?? 0)
       chunks.removeAll()
     }
+    // Silence is never confirmed, so a later failure must not report the same part again.
+    missing.add(.init(start: max(confirmed, missingThrough), end: expiredThrough))
+    missingThrough = expiredThrough
     unread = 0
     lock.unlock()
     waiting?.resume(returning: nil)
@@ -110,6 +183,7 @@ final class LiveMeetingAudioRelay<Audio>: @unchecked Sendable {
       if unread < chunks.count {
         let chunk = chunks[unread]
         unread += 1
+        readerRead = true
         lock.unlock()
         continuation.resume(returning: chunk)
       } else if finished {

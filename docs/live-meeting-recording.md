@@ -22,6 +22,10 @@ continues, and the new one reads the kept audio again. Apple Speech loses no wor
 FluidAudio engines can lose about two seconds. Restarts are tried for about five minutes before the
 recording ends with a notification.
 
+Audio older than two minutes, or audio that three recognizers in a row failed on, is given up so
+that the recording can continue. The meeting lists such a part, and the optional audio safety buffer
+keeps it for recovery after the meeting.
+
 The meeting screen shows a warning while either part is out, and the Lock Screen shows that the
 recording needs attention. Every interruption stays listed with its time in the meeting.
 

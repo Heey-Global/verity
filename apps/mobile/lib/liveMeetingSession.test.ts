@@ -625,6 +625,26 @@ it('cancels the preparation when the meeting is ended before the microphone runs
   );
 });
 
+// The recorder cannot interrupt a model download: its start settles minutes after the stop.
+it('ends at once while the model is still downloading', async () => {
+  jest.mocked(liveMeetingSTT!.addListener).mockReturnValue({ remove: jest.fn() });
+  jest.mocked(liveMeetingSTT!.stop).mockResolvedValue(undefined);
+  let finishStart!: () => void;
+  jest
+    .mocked(liveMeetingSTT!.start)
+    .mockImplementationOnce(() => new Promise<void>((resolve) => (finishStart = resolve)));
+  const rejected = expect(startMeeting('session-1')).rejects.toThrow('Nothing was recorded');
+  await waitFor(() => expect(liveMeetingSTT!.start).toHaveBeenCalled());
+  await endMeeting();
+  await rejected;
+  expect(currentMeeting()?.state).toBe('interrupted');
+  const stops = jest.mocked(liveMeetingSTT!.stop).mock.calls.length;
+  finishStart();
+  await waitFor(() =>
+    expect(jest.mocked(liveMeetingSTT!.stop).mock.calls.length).toBeGreaterThan(stops),
+  );
+});
+
 it('stops a microphone that started although the meeting was already ended', async () => {
   jest.mocked(liveMeetingSTT!.addListener).mockReturnValue({ remove: jest.fn() });
   jest.mocked(liveMeetingSTT!.stop).mockResolvedValue(undefined);

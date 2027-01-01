@@ -7,22 +7,6 @@ import Speech
 import UIKit
 import UserNotifications
 
-private enum LiveSTTError: LocalizedError {
-  case unavailable(String)
-  case alreadyRunning
-  case microphoneDenied
-  case audioFormat
-
-  var errorDescription: String? {
-    switch self {
-    case .unavailable(let reason): return reason
-    case .alreadyRunning: return "Another voice recording is active."
-    case .microphoneDenied: return "Microphone access is required for speech recognition."
-    case .audioFormat: return "The microphone format could not be converted for speech recognition."
-    }
-  }
-}
-
 class VerityLiveSTT: Module {
   public func definition() -> ModuleDefinition {
     Name("VerityLiveSTT")
@@ -335,6 +319,8 @@ private final class LiveSTTService {
     if kind == "status", let state = event["state"] as? String { meetingState = state }
     do {
       let sequence = try LiveMeetingJournal.shared.append(event)
+      // Before anything later is confirmed, which would delete the audio of a missing part.
+      keepMissingAudio()
       if event["final"] as? Bool == true {
         if kind == "segment", let end = event["end"] as? Double {
           // A synchronized journal entry is already durable local transcript storage;
@@ -681,6 +667,8 @@ private final class LiveSTTService {
         }
       }
       try await startRecognizer(generation: startGeneration)
+      // A meeting ended meanwhile must not be reported as recording.
+      if owner == nil { try ensureActive(startGeneration) }
       guard generation == startGeneration else { return }
       captureReady = true
       microphoneStartedAt = Date()
@@ -740,7 +728,10 @@ private final class LiveSTTService {
       return
     }
     // Only a recognizer that lasted counts as recovered; otherwise a quick failure loops for good.
-    if Date().timeIntervalSince(recognitionStartedAt) > 60 { recognitionAttempts = 0 }
+    if Date().timeIntervalSince(recognitionStartedAt) > 60 {
+      recognitionAttempts = 0
+      relay?.excuseReader()
+    }
     reportGap("Speech recognition was interrupted. It restarts while recording continues.")
     recognitionRecovery = Task { [weak self] in
       await self?.recoverRecognition(after: error, generation: failedGeneration)
@@ -773,6 +764,7 @@ private final class LiveSTTService {
       } catch {
         guard !Task.isCancelled, generation == expected, activeEngine != nil else { return }
         failure = error
+        relay?.excuseReader()
       }
     }
     recognitionRecovery = nil
@@ -806,7 +798,16 @@ private final class LiveSTTService {
     emit?(["kind": "snapshot", "text": lastSnapshot, "final": final])
   }
 
+  /// Speech that no recognizer got stays recoverable from the optional safety buffer.
+  @discardableResult
+  private func keepMissingAudio() -> Bool {
+    let parts = relay?.takeMissing() ?? []
+    for part in parts { buffer?.keep(part) }
+    return !parts.isEmpty
+  }
+
   private func audioOverflowed(generation overflowed: Int) {
+    keepMissingAudio()
     guard generation == overflowed, !reportedOverflow else { return }
     reportedOverflow = true
     if dictationOwner == nil, captureReady { reportGap("Speech recognition fell too far behind; some speech is missing here.") }
@@ -1327,9 +1328,12 @@ private final class LiveSTTService {
 
   private func startMicrophone(consume: (AudioRelay.Reader) throws -> Void) throws {
     if let relay {
-      // Replacing a recognizer: the microphone never stopped. Audio that broke three
-      // recognizers in a row is given up, so the meeting continues with what is said now.
-      try consume(relay.makeReader(replaying: recognitionAttempts <= 3))
+      // Replacing a recognizer: the microphone never stopped.
+      let reader = relay.makeReader()
+      if keepMissingAudio(), !reportedOverflow {
+        reportGap("Speech recognition could not process a part of the audio; some speech may be missing here.")
+      }
+      try consume(reader)
       return
     }
     let relay = AudioRelay(capacitySeconds: 120)
@@ -1359,7 +1363,7 @@ private final class LiveSTTService {
       }
     }
     do {
-      try consume(relay.makeReader(replaying: true))
+      try consume(relay.makeReader())
       try rebuildMicrophone()
     } catch {
       relay.finish()

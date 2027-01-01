@@ -1000,11 +1000,15 @@ async function startMeetingUnlocked(
       shutdownFailed = true;
     });
   };
+  let leavePreparation!: (reason: Error) => void;
+  const ended = new Promise<never>((_resolve, reject) => (leavePreparation = reject));
+  ended.catch(() => undefined);
   cancelPreparation = {
     meetingId: meeting.id,
     cancel: () => {
       endedEarly = true;
       cancelStartup();
+      void stopping?.then(() => leavePreparation(new Error(ENDED_BEFORE_RECORDING)));
     },
   };
   const assertStartup = () => {
@@ -1032,7 +1036,13 @@ async function startMeetingUnlocked(
       options.audioSafetyBuffer ?? false,
     );
     assertStartup();
-    await liveMeetingSTT.start(engine, 'de-DE', ['Verity'], expectedParticipants ?? 4);
+    const starting = liveMeetingSTT.start(engine, 'de-DE', ['Verity'], expectedParticipants ?? 4);
+    // A model download only notices the stop once it is through, which can take minutes.
+    await Promise.race([starting, ended]).catch((error: unknown) => {
+      // Should the microphone start after all, nobody would be left to stop it.
+      if (endedEarly) void starting.then(() => liveMeetingSTT?.stop()).catch(() => undefined);
+      throw error;
+    });
     assertStartup();
     cancelPreparation = null;
     heartbeat = setInterval(() => {
