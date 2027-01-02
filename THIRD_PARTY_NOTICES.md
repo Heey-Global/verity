@@ -59,7 +59,7 @@ separately by `TRADEMARKS.md`.
 | CC0-1.0 | 2 |
 | ISC | 62 |
 | LGPL-3.0-or-later | 10 |
-| MIT | 1077 |
+| MIT | 1080 |
 | MIT AND OFL-1.1 | 1 |
 | MIT-0 | 1 |
 | MPL-2.0 | 12 |
@@ -609,6 +609,8 @@ separately by `TRADEMARKS.md`.
 | asap | MIT | [source](https://www.npmjs.com/package/asap) |
 | assertion-error | MIT | [source](https://www.npmjs.com/package/assertion-error) |
 | ast-v8-to-istanbul | MIT | [source](https://www.npmjs.com/package/ast-v8-to-istanbul) |
+| async-function | MIT | [source](https://www.npmjs.com/package/async-function) |
+| async-generator-function | MIT | [source](https://www.npmjs.com/package/async-generator-function) |
 | async-retry | MIT | [source](https://www.npmjs.com/package/async-retry) |
 | atomic-sleep | MIT | [source](https://www.npmjs.com/package/atomic-sleep) |
 | avvio | MIT | [source](https://www.npmjs.com/package/avvio) |
@@ -845,6 +847,7 @@ separately by `TRADEMARKS.md`.
 | fs-minipass | ISC | [source](https://www.npmjs.com/package/fs-minipass) |
 | fsevents | MIT | [source](https://www.npmjs.com/package/fsevents) |
 | function-bind | MIT | [source](https://www.npmjs.com/package/function-bind) |
+| generator-function | MIT | [source](https://www.npmjs.com/package/generator-function) |
 | gensync | MIT | [source](https://www.npmjs.com/package/gensync) |
 | get-caller-file | ISC | [source](https://www.npmjs.com/package/get-caller-file) |
 | get-intrinsic | MIT | [source](https://www.npmjs.com/package/get-intrinsic) |
