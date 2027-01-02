@@ -16,7 +16,7 @@
   ],
   "overrides": {
     "glob": "15.0.17",
-    "minimatch": "11.0.30",
+    "minimatch": "11.0.31",
     "parse5": "8.1.1",
     "metro": "0.88.2",
     "metro-config": "0.88.2",
