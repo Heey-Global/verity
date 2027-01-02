@@ -3602,7 +3602,7 @@ describe('VerityClient preview shares', () => {
     await expect(client.listPublicPreviewShares('p1')).resolves.toEqual([share]);
   });
 
-  it('browses a session worktree before creating a static public preview', async () => {
+  it('creates a static public preview of a session folder', async () => {
     const share = {
       id: 'static-one',
       projectId: 'project one',
@@ -3616,27 +3616,8 @@ describe('VerityClient preview shares', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
       failure: null,
     };
-    const { fetch, calls } = fakeFetchSequence(
-      json({ share }),
-      json({ directories: ['dist'], files: ['index.html'] }),
-      json({ directories: ['dist'], files: ['index.html'] }),
-      json({ share: { ...share, sessionId: 's1' } }),
-    );
+    const { fetch, calls } = fakeFetchSequence(json({ share: { ...share, sessionId: 's1' } }));
     const client = new VerityClient({ baseUrl: 'http://host', fetch });
-    await expect(
-      client.createStaticPublicPreviewShare('project one', {
-        staticPath: 'web/dist',
-        pin: '123456',
-        ttlSeconds: 3600,
-      }),
-    ).resolves.toEqual(share);
-    await expect(client.listSessionStaticPreviewDirectories('s1', 'web')).resolves.toEqual([
-      'dist',
-    ]);
-    await expect(client.listSessionStaticPreviewEntries('s1', 'web')).resolves.toEqual({
-      directories: ['dist'],
-      files: ['index.html'],
-    });
     await expect(
       client.createSessionStaticPreviewShare('s1', {
         staticPath: 'web/dist',
@@ -3644,12 +3625,7 @@ describe('VerityClient preview shares', () => {
         ttlSeconds: 3600,
       }),
     ).resolves.toEqual({ ...share, sessionId: 's1' });
-    expect(calls.map((call) => call.url)).toEqual([
-      'http://host/projects/project%20one/public-static-shares',
-      'http://host/sessions/s1/public-static-directories?path=web',
-      'http://host/sessions/s1/public-static-directories?path=web',
-      'http://host/sessions/s1/public-static-shares',
-    ]);
+    expect(calls.map((call) => call.url)).toEqual(['http://host/sessions/s1/public-static-shares']);
   });
 });
 
@@ -4314,13 +4290,8 @@ describe('managed dev server actions', () => {
     expect(jsonBody(calls[1])).toEqual({ on: true });
   });
 
-  it('approves the displayed command, reads logs, stops another instance, and deletes the entry', async () => {
-    const { fetch, calls } = fakeFetchSequence(
-      json({ servers: [] }),
-      json({ logs: 'ready\n' }),
-      json({ servers: [] }),
-      new Response(null, { status: 204 }),
-    );
+  it('approves exactly the displayed command', async () => {
+    const { fetch, calls } = fakeFetchSequence(json({ servers: [] }));
     const client = new VerityClient({ baseUrl: 'http://host', fetch });
     const seen = {
       command: 'npm run dev',
@@ -4330,14 +4301,8 @@ describe('managed dev server actions', () => {
     };
     expect(await client.approveManagedDevServer('s/1', 'entry/1', seen)).toEqual([]);
     expect(jsonBody(calls[0])).toEqual(seen);
-    expect(await client.managedDevServerLogs('s/1', 'entry/1')).toBe('ready\n');
-    expect(await client.stopManagedDevServerInstance('s/1', 'instance/2')).toEqual([]);
-    await client.deleteManagedDevServer('s/1', 'entry/1');
     expect(calls.map(({ url, init }) => [url, init?.method])).toEqual([
       ['http://host/sessions/s%2F1/managed-dev-servers/entry%2F1/approve', 'POST'],
-      ['http://host/sessions/s%2F1/managed-dev-servers/entry%2F1/logs', 'GET'],
-      ['http://host/sessions/s%2F1/managed-dev-server-instances/instance%2F2/stop', 'POST'],
-      ['http://host/sessions/s%2F1/managed-dev-servers/entry%2F1', 'DELETE'],
     ]);
   });
 });

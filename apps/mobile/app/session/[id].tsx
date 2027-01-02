@@ -17,11 +17,6 @@ import { useCodeReview } from '../../hooks/useCodeReview';
 import { QAAssignmentToolCard } from '../../components/QAAssignmentToolCard';
 import { WikiProposalToolCard } from '../../components/knowledge/WikiProposalToolCard';
 import { SchedulingRequestsCard } from '../../components/SchedulingRequestsCard';
-import {
-  managedServerApproval,
-  confirmAndApproveManagedServer,
-  networkApproval,
-} from '../../components/project/managedServerApproval';
 import { useGoogleAccountAvailability } from '../../hooks/useGoogleAccountAvailability';
 import { useFocusedSessionRead } from '../../hooks/useFocusedSessionRead';
 import { useSessionCollaboration } from '../../hooks/useSessionCollaboration';
@@ -152,7 +147,6 @@ import {
   type Row,
   type ToolCallTone,
   type ToolImage,
-  type LocalPreviewShare,
 } from '@verity/mobile';
 import { FlashList, type FlashListRef, type ViewToken } from '@shopify/flash-list';
 import { TranscriptScrollView } from '../../components/TranscriptScrollView';
@@ -189,13 +183,11 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
-import { openLocalPreview } from '../../components/project/previewAccess';
 import {
-  openFailureAlert,
-  RunningServerCard,
-  runningServerHints,
-} from '../../components/project/RunningServerCard';
-import { StaticPreviewSheet } from '../../components/project/StaticPreviewSheet';
+  PreviewCardProvider,
+  useSessionPreviews,
+  useShownPreviewCard,
+} from '../../components/preview/SessionPreviews';
 import { SystemNotice, SystemNoticeIndicator, useConfirm } from '../../components/ui';
 import { deleteSessionRequest } from '../../lib/deleteSessionRequest';
 import { ResizableSheetPanel } from '../../components/files/ResizableSheet';
@@ -236,7 +228,6 @@ import { isExternalKeyboardHeight, shouldPreserveComposerFocus } from '../../har
 import { type Bookmarks, useBookmarks } from '../../hooks/useBookmarks';
 import { SessionFileImageViewer } from '../../components/chat/SessionFileImageViewer';
 import { useChatFileLinks } from '../../hooks/useChatFileLinks';
-import { useSessionPreviewReads } from '../../hooks/useSessionPreviewReads';
 import { type BranchPullRequest, type UseBranches, useBranches } from '../../hooks/useBranches';
 import { useModels } from '../../hooks/useModels';
 import { useAttachmentMenuAnchor } from '../../hooks/useAttachmentMenuAnchor';
@@ -852,60 +843,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
     );
   }, [applyAutomation, automation, client, sessionId]);
 
-  const [staticPreviewOpen, setStaticPreviewOpen] = useState(false);
   const [mainFixGroups, setMainFixGroups] = useState<PackageFindings[] | null>(null);
-  const [previewServer, setPreviewServer] =
-    useState<NonNullable<typeof session.devServers>[number]>();
-  const [previewOpening, setPreviewOpening] = useState<number | null>(null);
-  const completedServerTools = useMemo(
-    () =>
-      session.messages.filter(
-        (message) => message.kind === 'tool-call' && message.tool.state === 'completed',
-      ).length,
-    [session.messages],
-  );
-  const {
-    managedByInstance,
-    hasActiveStaticPreview,
-    hasRunningDevServer,
-    refreshStaticPreview,
-    refreshManaged,
-  } = useSessionPreviewReads({
-    client,
-    sessionId,
-    projectId,
-    loaded,
-    completedServerTools,
-    enabled: optionalWorkReady || staticPreviewOpen,
-    devServers: session.devServers,
-  });
-  const openDetectedLocally = async (server: NonNullable<typeof session.devServers>[number]) => {
-    if (previewOpening !== null) return;
-    setPreviewOpening(server.port);
-    try {
-      const capabilities = await client
-        .getPreviewCapabilities()
-        .catch(() => ({ publicSharing: 'unavailable' as const }));
-      const share = await client.createSessionLocalPreviewShare(sessionId, {
-        targetPort: server.port,
-      });
-      await openLocalPreview(
-        share,
-        capabilities.publicSharing,
-        () => {
-          setPreviewServer(server);
-          setStaticPreviewOpen(true);
-        },
-        () => router.push('/settings/premium'),
-      );
-    } catch (caught) {
-      const alert = openFailureAlert(server.name, caught instanceof Error ? caught.message : '');
-      Alert.alert(alert.title, alert.body);
-    } finally {
-      setPreviewOpening(null);
-    }
-  };
-
   const confirmAutomation = useCallback(
     async (proposal: AutomationProposalMessage['proposal']): Promise<void> => {
       if (automationMutationPending.current)
@@ -2228,6 +2166,16 @@ export const SessionChat = guardAssistantSession(function SessionChat({
     setDraft((current) => appendHelpQuestion(current, question));
   };
   const featureHint = useFeatureHint(askHelp, sessionId);
+  const previews = useSessionPreviews({
+    client,
+    sessionId,
+    projectId,
+    detected: session.devServers,
+    enabled: optionalWorkReady && loaded,
+    onAskAgent: readOnly ? undefined : (prompt) => void sendTurn(prompt),
+    onAskHelp: askHelp,
+    onOpenSettings: () => router.push('/settings/premium'),
+  });
   const { files, image, setFiles, setImage, openFiles, openSessionFile, imageUnavailable } =
     useChatFileLinks(client, sessionId, projectId, baseUrl);
   // Project settings, the Preview sheet and the knowledge root need the session's
@@ -2252,16 +2200,13 @@ export const SessionChat = guardAssistantSession(function SessionChat({
           return () => router.push('/new-project');
         case 'preview':
           if (!projectId) return null;
-          return () => {
-            refreshStaticPreview();
-            setStaticPreviewOpen(true);
-          };
+          return previews.show;
         case 'files':
           if (target.root === 'knowledge' && !projectId) return null;
           return () => openFiles(target.root);
       }
     },
-    [openFiles, projectId, refreshStaticPreview],
+    [openFiles, previews.show, projectId],
   );
   // Index of a bookmarked message id in the current rows, or -1 if not loaded yet.
   const rowIndexOfMessage = useCallback(
@@ -3589,25 +3534,20 @@ export const SessionChat = guardAssistantSession(function SessionChat({
           issue={issueLink.issue}
           onAddIssue={issueLink.onAddIssue}
         />
-        {/* Actions sit on the title row as large round buttons, so the header needs a
+        {/* Actions sit on the title row as large buttons, so the header needs a
             single row and the targets are big enough to hit and recognise. */}
         <View style={styles.headerActions}>
           {projectId && !readOnly ? (
             <HeaderActionButton
               icon="monitor"
               label="Preview"
-              accessibilityLabel={
-                hasRunningDevServer ? 'Share preview. A dev server is running.' : 'Share preview'
-              }
-              active={hasActiveStaticPreview}
+              accessibilityLabel={previews.running ? 'Previews. One is running.' : 'Previews'}
+              active={previews.shared}
               activeColor={theme.colors.success}
-              dot={hasRunningDevServer}
+              dot={previews.running}
               dotTestID="preview-server-dot"
               onHint={showHeaderHint}
-              onPress={() => {
-                refreshStaticPreview();
-                setStaticPreviewOpen(true);
-              }}
+              onPress={previews.show}
             />
           ) : null}
           <HeaderActionButton
@@ -3800,79 +3740,6 @@ export const SessionChat = guardAssistantSession(function SessionChat({
         onChangeAccount={onConnectGoogleService}
         onDisable={disableGoogleService}
       />
-      {runningServerHints(session.devServers ?? [], managedByInstance).map((server) => {
-        const entry = server.managedInstanceId
-          ? managedByInstance.get(server.managedInstanceId)
-          : undefined;
-        // The overview holds both access switches, so the card leads there.
-        const openEntry = () => {
-          setStaticPreviewOpen(true);
-        };
-        return (
-          <RunningServerCard
-            key={server.managedInstanceId ?? server.port}
-            sessionId={sessionId}
-            server={entry ? { ...server, name: entry.name } : server}
-            managed={entry}
-            opening={previewOpening === server.port}
-            disabled={previewOpening !== null}
-            onOpen={() => {
-              if (!server.managedInstanceId) return void openDetectedLocally(server);
-              if (!entry?.instance) return openEntry();
-              setPreviewOpening(server.port);
-              void (async () => {
-                let current = entry;
-                const seen = managedServerApproval(current);
-                if (!current.approved || current.instance?.awaitingApproval) {
-                  const approved = await confirmAndApproveManagedServer(
-                    client,
-                    sessionId,
-                    current,
-                    seen,
-                    networkApproval(current.name),
-                  );
-                  if (approved === null) return;
-                  current = approved.find((value) => value.id === current.id) ?? current;
-                }
-                const url = current.instance?.url;
-                if (!url || !current.instance) return openEntry();
-                const localShareId =
-                  current.instance.localShareId ??
-                  (await client.listSessionLocalPreviewShares(sessionId)).find(
-                    (share) =>
-                      share.sessionId === sessionId &&
-                      share.targetPort === current.instance?.sandboxPort &&
-                      new URL(share.url).origin === new URL(url).origin,
-                  )?.id;
-                if (!localShareId)
-                  throw new Error('Network access changed. Refresh and try again.');
-                const capabilities = await client
-                  .getPreviewCapabilities()
-                  .catch(() => ({ publicSharing: 'unavailable' as const }));
-                await openLocalPreview(
-                  { id: localShareId, url } as LocalPreviewShare,
-                  capabilities.publicSharing,
-                  openEntry,
-                  () => router.push('/settings/premium'),
-                );
-              })()
-                .catch(async (caught: unknown) => {
-                  Alert.alert(
-                    'Could not open preview',
-                    caught instanceof Error ? caught.message : 'Try again.',
-                  );
-                  await refreshManaged();
-                })
-                .finally(() => setPreviewOpening(null));
-            }}
-            onShare={() => {
-              if (server.managedInstanceId) return openEntry();
-              setPreviewServer(server);
-              setStaticPreviewOpen(true);
-            }}
-          />
-        );
-      })}
       {switcherOpen ? (
         <BranchSwitcherSheet
           client={client}
@@ -3902,29 +3769,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
           });
         }}
       />
-      {staticPreviewOpen && projectId ? (
-        <StaticPreviewSheet
-          onAskHelp={askHelp}
-          detectedServers={session.devServers}
-          initialServer={previewServer}
-          onAskAgent={(prompt) => {
-            setStaticPreviewOpen(false);
-            sendQuickReply(prompt);
-          }}
-          onOpenSettings={() => {
-            setStaticPreviewOpen(false);
-            router.push('/settings/premium');
-          }}
-          client={client}
-          projectId={projectId}
-          sessionId={sessionId}
-          onClose={() => {
-            setStaticPreviewOpen(false);
-            setPreviewServer(undefined);
-            refreshStaticPreview();
-          }}
-        />
-      ) : null}
+      {previews.view}
       {featureHint.sheet}
       {sessionSettingsOpen ? (
         <SessionSettingsDialog
@@ -4180,33 +4025,35 @@ export const SessionChat = guardAssistantSession(function SessionChat({
         // Quick-Action chips (#97) reach the input/dispatch through the context. The
         // Rows stay chronological so FlashList's native chat anchoring can preserve the
         // viewport while older history is prepended and new text grows below it.
-        <SessionActionsContext.Provider value={actions}>
-          <SessionPeopleProvider people={people} viewerUserId={viewerUserId}>
-            <SessionFileOpenContext.Provider value={openSessionFile}>
-              <AppLinkOpenContext.Provider value={openAppLink}>
-                <SessionFileImageSourceContext.Provider value={sessionFileImageSource}>
-                  <BookmarksContext.Provider value={bookmarks}>
-                    <KnowledgeSaveProvider
-                      client={client}
-                      sessionId={sessionId}
-                      projectId={projectId}
-                    >
-                      <Requests.SessionRequestsProvider requests={requests} tail={requestTail}>
-                        {transcriptList}
-                      </Requests.SessionRequestsProvider>
-                      <TranscriptPositionCover
-                        restoring={restoring}
-                        finding={pendingUserJump !== null}
-                        jumping={jumpTarget !== null}
-                        styles={styles}
-                      />
-                    </KnowledgeSaveProvider>
-                  </BookmarksContext.Provider>
-                </SessionFileImageSourceContext.Provider>
-              </AppLinkOpenContext.Provider>
-            </SessionFileOpenContext.Provider>
-          </SessionPeopleProvider>
-        </SessionActionsContext.Provider>
+        <PreviewCardProvider value={projectId && !readOnly ? previews.cards : null}>
+          <SessionActionsContext.Provider value={actions}>
+            <SessionPeopleProvider people={people} viewerUserId={viewerUserId}>
+              <SessionFileOpenContext.Provider value={openSessionFile}>
+                <AppLinkOpenContext.Provider value={openAppLink}>
+                  <SessionFileImageSourceContext.Provider value={sessionFileImageSource}>
+                    <BookmarksContext.Provider value={bookmarks}>
+                      <KnowledgeSaveProvider
+                        client={client}
+                        sessionId={sessionId}
+                        projectId={projectId}
+                      >
+                        <Requests.SessionRequestsProvider requests={requests} tail={requestTail}>
+                          {transcriptList}
+                        </Requests.SessionRequestsProvider>
+                        <TranscriptPositionCover
+                          restoring={restoring}
+                          finding={pendingUserJump !== null}
+                          jumping={jumpTarget !== null}
+                          styles={styles}
+                        />
+                      </KnowledgeSaveProvider>
+                    </BookmarksContext.Provider>
+                  </SessionFileImageSourceContext.Provider>
+                </AppLinkOpenContext.Provider>
+              </SessionFileOpenContext.Provider>
+            </SessionPeopleProvider>
+          </SessionActionsContext.Provider>
+        </PreviewCardProvider>
       )}
       {messages.length === 0 &&
       (loaded || locallyCreated || (!streamError && !historyError)) &&
@@ -4490,7 +4337,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
   );
 });
 
-// A round header action (Preview / Files / Bookmarks): an icon large enough to hit
+// A header action (Preview / Files / Bookmarks): an icon large enough to hit
 // and recognise, with an optional status dot (e.g. a running dev server) or count
 // badge. Long-press reports its name through `onHint`.
 function HeaderActionButton({
@@ -5215,6 +5062,7 @@ function ToolCard({ message }: { message: ToolCallMessage }) {
   const running = message.tool.name === 'Skill' && message.tool.state === 'running';
   const expandable = Boolean(view.subtitle) || Boolean(view.preview) || Boolean(skillBody);
   const actions = useContext(SessionActionsContext);
+  const previewCard = useShownPreviewCard(message.tool);
   const round = mockupRoundView(message.tool, actions?.mockupReview);
   if (round && actions)
     return (
@@ -5227,6 +5075,7 @@ function ToolCard({ message }: { message: ToolCallMessage }) {
     );
   const assignment = qaAssignmentView(message.tool);
   if (assignment) return <QAAssignmentToolCard assignment={assignment} />;
+  if (previewCard) return previewCard;
   const wikiProposal = wikiProposalToolView(message.tool);
   if (wikiProposal) return <WikiProposalToolCard view={wikiProposal} />;
 
@@ -6136,7 +5985,7 @@ const styles = StyleSheet.create((theme) => ({
     height: 40,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: theme.radius.pill,
+    borderRadius: theme.radius.control,
     backgroundColor: theme.colors.surfaceAlt,
     borderWidth: 1,
     borderColor: theme.colors.border,

@@ -322,11 +322,12 @@ server while the link is valid.
 
 ## Preview and welcome help
 
-Ask the agent to start your app as a Verity server. It appears in the session’s
-Preview sheet, where you can switch it on and off. **Local** access is for your
-trusted network and does not require a PIN. **Shared online** creates a public
-link through Uplink, protected by a PIN and an expiry; anyone with the link and
-PIN can access it until it expires or you stop sharing.
+When an agent builds a page, website, app or API, it shows it as a card in the chat. Tap the
+card to open it; the Preview button in the session header finds it again. The first time an app
+starts, Verity asks whether its command may run. Devices on your local network can open a running
+app without a PIN. **Share** creates a link that works over the internet, protected by a PIN and an
+expiry; anyone with both can open the preview until it expires or you stop sharing. See
+[Previews](PREVIEWS.md).
 
 Short hints appear the first time you use online sharing, the review or pull
 request bar, or live meetings. **Continue** resumes the action; **Not now** and

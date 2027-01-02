@@ -1,4 +1,5 @@
 import { mockupRoundView } from './mockups.js';
+import { shownPreviewView } from './previews.js';
 import { qaAssignmentView } from './qaAssignment.js';
 import type { Message, ToolCallMessage } from '../happy/message.js';
 import { PRESENT_PLAN_TOOL, START_PLANNING_TOOL, planningToolName } from '@verity/events';
@@ -131,8 +132,13 @@ function buildRows(
       continue;
     }
     // A presented mockup round is the agent's message to the reviewer; folded into
-    // a tool group the build would wait on screens nobody can see.
-    if (qaAssignmentView(m.tool) || mockupRoundView(m.tool, undefined)) {
+    // a tool group the build would wait on screens nobody can see. A shown preview is
+    // what the whole turn was for.
+    if (
+      qaAssignmentView(m.tool) ||
+      mockupRoundView(m.tool, undefined) ||
+      shownPreviewView(m.tool)
+    ) {
       flushAll();
       rows.push({ kind: 'message', message: m });
       continue;

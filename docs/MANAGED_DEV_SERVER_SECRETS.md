@@ -21,8 +21,8 @@ secret a different environment variable name. Each destination must be unique;
 execution controls such as `PATH`, `NODE_OPTIONS`, `LD_PRELOAD`, `PORT`, and
 `VERITY_*` are refused. At most 16 mappings are supported.
 
-Approve the entry in Preview before starting a server with secret bindings. The
-approval shows the command, directory and alias mappings. Changing a mapping
+Verity asks for approval when you first open the preview of a server with secret
+bindings. The approval shows the command, directory and alias mappings. Changing a mapping
 requires a new approval. Older clients that do not display mappings cannot approve
 a secret-bound entry. Existing entries without bindings continue to work.
 

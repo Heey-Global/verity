@@ -4,33 +4,13 @@ import { Pressable, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { Icon, type IconName } from '../../components/Icon';
-import { Card, Group, IconButton, Row, SectionHeader, Sheet, Text } from '../../components/ui';
+import { PreviewCard } from '../../components/preview/PreviewRow';
+import { Text } from '../../components/ui';
 import { Image } from '../../components/ui/Image';
 import { PhoneSession } from '../session-progress-details/parts';
+import { SHOP } from './sample';
 
 export const ignore = (): void => undefined;
-
-/** One preview, the same in the chat and in the list: tapping it opens it, Share sits beside it. */
-export function PreviewRow({
-  name,
-  detail,
-  icon = 'globe',
-}: {
-  name: string;
-  detail: string;
-  icon?: IconName;
-}) {
-  return (
-    <Row
-      title={name}
-      subtitle={detail}
-      leading={{ icon }}
-      onPress={ignore}
-      action={<IconButton icon="share" accessibilityLabel={`Share ${name}`} onPress={ignore} />}
-      accessibilityHint="Opens the preview"
-    />
-  );
-}
 
 /** The session with the preview the agent just made, above the composer. */
 export function ShopSession({ above, detail = 'Website' }: { above?: ReactNode; detail?: string }) {
@@ -42,13 +22,7 @@ export function ShopSession({ above, detail = 'Website' }: { above?: ReactNode; 
       ]}
       bar={
         <View style={styles.bar}>
-          {above ?? (
-            <Card flush>
-              <View style={styles.flex}>
-                <PreviewRow name="Shop" detail={detail} />
-              </View>
-            </Card>
-          )}
+          {above ?? <PreviewCard preview={SHOP} onOpen={ignore} onShare={ignore} />}
         </View>
       }
     />
@@ -134,43 +108,6 @@ export function OpenedApi() {
   );
 }
 
-/** The one Share dialog: the preview's local address, and its address on the internet. */
-export function ShareSheet({ footer, children }: { footer: ReactNode; children: ReactNode }) {
-  return (
-    <OpenedShop
-      overlay={
-        <Sheet visible title="Share Shop" onClose={ignore} footer={footer}>
-          <SheetContent>
-            <SectionHeader title="Local network" />
-            <Group>
-              <Row
-                title="verity.local:8104"
-                action={
-                  <IconButton
-                    icon="copy"
-                    accessibilityLabel="Copy local address"
-                    onPress={ignore}
-                  />
-                }
-              />
-            </Group>
-            <SectionHeader title="Internet" />
-            {children}
-          </SheetContent>
-        </Sheet>
-      }
-    />
-  );
-}
-
-export function ProblemContent({ children }: { children: ReactNode }) {
-  return <View style={styles.problem}>{children}</View>;
-}
-
-export function SheetContent({ children }: { children: ReactNode }) {
-  return <View style={styles.content}>{children}</View>;
-}
-
 const styles = StyleSheet.create((theme) => ({
   flex: { flex: 1, minWidth: 0 },
   header: {
@@ -198,11 +135,4 @@ const styles = StyleSheet.create((theme) => ({
   barButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
   app: { width: '100%', height: '100%' },
   bar: { paddingHorizontal: theme.spacing.md, paddingBottom: theme.spacing.sm },
-  problem: {
-    flex: 1,
-    justifyContent: 'center',
-    gap: theme.spacing.md,
-    padding: theme.spacing.xl,
-  },
-  content: { gap: theme.spacing.md },
 }));

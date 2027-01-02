@@ -220,6 +220,11 @@ function summarize(
       title: listSessionsTitle(listing),
       lines: [{ kind: 'text', text: listSessionsSentence(listing) }],
     };
+  if (tool === 'verity_show_preview') {
+    const name = (input as { name?: unknown } | null)?.name;
+    if (typeof name === 'string')
+      return { title: `Show “${spellOutBidiControls(name)}” as a preview?`, lines: [] };
+  }
   const progress = tool === 'verity_session_progress' ? sessionProgressSummary(input) : null;
   if (progress !== null)
     return { title: `Read progress for session ${progress.sessionId}?`, lines: [] };

@@ -896,6 +896,7 @@ const demoFetchImpl: typeof fetch = async (input, init) => {
         ...(session.pullRequest && { pullRequest: session.pullRequest }),
       });
     if (rest === '/dev-servers' && method === 'GET') return json({ devServers: [] });
+    if (rest === '/previews' && method === 'GET') return json({ previews: [] });
     if (rest === '/links' && method === 'GET') return json({ links: [] });
     if (rest === '/linked-message-approvals' && method === 'GET') return json({ approvals: [] });
     if (rest.startsWith('/files')) {

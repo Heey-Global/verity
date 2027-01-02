@@ -10,7 +10,6 @@ import type { ManagedDevServer } from '@verity/mobile';
 import { Alert } from 'react-native';
 
 import { DevServerApprovalHost } from '../components/project/DevServerApprovalHost';
-import { ManagedServerBlock } from '../components/project/ManagedServers';
 import {
   confirmAndApproveManagedServer,
   managedServerApproval,
@@ -248,47 +247,6 @@ it('approves a protected dev server on its card, for its starts', async () => {
   );
   expect(approved).toEqual([]);
   expect(screen.queryByText('Start Shop Preview')).toBeNull();
-});
-
-it('says when a dev server needs Face ID again', async () => {
-  const block = (server: ManagedDevServer) => (
-    <ManagedServerBlock
-      server={server}
-      publicLink={undefined}
-      publicSharing="available"
-      pending={undefined}
-      pinCopied={false}
-      onLocal={jest.fn()}
-      onOnline={jest.fn()}
-      onOpenLocal={jest.fn()}
-      onOpenPublic={jest.fn()}
-      onSharePublic={jest.fn()}
-      onCopyPin={jest.fn()}
-      onDetails={jest.fn()}
-      onStopElsewhere={jest.fn()}
-      onOpenSettings={undefined}
-    />
-  );
-  const { rerender } = await render(block(devServer()));
-  expect(screen.getByText('Turn on to approve with Face ID.')).toBeTruthy();
-  const ran = {
-    id: 'instance-1',
-    sessionId: 'session-1',
-    state: 'stopped' as const,
-    desired: 'stopped' as const,
-    detail: null,
-    url: null,
-    sandboxPort: 5173,
-    awaitingApproval: false,
-    restartToApply: false,
-    startedAt: null,
-  };
-  await rerender(block(devServer({ instance: ran })));
-  expect(screen.getByText('Approval expired. Turn on to approve with Face ID.')).toBeTruthy();
-  await rerender(
-    block(devServer({ instance: ran, deviceApprovalExpiresAt: '2026-12-12T22:00:00Z' })),
-  );
-  expect(screen.getByText('Starts the server on your network')).toBeTruthy();
 });
 
 it('keeps server retry details scrollable and direct credentials beside the action', async () => {

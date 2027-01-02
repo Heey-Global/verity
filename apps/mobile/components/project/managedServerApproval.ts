@@ -46,12 +46,13 @@ function managedServerDelivery(server: ManagedDevServer) {
   return delivery;
 }
 
-/** The dialog for opening a managed server on the local network. */
-export function networkApproval(name: string) {
+/** The question before a preview starts for the first time. */
+export function previewStartOptions(server: Pick<ManagedDevServer, 'name'>) {
   return {
-    title: `Allow ${name} on your network?`,
-    action: 'Allow',
-    warning: 'Anyone on your network can open it while it runs.',
+    preview: true,
+    title: `Start ${server.name}?`,
+    action: 'Start',
+    warning: 'Visible on your local network.',
   };
 }
 
@@ -168,17 +169,3 @@ export function managedServerSecretDescription(
   }
   return `\n\nSecrets: ${seen.secretBindings.map((binding) => `${binding.secretAlias} → ${binding.env}`).join(', ')}\nFrom: ${sources}`;
 }
-
-export const previewApprovalOptions = (
-  server: ManagedDevServer,
-  action: string,
-  mode: 'local' | 'online',
-) => ({
-  preview: true,
-  title: mode === 'local' ? `Allow ${server.name} locally?` : `Share ${server.name} online?`,
-  action,
-  warning:
-    mode === 'local'
-      ? 'Anyone on your network can open it without a PIN while it runs.'
-      : 'Anyone with the public link and its PIN can open it while it runs.',
-});

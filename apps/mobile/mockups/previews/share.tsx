@@ -1,19 +1,22 @@
-import { Button, Group, Row } from '../../components/ui';
-import { ignore, ShareSheet } from './parts';
+import { PreviewShareSheet } from '../../components/preview/PreviewShareSheet';
+import { ignore, OpenedShop } from './parts';
+import { sampleClient, samplePreviews, SHOP } from './sample';
 
 /** Share before there is a link: the local address works, the internet one can be created. */
 export default function Share() {
   return (
-    <ShareSheet footer={<Button label="Create link" icon="link" onPress={ignore} fullWidth />}>
-      <Group>
-        <Row
-          title="Available for"
-          subtitle="Opens with a link and PIN"
-          trailing="1 hour"
-          navigates
-          onPress={ignore}
+    <OpenedShop
+      overlay={
+        <PreviewShareSheet
+          item={SHOP}
+          client={sampleClient([])}
+          sessionId="session"
+          previews={samplePreviews()}
+          onClose={ignore}
+          onAskHelp={ignore}
+          onOpenSettings={ignore}
         />
-      </Group>
-    </ShareSheet>
+      }
+    />
   );
 }

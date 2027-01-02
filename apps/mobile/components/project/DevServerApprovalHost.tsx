@@ -31,7 +31,7 @@ import {
 
 const SESSION_HINT = 'Starts and restarts until this session ends or the command changes.';
 
-/** Present from the active native modal when the preview sheet is open. */
+/** Present inside the preview's own modal while one is open, else at app level. */
 export function DevServerApprovalHost({ preview = false }: { preview?: boolean }) {
   const request = useSyncExternalStore(
     useCallback(
@@ -82,7 +82,8 @@ function UnsignedApproval({ request }: { request: DevServerApprovalRequest }) {
         <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
           <ApprovalCard
             collapsible={false}
-            leading={{ icon: seen.secretBindings ? 'lock' : 'server' }}
+            attention={false}
+            leading={{ icon: seen.secretBindings ? 'lock' : 'globe' }}
             title={options.title}
             access={access}
             actions={
@@ -101,58 +102,46 @@ function UnsignedApproval({ request }: { request: DevServerApprovalRequest }) {
                   ]
             }
             footer={
-              <>
-                <Text variant="subtitle" tone="attention">
-                  {options.warning}
+              exposed > 0 ? (
+                <Text variant="subtitle" tone="attention" accessibilityRole="alert">
+                  {exposed === delivery?.length
+                    ? 'The program can read, copy, and save these credentials.'
+                    : 'The program can read, copy, and save credentials marked for direct access.'}
                 </Text>
-                {exposed > 0 ? (
-                  <Text variant="subtitle" tone="attention" accessibilityRole="alert">
-                    {exposed === delivery?.length
-                      ? 'The program can read, copy, and save these credentials.'
-                      : 'The program can read, copy, and save credentials marked for direct access.'}
-                  </Text>
-                ) : null}
-              </>
+              ) : undefined
             }
           >
-            <ApprovalFacts>
-              <ApprovalFact
-                icon="server"
-                label={spellOutBidiControls(seen.command)}
-                detail={
-                  seen.workdir === '.'
-                    ? 'In the worktree'
-                    : spellOutBidiControls('In ' + seen.workdir)
-                }
-              />
-              {[...bindings].map(([secretAlias, variables]) => {
-                const env = variables.join(', ');
-                const entry = delivery?.find((candidate) => candidate.reference === secretAlias);
-                return (
-                  <ApprovalFact
-                    key={secretAlias}
-                    icon={entry?.delivery === 'placeholder' ? 'shield' : 'lock'}
-                    identifiers
-                    label={spellOutBidiControls(
-                      secretAlias === env ? secretAlias : secretAlias + ' → ' + env,
-                    )}
-                    detail={
-                      entry?.delivery === 'plaintext'
-                        ? 'Direct access · ' + plaintextReasonSentence(entry.reason)
-                        : entry?.delivery === 'placeholder'
-                          ? 'Placeholder → ' + entry.destinations.join(', ')
-                          : undefined
-                    }
-                  />
-                );
-              })}
-            </ApprovalFacts>
-            {access ? (
-              <Row
-                leading={{ icon: 'clock' }}
-                title="Allow once covers starts in the next 5 minutes"
-                subtitle="Allow for this session: until this session ends or the command changes"
-              />
+            <Text variant="body">{options.warning}</Text>
+            {/* Small print, but always there: this is what the answer allows. */}
+            <Text variant="footnote" tone="muted">
+              {`Runs “${spellOutBidiControls(seen.command)}” in ${
+                seen.workdir === '.' ? 'the session folder' : spellOutBidiControls(seen.workdir)
+              }`}
+            </Text>
+            {bindings.size > 0 ? (
+              <ApprovalFacts>
+                {[...bindings].map(([secretAlias, variables]) => {
+                  const env = variables.join(', ');
+                  const entry = delivery?.find((candidate) => candidate.reference === secretAlias);
+                  return (
+                    <ApprovalFact
+                      key={secretAlias}
+                      icon={entry?.delivery === 'placeholder' ? 'shield' : 'lock'}
+                      identifiers
+                      label={spellOutBidiControls(
+                        secretAlias === env ? secretAlias : secretAlias + ' → ' + env,
+                      )}
+                      detail={
+                        entry?.delivery === 'plaintext'
+                          ? 'Direct access · ' + plaintextReasonSentence(entry.reason)
+                          : entry?.delivery === 'placeholder'
+                            ? 'Placeholder → ' + entry.destinations.join(', ')
+                            : undefined
+                      }
+                    />
+                  );
+                })}
+              </ApprovalFacts>
             ) : null}
             {seen.secretBindings ? (
               <Text variant="footnote" tone="muted">

@@ -9,6 +9,7 @@ Pick the section that matches what you want to do.
   session. Start here.
 - [Connections](connections.md): what GitHub, Google Drive, secret managers,
   and other connections add, and how projects use them.
+- [Previews](PREVIEWS.md): opening and sharing what an agent built.
 - [File connections](file-connections.md): working with Google Drive files
   inside a session.
 - [Network shares](network-shares.md): giving agents folders on a NAS or file
