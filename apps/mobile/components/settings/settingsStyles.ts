@@ -45,6 +45,11 @@ export const settingsStyles = StyleSheet.create((theme) => ({
     padding: theme.spacing.xl,
     backgroundColor: theme.colors.background,
   },
+  loading: {
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    paddingVertical: theme.spacing.xl,
+  },
   centerTitle: {
     ...theme.typography.row,
     color: theme.colors.text,

@@ -21,13 +21,14 @@ import {
   type VerityClient,
 } from '@verity/mobile';
 import { router, useFocusEffect, type Href } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Platform, Pressable, Text, View } from 'react-native';
 
 import {
   SettingsBanner,
   SettingsGroup,
   SettingsListPanel,
+  SettingsLoading,
   SettingsMessage,
   SettingsNavRow,
   SettingsScaffold,
@@ -42,6 +43,7 @@ import { createVerityClient, getVerityBaseUrl } from '../../lib/client';
 import { logoutBrowser } from '../../lib/browserSession';
 import { getOtherServerProfiles } from '../../lib/serverProfile';
 import { serverConnection } from '../../lib/serverConnection';
+import { useIsAdministrator } from '../../lib/useIsAdministrator';
 import { useServerUpdateBadge } from '../../lib/serverUpdateBadge';
 import { enterDemoMode, isDemoMode } from '../../lib/demoMode';
 import {
@@ -51,6 +53,12 @@ import {
   useVeritySettings,
   veritySettingsLoadFailed,
 } from '../../lib/settingsStore';
+import {
+  recallSettingsIndex,
+  rememberSettingsIndex,
+  SETTINGS_WAIT_MS,
+  settingsIndexIdentity,
+} from '../../lib/settingsIndexCache';
 import { FIREWALL_ICON } from '../../components/network/firewallLeading';
 
 // Where each unfinished setup step is actually fixed. Exhaustive over the id
@@ -84,12 +92,19 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
   const newDesign = useNewDesign();
   const designChoice = useNewDesignChoice();
   const { savedAt } = useVeritySettings();
-  const [settings, setSettings] = useState<VeritySettings | null>(null);
-  const [secretStatus, setSecretStatus] = useState<SecretStatus>();
-  const [access, setAccess] = useState<'allowed' | 'denied'>();
+  const [recalled] = useState(() => recallSettingsIndex(baseUrl));
+  const [identity] = useState(settingsIndexIdentity);
+  const [settings, setSettings] = useState<VeritySettings | null>(recalled?.settings ?? null);
+  const [secretStatus, setSecretStatus] = useState<SecretStatus | undefined>(
+    recalled?.secretStatus,
+  );
+  const [access, setAccess] = useState<'allowed' | 'denied' | undefined>(recalled?.access);
   const [accessError, setAccessError] = useState<string>();
   const [secretStatusFailed, setSecretStatusFailed] = useState(false);
-  const administrator = access === 'allowed';
+  // Home already asked who this is, so the rows need not wait for the settings;
+  // the settings response confirms or corrects it.
+  const role = useIsAdministrator();
+  const administrator = access === undefined ? role === true : access === 'allowed';
   const [retryAccess, setRetryAccess] = useState(0);
   const saveRevision = useRef(0);
   useFocusEffect(
@@ -166,9 +181,17 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
   const { facts: appUpdate } = useAppUpdateFacts();
   // Members never see a Server version, so this summary is app-only for them.
   const updateSummary = appUpdateSummary(appUpdate, updateVersion);
-  const [connectedCount, setConnectedCount] = useState<number | undefined>(undefined);
+  const [connectedCount, setConnectedCount] = useState<number | undefined>(
+    recalled?.connectedCount,
+  );
   // `null` while unknown or on a Server without a Secret Safe device registry: no row then.
-  const [approvalDeviceCount, setApprovalDeviceCount] = useState<number | null>(null);
+  const [approvalDeviceCount, setApprovalDeviceCount] = useState<number | null>(
+    recalled?.approvalDeviceCount ?? null,
+  );
+  // Whether the requests deciding a row's existence have answered, either way.
+  const [approvalsKnown, setApprovalsKnown] = useState(recalled !== undefined || isDemoMode());
+  const [auditKnown, setAuditKnown] = useState(recalled !== undefined);
+  const [backupKnown, setBackupKnown] = useState(recalled !== undefined);
   useFocusEffect(
     useCallback(() => {
       if (isDemoMode()) return;
@@ -182,20 +205,23 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
           return devices.filter((d) => d.personId === personId).length;
         })
         .then((count) => active && setApprovalDeviceCount(count))
-        .catch(() => active && setApprovalDeviceCount(null));
+        .catch(() => active && setApprovalDeviceCount(null))
+        .finally(() => active && setApprovalsKnown(true));
       return () => {
         active = false;
       };
     }, [client]),
   );
   const keyConfigured = settings?.uplinkSubscriptionKeyConfigured === true;
-  const [uplinkState, setUplinkState] = useState<'active' | 'rejected' | 'pending'>('pending');
+  const [uplinkState, setUplinkState] = useState<'active' | 'rejected' | 'pending'>(
+    recalled?.uplinkState ?? 'pending',
+  );
   // `null` until the Server says this device may read audit logs; members and
   // Servers without the trail never show the row.
-  const [auditHealth, setAuditHealth] = useState<AuditHealth | null>(null);
+  const [auditHealth, setAuditHealth] = useState<AuditHealth | null>(recalled?.auditHealth ?? null);
   // An unavailable capability still has a useful explanation. A denied request
   // (members get 403) must not expose administrator controls.
-  const [backup, setBackup] = useState<BackupStatus | null>(null);
+  const [backup, setBackup] = useState<BackupStatus | null>(recalled?.backup ?? null);
   // Re-read on focus: this screen stays mounted under /devices, where the
   // count changes.
   useFocusEffect(
@@ -211,11 +237,13 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
       client
         .auditHealth()
         .then((health) => active && setAuditHealth(health))
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => active && setAuditKnown(true));
       client
         .getBackupStatus()
         .then((status) => active && setBackup(status))
-        .catch(() => active && setBackup(null));
+        .catch(() => active && setBackup(null))
+        .finally(() => active && setBackupKnown(true));
       // A stored key is not an active subscription: Uplink may have refused it.
       // Keep the last known state while re-reading so the row does not flicker.
       if (keyConfigured) {
@@ -241,6 +269,49 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
     }, [administrator, client, keyConfigured]),
   );
 
+  // Every answer is in, so this state is worth remembering for the next visit.
+  const complete =
+    approvalsKnown &&
+    (access === 'denied' ||
+      (administrator &&
+        auditKnown &&
+        backupKnown &&
+        (secretStatus !== undefined || secretStatusFailed)));
+  // Only while the role itself is unknown, which takes a cold deep link: showing
+  // the rows everyone has would tell an administrator that the others are missing.
+  const loading = access === undefined && role === undefined && accessError === undefined;
+  const [waitedLong, setWaitedLong] = useState(false);
+  useEffect(() => {
+    if (!loading) return;
+    const timer = setTimeout(() => setWaitedLong(true), SETTINGS_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [loading]);
+  useEffect(() => {
+    if (!complete || access === undefined) return;
+    rememberSettingsIndex(baseUrl, identity, {
+      access,
+      settings,
+      secretStatus,
+      auditHealth,
+      backup,
+      approvalDeviceCount,
+      connectedCount,
+      uplinkState,
+    });
+  }, [
+    complete,
+    baseUrl,
+    identity,
+    access,
+    settings,
+    secretStatus,
+    auditHealth,
+    backup,
+    approvalDeviceCount,
+    connectedCount,
+    uplinkState,
+  ]);
+
   const checklist = settingsChecklist({
     settings,
     secretStatus,
@@ -250,6 +321,14 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
   const statusError =
     accessError ?? (secretStatusFailed ? 'Could not check secret store status.' : undefined);
   const retryStatus = () => setRetryAccess((current) => current + 1);
+
+  if (loading && !waitedLong) {
+    return (
+      <SettingsScaffold title="Settings" state={{ error: undefined, saving: false }}>
+        <SettingsLoading />
+      </SettingsScaffold>
+    );
+  }
 
   return (
     <SettingsScaffold
@@ -268,6 +347,7 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
         }
       }}
     >
+      {loading ? <SettingsLoading /> : null}
       {administrator && statusError !== undefined ? (
         <SettingsBanner message={statusError} onRetry={retryStatus} />
       ) : null}
@@ -406,13 +486,15 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
               title="Verity Premium"
               subtitle="Online sharing, remote access"
               status={
-                !settings?.uplinkSubscriptionKeyConfigured
-                  ? { intent: 'optional', label: 'Not active' }
-                  : uplinkState === 'rejected'
-                    ? { intent: 'needsSetup', label: 'Key rejected' }
-                    : uplinkState === 'active'
-                      ? { intent: 'ready', label: 'Active' }
-                      : { intent: 'optional', label: 'Configured' }
+                settings === null
+                  ? undefined
+                  : !settings.uplinkSubscriptionKeyConfigured
+                    ? { intent: 'optional', label: 'Not active' }
+                    : uplinkState === 'rejected'
+                      ? { intent: 'needsSetup', label: 'Key rejected' }
+                      : uplinkState === 'active'
+                        ? { intent: 'ready', label: 'Active' }
+                        : { intent: 'optional', label: 'Configured' }
               }
               onPress={() => router.push('/settings/premium')}
             />
@@ -450,11 +532,11 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
               onPress={() => router.push('/settings/network-protection' as Href)}
             />
           ) : null}
-          {administrator && backup !== null ? (
+          {administrator && (backup !== null || !backupKnown) ? (
             <SettingsNavRow
               icon="hard-drive"
               title="Backup"
-              {...backupRowSummary(backup)}
+              {...(backup !== null ? backupRowSummary(backup) : {})}
               onPress={() => router.push('/settings/backup' as Href)}
             />
           ) : null}
@@ -465,16 +547,19 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
               onPress={() => router.push('/settings/checkout-cleanup' as Href)}
             />
           ) : null}
-          {approvalDeviceCount !== null ? (
+          {/* These three hold their place until the server says they do not apply. */}
+          {approvalDeviceCount !== null || !approvalsKnown ? (
             <SettingsNavRow
               icon="lock"
               title="Secret approvals"
               subtitle={
-                approvalDeviceCount === 1
-                  ? '1 device'
-                  : approvalDeviceCount === 0
-                    ? 'No device yet'
-                    : `${String(approvalDeviceCount)} devices`
+                approvalDeviceCount === null
+                  ? undefined
+                  : approvalDeviceCount === 1
+                    ? '1 device'
+                    : approvalDeviceCount === 0
+                      ? 'No device yet'
+                      : `${String(approvalDeviceCount)} devices`
               }
               onPress={() => router.push('/settings/secret-approvals' as Href)}
             />
@@ -513,13 +598,13 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
               accessibilityLabel="Manage devices and web browsers"
             />
           ) : null}
-          {administrator && auditHealth !== null ? (
+          {administrator && (auditHealth !== null || !auditKnown) ? (
             <SettingsNavRow
               icon="file-text"
               title="Logs"
               subtitle="Audit history and system output"
               status={
-                auditHealth.status === 'degraded'
+                auditHealth?.status === 'degraded'
                   ? { intent: 'needsSetup', label: 'Needs review' }
                   : undefined
               }

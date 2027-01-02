@@ -73,6 +73,8 @@ jest.mock('../lib/automaticUpdates', () =>
 );
 
 import SettingsIndexScreen from '../app/settings/index';
+import { bumpServerRevision } from '../lib/serverProfile';
+import { forgetSettingsIndex, SETTINGS_WAIT_MS } from '../lib/settingsIndexCache';
 
 import {
   VERITY_BASE_URL,
@@ -168,13 +170,68 @@ describe('settings index — destinations', () => {
     }
   });
 
-  it('keeps destinations usable while settings are pending', async () => {
+  // Rows arriving one request at a time look like a finished, reduced screen.
+  it('shows an administrator every row before any settings request answers', async () => {
+    const never = () => jest.fn().mockReturnValue(new Promise(() => undefined));
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', {
+        getVeritySettings: never(),
+        getSecretStatus: never(),
+        getBackupStatus: never(),
+        auditHealth: never(),
+        listPairedDevices: never(),
+        listProjects: never(),
+      }),
+    );
+    await render(<SettingsIndexScreen />);
+    for (const title of ['Assistant', 'Connectors', 'Verity Premium', 'Updates', 'Backup'])
+      expect(screen.getByLabelText(rowLabel(title))).toBeOnTheScreen();
+    for (const title of ['Logs', 'Secret approvals', 'Manage devices and web browsers'])
+      expect(screen.getByLabelText(rowLabel(title))).toBeOnTheScreen();
+    expect(screen.queryByText('Loading settings…')).toBeNull();
+    // Nothing is claimed about a subscription nobody has read yet.
+    expect(screen.queryByText('Not active')).toBeNull();
+  });
+
+  it('reopens with the last known details, but not for another sign-in', async () => {
+    mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
+    const first = await render(<SettingsIndexScreen />);
+    await screen.findByLabelText(rowLabel('Backup'));
+    await first.unmount();
+
+    const never = () => jest.fn().mockReturnValue(new Promise(() => undefined));
+    mockCreateVerityClient.mockReturnValue(
+      makeClient('unlocked', {
+        getVeritySettings: never(),
+        getBackupStatus: never(),
+        auditHealth: never(),
+      }),
+    );
+    const second = await render(<SettingsIndexScreen />);
+    expect(screen.getByLabelText(/^Backup, Server preparation needed/)).toBeOnTheScreen();
+    await second.unmount();
+
+    forgetSettingsIndex();
+    await render(<SettingsIndexScreen />);
+    expect(screen.queryByLabelText(/^Backup, Server preparation needed/)).toBeNull();
+  });
+
+  it('keeps destinations usable when the server never says who this is', async () => {
+    // A server the app has not asked about this person yet.
+    bumpServerRevision();
+    jest.useFakeTimers();
+    mockCreateVerityClient.mockReturnValue(
+      makeClient('unlocked', {
+        myProfile: jest.fn().mockReturnValue(new Promise(() => undefined)),
         getVeritySettings: jest.fn().mockReturnValue(new Promise(() => undefined)),
       }),
     );
     await render(<SettingsIndexScreen />);
+    expect(screen.queryByLabelText(rowLabel('Tasks'))).toBeNull();
+    await act(async () => jest.advanceTimersByTime(SETTINGS_WAIT_MS));
+    jest.useRealTimers();
+    // Still marked as loading: the rows below are not the whole list yet.
+    expect(screen.getByText('Loading settings…')).toBeOnTheScreen();
     expect(screen.getByLabelText(rowLabel('Tasks'))).toBeOnTheScreen();
     await fireEvent.press(screen.getByLabelText(/^Change server address/));
     expect(mockPush).toHaveBeenCalledWith('/onboarding/server-url?reconfigure=1');
