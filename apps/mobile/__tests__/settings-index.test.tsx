@@ -234,7 +234,7 @@ describe('settings index — destinations', () => {
   it('does not remember a failed request as a missing row', async () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', {
-        getBackupStatus: jest.fn().mockRejectedValue(new Error('network')),
+        getBackupStatus: jest.fn().mockRejectedValue(new VerityApiError(429, 'Busy')),
       }),
     );
     const first = await render(<SettingsIndexScreen />);

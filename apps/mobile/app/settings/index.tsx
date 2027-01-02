@@ -76,7 +76,9 @@ const CHECKLIST_ROUTES: Readonly<Record<SettingsChecklistItemId, Href>> = {
  *  row, so it is asked again on the next visit instead of being remembered. */
 type RowAnswer = 'pending' | 'answered' | 'failed';
 const answerOf = (error: unknown): RowAnswer =>
-  error instanceof VerityApiError && error.status < 500 ? 'answered' : 'failed';
+  error instanceof VerityApiError && (error.status === 403 || error.status === 404)
+    ? 'answered'
+    : 'failed';
 
 export default function SettingsIndexScreen() {
   const baseUrl = getVerityBaseUrl();
