@@ -1,6 +1,7 @@
 import { IMPLEMENT_PLAN_DISPLAY, IMPLEMENT_PLAN_PROMPT } from '@verity/events';
 import { createTestDb } from '@verity/store/testing';
 import { it, expect, vi } from 'vitest';
+import { userText } from './conductor-test-backend.js';
 import { Conductor } from './conductor.js';
 import type { RunnerClient, StartTurnHooks } from './runner-contract.js';
 
@@ -36,7 +37,7 @@ it.each([false, true])(
       const runner: RunnerClient = {
         attach: (_, hooks) => live(hooks),
         startTurn: (opts, hooks) => {
-          if (opts.prompt === 'go') return live(hooks);
+          if (userText(opts) === 'go') return live(hooks);
           started.push(opts.prompt ?? '');
           return {
             ...controls,
@@ -126,7 +127,7 @@ it('runs a reply that changes the plan past a native exit raised after planning 
       },
       startTurn: (opts, hooks) => {
         started.push(opts.prompt ?? '');
-        if (opts.prompt !== 'go')
+        if (userText(opts) !== 'go')
           return {
             ...controls,
             result: Promise.resolve(done),

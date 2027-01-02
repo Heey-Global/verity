@@ -271,15 +271,18 @@ There is no switch: a project the Server cannot review is not locked at all.
   refuse:
   - A session's pull request statuses carry `reviewHead` (`cleared` or
     `missing`) for each open pull request of the project's own repository
-    (`withReviewHeads`). A session's branch is the agent's, so dependency
-    automation clears nothing there. The session list, the branches route and the
+    (`withReviewHeads`). A session can show a Renovate pull request it never
+    pushed to, so a head without a receipt is asked there too whether only
+    dependency automation moved its branch. The session list, the branches route and the
     live `pr.status` event all carry it. When a receipt of the session changes,
     the Server reads the session's pull request status again and announces it,
     so Merge returns without a restart once a review passes.
   - The project's pull request list reports a ready pull request whose head the
-    lock holds as `unreviewed` (`headsWithoutReceipt`). Renovate's pull requests
-    are asked whether only dependency automation moved them; the answer is kept
-    per head, a "no" for ten minutes, since it may be a failed read.
+    lock holds as `unreviewed` (`headsWithoutReceipt`). Its heads are
+    asked the same.
+  - The answer about dependency automation is kept per head, a "no" for ten
+    minutes, since it may be a failed read. A session's status waits for it only
+    briefly and is read again when a later answer clears the head.
   - Without the lock, or from an older Server, the field is absent and the app
     shows what it showed before. A refusal that arrives anyway (a commit just
     before the tap) shows the same "Review missing" state, not an error.

@@ -152,6 +152,59 @@ describe('POST /sessions/:id/pull-request/merge', () => {
     await withMerge.close();
   });
 
+  it('under the review lock, shows a pull request only dependency automation moved as cleared', async () => {
+    await ctx.store.createProject({
+      id: 'p',
+      owner: 'team',
+      repo: 'site',
+      containerName: 'p',
+      state: 'active',
+    });
+    await ctx.store.createSession({
+      sessionId: 's1',
+      worktree: '/wt/s1',
+      model: 'm',
+      projectId: 'p',
+    });
+    branchSvc.current.mockResolvedValue('renovate/charts');
+    const head = 'a'.repeat(40);
+    let answer!: (cleared: boolean) => void;
+    const automationOnlyHead = vi.fn(
+      () => new Promise<boolean>((resolve) => void (answer = resolve)),
+    );
+    const server = buildServer({
+      eventStore: ctx.store,
+      bus,
+      conductor,
+      branches: branchSvc as unknown as NonNullable<Parameters<typeof buildServer>[0]['branches']>,
+      branchPrStatus: vi
+        .fn()
+        .mockResolvedValue(prStatus({ headSha: head, headRef: 'renovate/charts' })),
+      projectPullRequests: {
+        automationOnlyHead,
+        status: vi.fn().mockResolvedValue(null),
+      } as unknown as NonNullable<ServerDeps['projectPullRequests']>,
+      codeReview: {
+        reviewLock: { applies: () => true, exempt: () => undefined, exempted: () => false },
+      } as unknown as ServerDeps['codeReview'],
+    });
+    const shows = (reviewHead: string) =>
+      vi.waitFor(async () => {
+        const overview = await server.inject({ method: 'GET', url: '/sessions' });
+        expect(overview.json()[0].pr).toMatchObject({ phase: 'open', reviewHead });
+      });
+    // A slow code host does not hold the overview up; its answer replaces the status.
+    await shows('missing');
+    answer(true);
+    await shows('cleared');
+    expect(automationOnlyHead).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'p' }),
+      'renovate/charts',
+      head,
+    );
+    await server.close();
+  });
+
   it('under the review lock, asks for a refresh when the pull request head is unknown', async () => {
     await ctx.store.createProject({
       id: 'p',

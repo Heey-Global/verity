@@ -1,4 +1,4 @@
-import { withReviewHeads } from './code-review/review-lock.js';
+import { automationVerdictCache, withReviewHeads } from './code-review/review-lock.js';
 import { createSessionRepositoryPullRequests } from './session-repository-pull-requests.js';
 import { aggregateUsage, type AgentEvent, type RateLimitState } from '@verity/events';
 import { worktreeExists } from '@verity/session';
@@ -554,6 +554,7 @@ export function createServerSessionOverview({
     if (project === undefined || !isLocalProject(project)) return undefined;
     return { basePath: projectClonePath(deps.projectCloneRoot, project), project };
   };
+  const automationVerdicts = automationVerdictCache();
   /** The statuses with the review lock's verdict on their heads (`withReviewHeads`). */
   const withSessionReviewHeads = async <S extends PullRequestStatus>(
     session: SessionRecord,
@@ -563,7 +564,19 @@ export function createServerSessionOverview({
     if (lock === undefined || session.projectId === null || statuses.length === 0)
       return [...statuses];
     const project = await deps.eventStore.getProject(session.projectId).catch(() => undefined);
-    return withReviewHeads(lock, deps.eventStore, project, statuses);
+    return withReviewHeads(
+      lock,
+      deps.eventStore,
+      deps.projectPullRequests,
+      project,
+      statuses,
+      automationVerdicts,
+      () => {
+        resources.invalidate(`/sessions/${encodeURIComponent(session.sessionId)}/branches`);
+        if (sessionPrCache.invalidate(session.worktree, true))
+          void sessionPrCache.get(session, { fresh: true });
+      },
+    );
   };
   const sessionPrStatus = async (
     session: SessionRecord,

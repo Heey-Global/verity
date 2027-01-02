@@ -738,9 +738,12 @@ describe('mockup review through the real conductor', () => {
     }
   });
 
+  // Claude keeps the system prompt of a conversation's first request, so marks that
+  // arrive only there on a later turn never reach the agent while this stays green.
   function liveConductor() {
     const runs: RunTurnOptions[] = [];
     const backend: Backend = {
+      runnerSupervisorBackend: 'claude-acp',
       run: async (opts) => {
         runs.push(opts);
         await opts.store.appendEvent(opts.storeSessionId ?? 's1', {
@@ -765,14 +768,16 @@ describe('mockup review through the real conductor', () => {
     expect(runs).toHaveLength(0);
     await conductor.dispatchTurn('s1', 'Spec bitte mit größerem Titel.');
     await vi.waitFor(() => expect(runs).toHaveLength(1));
-    expect(runs[0]?.appendSystemPrompt).toContain('- Home: approved');
-    expect(runs[0]?.appendSystemPrompt).toContain('- Spec: discarded');
+    expect(runs[0]?.prompt).toContain('- Home: approved');
+    expect(runs[0]?.prompt).toContain('- Spec: discarded');
+    expect(runs[0]?.appendSystemPrompt).not.toContain('## Mockup review');
 
     await mockups.complete('s1');
     await vi.waitFor(() => expect(conductor.isBusy('s1')).toBe(false));
     await conductor.dispatchTurn('s1', 'Weiter.');
     await vi.waitFor(() => expect(runs).toHaveLength(2));
     // An ended review must not keep telling the agent to wait.
-    expect(runs[1]?.appendSystemPrompt ?? '').not.toContain('## Mockup review');
+    expect(runs[1]?.prompt).not.toContain('## Mockup review');
+    expect(runs[1]?.appendSystemPrompt).not.toContain('## Mockup review');
   });
 });

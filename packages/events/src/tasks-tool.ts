@@ -74,8 +74,9 @@ export const ASSIGNED_TASKS_PROMPT_MAX = 30;
 /** Longest title the injected section shows per task. */
 const ASSIGNED_TASK_TITLE_MAX = 160;
 
-/** The "Assigned tasks" section appended to a session's turn prompt. Rebuilt from
- *  the store on every turn, so compaction or a backend switch cannot lose it.
+/** The "Assigned tasks" section of a session's turn prompt. Rebuilt from the
+ *  store on every turn and sent with the message when it changed, or again after a
+ *  compaction or backend switch.
  *  Empty string when the session has nothing assigned. */
 export function renderAssignedTasksPrompt(tasks: readonly AssignedTaskSummary[]): string {
   if (tasks.length === 0) return '';
