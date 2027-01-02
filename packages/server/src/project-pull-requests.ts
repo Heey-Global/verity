@@ -14,6 +14,7 @@ import {
   automationVerdictCache,
   headsWithoutReceipt,
   unreviewedHeads,
+  withinBudget,
   type DisplayedHead,
   type ReviewLock,
 } from './code-review/review-lock.js';
@@ -362,23 +363,6 @@ interface PullRequestFixInput {
 
 /** How long the list waits for the review lock's verdict on its heads. */
 const RECEIPT_BUDGET_MS = 3_000;
-
-/** The value, or `undefined` once `ms` passed or it failed. */
-async function withinBudget<T>(value: Promise<T>, ms: number): Promise<T | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      value,
-      new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), ms);
-      }),
-    ]);
-  } catch {
-    return undefined;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 /** How recent a list a refresh request still shares instead of reading again. */
 const MIN_REFRESH_MS = 3_000;
