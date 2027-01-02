@@ -257,22 +257,6 @@ describe('a visit to a stopped server', () => {
     await new Promise((resolve) => successor.close(resolve));
   });
 
-  // A server learns the addresses of those already running, so the website must follow its
-  // API whichever of the two is visited; otherwise it comes back with a dead proxy.
-  it.each(['API', 'Shop'])('keeps the order of the group when %s is visited', async (visited) => {
-    const api = await running('API');
-    now += 1_000;
-    const shop = await running('Shop');
-    now += PREVIEW_IDLE_MS;
-    await lifecycle.tick();
-    await lifecycle.visit(visited === 'API' ? api.id : shop.id);
-    await vi.waitFor(() => expect(servers.start).toHaveBeenCalledTimes(2));
-    expect(servers.start.mock.calls.map(([, serverId]) => serverId)).toEqual([
-      api.serverId,
-      shop.serverId,
-    ]);
-  });
-
   it('starts nothing as a person who may no longer run it', async () => {
     const api = await running('API');
     const shop = await running('Shop');

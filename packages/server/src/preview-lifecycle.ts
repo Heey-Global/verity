@@ -17,7 +17,7 @@ import {
 } from '@verity/store';
 import type { LocalPreviewManager } from './local-preview-manager.js';
 import type { ManagedDevServerManager } from './managed-dev-server-manager.js';
-import { PAUSED_DETAIL } from './managed-dev-server-options.js';
+import { isPausedServer } from './managed-dev-server-options.js';
 import { managedRunApproved } from './managed-dev-server-secrets.js';
 import type { PreviewShareManager } from './preview-share-manager.js';
 
@@ -55,13 +55,9 @@ export interface PreviewLifecycleOptions {
   listenHost?: string;
 }
 
-function isPaused(instance: ManagedDevServerInstanceRecord): boolean {
-  return instance.state === 'stopped' && instance.detail === PAUSED_DETAIL;
-}
-
 /** Off, but one visit away from running: paused by Verity or crashed, never stopped on request. */
 function mayWake(instance: ManagedDevServerInstanceRecord): boolean {
-  return instance.state === 'crashed' || isPaused(instance);
+  return instance.state === 'crashed' || isPausedServer(instance);
 }
 
 const pause = (ms: number) =>
@@ -263,22 +259,10 @@ export class PreviewLifecycle {
     return (await Promise.race([started, pause(START_ANSWER_MS)])) ?? true;
   }
 
-  /**
-   * Starts a server together with those paused beside it, such as the API behind a website.
-   * They come back in the order they last started, because a server only learns the addresses
-   * of those that run before it.
-   */
+  /** Starts a server after those paused beside it, such as the API behind a website. */
   async startGroup<T>(sessionId: string, serverId: string, start: () => Promise<T>): Promise<T> {
-    const instances = await this.options.store.managedDevServers.listInstances({ sessionId });
-    const own = instances.find((instance) => instance.serverId === serverId)?.startedAt;
-    const at = (instance: ManagedDevServerInstanceRecord) => instance.startedAt?.getTime() ?? 0;
-    const paused = instances
-      .filter((instance) => instance.serverId !== serverId && isPaused(instance))
-      .sort((a, b) => at(a) - at(b));
-    const isBefore = (instance: ManagedDevServerInstanceRecord) =>
-      own == null || at(instance) <= own.getTime();
-    const wake = async (siblings: ManagedDevServerInstanceRecord[]) => {
-      for (const sibling of siblings)
+    for (const sibling of await this.options.store.managedDevServers.listInstances({ sessionId }))
+      if (sibling.serverId !== serverId && isPausedServer(sibling))
         await this.attempt(
           'verity: a server beside a preview could not start',
           { instanceId: sibling.id },
@@ -286,11 +270,7 @@ export class PreviewLifecycle {
             if (await this.covered(sibling)) await this.start(sibling);
           },
         );
-    };
-    await wake(paused.filter(isBefore));
-    const started = await start();
-    void wake(paused.filter((instance) => !isBefore(instance)));
-    return started;
+    return start();
   }
 
   private async covered(instance: ManagedDevServerInstanceRecord): Promise<boolean> {

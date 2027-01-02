@@ -140,3 +140,8 @@ export interface ManagedSessionContext {
  * the next visit (preview-lifecycle.ts); stopping it on request clears the mark.
  */
 export const PAUSED_DETAIL = 'Paused while nobody uses it';
+
+/** Stopped by Verity, not on request: a visit starts it again on the same sandbox port. */
+export const isPausedServer = (
+  instance: Pick<ManagedDevServerInstanceRecord, 'state' | 'detail'>,
+): boolean => instance.state === 'stopped' && instance.detail === PAUSED_DETAIL;

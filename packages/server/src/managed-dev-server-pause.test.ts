@@ -3,6 +3,7 @@ import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { ManagedDevServerManager } from './managed-dev-server-manager.js';
 import { PAUSED_DETAIL } from './managed-dev-server-options.js';
+import { managedSiblingEnvironment } from './managed-dev-server-recovery.js';
 
 let ctx: TestDb;
 let store: EventStore;
@@ -98,3 +99,15 @@ it.each(['stopped', 'crashed'] as const)(
     expect(await instance()).toMatchObject({ state: 'stopped', detail: null });
   },
 );
+
+// Both come back together and either may be first, also when the API was restarted last. A
+// website started without the address would keep a broken proxy until someone restarts it.
+it('tells a server the address of one paused beside it, not of one stopped on request', async () => {
+  const website = await manager.add('s1', { name: 'Website', command: 'npm run web' });
+  const addresses = () =>
+    managedSiblingEnvironment(store.managedDevServers, 'p1', 's1', website.id);
+  await manager.pause(await instance());
+  expect(await addresses()).toEqual({ VERITY_SERVER_SHOP_URL: 'http://127.0.0.1:41000' });
+  await manager.stop('s1', 'Shop');
+  expect(await addresses()).toEqual({});
+});

@@ -2,6 +2,7 @@ import { DockerError, type DockerClient } from './docker.js';
 import type { EventStore, ManagedDevServerInstanceRecord, ProjectRecord } from '@verity/store';
 import type { ManagedDevServerLiveness } from './managed-dev-server-liveness.js';
 import type { ManagedDevServerManagerOptions } from './managed-dev-server-manager.js';
+import { isPausedServer } from './managed-dev-server-options.js';
 
 /** Recovery must probe the replacement, never reuse pre-replacement liveness. */
 export async function verifyRecoveryInstances(
@@ -109,7 +110,8 @@ export async function managedSiblingEnvironment(
   const env: Record<string, string> = {};
   for (const instance of instances) {
     if (instance.serverId === exceptServerId) continue;
-    if (instance.state !== 'running' && instance.state !== 'starting') continue;
+    // A paused server comes back on the port it holds, in no particular order with this one.
+    if (!['running', 'starting'].includes(instance.state) && !isPausedServer(instance)) continue;
     const entry = entries.find((value) => value.id === instance.serverId);
     if (entry)
       env[`VERITY_SERVER_${entry.nameKey}_URL`] =

@@ -23,9 +23,10 @@ function installSessionPreviews(
   const { deps, lifecycle } = ctx;
   const log = (message: string, detail?: Record<string, unknown>) =>
     app.log.info(detail ?? {}, message);
+  const authorization = createMcpAppAuthorization(deps);
   registerPreviewRoutes(app, {
     eventStore: deps.eventStore,
-    captureAccess: createMcpAppAuthorization(deps).captureDocumentAccess,
+    captureAccess: (request) => authorization.captureDocumentAccess(request),
   });
   const stopAnnouncing = deps.eventStore.sessionPreviews.onChange((sessionId) =>
     ctx.resources.invalidate(`/sessions/${encodeURIComponent(sessionId)}/previews`),
