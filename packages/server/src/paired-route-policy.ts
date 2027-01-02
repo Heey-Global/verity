@@ -746,6 +746,18 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   [
+    routeScopeKey('GET', '/sessions/:id/previews'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
+  ],
+  [
+    routeScopeKey('GET', '/sessions/:id/previews/:previewId/document'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
+  ],
+  [
+    routeScopeKey('POST', '/sessions/:id/previews/:previewId/document'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
+  ],
+  [
     routeScopeKey('POST', '/sessions/:id/mcp-apps/:appId/document'),
     { kind: 'session', parameter: 'id', permission: 'read' },
   ],

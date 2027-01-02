@@ -1148,3 +1148,14 @@ export {
   type ProjectMcpServer,
 } from './project-mcp-api.js';
 export type { ReplacedRepository } from './replaced-repository-client.js';
+export type { SessionPreview } from './previews-api.js';
+export {
+  PREVIEW_KIND_LABEL,
+  previewItems,
+  previewLink,
+  previewLocalShare,
+  publicShareLive,
+  shownPreviewView,
+  type PreviewItem,
+  type PreviewKind,
+} from './ui/previews.js';

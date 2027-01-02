@@ -182,8 +182,8 @@ describe('static preview server', () => {
   it('refuses to publish a regular file as the preview root', async () => {
     const workspace = await mkdtemp(join(tmpdir(), 'verity-static-preview-'));
     await mkdir(join(workspace, 'dist'));
-    await writeFile(join(workspace, 'dist', 'index.html'), '<h1>preview</h1>');
-    await expect(startStaticPreviewServer(workspace, 'dist/index.html')).rejects.toThrow(
+    await writeFile(join(workspace, 'dist', 'notes.txt'), 'notes');
+    await expect(startStaticPreviewServer(workspace, 'dist/notes.txt')).rejects.toThrow(
       'static preview root is not a directory',
     );
   });
@@ -207,6 +207,38 @@ describe('static preview server', () => {
       await expect(startStaticPreviewServer(workspace, selected)).rejects.toThrow(
         'static preview requires an explicit non-hidden publish directory',
       );
+    },
+  );
+});
+
+describe('a single page', () => {
+  const page = async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'verity-page-preview-'));
+    await mkdir(join(workspace, 'public'));
+    await writeFile(join(workspace, 'public', 'report.html'), '<h1>report</h1>');
+    await writeFile(join(workspace, 'public', 'index.html'), 'neighbour');
+    await writeFile(join(workspace, 'public', 'notes.txt'), 'neighbour');
+    const server = await startStaticPreviewServer(workspace, 'public/report.html');
+    cleanups.push(() => server.close());
+    return server.origin;
+  };
+
+  it('serves the page at the root and under its name, cut off from the network', async () => {
+    const origin = await page();
+    for (const path of ['/', '/report.html']) {
+      const response = await rawRequest(origin, path);
+      expect(response).toMatchObject({ status: 200, body: '<h1>report</h1>' });
+      expect(response.headers['content-security-policy']).toContain("connect-src 'none'");
+      expect(response.headers['content-security-policy']).toContain('sandbox allow-scripts');
+    }
+  });
+
+  it.each(['/index.html', '/notes.txt', '/REPORT.html', '/./notes.txt', '/%2e/index.html'])(
+    'answers %s beside it as missing',
+    async (path) => {
+      const response = await rawRequest(await page(), path);
+      expect(response.status).toBe(404);
+      expect(response.body).not.toContain('neighbour');
     },
   );
 });

@@ -139,12 +139,12 @@ describe('selective Docker build contexts', () => {
   );
 
   it('ships preview branding beside the compiled module in the server runtime', () => {
-    const module = readFileSync('packages/preview-tunnel/src/static-server.ts', 'utf8');
+    const module = readFileSync('packages/preview-tunnel/src/preview-page.ts', 'utf8');
     const assetPath = module.match(/new URL\('([^']+)', import\.meta\.url\)/u)?.[1];
     expect(assetPath).toBeDefined();
     const asset = new URL(
       assetPath!,
-      new URL('../packages/preview-tunnel/dist/static-server.js', import.meta.url),
+      new URL('../packages/preview-tunnel/dist/preview-page.js', import.meta.url),
     );
     const relativeAsset = asset.pathname.slice(new URL('../', import.meta.url).pathname.length);
     const runtime = readFileSync('deploy/Dockerfile', 'utf8').split(' AS runtime\n')[1]!;

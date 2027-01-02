@@ -18,7 +18,12 @@ import {
   priorManagedSandbox,
   managedRunProviderCurrent,
 } from './managed-dev-server-secrets.js';
-import type { ManagedDevServerManagerOptions } from './managed-dev-server-options.js';
+import {
+  PAUSED_DETAIL,
+  type ManagedDevServerManagerOptions,
+  type ManagedSessionCleanupSnapshot,
+  type ManagedSessionContext as SessionContext,
+} from './managed-dev-server-options.js';
 export type {
   ManagedDevServerManagerOptions,
   ManagedDevServerRuntime,
@@ -75,19 +80,6 @@ const WAKING_DETAIL = 'Waking sandbox…';
 /** A running server off its port this long, with its processes alive, is crashed. */
 export const MANAGED_SILENT_LIMIT_MS = 30_000;
 const MANAGED_SHARE_TTL_SECONDS = 30 * 86_400;
-
-/** IDs needed to stop processes after the session's FK cascade removed their rows. */
-export interface ManagedSessionCleanupSnapshot {
-  sessionId: string;
-  projectId: string | null;
-  instanceIds: string[];
-}
-
-interface SessionContext {
-  project: ProjectRecord;
-  sessionId: string;
-  worktree: string;
-}
 
 /**
  * Runs dev servers the agent set up (concept 2.6): starts them in a session's
@@ -163,17 +155,16 @@ export class ManagedDevServerManager {
     );
   }
 
-  /**
-   * Stop every server a person last ran in a project, when their access ends
-   * (ADR 0023 §6). Each is marked stopped, so supervision never restarts it in
-   * their sandbox; a later start by someone else runs it as that person.
-   */
+  /** Stop every server a person last ran in a project, when their access ends (ADR 0023 §6).
+   * Neither supervision nor a visit restarts it; a later start runs it as whoever asks. */
   async stopForPerson(projectId: string, userId: string): Promise<void> {
     const project = await this.options.store.getProject(projectId);
     if (!project) return;
     await this.locked(projectId, async () => {
-      for (const instance of await this.servers.listInstances({ projectId, desired: 'running' })) {
-        if (instance.lastRunUserId === userId) await this.stopInstance(project, instance, null);
+      for (const instance of await this.servers.listInstances({ projectId })) {
+        if (instance.lastRunUserId !== userId) continue;
+        if (instance.desired === 'running') await this.stopInstance(project, instance, null);
+        else await this.servers.updateInstance(instance.id, { state: 'stopped', detail: null });
       }
     });
     await this.refreshReserved();
@@ -769,6 +760,18 @@ export class ManagedDevServerManager {
       if (instance) await this.stopInstance(project, instance, null);
     });
     return this.viewOf(sessionId, entry.id);
+  }
+
+  /** Stops an unused server; its next visit starts it again. False when it is in use. */
+  async pause(seen: ManagedDevServerInstanceRecord): Promise<boolean> {
+    const project = await this.options.store.getProject(seen.projectId);
+    if (!project) return false;
+    return this.locked(project.id, async () => {
+      const current = await this.servers.getInstance(seen.id);
+      if (current?.desired !== 'running' || (await this.hasLivePublicLink(current))) return false;
+      await this.stopInstance(project, current, PAUSED_DETAIL, true);
+      return true;
+    });
   }
 
   async stopElsewhere(sessionId: string, instanceId: string): Promise<ManagedServerView[]> {

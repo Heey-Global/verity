@@ -121,3 +121,27 @@ export interface ManagedDevServerManagerOptions {
   now?: () => number;
   log?: (message: string, detail?: Record<string, unknown>) => void;
 }
+
+/** IDs needed to stop processes after the session's FK cascade removed their rows. */
+export interface ManagedSessionCleanupSnapshot {
+  sessionId: string;
+  projectId: string | null;
+  instanceIds: string[];
+}
+
+export interface ManagedSessionContext {
+  project: ProjectRecord;
+  sessionId: string;
+  worktree: string;
+}
+
+/**
+ * Marks a server Verity stopped because nobody used it. Only this stop may be undone by
+ * the next visit (preview-lifecycle.ts); stopping it on request clears the mark.
+ */
+export const PAUSED_DETAIL = 'Paused while nobody uses it';
+
+/** Stopped by Verity, not on request: a visit starts it again on the same sandbox port. */
+export const isPausedServer = (
+  instance: Pick<ManagedDevServerInstanceRecord, 'state' | 'detail'>,
+): boolean => instance.state === 'stopped' && instance.detail === PAUSED_DETAIL;

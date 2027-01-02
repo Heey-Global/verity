@@ -13,6 +13,7 @@ import {
   type ManagedServerView,
 } from './managed-dev-server-manager.js';
 import { MANAGED_PLAINTEXT_AUTHORITY_PREFIX } from './managed-dev-server-secrets.js';
+import type { PreviewLifecycle } from './preview-lifecycle.js';
 import { signedForOnce } from './managed-dev-server-approval-scope.js';
 
 const sessionParams = z.object({ sessionId: z.string().min(1) });
@@ -34,11 +35,17 @@ async function respond<T>(reply: FastifyReply, operation: () => Promise<T>): Pro
 /** Each server tells the app it may answer Allow once or Allow for this session. */
 const answers = <T extends object>(server: T) => ({ ...server, allowOnce: true as const });
 
-/** The Preview sheet's view of the agent-configured servers (concept 2.6). */
+/** The app's view of the agent-configured servers (concept 2.6). */
 export function registerManagedDevServerRoutes(
   app: FastifyInstance,
-  deps: { manager?: ManagedDevServerManager | undefined },
+  deps: {
+    manager?: ManagedDevServerManager | undefined;
+    /** Brings back what was paused beside the server being started. */
+    startGroup?: PreviewLifecycle['startGroup'] | undefined;
+  },
 ): void {
+  const startGroup: PreviewLifecycle['startGroup'] =
+    deps.startGroup ?? ((_sessionId, _serverId, start) => start());
   const manager = (reply: FastifyReply) => {
     if (!deps.manager) {
       void reply.code(503).send({ error: 'managed dev servers are unavailable' });
@@ -53,6 +60,17 @@ export function registerManagedDevServerRoutes(
       servers: (await m.view(sessionParams.parse(request.params).sessionId)).map(answers),
     }));
   });
+  const startWith = (
+    m: ManagedDevServerManager,
+    sessionId: string,
+    serverId: string,
+    request: FastifyRequest,
+  ) => {
+    const { local } = startBody.parse(request.body ?? {});
+    return startGroup(sessionId, serverId, () =>
+      m.start(sessionId, serverId, 'operator', { local, person: viewerId(request) }),
+    );
+  };
   const lifecycle =
     (action: 'start' | 'stop' | 'restart') =>
     async (request: FastifyRequest, reply: FastifyReply) => {
@@ -72,10 +90,7 @@ export function registerManagedDevServerRoutes(
               )
             : action === 'restart'
               ? await m.restart(sessionId, serverId, 'operator', viewerId(request))
-              : await m.start(sessionId, serverId, 'operator', {
-                  local: startBody.parse(request.body ?? {}).local,
-                  person: viewerId(request),
-                });
+              : await startWith(m, sessionId, serverId, request);
         return { server: answers(server) };
       });
     };
@@ -222,11 +237,11 @@ export function describeForAgent(server: ManagedServerView): string {
     // host, the agent names the port on the Verity server instead.
     const url = new URL(instance.url);
     if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
-      return `${server.name}: running on port ${url.port} of your Verity server. Open it from the Preview button.`;
+      return `${server.name}: running on port ${url.port} of the Verity server. Show it to the user as a preview.`;
     return `${server.name}: running at ${url.origin}`;
   }
   if (instance.awaitingApproval)
-    return `${server.name}: running, not shared yet: tap Open on network in the Preview list`;
+    return `${server.name}: running. The user approves its command when they open its preview`;
   return `${server.name}: running${instance.detail ? `. ${instance.detail}` : ''}`;
 }
 
@@ -240,12 +255,23 @@ export function registerManagedDevServerAgentRoute(
   app: FastifyInstance,
   deps: {
     manager?: ManagedDevServerManager | undefined;
+    /** Brings back what was paused beside the server being started. */
+    startGroup?: PreviewLifecycle['startGroup'] | undefined;
     capabilities?: GhTokenCapabilityRegistry | undefined;
     eventStore: EventStore;
   },
 ): void {
   if (deps.capabilities === undefined) return;
   const capabilities = deps.capabilities;
+  const withGroup = async <T>(
+    m: ManagedDevServerManager,
+    sessionId: string,
+    name: string,
+    start: () => Promise<T>,
+  ): Promise<T> =>
+    deps.startGroup
+      ? deps.startGroup(sessionId, (await m.status(sessionId, name)).id, start)
+      : start();
   app.post('/internal/dev-servers', async (request, reply) => {
     const presented = bearerToken(request.headers.authorization) ?? '';
     const binding = presented === '' ? undefined : await capabilities.resolve(presented);
@@ -307,7 +333,7 @@ export function registerManagedDevServerAgentRoute(
             binding.userId,
           );
           return {
-            message: `Added ${created.name}.${created.secretBindings?.length ? ' Review and approve its command, directory and secret mappings in Preview first.' : ''} Start it with: verity-dev-server start "${created.name}"`,
+            message: `Added ${created.name}.${created.secretBindings?.length ? ' The user approves its command, directory and secret mappings when they open its preview; show it first.' : ''} Start it with: verity-dev-server start "${created.name}"`,
           };
         }
         case 'update': {
@@ -323,7 +349,7 @@ export function registerManagedDevServerAgentRoute(
             binding.userId,
           );
           return {
-            message: `Updated ${updated.name}. A running instance keeps its old configuration until restarted. Review and approve changes to the command, directory or secret mappings in Preview.`,
+            message: `Updated ${updated.name}. A running instance keeps its old configuration until restarted. The user approves changes to the command, directory or secret mappings when they next open its preview.`,
           };
         }
         case 'remove':
@@ -332,13 +358,17 @@ export function registerManagedDevServerAgentRoute(
         case 'start':
           return {
             server: describeForAgent(
-              await m.start(body.sessionId, name, 'agent', { person: binding.userId }),
+              await withGroup(m, body.sessionId, name, () =>
+                m.start(body.sessionId, name, 'agent', { person: binding.userId }),
+              ),
             ),
           };
         case 'restart':
           return {
             server: describeForAgent(
-              await m.restart(body.sessionId, name, 'agent', binding.userId),
+              await withGroup(m, body.sessionId, name, () =>
+                m.restart(body.sessionId, name, 'agent', binding.userId),
+              ),
             ),
           };
         case 'stop':

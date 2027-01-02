@@ -226,6 +226,7 @@ export function createMcpGatewayToolExecutor(options: {
       toolName === 'verity_end_planning' ||
       toolName === 'verity_present_mockups' ||
       toolName === 'verity_complete_mockups' ||
+      toolName === 'verity_show_preview' ||
       toolName === 'verity_repairs' ||
       toolName === 'verity_assistant' ||
       toolName === 'verity_qa_analysis' ||

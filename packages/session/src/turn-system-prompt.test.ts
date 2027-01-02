@@ -68,7 +68,7 @@ describe('development server instructions', () => {
       expect(prompt).toContain('do not start a replacement directly');
       expect(prompt).toContain('must never substitute for add/start');
       expect(prompt).toContain('an existing direct process is not permission to bypass the tool');
-      expect(prompt).toContain('enable Local or Shared online');
+      expect(prompt).toContain('show it to the user with `verity_show_preview`');
     },
   );
 });

@@ -50,7 +50,10 @@ it('invalidates the project share list the app watches', async () => {
   const invalidate = vi.fn();
   const app = Fastify();
   installPreviews(app, {
-    deps: { eventStore: {}, previewShareManager: { changes } },
+    deps: {
+      eventStore: { sessionPreviews: { onChange: () => () => true } },
+      previewShareManager: { changes },
+    },
     resources: { invalidate },
   } as unknown as ServerContext);
   await app.ready();

@@ -14,6 +14,8 @@ export function liveResourceInterval(path: string): number | undefined {
   // The share manager announces every change to a project's public shares, so
   // re-reading them is only a fallback for an announcement that was missed.
   if (/^\/projects\/[^/]+\/public-shares$/u.test(p)) return 120_000;
+  // Announced whenever an agent shows a preview; reading is the fallback.
+  if (/^\/sessions\/[^/]+\/previews$/u.test(p)) return 30_000;
   if (/^\/projects(?:\/[^/]+(?:\/local-shares)?)?$/u.test(p)) return 15_000;
   if (
     /^\/sessions\/[^/]+\/(?:google-status|branches|code-review|links|collaboration|linked-message-approvals|dev-servers|managed-dev-servers(?:\/[^/]+\/logs)?|local-shares|public-static-entries|public-static-directories)$/u.test(

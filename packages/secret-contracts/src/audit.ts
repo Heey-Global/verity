@@ -123,6 +123,7 @@ export const gatewayToolNameSchema = z.enum([
   'verity_end_planning',
   'verity_present_mockups',
   'verity_complete_mockups',
+  'verity_show_preview',
   'verity_tasks',
   'verity_repairs',
   'verity_assistant',

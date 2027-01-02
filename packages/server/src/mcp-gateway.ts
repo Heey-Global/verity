@@ -17,6 +17,7 @@ import { anyAbortSignal, withProjectTransportAuthority } from './project-transpo
 import type { InternalConnectionIdentity } from './internal-listener.js';
 import { capabilityVariants, capabilityArguments } from './agent-capabilities.js';
 import { presentMockupsRequestSchema } from './mockups.js';
+import { SHOW_PREVIEW_DESCRIPTION, showPreviewRequestSchema } from './preview-tool.js';
 import { actionTitle, qaAnalysisRequestSchema, QA_ANALYSIS_DESCRIPTION } from '@verity/events';
 import {
   vulnerabilityRequestSchema,
@@ -396,6 +397,7 @@ const TOOL_SCHEMAS = {
   verity_end_planning: z.object({ action: z.enum(['implement', 'discard']).optional() }).strict(),
   verity_present_mockups: presentMockupsRequestSchema,
   verity_complete_mockups: z.object({}).strict(),
+  verity_show_preview: showPreviewRequestSchema,
   verity_repairs: z.object({ action: z.literal('status') }).strict(),
   verity_assistant: assistantRequestSchema,
   verity_qa_analysis: qaAnalysisRequestSchema,
@@ -573,6 +575,7 @@ const TOOL_DESCRIPTIONS: Record<GatewayToolName, string> = {
     'Present mockups for review outside planning mode. Use this when the user asks for mockups, when an accepted plan lists them, and for every revision. Submit up to 12 uniquely named screens. For web UI drafts, use htmlPath with one self-contained UTF-8 HTML file per screen (up to 2 MiB) beginning with <!doctype html>, laid out to fit one screen of its viewport; set the viewport field of a screen to "phone" (393×852, the default) or "desktop" (1280×800). The app shows it scaled like a picture and lets the user open it interactively. Use inline CSS, native HTML controls for interactions, and embed every image, icon and font as a data: URL (an SVG as an <img> data URL); a file with inline <svg>, external resources or other content the preview removes is refused. The preview does not run JavaScript. For native screenshots, image drafts, or when the user requests an image file, use path with a PNG or JPEG. Supply exactly one of htmlPath and path per screen, relative to the session worktree. Each call replaces the round under review, so include every screen of the revised set. The user marks each screen approved or discarded and explains in the chat; marks never start work. End your turn right after this call. A screen presented unchanged keeps its mark.',
   verity_complete_mockups:
     'End the mockup review once the user tells you in the chat to implement, or to skip a plan\'s mockups (then it ends their part of the plan even before any were presented). Call it before continuing with the implementation; not needed after the review\'s "Implement plan", which ends the review itself; it removes the review from the session and Home and keeps the presented rounds in the chat. Do not call it on your own judgment or because every screen is marked approved.',
+  verity_show_preview: SHOW_PREVIEW_DESCRIPTION,
   verity_repairs:
     'Read the current project repair mandate and incidents, including assigned sessions and verification state. This tool grants no execution rights and cannot mark a repair successful.',
   verity_assistant: ASSISTANT_TOOL_DESCRIPTION,

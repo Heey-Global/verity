@@ -5,7 +5,8 @@ import type { LocalPreviewManager } from './local-preview-manager.js';
 import type { ManagedDevServerManager } from './managed-dev-server-manager.js';
 import type { UplinkControlClient } from './uplink-control-client.js';
 import { sweepOrphanedLocalPreviews } from './local-preview-orphans.js';
-import { sweepOrphanedPreviewShares, type PreviewShareManager } from './preview-share-manager.js';
+import type { PreviewShareManager } from './preview-share-manager.js';
+import { sweepOrphanedPreviewShares } from './preview-share-orphan-sweep.js';
 import { startRunnerSupervisorReconciler } from './embedded-support.js';
 
 type PreviewRecoveryContext = {

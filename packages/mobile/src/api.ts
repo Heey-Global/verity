@@ -30,6 +30,7 @@ import { changeSubmissionsClient, sessionChangeSubmissionSchema } from './change
 import { sessionFavoriteClient } from './sessionFavorite.js';
 import { repositorySourcesClient } from './repositorySources.js';
 import { mcpAppsClient } from './mcp-apps-client.js';
+import { previewsClient } from './previews-api.js';
 import { replacedRepositoryClient } from './replaced-repository-client.js';
 import { attachmentsClient } from './attachments-client.js';
 import { SERVER_MAINTENANCE_MESSAGE, isAbortError, type ConnectionReporter } from './connection.js';
@@ -2494,6 +2495,10 @@ export class VerityClient {
   readonly getMcpAppDocument = this.mcpApps.getMcpAppDocument;
   readonly createMcpAppDocumentUrl = this.mcpApps.createMcpAppDocumentUrl;
   readonly callMcpAppTool = this.mcpApps.callMcpAppTool;
+  private readonly previews = previewsClient(this.request.bind(this), () => this.baseUrl);
+  readonly listSessionPreviews = this.previews.listSessionPreviews;
+  readonly getPreviewPage = this.previews.getPreviewPage;
+  readonly createPreviewPageUrl = this.previews.createPreviewPageUrl;
   readonly replacedRepository = replacedRepositoryClient(this.request.bind(this));
   private readonly attachments = attachmentsClient(this.request.bind(this));
   readonly getMockupPreviewDocument = this.attachments.getMockupPreviewDocument;
@@ -5042,35 +5047,6 @@ export class VerityClient {
       .servers.map((server) => this.resolveManaged(server));
   }
 
-  async managedDevServerLogs(sessionId: string, serverId: string): Promise<string> {
-    const res = await this.request(
-      `/sessions/${encodeURIComponent(sessionId)}/managed-dev-servers/${encodeURIComponent(serverId)}/logs`,
-      { method: 'GET' },
-    );
-    return z.object({ logs: z.string() }).parse(await res.json()).logs;
-  }
-
-  async deleteManagedDevServer(sessionId: string, serverId: string): Promise<void> {
-    await this.request(
-      `/sessions/${encodeURIComponent(sessionId)}/managed-dev-servers/${encodeURIComponent(serverId)}`,
-      { method: 'DELETE' },
-    );
-  }
-
-  async stopManagedDevServerInstance(
-    sessionId: string,
-    instanceId: string,
-  ): Promise<ManagedDevServer[]> {
-    const res = await this.request(
-      `/sessions/${encodeURIComponent(sessionId)}/managed-dev-server-instances/${encodeURIComponent(instanceId)}/stop`,
-      { method: 'POST' },
-    );
-    return z
-      .object({ servers: z.array(managedDevServerSchema) })
-      .parse(await res.json())
-      .servers.map((server) => this.resolveManaged(server));
-  }
-
   async stopLocalPreviewShare(shareId: string): Promise<void> {
     await this.request(`/local-shares/${encodeURIComponent(shareId)}`, { method: 'DELETE' });
   }
@@ -5088,39 +5064,6 @@ export class VerityClient {
 
   async stopPublicPreviewShare(shareId: string): Promise<void> {
     await this.request(`/public-shares/${encodeURIComponent(shareId)}`, { method: 'DELETE' });
-  }
-
-  async createStaticPublicPreviewShare(
-    projectId: string,
-    body: PublicPreviewShareCreateRequest & { staticPath: string },
-  ): Promise<PublicPreviewShare> {
-    const res = await this.request(
-      `/projects/${encodeURIComponent(projectId)}/public-static-shares`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      },
-    );
-    return publicPreviewShareResponseSchema.parse(await res.json()).share;
-  }
-
-  async listSessionStaticPreviewDirectories(sessionId: string, path = ''): Promise<string[]> {
-    return (await this.listSessionStaticPreviewEntries(sessionId, path)).directories;
-  }
-
-  async listSessionStaticPreviewEntries(
-    sessionId: string,
-    path = '',
-  ): Promise<{ directories: string[]; files: string[] }> {
-    const query = path ? `?path=${encodeURIComponent(path)}` : '';
-    const res = await this.request(
-      `/sessions/${encodeURIComponent(sessionId)}/public-static-directories${query}`,
-      { method: 'GET' },
-    );
-    return z
-      .object({ directories: z.array(z.string()), files: z.array(z.string()).default([]) })
-      .parse(await res.json());
   }
 
   async createSessionStaticPreviewShare(

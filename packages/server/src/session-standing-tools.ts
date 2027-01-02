@@ -12,5 +12,6 @@ export const PROJECT_SESSION_STANDING_TOOLS: ReadonlySet<string> = new Set([
   'verity_project_inquiry',
   'verity_tasks',
   'verity_app_help',
+  'verity_show_preview',
   'verity_network',
 ]);

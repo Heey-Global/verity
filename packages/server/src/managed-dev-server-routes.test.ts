@@ -16,6 +16,7 @@ import {
   registerManagedDevServerAgentRoute,
   registerManagedDevServerRoutes,
 } from './managed-dev-server-routes.js';
+import type { PreviewLifecycle } from './preview-lifecycle.js';
 import { MANAGED_PLAINTEXT_AUTHORITY_PREFIX } from './managed-dev-server-secrets.js';
 
 const SANDBOX_USER = '00000000-0000-4000-8000-000000000001';
@@ -72,6 +73,7 @@ function agentApp(
   hiddenAliases: string[] = [],
   owner = 'other',
   retired: string[] = [],
+  startGroup?: PreviewLifecycle['startGroup'],
 ) {
   const app = Fastify();
   apps.push(app);
@@ -84,6 +86,7 @@ function agentApp(
   }
   registerManagedDevServerAgentRoute(app, {
     manager: manager as ManagedDevServerManager,
+    startGroup,
     capabilities: {
       resolve: async (token: string) => (token === 'good' ? binding : undefined),
     } as unknown as GhTokenCapabilityRegistry,
@@ -125,6 +128,32 @@ describe('verity-dev-server broker route', () => {
     ).toBe(401);
     expect(start).not.toHaveBeenCalled();
   });
+
+  // The website gets the address of its paused API; started alone it would call a dead port.
+  it.each(['start', 'restart'] as const)(
+    'brings back what was paused beside a server on %s',
+    async (action) => {
+      const group = vi.fn();
+      const act = vi.fn(async () => view({ state: 'starting' }));
+      const app = agentApp(
+        { status: async () => view(null), [action]: act },
+        true,
+        [],
+        'other',
+        [],
+        async (sessionId, serverId, start) => {
+          expect(act).not.toHaveBeenCalled();
+          group(sessionId, serverId);
+          return start();
+        },
+      );
+      const response = await post(app, { action, sessionId: 's1', name: 'Demo' });
+      expect(response.statusCode).toBe(200);
+      // By id: the name would make the server count as its own neighbour.
+      expect(group).toHaveBeenCalledWith('s1', view(null).id);
+      expect(act).toHaveBeenCalledOnce();
+    },
+  );
 
   // The session id is attribution only. One project's sandbox must not drive
   // servers of another project's session.
@@ -224,10 +253,10 @@ describe('agent status line', () => {
       'Curtis Demo: running at http://verity.local:8104',
     );
     expect(describeForAgent(view({ url: 'http://localhost:8104' }))).toBe(
-      'Curtis Demo: running on port 8104 of your Verity server. Open it from the Preview button.',
+      'Curtis Demo: running on port 8104 of the Verity server. Show it to the user as a preview.',
     );
     expect(describeForAgent(view({ awaitingApproval: true }))).toBe(
-      'Curtis Demo: running, not shared yet: tap Open on network in the Preview list',
+      'Curtis Demo: running. The user approves its command when they open its preview',
     );
     expect(
       describeForAgent(view({ state: 'crashed', detail: 'The server exited with code 1' })),
@@ -257,6 +286,31 @@ describe('Preview sheet routes', () => {
       local: undefined,
       person: legacyAdministratorId,
     });
+  });
+
+  // Opening a website from the card must bring back its paused API too, not only a visit.
+  it('starts through the group of the session', async () => {
+    const app = Fastify();
+    apps.push(app);
+    const order: string[] = [];
+    registerManagedDevServerRoutes(app, {
+      manager: {
+        start: async () => {
+          order.push('server');
+          return {};
+        },
+      } as unknown as ManagedDevServerManager,
+      startGroup: async (sessionId, serverId, start) => {
+        order.push(`${sessionId}/${serverId}`);
+        return start();
+      },
+    });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/sessions/s1/managed-dev-servers/srv/start',
+    });
+    expect(response.statusCode).toBe(200);
+    expect(order).toEqual(['s1/srv', 'server']);
   });
 
   // Shared online alone starts the server without a network address; the route
@@ -382,7 +436,7 @@ it('forwards alias-only registration metadata and rejects accidental value field
     },
     binding.userId,
   );
-  expect(response.json<{ message: string }>().message).toContain('Preview first');
+  expect(response.json<{ message: string }>().message).toContain('when they open its preview');
   expect(
     (
       await post(app, {

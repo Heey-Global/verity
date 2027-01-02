@@ -127,6 +127,7 @@ import { executeTasksTool } from './tasks-routes.js';
 import { createVulnerabilityScanService } from './vulnerability-scan.js';
 import { createVulnerabilityTool } from './vulnerability-tool.js';
 import { createNetworkStatusTool } from './network-status-tool.js';
+import { SHOW_PREVIEW_TOOL, showSessionPreview } from './preview-tool.js';
 import { PROJECT_SESSION_STANDING_TOOLS } from './session-standing-tools.js';
 import { wikiProposalToolResult, type WikiProposals } from './wiki-proposals.js';
 export interface ServerMcpRouteDeps {
@@ -1461,14 +1462,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
             input.sessionId,
             presentMockupsRequestSchema.parse(input.request),
           );
-          return {
-            presented: true,
-            mockupRevision: review.revision,
-            // The chat renders this round from the result, so it keeps showing what
-            // was presented after later rounds replace the session's review.
-            screens: review.screens,
-            note: 'Verity shows the mockups in the chat; the user marks each screen and explains in the chat. End your turn now and do not implement the rest of the plan until the user starts it with "Implement plan" in the review or tells you in the chat to implement.',
-          };
+          return sessionMockups.presentedNote(review);
         }
         if (input.toolName === COMPLETE_MOCKUPS_TOOL) {
           const result = await sessionMockups.complete(input.sessionId);
@@ -1540,6 +1534,8 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
             note: 'The user approved. End your turn now; Verity starts the implementation as a new turn.',
           };
         }
+        if (input.toolName === SHOW_PREVIEW_TOOL)
+          return showSessionPreview(deps, input.sessionId, input.request);
         if (input.toolName === 'verity_app_help') {
           return answerAppHelp(appHelpRequestSchema.parse(input.request));
         }

@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import WebSocket, { WebSocketServer } from 'ws';
@@ -239,5 +239,38 @@ it('skips an oversized local cookie without failing the response', async () => {
     await new Promise<void>((resolve, reject) =>
       target.close((error) => (error ? reject(error) : resolve())),
     );
+  }
+});
+
+// A dashboard fed by server-sent events finishes no request for hours; counted by finished
+// requests alone it looks unused and is stopped while someone watches it.
+it('counts a streaming response as open until the browser leaves', async () => {
+  const target = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write('data: 1\n\n');
+  });
+  await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve));
+  const edge = localEdge();
+  const port = await edge.listen(0, '127.0.0.1');
+  const connector = new PreviewConnector({
+    accessMode: 'local-open',
+    edgeUrl: `ws://127.0.0.1:${port}/__verity/connector`,
+    connectorToken: 'connector',
+    targetOrigin: `http://127.0.0.1:${(target.address() as { port: number }).port}`,
+  });
+  const reader = new AbortController();
+  try {
+    await connector.connect();
+    expect(edge.openConnections()).toBe(0);
+    const response = await fetch(`http://127.0.0.1:${port}/events`, { signal: reader.signal });
+    await response.body!.getReader().read();
+    expect(edge.openConnections()).toBe(1);
+    reader.abort();
+    await vi.waitFor(() => expect(edge.openConnections()).toBe(0));
+  } finally {
+    reader.abort();
+    connector.close();
+    target.closeAllConnections();
+    await new Promise((resolve) => target.close(resolve));
   }
 });

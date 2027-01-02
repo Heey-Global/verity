@@ -109,6 +109,12 @@ export const NON_OPERATOR_ROUTES: ReadonlyMap<string, RouteScopeDeclaration> = n
     'device-pairing',
     'short-lived single-use MCP app document ticket with requester access revalidation',
   ),
+  declare(
+    'GET',
+    '/preview-document',
+    'device-pairing',
+    'short-lived single-use page ticket with requester access revalidation',
+  ),
   declare('GET', '/healthz', 'public', 'none — liveness probe, no operator data in the response'),
   declare(
     'GET',

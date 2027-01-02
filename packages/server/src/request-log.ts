@@ -9,7 +9,7 @@ export function serializeServerRequest(request: {
   const pathname = request.url.split('?', 1)[0] ?? '';
   return {
     method: request.method,
-    url: ['/app/mcp/oauth/callback', '/mcp-app-document'].includes(pathname)
+    url: ['/app/mcp/oauth/callback', '/mcp-app-document', '/preview-document'].includes(pathname)
       ? pathname
       : request.url,
     hostname: request.hostname ?? '',

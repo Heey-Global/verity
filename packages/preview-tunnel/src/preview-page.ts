@@ -1,3 +1,6 @@
+/** Served at `/__verity/logo.png`, which every page here shows. */
+export const PREVIEW_LOGO_FILE = new URL('../assets/verity-mark.png', import.meta.url);
+
 const STYLES = `
 :root{color-scheme:dark;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#050611;color:#eef0ff}
 *{box-sizing:border-box}
@@ -22,8 +25,9 @@ button:focus-visible{outline:3px solid #ff35da;outline-offset:3px}
 .error{margin:0 0 18px;padding:12px 14px;border:1px solid #a84471;border-radius:9px;background:#371a34;color:#ffd8e9;font-size:14px;line-height:1.4}
 .foot{margin:20px 0 0;color:#8589af;font-size:12px;line-height:1.5}
 .foot a{color:#9bdfff;text-decoration:underline;text-underline-offset:3px}
+.progress{height:3px;margin-top:32px;overflow:hidden;border-radius:3px;background:#2a2552}.progress span{display:block;width:35%;height:100%;border-radius:3px;background:#2ab0ff}
 @media(max-width:480px){body{display:block;padding:24px 16px}.brand{margin:12px 4px 24px}.card{border-radius:16px}.foot{padding:0 4px}}
-@media(prefers-reduced-motion:no-preference){button{transition:background .15s ease}}
+@media(prefers-reduced-motion:no-preference){button{transition:background .15s ease}.progress span{animation:slide 1.6s ease-in-out infinite alternate}@keyframes slide{to{transform:translateX(186%)}}}
 `;
 
 function escapeHtml(value: string): string {
@@ -89,4 +93,23 @@ export function reconnectingPage(reload: boolean): string {
     '<h1 id="page-title">Reconnecting…</h1><p class="copy">The preview is reconnecting. Try again shortly.</p>',
   );
   return reload ? page.replace('</head>', '<meta http-equiv="refresh" content="2"></head>') : page;
+}
+
+/** A visit that started the app; the page opens by itself once it answers. */
+export function startingPage(reload: boolean): string {
+  const page = shell(
+    'Starting',
+    'Preview',
+    '<h1 id="page-title">Starting…</h1><p class="copy">This usually takes a few seconds. The page opens by itself when it is ready.</p><div class="progress" role="progressbar" aria-label="Starting the preview"><span></span></div>',
+  );
+  return reload ? page.replace('</head>', '<meta http-equiv="refresh" content="2"></head>') : page;
+}
+
+/** The app is off and a visit may not start it. */
+export function offlinePage(): string {
+  return shell(
+    'Currently offline',
+    'Preview',
+    '<h1 id="page-title">Currently offline</h1><p class="copy">This preview is not running right now. Try again later or ask the person who shared it.</p>',
+  );
 }

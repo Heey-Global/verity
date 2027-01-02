@@ -1,5 +1,6 @@
 import type { CreatePreviewShareInput, PublicPreviewShare } from './preview-share-types.js';
 export type { CreatePreviewShareInput, PublicPreviewShare } from './preview-share-types.js';
+import { isPagePath } from '@verity/preview-tunnel';
 import { createPreviewShareChanges } from './preview-share-changes.js';
 import { publicShare } from './preview-share-types.js';
 import { phaseTimer, type PhaseTimer } from './preview-share-diagnostics.js';
@@ -194,6 +195,9 @@ export class PreviewShareManager {
   private readonly creations = new Map<string, Promise<void>>();
   private readonly lifecycleTails = new Map<string, Promise<void>>();
   private readonly now: () => Date;
+
+  /** Where an offline link reports a visit (preview-lifecycle.ts). */
+  wakeUrl: string | undefined;
 
   /** Announces every write that can change a project's share list. */
   readonly changes: ReturnType<typeof createPreviewShareChanges>;
@@ -544,9 +548,8 @@ export class PreviewShareManager {
               ? share.managedInstanceId === managed.id
               : sessionPortShare(share, input.sessionId!, port)
             : share.staticPath !== null &&
-              (input.sessionId
-                ? share.sessionId === input.sessionId
-                : share.sessionId === null && share.staticPath === staticPath)),
+              share.staticPath === staticPath &&
+              share.sessionId === (input.sessionId ?? null)),
     );
     if (existing) throw new PreviewShareConflictError('target already has an active public share');
     const staticRoot = staticPath
@@ -1104,17 +1107,7 @@ export class PreviewShareManager {
           }
           continue;
         }
-        if (share.managedInstanceId) {
-          await this.withLifecycleLocks([`project:${share.projectId}`], async () => {
-            const current = await this.options.store.getPublicPreviewShare(share.id);
-            if (current?.state === 'active') await this.reconcileManaged(current);
-          });
-          continue;
-        }
-        await this.withLifecycleLocks([`project:${share.projectId}`], async () => {
-          const current = await this.options.store.getPublicPreviewShare(share.id);
-          if (current?.state === 'active') await this.reconcileTarget(current);
-        });
+        await this.reconcileActive(share);
       } catch (error) {
         failures.push(error);
       }
@@ -1123,6 +1116,23 @@ export class PreviewShareManager {
     if (failures.length > 0) {
       throw new AggregateError(failures, 'one or more public previews did not reconcile');
     }
+  }
+
+  private async reconcileActive(share: PublicPreviewShareRecord): Promise<void> {
+    await this.withLifecycleLocks([`project:${share.projectId}`], async () => {
+      const current = await this.options.store.getPublicPreviewShare(share.id);
+      if (current?.state !== 'active') return;
+      await (current.managedInstanceId
+        ? this.reconcileManaged(current)
+        : this.reconcileTarget(current));
+    });
+  }
+
+  /** Points a managed server's link at its current state now, not at the next pass. */
+  async followManaged(instanceId: string): Promise<void> {
+    for (const share of await this.options.store.listPublicPreviewShares())
+      if (share.managedInstanceId === instanceId && share.state === 'active')
+        await this.reconcileActive(share);
   }
 
   private async reconcileTarget(share: PublicPreviewShareRecord): Promise<void> {
@@ -1282,9 +1292,10 @@ export class PreviewShareManager {
     if (
       connector?.running &&
       wasOffline === offline &&
-      (offline ||
-        (share.containerGeneration === generation &&
-          origin === `http://${target.containerName}:${preparedPort}`))
+      (offline
+        ? wakeEnv(this.wakeUrl).every((value) => connector.env?.includes(value))
+        : share.containerGeneration === generation &&
+          origin === `http://${target.containerName}:${preparedPort}`)
     )
       return;
     await this.replaceConnector(
@@ -1366,11 +1377,16 @@ export class PreviewShareManager {
         `VERITY_PREVIEW_SHARE_ID=${share.id}`,
         `VERITY_PREVIEW_EDGE_URL=${share.edgeUrl}`,
         `VERITY_PREVIEW_CONNECTOR_TOKEN=${share.connectorToken}`,
-        ...(offline ? ['VERITY_PREVIEW_OFFLINE=1'] : []),
+        ...(offline
+          ? [
+              'VERITY_PREVIEW_OFFLINE=1',
+              ...wakeEnv(share.managedInstanceId ? this.wakeUrl : undefined),
+            ]
+          : []),
         ...(offline
           ? []
           : share.targetKind === 'static-folder'
-            ? ['VERITY_PREVIEW_STATIC_ROOT=/preview-workspace', 'VERITY_PREVIEW_STATIC_PATH=public']
+            ? staticConnectorEnv(share.staticPath)
             : [`VERITY_PREVIEW_TARGET_ORIGIN=http://${targetContainerName}:${targetPort}`]),
       ],
       ...(staticMount ? { volumeMounts: [staticMount] } : {}),
@@ -1504,7 +1520,7 @@ export class PreviewShareManager {
     return {
       volume: dataVolume,
       target: '/preview-workspace/public',
-      subpath: staticPath === '.' ? subpath : `${subpath}/${staticPath}`,
+      subpath: posix.join(subpath, isPagePath(staticPath) ? posix.dirname(staticPath) : staticPath),
       readOnly: true,
     } as const;
   }
@@ -1527,7 +1543,7 @@ export class PreviewShareManager {
         within.startsWith('../') ||
         posix.isAbsolute(within) ||
         entry.isSymbolicLink() ||
-        !entry.isDirectory()
+        !(isPagePath(staticPath) ? entry.isFile() : entry.isDirectory())
       ) {
         throw new Error('unsafe static directory');
       }
@@ -1538,6 +1554,18 @@ export class PreviewShareManager {
       );
     }
   }
+}
+
+const wakeEnv = (url: string | undefined) => (url ? [`VERITY_PREVIEW_WAKE_URL=${url}`] : []);
+
+/** Names the one page to an up-to-date connector; an older one refuses a file and
+ *  fails the share instead of serving the folder around it. */
+export function staticConnectorEnv(staticPath: string | null | undefined): string[] {
+  const page = staticPath && isPagePath(staticPath) ? `/${posix.basename(staticPath)}` : '';
+  return [
+    'VERITY_PREVIEW_STATIC_ROOT=/preview-workspace',
+    `VERITY_PREVIEW_STATIC_PATH=public${page}`,
+  ];
 }
 
 function normalizedStaticPath(value: string): string {
@@ -1555,60 +1583,6 @@ function normalizedStaticPath(value: string): string {
     );
   }
   return normalized;
-}
-
-/** Upgrade path for an installation that shared previews through the direct
- * Kubernetes edge before it was removed (ADR 0012 D1). Without a configured
- * edge no `PreviewShareManager` exists, so nothing reconciles: connector
- * containers keep running against a sandbox forever and the share records stay
- * in a non-terminal state the API can no longer revoke. This sweep runs once at
- * startup in exactly that case and closes both out locally.
- *
- * It deliberately does not touch the edge. The installation no longer holds
- * cluster credentials, so it could not delete those objects even if they
- * existed; they carry `app.kubernetes.io/name=verity-preview-edge` and are
- * removed cluster-side (see `docs/handoffs/PUBLIC_PREVIEW_UPLINK_HANDOFF.md`).
- * Cutting the connector is what actually ends public access: the edge only
- * serves a share while the connector dials in. */
-export async function sweepOrphanedPreviewShares(options: {
-  store: EventStore;
-  docker: DockerClient;
-  now?: () => Date;
-  onShareEnded?: PreviewShareManagerOptions['onShareEnded'];
-}): Promise<number> {
-  const now = options.now ?? (() => new Date());
-  const shares = await options.store.listPublicPreviewShares();
-  const failures: unknown[] = [];
-  let swept = 0;
-  for (const share of shares) {
-    if (!ACTIVE_STATES.includes(share.state)) continue;
-    try {
-      await removeContainer(
-        options.docker,
-        share.connectorContainerId ?? share.connectorContainerName,
-      );
-      await options.store.transitionPublicPreviewShare(share.id, ACTIVE_STATES, 'revoked', {
-        connectorContainerId: null,
-        revokedAt: share.revokedAt ?? now(),
-      });
-      try {
-        options.onShareEnded?.({
-          id: share.id,
-          managedInstanceId: share.managedInstanceId ?? null,
-        });
-      } catch {
-        /* Cleanup remains complete if a listener fails. */
-      }
-      swept += 1;
-    } catch (error) {
-      // One unreachable container must not strand the remaining records.
-      failures.push(error);
-    }
-  }
-  if (failures.length > 0) {
-    throw new AggregateError(failures, 'one or more orphaned public previews did not close out');
-  }
-  return swept;
 }
 
 export class PreviewShareInputError extends Error {}

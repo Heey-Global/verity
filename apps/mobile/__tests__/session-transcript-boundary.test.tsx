@@ -108,5 +108,4 @@ it('keeps explicit model and automation access independent of deferred admission
   expect(source).toContain('useModels(client, enginePickerOpen, projectId)');
   expect(source).toMatch(/onEnginePress=\{\(\) => setEnginePickerOpen\(true\)\}/);
   expect(source).toMatch(/setAutomationSheetOpen\(true\);\s*void loadAutomation\(\)/);
-  expect(source).toContain('enabled: optionalWorkReady || staticPreviewOpen');
 });

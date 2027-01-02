@@ -6,12 +6,14 @@ import {
   installEmbeddedPublicPreviewRecovery,
 } from './embedded-preview-recovery.js';
 import { sweepOrphanedLocalPreviews } from './local-preview-orphans.js';
-import { sweepOrphanedPreviewShares } from './preview-share-manager.js';
+import { sweepOrphanedPreviewShares } from './preview-share-orphan-sweep.js';
 
 vi.mock('./local-preview-orphans.js', () => ({
   sweepOrphanedLocalPreviews: vi.fn(async () => undefined),
 }));
-vi.mock('./preview-share-manager.js', () => ({ sweepOrphanedPreviewShares: vi.fn(async () => 0) }));
+vi.mock('./preview-share-orphan-sweep.js', () => ({
+  sweepOrphanedPreviewShares: vi.fn(async () => 0),
+}));
 type Local = Parameters<typeof installEmbeddedLocalPreviewRecovery>[1];
 type Public = Parameters<typeof installEmbeddedPublicPreviewRecovery>[1];
 const apps: FastifyInstance[] = [];

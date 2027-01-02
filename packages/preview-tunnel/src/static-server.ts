@@ -1,8 +1,9 @@
 import { constants } from 'node:fs';
 import { lstat, open, readFile, realpath, stat } from 'node:fs/promises';
 import { createServer, type Server, type ServerResponse } from 'node:http';
-import { extname, join, relative, resolve, sep } from 'node:path';
-import { PREVIEW_PAGE_CSP, previewErrorPage } from './preview-page.js';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { isPagePath, PAGE_RESPONSE_POLICY } from './page-policy.js';
+import { PREVIEW_LOGO_FILE, PREVIEW_PAGE_CSP, previewErrorPage } from './preview-page.js';
 
 const MIME: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
@@ -23,7 +24,9 @@ const MIME: Record<string, string> = {
 
 /** Read-only static server used only inside the hardened preview connector.
  * Every path is resolved beneath a canonical root and symlinks are rejected,
- * preventing a workspace symlink from exposing files outside the selected dir. */
+ * preventing a workspace symlink from exposing files outside the selected dir.
+ * A path that names one HTML page serves that page alone: every other file beside
+ * it answers as missing, and the page gets the policy it has inside Verity. */
 export async function startStaticPreviewServer(
   workspaceInput: string,
   selectedPath: string,
@@ -36,13 +39,15 @@ export async function startStaticPreviewServer(
   const selected = resolve(workspace, selectedPath);
   if (!inside(workspace, selected)) throw new Error('static preview path escapes workspace');
   await rejectSymlinks(workspace, selected);
-  const root = await realpath(selected);
+  const page = isPagePath(selectedPath) && (await stat(selected)).isFile();
+  const root = await realpath(page ? dirname(selected) : selected);
+  const onlyFile = page ? basename(selected) : undefined;
   // The selected directory may have been replaced after the component walk.
   // Canonicalize and re-check before retaining it as the server's trust root.
   if (!inside(workspace, root)) throw new Error('static preview root escaped workspace');
   if (!(await stat(root)).isDirectory()) throw new Error('static preview root is not a directory');
   const server = createServer((request, response) => {
-    void serve(root, request.method ?? 'GET', request.url ?? '/', response).catch(() => {
+    void serve(root, request.method ?? 'GET', request.url ?? '/', response, onlyFile).catch(() => {
       if (!response.headersSent) response.writeHead(500);
       response.end();
     });
@@ -65,6 +70,7 @@ async function serve(
   method: string,
   requestUrl: string,
   response: import('node:http').ServerResponse,
+  onlyFile: string | undefined,
 ): Promise<void> {
   if (method !== 'GET' && method !== 'HEAD') {
     response.writeHead(405, { Allow: 'GET, HEAD' }).end();
@@ -79,7 +85,7 @@ async function serve(
   }
   // Error-page branding must remain available when the published file is missing.
   if (pathname === '/__verity/logo.png') {
-    const logo = await readFile(new URL('../assets/verity-mark.png', import.meta.url));
+    const logo = await readFile(PREVIEW_LOGO_FILE);
     response.writeHead(200, {
       'Content-Type': 'image/png',
       'Content-Length': String(logo.length),
@@ -96,6 +102,10 @@ async function serve(
   if (pathname.split('/').some((part) => part.startsWith('.') && part.length > 1)) {
     sendNotFound(response, method);
     return;
+  }
+  if (onlyFile !== undefined) {
+    if (pathname !== '/' && pathname !== `/${onlyFile}`) return sendNotFound(response, method);
+    pathname = `/${onlyFile}`;
   }
   let candidate = resolve(root, `.${pathname}`);
   if (!inside(root, candidate)) {
@@ -120,6 +130,7 @@ async function serve(
       'Content-Length': String(opened.info.size),
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
+      ...(onlyFile === undefined ? {} : { 'Content-Security-Policy': PAGE_RESPONSE_POLICY }),
     });
     if (method === 'HEAD') {
       await opened.handle.close();

@@ -13,6 +13,7 @@ import { localPreviewPorts } from './local-preview-ports.js';
 import {
   PreviewShareManager,
   PreviewShareConflictError,
+  staticConnectorEnv,
   type PreviewShareManagerOptions,
 } from './preview-share-manager.js';
 
@@ -37,6 +38,7 @@ interface ActiveShare {
   ready?: boolean;
   provisioning?: boolean;
   preparedPort?: number;
+  lastUsedAt?: number;
 }
 export interface LocalPreviewManagerOptions extends Omit<PreviewShareManagerOptions, 'edge'> {
   publicHost: string;
@@ -76,6 +78,10 @@ export class LocalPreviewManager {
   private recovering?: Promise<void>;
   private readonly blockedSessions = new Set<string>();
   private readonly pendingTargets = new Map<string, Promise<LocalPreviewShare>>();
+  /** Frees a port that answers for a paused server (preview-lifecycle.ts). */
+  beforeListen: ((port: number) => Promise<void>) | undefined;
+  /** The first recovery finished: every durable share holds its port again. */
+  recovered = false;
   private bufferedRequests = 0;
   private readonly requestBudget = {
     acquire: () => {
@@ -163,6 +169,26 @@ export class LocalPreviewManager {
       )
         throw new Error('local preview target could not be verified');
     }
+  }
+  /** The live shares with their last request and the WebSockets still open on them. */
+  usage(): {
+    share: LocalPreviewShare;
+    managedInstanceId: string | null;
+    lastUsedAt: number | undefined;
+    openConnections: number;
+  }[] {
+    return [...this.active.values()]
+      .filter((state) => state.ready)
+      .map((state) => ({
+        share: state.share,
+        managedInstanceId: this.durable.get(state.share.id)?.managedInstanceId ?? null,
+        lastUsedAt: state.lastUsedAt,
+        openConnections: state.edge.openConnections(),
+      }));
+  }
+  /** Where connector containers reach this process. */
+  async connectorAddress(): Promise<string> {
+    return (await this.options.resolveConnectorHost?.()) ?? this.options.connectorHost;
   }
   liveProjectShares(projectId: string): LocalPreviewShare[] {
     this.assertVerifiedTargets(projectId);
@@ -294,6 +320,9 @@ export class LocalPreviewManager {
       maxConcurrentRequests: 8,
       maxConcurrentStreams: 4,
       requestBudget: this.requestBudget,
+      onRequest: (entry) => {
+        if (entry.pathClass !== 'internal') state.lastUsedAt = Date.now();
+      },
     });
     const state: ActiveShare = {
       share: {
@@ -341,6 +370,7 @@ export class LocalPreviewManager {
           if (!(error instanceof DockerError && error.kind === 'container_not_found')) throw error;
         }
       }
+      await this.beforeListen?.(port);
       await edge.listen(port, '0.0.0.0');
       state.edgeStarted = true;
       const targetPort =
@@ -367,7 +397,7 @@ export class LocalPreviewManager {
           'VERITY_PREVIEW_ACCESS_MODE=local-open',
           `VERITY_PREVIEW_MAX_BODY_BYTES=${100 * 1024 * 1024}`,
           ...(target.staticMount
-            ? ['VERITY_PREVIEW_STATIC_ROOT=/preview-workspace', 'VERITY_PREVIEW_STATIC_PATH=public']
+            ? staticConnectorEnv(state.share.staticPath)
             : [
                 `VERITY_PREVIEW_TARGET_ORIGIN=http://${target.project.containerName}:${targetPort}`,
               ]),
@@ -732,6 +762,7 @@ export class LocalPreviewManager {
   }
   async reconcile(): Promise<void> {
     await this.restore();
+    this.recovered = true;
     for (const state of this.active.values()) {
       if (state.provisioning) continue;
       if (!state.ready) {

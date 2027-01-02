@@ -93,7 +93,8 @@ it.each([
   const { approveManagedDevServer } = await ask(plainServer());
   expect(answers()).toHaveLength(3);
   expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
-  expect(screen.getByText('Allow once covers starts in the next 5 minutes')).toBeTruthy();
+  // What the answer allows stays readable on the card.
+  expect(screen.getByText('Runs “node server.mjs” in the session folder')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: label }));
   await act(async () => undefined);
   expect(approveManagedDevServer).toHaveBeenCalledWith(

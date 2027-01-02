@@ -13,10 +13,16 @@ import type { ManagedDevServer } from '@verity/mobile';
 import {
   confirmAndApproveManagedServer,
   managedServerSources,
-  networkApproval,
   managedServerApproval,
   managedServerSecretDescription,
 } from '../components/project/managedServerApproval';
+
+/** What a caller outside a preview asks; only the wording differs. */
+const networkApproval = (name: string) => ({
+  title: `Start ${name}?`,
+  action: 'Allow',
+  warning: 'Visible on your local network.',
+});
 
 const server = (): ManagedDevServer => ({
   id: 'server',
@@ -172,7 +178,11 @@ it.each([
         networkApproval(current.name),
       );
     });
-    expect(screen.getByText(current.command, { normalizer: (text) => text })).toBeTruthy();
+    expect(
+      screen.getByText(`Runs “${current.command}” in the session folder`, {
+        normalizer: (text) => text,
+      }),
+    ).toBeTruthy();
     expect(screen.getByText('ATTENDEE_API_KEY → API_KEY')).toBeTruthy();
     if (detail) expect(screen.getByText(detail)).toBeTruthy();
     expect(!!screen.queryByText(/read, copy, and save/)).toBe(plaintext);

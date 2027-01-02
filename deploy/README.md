@@ -959,9 +959,9 @@ changes. Docker's optional `userland-proxy: false` setting can reduce the proces
 overhead of published ports; its actual memory cost depends on the Docker
 configuration and should be measured on the host.
 
-Start an HTTP/WebSocket service yourself or ask the agent to start it, then open
-the detected listener in the session Preview sheet. Local access uses the Verity
-ingress range. Services listen inside the sandbox; the connector forwards requests
+Agents show a service they started as a preview in the chat
+([Previews](../docs/PREVIEWS.md)). Opening it uses the Verity ingress range, and a
+service nobody uses for 30 minutes pauses until the next visit. Services listen inside the sandbox; the connector forwards requests
 from the allocated preview port to the service.
 
 | Variable                              | Default                                                              | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
