@@ -72,14 +72,21 @@ describe('withReviewHeads', () => {
   });
 
   it("marks open heads of the own repository by the merge route's check", async () => {
-    const result = await withReviewHeads(lock, store(['c']), project, [
-      status('c'),
-      status('m'),
-      status('e'), // exempted: the sandbox's review stands for it
-      status('m', { phase: 'merged' }),
-      status('m', { repository: { isDefault: false } }),
-      status(undefined),
-    ]);
+    const result = await withReviewHeads(
+      lock,
+      store(['c']),
+      undefined,
+      project,
+      [
+        status('c'),
+        status('m'),
+        status('e'), // exempted: the sandbox's review stands for it
+        status('m', { phase: 'merged' }),
+        status('m', { repository: { isDefault: false } }),
+        status(undefined),
+      ],
+      automationVerdictCache(),
+    );
     expect(result.map((row) => (row as { reviewHead?: string }).reviewHead)).toEqual([
       'cleared',
       'missing',
@@ -92,15 +99,104 @@ describe('withReviewHeads', () => {
 
   it('adds nothing where the lock does not apply or the receipts cannot be read', async () => {
     const rows = [status('m')];
-    expect(await withReviewHeads(undefined, store([]), project, rows)).toEqual(rows);
     expect(
-      await withReviewHeads({ ...lock, applies: () => false }, store([]), project, rows),
+      await withReviewHeads(
+        undefined,
+        store([]),
+        undefined,
+        project,
+        rows,
+        automationVerdictCache(),
+      ),
     ).toEqual(rows);
-    expect(await withReviewHeads(lock, store([]), undefined, rows)).toEqual(rows);
+    expect(
+      await withReviewHeads(
+        { ...lock, applies: () => false },
+        store([]),
+        undefined,
+        project,
+        rows,
+        automationVerdictCache(),
+      ),
+    ).toEqual(rows);
+    expect(
+      await withReviewHeads(lock, store([]), undefined, undefined, rows, automationVerdictCache()),
+    ).toEqual(rows);
     const broken = {
       codeReviews: { clearedHeads: vi.fn().mockRejectedValue(new Error('db down')) },
     };
-    expect(await withReviewHeads(lock, broken, project, rows)).toEqual(rows);
+    expect(
+      await withReviewHeads(lock, broken, undefined, project, rows, automationVerdictCache()),
+    ).toEqual(rows);
+  });
+
+  it('clears a head only dependency automation moved, asking the code host once', async () => {
+    const automationOnlyHead = vi.fn(async (_p: unknown, branch: string) => {
+      if (branch === 'unreadable') throw new Error('record unavailable');
+      return branch === 'renovate/charts';
+    });
+    const verdicts = automationVerdictCache();
+    const read = () =>
+      withReviewHeads(
+        lock,
+        store(['c']),
+        { automationOnlyHead },
+        project,
+        [
+          status('m', { headRef: 'renovate/charts' }),
+          status('m', { headRef: 'agent/1' }), // same commit, but an agent moved this branch
+          status('m', { headRef: 'unreadable' }),
+          status('m'), // no branch known, nothing to ask about
+          status('c', { headRef: 'agent/2' }),
+          status('m', { headRef: 'renovate/other', repository: { isDefault: false } }),
+        ],
+        verdicts,
+      );
+    const expected = ['cleared', 'missing', 'missing', 'missing', 'cleared', undefined];
+    const heads = async () =>
+      (await read()).map((row) => (row as { reviewHead?: string }).reviewHead);
+    expect(await heads()).toEqual(expected);
+    expect(await heads()).toEqual(expected);
+    expect(automationOnlyHead.mock.calls.map((call) => call[1])).toEqual([
+      'renovate/charts',
+      'agent/1',
+      'unreadable',
+    ]);
+  });
+
+  it('does not let a slow code host hold up the status, and uses its answer later', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer!: (value: boolean) => void;
+      const automationOnlyHead = vi.fn(
+        () => new Promise<boolean>((resolve) => void (answer = resolve)),
+      );
+      const verdicts = automationVerdictCache();
+      const onLateClear = vi.fn();
+      const read = () =>
+        withReviewHeads(
+          lock,
+          store([]),
+          { automationOnlyHead },
+          project,
+          [status('m', { headRef: 'renovate/charts' })],
+          verdicts,
+          onLateClear,
+        );
+      // The overview and the branches route ask about the same head together.
+      const first = Promise.all([read(), read()]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(await first).toMatchObject([[{ reviewHead: 'missing' }], [{ reviewHead: 'missing' }]]);
+      expect(onLateClear).not.toHaveBeenCalled();
+      answer(true);
+      await vi.advanceTimersByTimeAsync(0);
+      // Without the announcement the app would keep "Review missing" until the next poll.
+      expect(onLateClear).toHaveBeenCalled();
+      expect(await read()).toMatchObject([{ reviewHead: 'cleared' }]);
+      expect(automationOnlyHead).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

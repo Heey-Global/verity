@@ -82,6 +82,8 @@ export interface DisplayedHead {
 export interface AutomationVerdicts {
   get(key: string): boolean | undefined;
   set(key: string, value: boolean): void;
+  /** Lookups still out, by key, so overlapping reads share one. */
+  readonly pending: Map<string, Promise<boolean>>;
 }
 
 const AUTOMATION_VERDICT_LIMIT = 2_000;
@@ -92,6 +94,7 @@ const AUTOMATION_NO_TTL_MS = 10 * 60_000;
 export function automationVerdictCache(now: () => number = Date.now): AutomationVerdicts {
   const verdicts = new Map<string, { value: boolean; at: number }>();
   return {
+    pending: new Map(),
     get(key) {
       const entry = verdicts.get(key);
       if (entry === undefined) return undefined;
@@ -110,6 +113,50 @@ export function automationVerdictCache(now: () => number = Date.now): Automation
       }
     },
   };
+}
+
+/** `automationClearsHead` for a head the app shows, remembered in `verdicts`. */
+async function automationClearsDisplayedHead(
+  backend: Pick<ProjectPullRequestBackend, 'automationOnlyHead'> | undefined,
+  project: ProjectRecord,
+  branch: string,
+  head: string,
+  verdicts: AutomationVerdicts,
+): Promise<boolean> {
+  const key = `${project.id}\0${branch}\0${head}`;
+  const known = verdicts.get(key);
+  if (known !== undefined) return known;
+  let lookup = verdicts.pending.get(key);
+  if (lookup === undefined) {
+    lookup = automationClearsHead(backend, project, branch, head)
+      .then((cleared) => {
+        verdicts.set(key, cleared);
+        return cleared;
+      })
+      .finally(() => verdicts.pending.delete(key));
+    verdicts.pending.set(key, lookup);
+  }
+  return lookup;
+}
+
+/** A session's status read waits this long for a verdict: other sessions queue behind it. */
+const SESSION_VERDICT_WAIT_MS = 200;
+
+/** The value, or `undefined` once `ms` passed or it failed. */
+export async function withinBudget<T>(value: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      value,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), ms);
+      }),
+    ]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -146,13 +193,10 @@ export async function headsWithoutReceipt(
     heads
       .filter((entry) => entry.automation && open.has(entry.head))
       .map(async (entry) => {
-        const key = `${project.id}\0${entry.branch}\0${entry.head}`;
-        let cleared = verdicts.get(key);
-        if (cleared === undefined) {
-          cleared = await automationClearsHead(backend, project, entry.branch, entry.head);
-          verdicts.set(key, cleared);
-        }
-        if (cleared) open.delete(entry.head);
+        if (
+          await automationClearsDisplayedHead(backend, project, entry.branch, entry.head, verdicts)
+        )
+          open.delete(entry.head);
       }),
   );
   return open;
@@ -215,23 +259,29 @@ export function createServerReviewLock(
 
 /**
  * The statuses with `reviewHead` set for each open pull request of the project's
- * own repository, by the merge route's check (`unreviewedHeads`), so the app shows
- * "Review missing" exactly where Verity would refuse the merge. Session branches are
- * the agent's, so dependency automation does not clear them here. Statuses of other
- * repositories, without a head, or where the lock does not apply stay as they were;
- * so does every status when the receipts cannot be read.
+ * own repository, by the merge route's checks (`unreviewedHeads`, then
+ * `automationClearsHead`), so the app shows "Review missing" exactly where Verity
+ * would refuse the merge. A session can show a Renovate pull request it never pushed
+ * to. Statuses of other repositories, without a head, or where the lock does not
+ * apply stay as they were; so does every status when the receipts cannot be read.
+ * A verdict slower than the short wait leaves its head `missing`; if it then clears
+ * the head, `onLateClear` has the status read again.
  */
 export async function withReviewHeads<
   S extends {
     phase: string;
     headSha?: string | undefined;
+    headRef?: string | undefined;
     repository?: { isDefault: boolean } | undefined;
   },
 >(
   lock: ReviewLock | undefined,
   store: { codeReviews: Pick<EventStore['codeReviews'], 'clearedHeads'> },
+  backend: Pick<ProjectPullRequestBackend, 'automationOnlyHead'> | undefined,
   project: ProjectRecord | undefined,
   statuses: readonly S[],
+  verdicts: AutomationVerdicts,
+  onLateClear?: () => void,
 ): Promise<S[]> {
   if (lock === undefined || project === undefined || !lock.applies(project)) return [...statuses];
   const locked = (status: S): status is S & { headSha: string } =>
@@ -246,9 +296,17 @@ export async function withReviewHeads<
   } catch {
     return [...statuses];
   }
-  return statuses.map((status) =>
-    locked(status)
-      ? { ...status, reviewHead: missing.has(status.headSha) ? 'missing' : 'cleared' }
-      : status,
+  return Promise.all(
+    statuses.map(async (status) => {
+      if (!locked(status)) return status;
+      const { headRef, headSha } = status;
+      if (!missing.has(headSha)) return { ...status, reviewHead: 'cleared' };
+      if (headRef === undefined) return { ...status, reviewHead: 'missing' };
+      const lookup = automationClearsDisplayedHead(backend, project, headRef, headSha, verdicts);
+      const cleared = await withinBudget(lookup, SESSION_VERDICT_WAIT_MS);
+      if (cleared === undefined)
+        void lookup.then((late) => late && onLateClear?.()).catch(() => undefined);
+      return { ...status, reviewHead: cleared === true ? 'cleared' : 'missing' };
+    }),
   );
 }
