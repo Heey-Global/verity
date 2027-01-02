@@ -132,13 +132,13 @@ function ToolCard({ result }: { result: unknown }) {
     <>{useShownPreviewCard({ name: 'verity_preview_show', state: 'completed', result } as never)}</>
   );
 }
-function Session({ card }: { card: unknown }) {
+function Session({ card, enabled = true }: { card: unknown; enabled?: boolean }) {
   const previews = useSessionPreviews({
     client: client as unknown as VerityClient,
     sessionId: 's1',
     projectId: 'p1',
     detected: undefined,
-    enabled: true,
+    enabled,
     onAskAgent: ask,
     onAskHelp: undefined,
     onOpenSettings: settings,
@@ -342,6 +342,17 @@ describe('sharing', () => {
 
 describe('the header button', () => {
   const header = async () => fireEvent.press(screen.getByText('header button'));
+
+  // A session still catching up holds back its background reads; a tap must not wait for them.
+  it('keeps the list current once opened, even before background work is admitted', async () => {
+    shown = [preview(), preview({ id: 'report', name: 'Report' })];
+    await render(<Session card={null} enabled={false} />);
+    expect(client.listSessionPreviews).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByText('header button'));
+    expect(await screen.findByText('Report')).toBeTruthy();
+    // Only the live subscription reads this, not the one-off refresh of the tap.
+    expect(client.getPreviewCapabilities).toHaveBeenCalled();
+  });
 
   it('opens a single preview at once and lists several', async () => {
     run();
