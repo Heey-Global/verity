@@ -61,6 +61,10 @@ Nobody switches previews on or off.
   most three times in ten minutes. Otherwise the visitor sees "Currently offline". An approval
   that ended, including one signed with Face ID, needs its owner again.
 - A server stopped on request, by the agent or an older app, stays off for visitors.
+- A server runs as the person who started it last. Once they lose access to the project, no visit
+  starts it; someone else has to open it.
+- The paused servers of a session start together. Each gets the addresses of the others, whichever
+  is visited.
 - A server whose command nobody approved is never on the network and does not pause, because no
   visit could start it again.
 
