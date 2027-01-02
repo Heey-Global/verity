@@ -102,10 +102,12 @@ describe('previews of a session', () => {
       link({ id: 'folder', targetKind: 'static-folder', staticPath: 'out' }),
       link({ id: 'shop', managedInstanceId: 'shop-run' }),
     ];
-    expect(previewLink(page!, links, [])?.id).toBe('page');
-    expect(previewLink(folder!, links, [])?.id).toBe('folder');
-    expect(previewLink(shop!, links, [server('shop')])?.id).toBe('shop');
-    expect(previewLink(shop!, links, [server('other')])).toBeUndefined();
+    expect(previewLink('s1', page!, links, [])?.id).toBe('page');
+    expect(previewLink('s1', folder!, links, [])?.id).toBe('folder');
+    expect(previewLink('s1', shop!, links, [server('shop')])?.id).toBe('shop');
+    expect(previewLink('s1', shop!, links, [server('other')])).toBeUndefined();
+    // Two sessions of a project often show the same path, such as `dist`.
+    expect(previewLink('s2', folder!, links, [])).toBeUndefined();
     expect(previewLocalShare(folder!, [local({ staticPath: 'out' })])).toBeDefined();
     expect(previewLocalShare(page!, [local({ staticPath: 'out' })])).toBeUndefined();
   });

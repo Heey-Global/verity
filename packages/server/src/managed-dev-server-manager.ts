@@ -155,17 +155,16 @@ export class ManagedDevServerManager {
     );
   }
 
-  /**
-   * Stop every server a person last ran in a project, when their access ends
-   * (ADR 0023 §6). Each is marked stopped, so supervision never restarts it in
-   * their sandbox; a later start by someone else runs it as that person.
-   */
+  /** Stop every server a person last ran in a project, when their access ends (ADR 0023 §6).
+   * Neither supervision nor a visit restarts it; a later start runs it as whoever asks. */
   async stopForPerson(projectId: string, userId: string): Promise<void> {
     const project = await this.options.store.getProject(projectId);
     if (!project) return;
     await this.locked(projectId, async () => {
-      for (const instance of await this.servers.listInstances({ projectId, desired: 'running' })) {
-        if (instance.lastRunUserId === userId) await this.stopInstance(project, instance, null);
+      for (const instance of await this.servers.listInstances({ projectId })) {
+        if (instance.lastRunUserId !== userId) continue;
+        if (instance.desired === 'running') await this.stopInstance(project, instance, null);
+        else await this.servers.updateInstance(instance.id, { state: 'stopped', detail: null });
       }
     });
     await this.refreshReserved();

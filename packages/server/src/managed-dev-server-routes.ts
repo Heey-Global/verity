@@ -13,6 +13,7 @@ import {
   type ManagedServerView,
 } from './managed-dev-server-manager.js';
 import { MANAGED_PLAINTEXT_AUTHORITY_PREFIX } from './managed-dev-server-secrets.js';
+import type { PreviewLifecycle } from './preview-lifecycle.js';
 import { signedForOnce } from './managed-dev-server-approval-scope.js';
 
 const sessionParams = z.object({ sessionId: z.string().min(1) });
@@ -37,8 +38,14 @@ const answers = <T extends object>(server: T) => ({ ...server, allowOnce: true a
 /** The app's view of the agent-configured servers (concept 2.6). */
 export function registerManagedDevServerRoutes(
   app: FastifyInstance,
-  deps: { manager?: ManagedDevServerManager | undefined },
+  deps: {
+    manager?: ManagedDevServerManager | undefined;
+    /** Brings back what was paused beside the server being started. */
+    startGroup?: PreviewLifecycle['startGroup'] | undefined;
+  },
 ): void {
+  const startGroup: PreviewLifecycle['startGroup'] =
+    deps.startGroup ?? ((_sessionId, _serverId, start) => start());
   const manager = (reply: FastifyReply) => {
     if (!deps.manager) {
       void reply.code(503).send({ error: 'managed dev servers are unavailable' });
@@ -53,6 +60,17 @@ export function registerManagedDevServerRoutes(
       servers: (await m.view(sessionParams.parse(request.params).sessionId)).map(answers),
     }));
   });
+  const startWith = (
+    m: ManagedDevServerManager,
+    sessionId: string,
+    serverId: string,
+    request: FastifyRequest,
+  ) => {
+    const { local } = startBody.parse(request.body ?? {});
+    return startGroup(sessionId, serverId, () =>
+      m.start(sessionId, serverId, 'operator', { local, person: viewerId(request) }),
+    );
+  };
   const lifecycle =
     (action: 'start' | 'stop' | 'restart') =>
     async (request: FastifyRequest, reply: FastifyReply) => {
@@ -72,10 +90,7 @@ export function registerManagedDevServerRoutes(
               )
             : action === 'restart'
               ? await m.restart(sessionId, serverId, 'operator', viewerId(request))
-              : await m.start(sessionId, serverId, 'operator', {
-                  local: startBody.parse(request.body ?? {}).local,
-                  person: viewerId(request),
-                });
+              : await startWith(m, sessionId, serverId, request);
         return { server: answers(server) };
       });
     };

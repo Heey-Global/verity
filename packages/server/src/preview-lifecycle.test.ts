@@ -14,6 +14,7 @@ let lifecycle: PreviewLifecycle;
 let port: number;
 const working = vi.fn(async () => [] as never[]);
 const links = vi.fn(async () => [] as unknown[]);
+const mayRun = vi.fn(async () => true);
 
 async function freePort(): Promise<number> {
   const server: Server = createServer();
@@ -66,6 +67,7 @@ const build = () =>
             : (Reflect.get(target, key) as unknown),
     }),
     servers,
+    mayRun,
     local,
     links: publicLinks,
     now: () => now,
@@ -117,6 +119,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   working.mockResolvedValue([]);
   links.mockResolvedValue([]);
+  mayRun.mockResolvedValue(true);
   publicLinks.wakeUrl = undefined;
   now = Date.parse('2030-01-01T10:00:00Z');
   usage = [];
@@ -192,6 +195,17 @@ describe('stopping what nobody uses', () => {
     expect(await state(shop.id)).toEqual(['running', null]);
   });
 
+  it('looks after the others when one server cannot be stopped', async () => {
+    const stuck = await running('Stuck');
+    const shop = await running('Shop', port);
+    now += PREVIEW_IDLE_MS;
+    servers.pause.mockRejectedValueOnce(new Error('Docker unavailable'));
+    await lifecycle.tick();
+    expect(await state(stuck.id)).toEqual(['running', null]);
+    expect(await state(shop.id)).toEqual(['stopped', PAUSED_DETAIL]);
+    expect((await fetch(`http://127.0.0.1:${String(port)}/`)).status).toBe(503);
+  });
+
   it('closes an unused folder that was shown, not one shared from an older app', async () => {
     const folder = (id: string, staticPath: string) => ({
       share: { id, sessionId: 's1', staticPath } as never,
@@ -241,6 +255,35 @@ describe('a visit to a stopped server', () => {
       successor.listen(port, '127.0.0.1', resolve);
     });
     await new Promise((resolve) => successor.close(resolve));
+  });
+
+  // A server learns the addresses of those already running, so the website must follow its
+  // API whichever of the two is visited; otherwise it comes back with a dead proxy.
+  it.each(['API', 'Shop'])('keeps the order of the group when %s is visited', async (visited) => {
+    const api = await running('API');
+    now += 1_000;
+    const shop = await running('Shop');
+    now += PREVIEW_IDLE_MS;
+    await lifecycle.tick();
+    await lifecycle.visit(visited === 'API' ? api.id : shop.id);
+    await vi.waitFor(() => expect(servers.start).toHaveBeenCalledTimes(2));
+    expect(servers.start.mock.calls.map(([, serverId]) => serverId)).toEqual([
+      api.serverId,
+      shop.serverId,
+    ]);
+  });
+
+  it('starts nothing as a person who may no longer run it', async () => {
+    const api = await running('API');
+    const shop = await running('Shop');
+    now += PREVIEW_IDLE_MS;
+    await lifecycle.tick();
+    await store.managedDevServers.updateInstance(api.id, { lastRunUserId: 'lena' });
+    mayRun.mockResolvedValue(false);
+    expect(await lifecycle.visit(api.id)).toBe(false);
+    expect(mayRun).toHaveBeenCalledWith('lena', 'p1');
+    await lifecycle.visit(shop.id);
+    expect(servers.start.mock.calls.map(([, serverId]) => serverId)).toEqual([shop.serverId]);
   });
 
   it('ignores the probes of a tab left open', async () => {

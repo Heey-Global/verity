@@ -71,7 +71,7 @@ export function PreviewShareSheet({
     return () => controller.abort();
   }, []);
 
-  const link = previewLink(item, state.links, state.servers);
+  const link = previewLink(sessionId, item, state.links, state.servers);
   const ready = link?.state === 'active' && link.publicOrigin !== null;
   const { source } = item;
   const localUrl =

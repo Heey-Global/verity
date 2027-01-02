@@ -43,15 +43,17 @@ export function publicShareLive(share: PublicPreviewShare, now = Date.now()): bo
   );
 }
 
-/** The live link to exactly this preview. */
+/** The session's live link to exactly this preview; `links` holds the whole project's. */
 export function previewLink(
+  sessionId: string,
   item: PreviewItem,
   links: readonly PublicPreviewShare[],
   servers: readonly ManagedDevServer[],
 ): PublicPreviewShare | undefined {
   const { source } = item;
   return links.find((link) => {
-    if (!publicShareLive(link)) return false;
+    // Another session's folder or port can have the same name and different content.
+    if (link.sessionId !== sessionId || !publicShareLive(link)) return false;
     if (source.type === 'server') {
       const instance = servers.find((server) => server.id === source.serverId)?.instance;
       return instance != null && link.managedInstanceId === instance.id;

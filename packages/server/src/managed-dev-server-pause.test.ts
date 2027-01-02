@@ -81,3 +81,20 @@ it('does nothing to a server that stopped meanwhile', async () => {
   expect(await manager.pause(seen)).toBe(false);
   expect(stop).not.toHaveBeenCalled();
 });
+
+// Otherwise the next visit would start it in the sandbox of someone who was removed.
+it.each(['stopped', 'crashed'] as const)(
+  'takes a %s server of a removed person out of reach of visits',
+  async (state) => {
+    await store.managedDevServers.updateInstance(instanceId, {
+      lastRunUserId: 'lena',
+      desired: 'stopped',
+      state,
+      detail: PAUSED_DETAIL,
+    });
+    await manager.stopForPerson('p1', 'someone-else');
+    expect(await instance()).toMatchObject({ state, detail: PAUSED_DETAIL });
+    await manager.stopForPerson('p1', 'lena');
+    expect(await instance()).toMatchObject({ state: 'stopped', detail: null });
+  },
+);

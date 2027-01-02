@@ -41,6 +41,8 @@ export interface PreviewLifecycleOptions {
     | 'sessionPreviews'
   >;
   servers: Pick<ManagedDevServerManager, 'pause' | 'start'>;
+  /** Whether this person may still run things in the project; asked before every start. */
+  mayRun: (userId: string, projectId: string) => Promise<boolean>;
   local: Pick<LocalPreviewManager, 'usage' | 'stop' | 'heldPorts' | 'connectorAddress'> & {
     recovered: boolean;
     beforeListen: ((port: number) => Promise<void>) | undefined;
@@ -53,12 +55,13 @@ export interface PreviewLifecycleOptions {
   listenHost?: string;
 }
 
+function isPaused(instance: ManagedDevServerInstanceRecord): boolean {
+  return instance.state === 'stopped' && instance.detail === PAUSED_DETAIL;
+}
+
 /** Off, but one visit away from running: paused by Verity or crashed, never stopped on request. */
 function mayWake(instance: ManagedDevServerInstanceRecord): boolean {
-  return (
-    instance.state === 'crashed' ||
-    (instance.state === 'stopped' && instance.detail === PAUSED_DETAIL)
-  );
+  return instance.state === 'crashed' || isPaused(instance);
 }
 
 const pause = (ms: number) =>
@@ -93,8 +96,24 @@ export class PreviewLifecycle {
 
   private async run(): Promise<void> {
     await this.openWakeServer();
-    await this.stopUnused();
+    await this.attempt('verity: stopping unused previews failed', {}, () => this.stopUnused());
     await this.answerForPaused();
+  }
+
+  /** One sandbox that fails must not keep the others from being looked after. */
+  private async attempt(
+    message: string,
+    detail: Record<string, unknown>,
+    work: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      this.options.log?.(message, {
+        ...detail,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   async close(): Promise<void> {
@@ -166,11 +185,14 @@ export class PreviewLifecycle {
       );
       if (now - last < PREVIEW_IDLE_MS) continue;
       for (const instance of instances) {
-        // Without an approval no visit could start it again, so it stays as the agent left it.
-        if (!instance.localAccess || !(await this.approved(instance))) continue;
-        if (!(await servers.pause(instance))) continue;
-        await this.forget(`instance:${instance.id}`);
-        this.options.log?.('verity: unused preview paused', { sessionId, instanceId: instance.id });
+        const detail = { sessionId, instanceId: instance.id };
+        await this.attempt('verity: unused preview could not be paused', detail, async () => {
+          // Without an approval no visit could start it again, so it stays as the agent left it.
+          if (!instance.localAccess || !(await this.approved(instance))) return;
+          if (!(await servers.pause(instance))) return;
+          await this.forget(`instance:${instance.id}`);
+          this.options.log?.('verity: unused preview paused', detail);
+        });
       }
     }
     await this.closeUnusedFolders(usage, working, now);
@@ -192,8 +214,10 @@ export class PreviewLifecycle {
       if (now - this.used!.get(target)! < PREVIEW_IDLE_MS) continue;
       const previews = await this.options.store.sessionPreviews.list(share.sessionId);
       if (!previews.some((preview) => preview.path === share.staticPath)) continue;
-      await this.options.local.stop(share.id);
-      await this.forget(target);
+      await this.attempt('verity: unused folder stays open', { shareId: share.id }, async () => {
+        await this.options.local.stop(share.id);
+        await this.forget(target);
+      });
     }
   }
 
@@ -232,21 +256,50 @@ export class PreviewLifecycle {
     const recent = (this.visits.get(instanceId) ?? []).filter((at) => now - at < VISIT_WINDOW_MS);
     if (recent.length >= VISIT_START_LIMIT) return false;
     this.visits.set(instanceId, [...recent, now]);
-    const started = this.start(instance);
-    // The servers paused with it serve it from behind, such as its API.
-    for (const sibling of await managedDevServers.listInstances({ sessionId: instance.sessionId }))
-      if (
-        sibling.id !== instanceId &&
-        sibling.state === 'stopped' &&
-        sibling.detail === PAUSED_DETAIL &&
-        (await this.covered(sibling))
-      )
-        void this.start(sibling).catch(() => undefined);
+    const started = this.startGroup(instance.sessionId, instance.serverId, () =>
+      this.start(instance),
+    );
     void started.then((ok) => (ok ? this.follow(instanceId) : undefined)).catch(() => undefined);
     return (await Promise.race([started, pause(START_ANSWER_MS)])) ?? true;
   }
 
+  /**
+   * Starts a server together with those paused beside it, such as the API behind a website.
+   * They come back in the order they last started, because a server only learns the addresses
+   * of those that run before it.
+   */
+  async startGroup<T>(sessionId: string, serverId: string, start: () => Promise<T>): Promise<T> {
+    const instances = await this.options.store.managedDevServers.listInstances({ sessionId });
+    const own = instances.find((instance) => instance.serverId === serverId)?.startedAt;
+    const at = (instance: ManagedDevServerInstanceRecord) => instance.startedAt?.getTime() ?? 0;
+    const paused = instances
+      .filter((instance) => instance.serverId !== serverId && isPaused(instance))
+      .sort((a, b) => at(a) - at(b));
+    const isBefore = (instance: ManagedDevServerInstanceRecord) =>
+      own == null || at(instance) <= own.getTime();
+    const wake = async (siblings: ManagedDevServerInstanceRecord[]) => {
+      for (const sibling of siblings)
+        await this.attempt(
+          'verity: a server beside a preview could not start',
+          { instanceId: sibling.id },
+          async () => {
+            if (await this.covered(sibling)) await this.start(sibling);
+          },
+        );
+    };
+    await wake(paused.filter(isBefore));
+    const started = await start();
+    void wake(paused.filter((instance) => !isBefore(instance)));
+    return started;
+  }
+
   private async covered(instance: ManagedDevServerInstanceRecord): Promise<boolean> {
+    // It would run as the person who ran it last, in their sandbox and with their accounts.
+    if (
+      instance.lastRunUserId !== null &&
+      !(await this.options.mayRun(instance.lastRunUserId, instance.projectId))
+    )
+      return false;
     const entry = await this.options.store.managedDevServers.get(instance.serverId);
     return (
       entry !== undefined &&

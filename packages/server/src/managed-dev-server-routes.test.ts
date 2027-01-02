@@ -259,6 +259,31 @@ describe('Preview sheet routes', () => {
     });
   });
 
+  // Opening a website from the card must bring back its paused API too, not only a visit.
+  it('starts through the group of the session', async () => {
+    const app = Fastify();
+    apps.push(app);
+    const order: string[] = [];
+    registerManagedDevServerRoutes(app, {
+      manager: {
+        start: async () => {
+          order.push('server');
+          return {};
+        },
+      } as unknown as ManagedDevServerManager,
+      startGroup: async (sessionId, serverId, start) => {
+        order.push(`${sessionId}/${serverId}`);
+        return start();
+      },
+    });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/sessions/s1/managed-dev-servers/srv/start',
+    });
+    expect(response.statusCode).toBe(200);
+    expect(order).toEqual(['s1/srv', 'server']);
+  });
+
   // Shared online alone starts the server without a network address; the route
   // must pass that through rather than drop it.
   it('passes the Local switch state through start and the local route', async () => {

@@ -117,7 +117,7 @@ export function PreviewViewer({
       }
       // Away from home a link that exists already is the way in.
       const { links, servers } = await latest.current.previews.refresh();
-      const link = previewLink(item, links, servers);
+      const link = previewLink(sessionId, item, links, servers);
       const url = link && signedInLink(link, item.startPage);
       show(
         url

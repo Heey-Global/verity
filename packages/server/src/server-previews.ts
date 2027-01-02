@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { createServerAuthority } from './server-authority.js';
 import type { ServerContext } from './server-context.js';
 import {
   registerManagedDevServerAgentRoute,
@@ -15,7 +16,10 @@ import { registerPreviewRoutes } from './preview-routes.js';
 const LIFECYCLE_INTERVAL_MS = 5_000;
 
 /** Previews run, stop and come back by themselves (docs/PREVIEWS.md). */
-function installSessionPreviews(app: FastifyInstance, ctx: ServerContext): void {
+function installSessionPreviews(
+  app: FastifyInstance,
+  ctx: ServerContext,
+): PreviewLifecycle | undefined {
   const { deps, lifecycle } = ctx;
   const log = (message: string, detail?: Record<string, unknown>) =>
     app.log.info(detail ?? {}, message);
@@ -31,10 +35,12 @@ function installSessionPreviews(app: FastifyInstance, ctx: ServerContext): void 
     done();
   });
   const { managedDevServerManager: servers, localPreviewManager: local, listenerDiscovery } = deps;
+  let running: PreviewLifecycle | undefined;
   if (servers && local) {
     const previews = new PreviewLifecycle({
       store: deps.eventStore,
       servers,
+      mayRun: createServerAuthority(ctx).canExecuteAs,
       local,
       links: deps.previewShareManager,
       log,
@@ -48,6 +54,7 @@ function installSessionPreviews(app: FastifyInstance, ctx: ServerContext): void 
       { startWhenReady: true },
     );
     lifecycle.onClose(() => previews.close());
+    running = previews;
   }
   if (listenerDiscovery && deps.mcpGateway) {
     const reminder = createPreviewReminder({
@@ -69,6 +76,7 @@ function installSessionPreviews(app: FastifyInstance, ctx: ServerContext): void 
       { startWhenReady: true },
     );
   }
+  return running;
 }
 
 export function installPreviews(app: FastifyInstance, ctx: ServerContext): void {
@@ -83,8 +91,11 @@ export function installPreviews(app: FastifyInstance, ctx: ServerContext): void 
       stopAnnouncing();
       done();
     });
-  installSessionPreviews(app, ctx);
-  registerManagedDevServerRoutes(app, { manager: deps.managedDevServerManager });
+  const previews = installSessionPreviews(app, ctx);
+  registerManagedDevServerRoutes(app, {
+    manager: deps.managedDevServerManager,
+    startGroup: previews?.startGroup.bind(previews),
+  });
   registerProjectDnsRoute(app, { resolveDirect: deps.projectEgressResolve });
   registerManagedDevServerAgentRoute(app, {
     manager: deps.managedDevServerManager,
