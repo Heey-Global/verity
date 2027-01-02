@@ -74,7 +74,9 @@ jest.mock('../lib/automaticUpdates', () =>
 
 import SettingsIndexScreen from '../app/settings/index';
 import { bumpServerRevision } from '../lib/serverProfile';
-import { forgetSettingsIndex, SETTINGS_WAIT_MS } from '../lib/settingsIndexCache';
+import { setAuthToken } from '../lib/authToken';
+import * as browserSession from '../lib/browserSession';
+import { SETTINGS_WAIT_MS } from '../lib/settingsIndexCache';
 
 import {
   VERITY_BASE_URL,
@@ -211,9 +213,41 @@ describe('settings index — destinations', () => {
     expect(screen.getByLabelText(/^Backup, Server preparation needed/)).toBeOnTheScreen();
     await second.unmount();
 
-    forgetSettingsIndex();
+    // A browser session replaced without a sign-out, which notifies nobody.
+    const session = jest.spyOn(browserSession, 'getBrowserSession').mockReturnValue({
+      authenticated: true,
+      tokenId: 'someone-else',
+      serverId: 'server',
+      identityKey: 'key',
+    });
+    const third = await render(<SettingsIndexScreen />);
+    expect(screen.queryByLabelText(/^Backup, Server preparation needed/)).toBeNull();
+    await third.unmount();
+    session.mockRestore();
+
+    await act(() => setAuthToken(VERITY_BASE_URL, 'another-token'));
     await render(<SettingsIndexScreen />);
     expect(screen.queryByLabelText(/^Backup, Server preparation needed/)).toBeNull();
+  });
+
+  // One lost request must not hide the row on the next visit as well.
+  it('does not remember a failed request as a missing row', async () => {
+    mockCreateVerityClient.mockReturnValue(
+      makeClient('unlocked', {
+        getBackupStatus: jest.fn().mockRejectedValue(new Error('network')),
+      }),
+    );
+    const first = await render(<SettingsIndexScreen />);
+    await waitFor(() => expect(screen.queryByLabelText(rowLabel('Backup'))).toBeNull());
+    await act(async () => undefined);
+    await first.unmount();
+    mockCreateVerityClient.mockReturnValue(
+      makeClient('unlocked', {
+        getBackupStatus: jest.fn().mockReturnValue(new Promise(() => undefined)),
+      }),
+    );
+    await render(<SettingsIndexScreen />);
+    expect(screen.getByLabelText(rowLabel('Backup'))).toBeOnTheScreen();
   });
 
   it('keeps destinations usable when the server never says who this is', async () => {

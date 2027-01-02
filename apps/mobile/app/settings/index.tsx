@@ -72,6 +72,12 @@ const CHECKLIST_ROUTES: Readonly<Record<SettingsChecklistItemId, Href>> = {
   verifiedCommits: '/settings/github' as Href,
 };
 
+/** Whether the server has said if a row applies. `failed` says nothing about the
+ *  row, so it is asked again on the next visit instead of being remembered. */
+type RowAnswer = 'pending' | 'answered' | 'failed';
+const answerOf = (error: unknown): RowAnswer =>
+  error instanceof VerityApiError && error.status < 500 ? 'answered' : 'failed';
+
 export default function SettingsIndexScreen() {
   const baseUrl = getVerityBaseUrl();
   const client = useMemo(() => createVerityClient(), [baseUrl]);
@@ -184,14 +190,23 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
   const [connectedCount, setConnectedCount] = useState<number | undefined>(
     recalled?.connectedCount,
   );
-  // `null` while unknown or on a Server without a Secret Safe device registry: no row then.
+  // `null` while unknown or on a Server without a Secret Safe device registry. The row
+  // holds its place while unknown and goes once the Server says it does not apply.
   const [approvalDeviceCount, setApprovalDeviceCount] = useState<number | null>(
     recalled?.approvalDeviceCount ?? null,
   );
-  // Whether the requests deciding a row's existence have answered, either way.
-  const [approvalsKnown, setApprovalsKnown] = useState(recalled !== undefined || isDemoMode());
-  const [auditKnown, setAuditKnown] = useState(recalled !== undefined);
-  const [backupKnown, setBackupKnown] = useState(recalled !== undefined);
+  const [approvalsAnswer, setApprovalsAnswer] = useState<RowAnswer>(
+    recalled?.answered.approvals || isDemoMode() ? 'answered' : 'pending',
+  );
+  const [auditAnswer, setAuditAnswer] = useState<RowAnswer>(
+    recalled?.answered.audit ? 'answered' : 'pending',
+  );
+  const [backupAnswer, setBackupAnswer] = useState<RowAnswer>(
+    recalled?.answered.backup ? 'answered' : 'pending',
+  );
+  const approvalsKnown = approvalsAnswer !== 'pending';
+  const auditKnown = auditAnswer !== 'pending';
+  const backupKnown = backupAnswer !== 'pending';
   useFocusEffect(
     useCallback(() => {
       if (isDemoMode()) return;
@@ -204,9 +219,16 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
           const { devices, personId } = await client.safeSecrets.approvalDevices.list();
           return devices.filter((d) => d.personId === personId).length;
         })
-        .then((count) => active && setApprovalDeviceCount(count))
-        .catch(() => active && setApprovalDeviceCount(null))
-        .finally(() => active && setApprovalsKnown(true));
+        .then((count) => {
+          if (!active) return;
+          setApprovalDeviceCount(count);
+          setApprovalsAnswer('answered');
+        })
+        .catch((error: unknown) => {
+          if (!active) return;
+          setApprovalDeviceCount(null);
+          setApprovalsAnswer(answerOf(error));
+        });
       return () => {
         active = false;
       };
@@ -216,8 +238,8 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
   const [uplinkState, setUplinkState] = useState<'active' | 'rejected' | 'pending'>(
     recalled?.uplinkState ?? 'pending',
   );
-  // `null` until the Server says this device may read audit logs; members and
-  // Servers without the trail never show the row.
+  // `null` until the Server says this device may read audit logs. Administrators see
+  // the row meanwhile; members never do, nor Servers that answered without a trail.
   const [auditHealth, setAuditHealth] = useState<AuditHealth | null>(recalled?.auditHealth ?? null);
   // An unavailable capability still has a useful explanation. A denied request
   // (members get 403) must not expose administrator controls.
@@ -236,33 +258,52 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
         .catch(() => undefined);
       client
         .auditHealth()
-        .then((health) => active && setAuditHealth(health))
-        .catch(() => undefined)
-        .finally(() => active && setAuditKnown(true));
+        .then((health) => {
+          if (!active) return;
+          setAuditHealth(health);
+          setAuditAnswer('answered');
+        })
+        .catch((error: unknown) => active && setAuditAnswer(answerOf(error)));
       client
         .getBackupStatus()
-        .then((status) => active && setBackup(status))
-        .catch(() => active && setBackup(null))
-        .finally(() => active && setBackupKnown(true));
+        .then((status) => {
+          if (!active) return;
+          setBackup(status);
+          setBackupAnswer('answered');
+        })
+        .catch((error: unknown) => {
+          if (!active) return;
+          setBackup(null);
+          setBackupAnswer(answerOf(error));
+        });
+      return () => {
+        active = false;
+      };
+    }, [administrator, client]),
+  );
+  // On its own: the key is only known once the settings answer, and that must not
+  // send the requests above a second time.
+  useFocusEffect(
+    useCallback(() => {
+      if (!administrator || !keyConfigured) return;
+      let active = true;
       // A stored key is not an active subscription: Uplink may have refused it.
       // Keep the last known state while re-reading so the row does not flicker.
-      if (keyConfigured) {
-        client
-          .getUplinkDiagnostics()
-          .then(
-            (status) =>
-              active &&
-              setUplinkState(
-                status.control === 'connected' ||
-                  (status.control === 'idle' && status.entitlement === 'checked')
-                  ? 'active'
-                  : status.control === 'rejected'
-                    ? 'rejected'
-                    : 'pending',
-              ),
-          )
-          .catch(() => active && setUplinkState('pending'));
-      }
+      client
+        .getUplinkDiagnostics()
+        .then(
+          (status) =>
+            active &&
+            setUplinkState(
+              status.control === 'connected' ||
+                (status.control === 'idle' && status.entitlement === 'checked')
+                ? 'active'
+                : status.control === 'rejected'
+                  ? 'rejected'
+                  : 'pending',
+            ),
+        )
+        .catch(() => active && setUplinkState('pending'));
       return () => {
         active = false;
       };
@@ -297,6 +338,11 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
       approvalDeviceCount,
       connectedCount,
       uplinkState,
+      answered: {
+        approvals: approvalsAnswer === 'answered',
+        audit: auditAnswer === 'answered',
+        backup: backupAnswer === 'answered',
+      },
     });
   }, [
     complete,
@@ -310,6 +356,9 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
     approvalDeviceCount,
     connectedCount,
     uplinkState,
+    approvalsAnswer,
+    auditAnswer,
+    backupAnswer,
   ]);
 
   const checklist = settingsChecklist({
