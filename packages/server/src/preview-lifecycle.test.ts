@@ -290,6 +290,22 @@ describe('a visit to a stopped server', () => {
     expect(await lifecycle.visit(shop.id)).toBe(true);
   });
 
+  // The waiting page reloads every two seconds; counting those would end in "offline".
+  it('counts a slow start once, however often its page reloads', async () => {
+    const shop = await paused();
+    let finish!: () => void;
+    const slow = new Promise<void>((resolve) => (finish = resolve));
+    servers.start.mockImplementationOnce(async () => {
+      await slow;
+      return { instance: { state: 'starting' } } as never;
+    });
+    expect(await lifecycle.visit(shop.id)).toBe(true);
+    const reloads = Array.from({ length: VISIT_START_LIMIT + 1 }, () => lifecycle.visit(shop.id));
+    finish();
+    expect(await Promise.all(reloads)).not.toContain(false);
+    expect(servers.start).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ['it was stopped on request', () => ({ detail: null })],
     ['the command changed since', () => ({ lastRunCommand: 'npm run old' })],

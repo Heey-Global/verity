@@ -91,7 +91,7 @@ export class PreviewLifecycle {
   }
 
   private async run(): Promise<void> {
-    await this.openWakeServer();
+    await this.attempt('verity: links cannot report visits', {}, () => this.openWakeServer());
     await this.attempt('verity: stopping unused previews failed', {}, () => this.stopUnused());
     await this.answerForPaused();
   }
@@ -225,21 +225,21 @@ export class PreviewLifecycle {
 
   /** Whether the visited server is starting now; false leaves the visitor an offline page. */
   async visit(instanceId: string): Promise<boolean> {
-    const pending = this.starting.get(instanceId);
-    if (pending) return pending;
-    const start = this.startForVisit(instanceId).catch((error: unknown) => {
-      this.options.log?.('verity: a visit could not start a preview', {
-        instanceId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return false;
-    });
-    this.starting.set(instanceId, start);
-    try {
-      return await start;
-    } finally {
-      this.starting.delete(instanceId);
+    // One start answers every visit until it is done, however often the page reloads meanwhile.
+    let started = this.starting.get(instanceId);
+    if (!started) {
+      started = this.startForVisit(instanceId)
+        .catch((error: unknown) => {
+          this.options.log?.('verity: a visit could not start a preview', {
+            instanceId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          return false;
+        })
+        .finally(() => this.starting.delete(instanceId));
+      this.starting.set(instanceId, started);
     }
+    return (await Promise.race([started, pause(START_ANSWER_MS)])) ?? true;
   }
 
   private async startForVisit(instanceId: string): Promise<boolean> {
@@ -252,11 +252,11 @@ export class PreviewLifecycle {
     const recent = (this.visits.get(instanceId) ?? []).filter((at) => now - at < VISIT_WINDOW_MS);
     if (recent.length >= VISIT_START_LIMIT) return false;
     this.visits.set(instanceId, [...recent, now]);
-    const started = this.startGroup(instance.sessionId, instance.serverId, () =>
+    const started = await this.startGroup(instance.sessionId, instance.serverId, () =>
       this.start(instance),
     );
-    void started.then((ok) => (ok ? this.follow(instanceId) : undefined)).catch(() => undefined);
-    return (await Promise.race([started, pause(START_ANSWER_MS)])) ?? true;
+    if (started) void this.follow(instanceId).catch(() => undefined);
+    return started;
   }
 
   /** Starts a server after those paused beside it, such as the API behind a website. */
