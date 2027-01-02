@@ -15,6 +15,7 @@ import type { ProjectRecord, SecretStatus, VerityClient, VeritySettings } from '
 
 import { createAppUpdateState } from '../../lib/appUpdateState';
 import { resetGithubPermissionForTests } from '../../lib/githubPermission';
+import { forgetSettingsIndex } from '../../lib/settingsIndexCache';
 import { resetVeritySettingsStore } from '../../lib/settingsStore';
 
 /** The address `lib/client` is mocked to report. Assertions that render it
@@ -178,6 +179,7 @@ export function resetSettingsHarness(): void {
   searchParams = {};
   focusCallbacks.clear();
   resetVeritySettingsStore();
+  forgetSettingsIndex();
   resetGithubPermissionForTests();
 }
 

@@ -441,6 +441,18 @@ export function SettingsBanner({ message, onRetry }: { message: string; onRetry?
   );
 }
 
+/** The screen's rows are still on their way. Worded, so that it reads as
+ *  loading and not as an empty or finished list. */
+export function SettingsLoading() {
+  const { theme } = useUnistyles();
+  return (
+    <View style={styles.loading} accessibilityLiveRegion="polite">
+      <ActivityIndicator color={theme.colors.text} />
+      <Text style={styles.centerSubtitle}>Loading settings…</Text>
+    </View>
+  );
+}
+
 export function SettingsMessage({
   title,
   subtitle,
