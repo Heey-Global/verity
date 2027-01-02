@@ -1,8 +1,6 @@
-import type { AgentEvent } from '@verity/events';
-import { InMemoryEventBus, SessionWriter, type Conductor } from '@verity/session';
-import { createIsolatedTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentEvent } from '../packages/events/src/index.js';
 import { sessionSummarySchema } from '../packages/mobile/src/api.js';
 import { inboxView } from '../packages/mobile/src/ui/inbox.js';
 import { projectAgentMark } from '../packages/mobile/src/ui/projectCardState.js';
@@ -10,6 +8,8 @@ import { sessionAgentWorking } from '../packages/mobile/src/ui/sessionWork.js';
 import { createSessionChangeFeed } from '../packages/server/src/live/live-hub.js';
 import type { PushSender } from '../packages/server/src/push-sender.js';
 import { buildServer } from '../packages/server/src/server.js';
+import { InMemoryEventBus, SessionWriter, type Conductor } from '../packages/session/src/index.js';
+import { createIsolatedTestDb, truncateAll, type TestDb } from '../packages/store/src/testing.js';
 
 /**
  * "Reply needed" and Home's question card must name the same sessions. Each is
@@ -29,6 +29,8 @@ const ended: AgentEvent[] = [
   { t: 'result', usage, stopReason: 'end_turn' },
   { t: 'status', state: 'completed' },
 ];
+
+const fakeConductor = (used: Partial<Conductor>): Conductor => used as Conductor;
 
 describe('question push and Home card', () => {
   let ctx: TestDb;
@@ -51,12 +53,12 @@ describe('question push and Home card', () => {
       eventStore: ctx.store,
       bus,
       sessionChanges: changes,
-      conductor: {
+      conductor: fakeConductor({
         isBusy: () => busy,
         queuedCount: () => queued,
         queuedItems: () => [],
         pendingPermissions: () => [],
-      } as unknown as Conductor,
+      }),
       pushEnabled: true,
       pushSender: {
         send,

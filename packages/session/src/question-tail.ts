@@ -9,7 +9,7 @@ const QUESTION_TAIL_MAX_CHARS = 512;
  * marks). Deliberately fail-safe, not fail-loud: a miss degrades to the ordinary
  * completion, a false positive only asks for a low-cost reply (ADR 0008 §Fire
  * points). */
-export function endsWithQuestion(prose: string): boolean {
+function endsWithQuestion(prose: string): boolean {
   return prose.replace(/[\s"'`)*_\]]+$/u, '').endsWith('?');
 }
 

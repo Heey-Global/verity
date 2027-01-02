@@ -150,6 +150,7 @@ const eventExamples: Record<AgentEvent['t'], AgentEvent> = {
       resumed: false,
     },
     permissionDenials: [{ tool: 'Bash', toolUseId: 'tool', input: {} }],
+    asksUser: true,
   },
   rate_limit: {
     t: 'rate_limit',

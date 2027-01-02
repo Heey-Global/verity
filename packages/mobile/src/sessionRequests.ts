@@ -6,7 +6,7 @@ import { z } from 'zod';
  * as the answer. A block that no longer parses (a newer server, a malformed
  * option) reads as "no open question" rather than failing the whole list.
  */
-export const openChoicesSchema = z.object({
+const openChoicesSchema = z.object({
   question: z.string().optional(),
   options: z
     .array(z.object({ label: z.string().min(1), recommended: z.boolean().optional() }))

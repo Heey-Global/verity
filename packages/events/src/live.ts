@@ -115,7 +115,7 @@ export type LiveAlert = z.infer<typeof liveAlertSchema>;
 /** A request an earlier alert or push announced is settled: the app removes its
  * notification. Sent to every connection of the user, in front or not. An app
  * that predates the frame ignores it. */
-export const liveAlertRetractionSchema = z.object({
+const liveAlertRetractionSchema = z.object({
   sessionId,
   kind: z.enum(LIVE_ALERT_KINDS),
 });
