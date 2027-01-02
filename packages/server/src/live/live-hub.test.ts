@@ -428,6 +428,13 @@ describe('LiveHub', () => {
       expect(phone.of('alert')).toEqual([{ k: 'alert', alert }]);
       expect(tablet.of('alert')).toEqual([]);
       expect(bob.of('alert')).toEqual([]);
+
+      // Settled: also the device that was not in front drops its push.
+      const retraction = { sessionId: 's1', kind: 'question' as const };
+      w.hub.retractAlert('alice', retraction);
+      for (const device of [phone, tablet])
+        expect(device.of('alert_retracted')).toEqual([{ k: 'alert_retracted', retraction }]);
+      expect(bob.of('alert_retracted')).toEqual([]);
       w.hub.close();
     });
 

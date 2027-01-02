@@ -19,7 +19,7 @@ const withPermissions = (count: number): SessionLogProjection => ({
   status: 'completed',
   awaitsPermission: false,
   openTasks: false,
-  choices: undefined,
+  question: undefined,
   requestInitiator: undefined,
   permissionRequests: new Map(
     Array.from({ length: count }, (_, at) => [

@@ -29,6 +29,10 @@ export const pushPayloadSchema = z
      * action answers with the label at its position. Never in a push payload. */
     choices: z.array(z.string().min(1).max(200)).max(4).optional(),
     deviceId: z.string().min(1).optional(),
+    /** Which question of the session a `question` push is about; compared with
+     * the session's `openQuestionSeq` to recognise a settled one. Absent from
+     * older servers. */
+    questionSeq: z.number().int().nonnegative().optional().catch(undefined),
   })
   .superRefine((payload, context) => {
     if (payload.kind === 'permission' && typeof payload.toolUseId !== 'string') {

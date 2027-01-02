@@ -82,6 +82,7 @@ export const SESSION_SUMMARY_FIELDS = [
   'name',
   'model',
   'status',
+  'openQuestionSeq',
   'planning',
   'planningRevision',
   'planningPresented',

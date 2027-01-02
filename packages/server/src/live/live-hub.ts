@@ -11,6 +11,7 @@ import {
   type DomainEvent,
   type DomainTopic,
   type LiveAlert,
+  type LiveAlertRetraction,
   type LiveEndedReason,
   type LiveHint,
   type LiveResource,
@@ -883,6 +884,14 @@ export class LiveHub {
       }
     }
     return reached;
+  }
+
+  /** Tell every connection of the user that an alert is settled, in front or
+   * not: a push shown on a device that is open in the background goes too. */
+  retractAlert(userId: string | undefined, retraction: LiveAlertRetraction): void {
+    const key = userId ?? '';
+    for (const connection of this.connections)
+      if (connection.userKey === key) connection.send({ k: 'alert_retracted', retraction });
   }
 
   close(): void {

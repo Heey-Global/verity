@@ -36,7 +36,8 @@ import {
   sessionHasOpenTasks,
   type SessionStatus,
 } from './status.js';
-import { liveOpenChoices, pickPermissionRequests } from './session-inbox-facts.js';
+import { sessionRests } from './open-question.js';
+import { pickPermissionRequests } from './session-inbox-facts.js';
 import {
   LOG_PROJECTION_CACHE_MAX_SESSIONS,
   projectSessionLog,
@@ -105,7 +106,10 @@ export interface ServerSessionOverview {
   sessionPrStatus: (session: SessionRecord, current?: string) => Promise<PullRequestStatus | null>;
   summarizeSessions: (sessions: readonly SessionRecord[]) => Promise<SessionSummary[]>;
   emptyProjectionFacts: () => SessionProjectionFacts;
-  projectionEventsFor: (sessionId: string, facts: SessionProjectionFacts) => Promise<AgentEvent[]>;
+  projectionEventsFor: (
+    sessionId: string,
+    facts: SessionProjectionFacts,
+  ) => Promise<SequencedEvent[]>;
   latestRateLimitsFromSequenced: (events: readonly SequencedEvent[]) => RateLimitState[];
   liveStatusFromProjection: (
     sessionId: string,
@@ -1111,9 +1115,10 @@ export function createServerSessionOverview({
   const projectionEventsFor = async (
     sessionId: string,
     facts: SessionProjectionFacts,
-  ): Promise<AgentEvent[]> => {
-    const tail = facts.events.map((event) => event.event);
-    if (!facts.eventsTruncated || projectionTailIsSelfContained(tail)) return tail;
+  ): Promise<SequencedEvent[]> => {
+    const tail = facts.events;
+    if (!facts.eventsTruncated || projectionTailIsSelfContained(tail.map(({ event }) => event)))
+      return tail;
     const read = fullProjectionReadTail.then(async () => {
       await yieldToEventLoop();
       return deps.eventStore.listSessionProjectionEvents([sessionId], facts.lastEventSeq);
@@ -1123,8 +1128,7 @@ export function createServerSessionOverview({
       () => undefined,
       () => undefined,
     );
-    const full = (await read).get(sessionId);
-    return (full ?? []).map((event) => event.event);
+    return (await read).get(sessionId) ?? [];
   };
 
   /**
@@ -1173,7 +1177,7 @@ export function createServerSessionOverview({
     }
     const restorable = await deps.sessionStorage?.canRestoreMany(missing);
     for (const [id, value] of restorable ?? []) resumable.set(id, value);
-    const remember = (id: string, events: readonly AgentEvent[], keep = true): void => {
+    const remember = (id: string, events: readonly SequencedEvent[], keep = true): void => {
       const read = facts.get(id) ?? emptyProjectionFacts();
       const projection = projectSessionLog(events, read);
       if (keep) logProjections.set(id, read, projection);
@@ -1192,10 +1196,7 @@ export function createServerSessionOverview({
         await yieldToEventLoop();
         // Derive each full log as it arrives, so only one is held at a time.
         await deps.eventStore.visitSessionProjectionEvents(boundaries, (id, events) => {
-          remember(
-            id,
-            events.map(({ event }) => event),
-          );
+          remember(id, events);
           return Promise.resolve();
         });
       });
@@ -1208,8 +1209,7 @@ export function createServerSessionOverview({
     for (const id of changed) {
       // A fallback log the full read did not return is answered from its tail for
       // this response only, as before; caching it would keep that answer.
-      if (!logs.has(id))
-        remember(id, facts.get(id)?.events.map(({ event }) => event) ?? [], !boundaries.has(id));
+      if (!logs.has(id)) remember(id, facts.get(id)?.events ?? [], !boundaries.has(id));
     }
     return Promise.all(
       sessions.map((session) => {
@@ -1379,6 +1379,8 @@ export function createServerSessionOverview({
       ).values(),
     ];
     const projectedStatus = liveStatusOfDerived(session.sessionId, log.status);
+    const question = sessionRests(conductor, session.sessionId) ? log.question : undefined;
+    const openChoices = question?.choices;
     const status =
       pendingPermissions.length > 0
         ? 'awaiting_input'
@@ -1388,7 +1390,9 @@ export function createServerSessionOverview({
           ? conductor.isBusy(session.sessionId, { turnOnly: true })
             ? 'running'
             : 'completed'
-          : projectedStatus;
+          : question !== undefined && question.choices === undefined
+            ? 'awaiting_input'
+            : projectedStatus;
     const busy = conductor.isBusy(session.sessionId);
     const branch = listBranchFor(session, resumable, busy || status === 'running' || log.openTasks);
     // A row without it lets the app read the branch itself, as before.
@@ -1396,7 +1400,6 @@ export function createServerSessionOverview({
       app.log.warn({ err, sessionId: session.sessionId }, 'verity: session issue unavailable');
       return undefined;
     });
-    const openChoices = liveOpenChoices(log.choices, status, busy);
     // A `Set` the relay reconciler already maintains; this adds one `Set.has` per
     // session and no I/O, so it is safe on a route polled every 2 s per device.
     const attention = sessionAttentionSignals({
@@ -1416,6 +1419,7 @@ export function createServerSessionOverview({
       // Both absent in the common case, so a quiet session's summary is unchanged.
       ...(pendingPermissionRequests.length > 0 ? { pendingPermissionRequests } : {}),
       ...(openChoices !== undefined ? { openChoices } : {}),
+      ...(question !== undefined ? { openQuestionSeq: question.seq } : {}),
       ...withRequestInitiator(log.requestInitiator),
       // Summed in SQL over the whole log rather than folded out of `events`: the
       // slice is on its way to being a bounded tail, and a total taken from a

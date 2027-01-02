@@ -1,5 +1,10 @@
 import * as Notifications from 'expo-notifications';
-import { presentLiveAlert, nativeCanPresentAlerts } from './liveAlerts';
+import {
+  nativeCanPresentAlerts,
+  presentLiveAlert,
+  removeRetractedAlert,
+  removeSettledQuestionAlerts,
+} from './liveAlerts';
 
 jest.mock('expo-crypto', () => ({
   CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
@@ -12,6 +17,8 @@ jest.mock('expo-notifications', () => ({
   getPermissionsAsync: jest.fn(),
   setNotificationCategoryAsync: jest.fn().mockResolvedValue(undefined),
   scheduleNotificationAsync: jest.fn().mockResolvedValue('id'),
+  getPresentedNotificationsAsync: jest.fn().mockResolvedValue([]),
+  dismissNotificationAsync: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 
@@ -48,6 +55,7 @@ it("labels a question's buttons with its options and carries them for the answer
     kind: 'question',
     categoryId: 'AGENT_QUESTION',
     choices: ['Push + PR', 'Wait'],
+    questionSeq: 7,
     title: 'Reply needed',
     body: 'A session is waiting for your answer.',
   });
@@ -64,7 +72,7 @@ it("labels a question's buttons with its options and carries them for the answer
     expect.objectContaining({
       content: expect.objectContaining({
         categoryIdentifier: setCategory.mock.calls[0]?.[0],
-        data: { sessionId: 's1', kind: 'question', choices: ['Push + PR', 'Wait'] },
+        data: { sessionId: 's1', kind: 'question', choices: ['Push + PR', 'Wait'], questionSeq: 7 },
       }),
     }),
   );
@@ -93,4 +101,82 @@ it('reports whether local notifications can present native live alerts', async (
   permissions.mockResolvedValueOnce({ granted: false }).mockResolvedValueOnce({ granted: true });
   expect(await nativeCanPresentAlerts()).toBe(false);
   expect(await nativeCanPresentAlerts()).toBe(true);
+});
+
+describe('settled questions', () => {
+  const presented = Notifications.getPresentedNotificationsAsync as jest.Mock;
+  const dismiss = Notifications.dismissNotificationAsync as jest.Mock;
+  const shown = (identifier: string, data: object) => ({
+    request: { identifier, content: { data } },
+  });
+  const question = (sessionId: string, more: object = {}) => ({
+    sessionId,
+    kind: 'question',
+    ...more,
+  });
+  const dismissed = (): string[] => dismiss.mock.calls.map(([id]) => id as string);
+
+  it('removes only the retracted session’s question', async () => {
+    presented.mockResolvedValueOnce([
+      shown('s1-question', question('s1')),
+      shown('s1-permission', { sessionId: 's1', kind: 'permission', toolUseId: 't1' }),
+      shown('s2-question', question('s2')),
+      shown('foreign', { anything: true }),
+    ]);
+    await removeRetractedAlert({ sessionId: 's1', kind: 'question' });
+    expect(dismissed()).toEqual(['s1-question']);
+  });
+
+  it('waits for an alert still being presented before removing it', async () => {
+    let finish = (): void => undefined;
+    schedule.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)));
+    const presenting = presentLiveAlert({
+      sessionId: 's1',
+      kind: 'question',
+      categoryId: 'AGENT_QUESTION',
+      title: 'Reply needed',
+      body: 'A session is waiting for your answer.',
+    });
+    const removing = removeRetractedAlert({ sessionId: 's1', kind: 'question' });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(presented).not.toHaveBeenCalled();
+    finish();
+    await Promise.all([presenting, removing]);
+    expect(presented).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps exactly the questions that are still open', async () => {
+    presented.mockResolvedValueOnce([
+      shown('open', question('s1', { questionSeq: 4, deviceId: 'd1' })),
+      shown('answered', question('s2', { questionSeq: 4, deviceId: 'd1' })),
+      shown('superseded', question('s3', { questionSeq: 4, deviceId: 'd1' })),
+      shown('deleted', question('s4', { questionSeq: 4 })),
+      // Nothing to compare, or not this server's to judge.
+      shown('older-server', question('s2')),
+      shown('other-pairing', question('s2', { questionSeq: 4, deviceId: 'd2' })),
+    ]);
+    await removeSettledQuestionAlerts(
+      async () => [
+        { sessionId: 's1', openQuestionSeq: 4 },
+        { sessionId: 's2' },
+        { sessionId: 's3', openQuestionSeq: 9 },
+      ],
+      'd1',
+    );
+    expect(dismissed()).toEqual(['answered', 'superseded', 'deleted']);
+  });
+
+  it('removes nothing when the sessions cannot be read', async () => {
+    presented.mockResolvedValueOnce([shown('q', question('s1', { questionSeq: 4 }))]);
+    await expect(
+      removeSettledQuestionAlerts(() => Promise.reject(new Error('offline')), 'd1'),
+    ).rejects.toThrow('offline');
+    expect(dismiss).not.toHaveBeenCalled();
+  });
+
+  it('reads no sessions when no question is shown', async () => {
+    const list = jest.fn();
+    await removeSettledQuestionAlerts(list, 'd1');
+    expect(list).not.toHaveBeenCalled();
+  });
 });

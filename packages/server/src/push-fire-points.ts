@@ -4,49 +4,54 @@ import type { SequencedEvent } from '@verity/store';
 import type { PushSessionContext } from './pr-ready-push.js';
 import type { PushRouter } from './push-router.js';
 import type { PushLogger, PushNotification } from './push-sender.js';
+import { openQuestionFromLog, type OpenQuestion } from './open-question.js';
 
 const DEFAULT_PRESENCE_DEBOUNCE_MS = 750;
 const TERMINAL_STATE_RETENTION_MS = 5 * 60 * 1_000;
 const TERMINAL_ERROR_KINDS = new Set(['spawn_failed', 'run_failed', 'crashed']);
-// Only the very end of the turn's prose decides "did it end on a question"; a
-// short rolling tail is enough and bounds memory on a long, chatty turn.
-const QUESTION_TAIL_MAX_CHARS = 512;
-
 interface SessionFireState {
   readonly openTasks: Set<string>;
   terminalHandled: boolean;
-  terminalOutcome: 'completed' | 'crashed' | 'question' | undefined;
+  terminalOutcome: 'completed' | 'crashed' | undefined;
   readonly handledPermissions: Set<string>;
-  /** Rolling tail of the current turn's top-level agent prose (Block 0). At turn
-   * end it decides whether a completion fires the ordinary SESSION_STATUS or the
-   * actionable AGENT_QUESTION. Bounded, and reset at every turn boundary. */
-  questionTail: string;
-  /** The turn ended by offering fixed choices (a `choices` event): it is a
-   * question even without a trailing question mark. `labels` is set when the
-   * choices fit on notification buttons. */
-  choices: { labels: string[] | undefined } | undefined;
+  /** What the shared question rule reads of the current turn. */
+  log: SequencedEvent[];
+  /** Whether {@link log} begins at the turn's opening prompt. */
+  sawOpeningPrompt: boolean;
 }
 
-/** Append a text delta to the rolling question tail, keeping only the last
- * {@link QUESTION_TAIL_MAX_CHARS} characters. */
-function appendQuestionTail(tail: string, delta: string): string {
-  const combined = tail + delta;
-  return combined.length > QUESTION_TAIL_MAX_CHARS
-    ? combined.slice(-QUESTION_TAIL_MAX_CHARS)
-    : combined;
+/** The offered answers as notification buttons, when they fit on them. */
+function notificationLabels(question: OpenQuestion): string[] | undefined {
+  const { choices } = question;
+  return choices !== undefined &&
+    choices.multiSelect !== true &&
+    choices.options.length <= LIVE_ALERT_MAX_CHOICES
+    ? choices.options.map((option) => option.label)
+    : undefined;
 }
 
-/** A turn "ends with a question" when its final top-level prose — ignoring
- * trailing whitespace and common closing wrappers (quotes, brackets, emphasis
- * marks) — ends in a question mark. Deliberately fail-safe, not fail-loud: a
- * miss degrades to the ordinary completion notification, a false positive only
- * sends a low-cost reply prompt (ADR 0008 §Fire points). */
-function endsWithQuestion(tail: string): boolean {
-  return tail.replace(/[\s"'`)*_\]]+$/u, '').endsWith('?');
+/** What `openQuestionFromLog` reads of a running turn, without its payloads. */
+function questionEvent(event: AgentEvent): AgentEvent | undefined {
+  switch (event.t) {
+    case 'prompt':
+      return { ...event, text: '' };
+    case 'task':
+      return event.phase === 'progress' ? undefined : event;
+    case 'status':
+    case 'result':
+    case 'interrupted':
+    case 'error':
+    case 'choices':
+      return event;
+    default:
+      return undefined;
+  }
 }
 
 export interface PushFirePoints {
   observe(sessionId: string, event: SequencedEvent): void;
+  /** The session's turn lock moved: a question held back for it may be due. */
+  sessionChanged(sessionId: string): void;
   permissionResolved(sessionId: string, toolUseId: string): void;
   /** The user the session's current (or last) turn runs for, if known. */
   initiatorOf(sessionId: string): Promise<string | undefined>;
@@ -59,6 +64,10 @@ export interface PushFirePointOptions {
   logger?: PushLogger | undefined;
   debounceMs?: number | undefined;
   describeSession?: ((sessionId: string) => Promise<PushSessionContext>) | undefined;
+  /** Whether no turn runs or is queued. Absent, a finished turn counts as rest. */
+  sessionRests?: ((sessionId: string) => boolean) | undefined;
+  /** The stored end of the session's log, for a turn this process joined late. */
+  getTurnLog?: ((sessionId: string) => Promise<readonly SequencedEvent[]>) | undefined;
 }
 
 /** Recover ownership without replaying notification fire points after a restart. */
@@ -87,6 +96,8 @@ class DefaultPushFirePoints implements PushFirePoints {
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly active = new Set<Promise<void>>();
   private readonly pendingSends = new Map<string, Set<{ cancelled: boolean }>>();
+  /** Turns that ended on a question while the session was not at rest yet. */
+  private readonly parked = new Map<string, SessionFireState>();
   private closed = false;
 
   constructor(private readonly options: PushFirePointOptions) {
@@ -97,6 +108,12 @@ class DefaultPushFirePoints implements PushFirePoints {
     if (this.closed) return;
     const { event } = sequenced;
     const state = this.state(sessionId);
+    if (event.t === 'prompt' && event.steered !== true) {
+      state.log = [];
+      state.sawOpeningPrompt = true;
+    }
+    const kept = questionEvent(event);
+    if (kept !== undefined) state.log.push({ ...sequenced, event: kept });
 
     if (event.t === 'session' || event.t === 'prompt') {
       // Steering a running turn does not make it someone else's turn, and a
@@ -107,9 +124,7 @@ class DefaultPushFirePoints implements PushFirePoints {
       }
       state.terminalHandled = false;
       state.terminalOutcome = undefined;
-      state.questionTail = '';
-      state.choices = undefined;
-      this.cancel(`terminal:${sessionId}`);
+      this.cancelTerminal(sessionId);
       this.cancel(`cleanup:${sessionId}`);
       // An answer (or any new prompt) settles an open question everywhere.
       this.options.router.cancel(`question:${sessionId}`);
@@ -126,25 +141,6 @@ class DefaultPushFirePoints implements PushFirePoints {
       } else if (event.phase === 'ended') {
         state.openTasks.delete(event.id);
       }
-      return;
-    }
-    if (event.t === 'text') {
-      // Only top-level agent prose counts toward "the agent asked the operator a
-      // question"; text nested under a tool (`parentToolId`) is a subagent's own
-      // output, not a question directed at the operator.
-      if (event.parentToolId === undefined) {
-        state.questionTail = appendQuestionTail(state.questionTail, event.delta);
-      }
-      return;
-    }
-    if (event.t === 'choices') {
-      const labels = event.options.map((option) => option.label);
-      state.choices = {
-        labels:
-          event.multiSelect !== true && labels.length <= LIVE_ALERT_MAX_CHOICES
-            ? labels
-            : undefined,
-      };
       return;
     }
     if (event.t === 'permission') {
@@ -196,22 +192,29 @@ class DefaultPushFirePoints implements PushFirePoints {
       if (event.state === 'running') {
         state.terminalHandled = false;
         state.terminalOutcome = undefined;
-        state.questionTail = '';
-        this.cancel(`terminal:${sessionId}`);
+        this.cancelTerminal(sessionId);
       } else if (event.state === 'completed') {
-        this.scheduleCompletion(sessionId, state);
+        this.scheduleTerminal(sessionId, 'completed', state);
       } else if (event.state === 'crashed') {
         this.scheduleTerminal(sessionId, 'crashed', state);
       }
       return;
     }
     if (event.t === 'result' && state.openTasks.size === 0) {
-      this.scheduleCompletion(sessionId, state);
+      this.scheduleTerminal(sessionId, 'completed', state);
       return;
     }
     if (event.t === 'error' && TERMINAL_ERROR_KINDS.has(event.kind)) {
       this.scheduleTerminal(sessionId, 'crashed', state);
     }
+  }
+
+  sessionChanged(sessionId: string): void {
+    const state = this.parked.get(sessionId);
+    if (this.closed || state === undefined) return;
+    if (this.options.sessionRests?.(sessionId) === false) return;
+    this.parked.delete(sessionId);
+    this.announceTerminal(sessionId, 'completed', state);
   }
 
   permissionResolved(sessionId: string, toolUseId: string): void {
@@ -234,6 +237,7 @@ class DefaultPushFirePoints implements PushFirePoints {
     this.closed = true;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    this.parked.clear();
     await Promise.allSettled([...this.active]);
   }
 
@@ -245,58 +249,69 @@ class DefaultPushFirePoints implements PushFirePoints {
         terminalHandled: false,
         terminalOutcome: undefined,
         handledPermissions: new Set(),
-        questionTail: '',
-        choices: undefined,
+        log: [],
+        sawOpeningPrompt: false,
       };
       this.sessions.set(sessionId, state);
     }
     return state;
   }
 
-  /** A turn that finished normally is either an actionable question (fire the
-   * AGENT_QUESTION reply category) or an ordinary completion. Both are a single
-   * per-turn terminal notification, so they share the `terminal:` timer key and
-   * the `terminalHandled` guard — only one ever fires. */
-  private scheduleCompletion(sessionId: string, state: SessionFireState): void {
-    this.scheduleTerminal(
-      sessionId,
-      state.choices !== undefined || endsWithQuestion(state.questionTail)
-        ? 'question'
-        : 'completed',
-      state,
-    );
-  }
-
   private scheduleTerminal(
     sessionId: string,
-    outcome: 'completed' | 'crashed' | 'question',
+    outcome: 'completed' | 'crashed',
     state: SessionFireState,
   ): void {
     if (state.terminalHandled) {
       if (outcome !== 'crashed' || state.terminalOutcome === 'crashed') return;
-      this.cancel(`terminal:${sessionId}`);
     }
+    this.cancelTerminal(sessionId);
     state.terminalHandled = true;
     state.terminalOutcome = outcome;
     this.cancelPermissions(sessionId, state);
     this.scheduleStateCleanup(sessionId, state);
-    const choices = state.choices?.labels;
+    this.announceTerminal(sessionId, outcome, state);
+  }
+
+  /** A turn that finished normally is either an actionable question (the
+   * AGENT_QUESTION reply category) or an ordinary completion. Both are a single
+   * per-turn terminal notification, so they share the `terminal:` timer key and
+   * the `terminalHandled` guard — only one ever fires. */
+  private announceTerminal(
+    sessionId: string,
+    outcome: 'completed' | 'crashed',
+    state: SessionFireState,
+  ): void {
     this.schedule(`terminal:${sessionId}`, sessionId, outcome, async (current) => {
+      const question =
+        outcome === 'completed' ? await this.openQuestion(sessionId, state) : undefined;
       const context = await this.describeSession(sessionId);
       const initiatorUserId = await this.initiatorOf(sessionId);
       if (!current()) return;
-      if (outcome === 'question') {
+      if (question !== undefined) {
+        const rests = (): boolean => this.options.sessionRests?.(sessionId) ?? true;
+        if (!rests()) {
+          // The overview shows no question while a turn holds the session or a
+          // queued message is about to start one. Wait for the release; if the
+          // next turn starts instead, its prompt drops this.
+          this.parked.set(sessionId, state);
+          return;
+        }
+        const choices = notificationLabels(question);
         const title = pushHeading(context, 'Reply needed');
         const body = `${pushSessionName(context)} is waiting for your answer.`;
         return this.options.router.notify({
           key: `question:${sessionId}`,
           sessionId,
           initiatorUserId,
+          stillOpen: rests,
           notification: {
             title,
             body,
             categoryId: 'AGENT_QUESTION',
-            data: { sessionId, kind: 'question' },
+            // The number lets the app recognise a notification whose question is
+            // settled; it says nothing about the content.
+            data: { sessionId, kind: 'question', questionSeq: question.seq },
             priority: 'high',
             sound: 'default',
           },
@@ -306,6 +321,7 @@ class DefaultPushFirePoints implements PushFirePoints {
             sessionId,
             kind: 'question',
             categoryId: 'AGENT_QUESTION',
+            questionSeq: question.seq,
             ...(choices !== undefined ? { choices } : {}),
             title,
             body,
@@ -331,6 +347,25 @@ class DefaultPushFirePoints implements PushFirePoints {
     });
   }
 
+  /** What the finished turn asks, by the rule the overview applies. */
+  private async openQuestion(
+    sessionId: string,
+    state: SessionFireState,
+  ): Promise<OpenQuestion | undefined> {
+    // A turn that began before this process started was only partly observed.
+    if (!state.sawOpeningPrompt && this.options.getTurnLog !== undefined) {
+      const stored = await this.options.getTurnLog(sessionId).catch(() => undefined);
+      if (stored !== undefined) return openQuestionFromLog(stored);
+    }
+    return openQuestionFromLog(state.log);
+  }
+
+  /** Drop the turn's terminal notification, whether scheduled, sending or parked. */
+  private cancelTerminal(sessionId: string): void {
+    this.parked.delete(sessionId);
+    this.cancel(`terminal:${sessionId}`);
+  }
+
   private async describeSession(sessionId: string): Promise<PushSessionContext> {
     return (await this.options.describeSession?.(sessionId).catch(() => ({}))) ?? {};
   }
@@ -338,7 +373,7 @@ class DefaultPushFirePoints implements PushFirePoints {
   private schedule(
     key: string,
     sessionId: string,
-    kind: 'permission' | 'completed' | 'crashed' | 'question',
+    kind: 'permission' | 'completed' | 'crashed',
     send: (current: () => boolean) => Promise<unknown>,
   ): void {
     if (this.timers.has(key)) return;

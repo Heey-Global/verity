@@ -2,6 +2,7 @@ import type { PermissionRequest } from '@verity/adapter-claude';
 import type { AgentEvent, BrokeredGrantChannel, RiskClass } from '@verity/events';
 import type { EventSink } from '@verity/store';
 import type { EventBus } from './bus.js';
+import { QuestionTail } from './question-tail.js';
 
 type SessionEvent = Extract<AgentEvent, { t: 'session' }>;
 
@@ -71,6 +72,7 @@ export class SessionWriter {
   private sessionId: string | undefined;
   private boundBackendSessionId: string | undefined;
   private readonly pending: AgentEvent[] = [];
+  private readonly question = new QuestionTail();
 
   constructor(
     private readonly store: EventSink,
@@ -90,7 +92,13 @@ export class SessionWriter {
     this.hooks.bus?.publish(sessionId, { seq, ts, event }, this.hooks.turnId);
   }
 
+  /** The operator steered the running turn, answering whatever it had asked. */
+  steered(): void {
+    this.question.answered();
+  }
+
   async write(event: AgentEvent): Promise<void> {
+    event = this.question.observe(event);
     let justBound = false;
     if (event.t === 'session') {
       const backendSessionId = event.id;

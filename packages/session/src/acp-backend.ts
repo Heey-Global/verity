@@ -695,12 +695,11 @@ export async function runAcpTurn(
   // live agent as a prompt of its own, because no prompt is open to steer into.
   let sendHeldPrompt: ((message: SteerMessage) => void) | undefined;
   opts.onSteer?.((message) => {
-    if (sendHeldPrompt !== undefined && !stopped) {
-      sendHeldPrompt(message);
-      return true;
-    }
-    if (!acceptingSteering || !turnHasAgentContent || sendSteering === undefined) return false;
-    sendSteering(message);
+    const steer = acceptingSteering && turnHasAgentContent ? sendSteering : undefined;
+    const send = stopped ? undefined : (sendHeldPrompt ?? steer);
+    if (send === undefined) return false;
+    writer.steered();
+    send(message);
     return true;
   });
   const stop = (operatorCancel: boolean): void => {

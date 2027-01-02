@@ -14,6 +14,15 @@ export const openChoicesSchema = z.object({
   multiSelect: z.boolean().optional(),
 });
 
+/** The question a session waits on, as its summary carries it. Both are absent on
+ * older servers, while the session works and after an answer. */
+export const openQuestionFields = {
+  openChoices: openChoicesSchema.optional().catch(undefined),
+  /** Names the question, offered choices and prose alike: a later one has another
+   * number. */
+  openQuestionSeq: z.number().int().nonnegative().optional().catch(undefined),
+};
+
 /** Whether a session's requests are for the requester (ADR 0023): its questions,
  * plans and mockups on the session, a prompt's own on each permission request.
  * ABSENT = older server or no accounts, so everything is for whoever sees it. */

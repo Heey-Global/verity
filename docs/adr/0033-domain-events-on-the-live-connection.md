@@ -66,6 +66,9 @@ catalogue is `session.summary`, `permission.requested`, `permission.decided`,
 `choices.opened`, `choices.answered`, `pr.status`, `project.changed`,
 `sandbox.lifecycle`, `sandbox.update` and `resync`.
 
+A question asked in prose has no event of its own. It reaches views through
+`session.summary`, as `status: awaiting_input` with the `openQuestionSeq` that names it.
+
 Events are emitted where the state actually changes: the approval store, the
 conductor's permission and choice handling, `updateProjectState` and the
 provisioner, the sandbox update checker and reconciler, the forge status

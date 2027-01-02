@@ -186,6 +186,16 @@ ordinary completion (`attention.ts:73` even relabels `awaiting_input` itself as 
   distinct `awaiting_reply` status, or a turn-end result flagged as a question). Wiring it to
   `awaiting_input` — as Rev 1 of this ADR did — binds it to the permission path, so it would
   never fire for a prose question. This is why `AGENT_QUESTION` is a second-tier deliverable.
+
+  > **Implemented:** the turn's stored `result` event carries `asksUser` when its last
+  > top-level prose ends on a question (`packages/session/src/question-tail.ts`).
+  > `packages/server/src/open-question.ts` turns that verdict, or an offered `choices`
+  > block, into the one answer to "does this session wait for its operator". Push, session
+  > list and session detail all read it, so a push never announces a question the overview
+  > does not show. The log-derived status stays `completed`; the list and detail report
+  > `awaiting_input` for a prose question. The push waits until the turn has released the
+  > session and no queued message is about to continue it. A sandbox whose agent runtime
+  > predates `asksUser` reports such a turn as an ordinary completion on both sides.
 - **Turn end** — `completed` ("done") or `crashed` ("needs you") — a separate low-priority
   notification for the away operator, not a quick-reply trigger.
 - **PR ready** — a 30-second background refresh through the REST-only cached PR service.

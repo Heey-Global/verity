@@ -168,6 +168,7 @@ function withoutOpenChoices(session: SessionSummary): SessionSummary {
   if (session.openChoices === undefined) return session;
   const rest = { ...session };
   delete rest.openChoices;
+  delete rest.openQuestionSeq;
   return rest;
 }
 

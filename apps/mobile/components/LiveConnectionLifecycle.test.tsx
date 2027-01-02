@@ -8,7 +8,10 @@ const mockConnection = {
   resume: jest.fn(),
   setForeground: jest.fn(),
   onAlert: jest.fn(),
+  onAlertRetracted: jest.fn(),
+  onStateChange: jest.fn(),
 };
+const mockListSessions = jest.fn();
 let mockToken: string | null = null;
 const mockClearConditionalReads = jest.fn();
 jest.mock('@verity/mobile', () => ({
@@ -25,6 +28,7 @@ jest.mock('../lib/liveConnection', () => ({
   stopLiveConnection: jest.fn(),
 }));
 jest.mock('../lib/client', () => ({
+  createVerityClient: () => ({ listSessions: mockListSessions }),
   getVerityBaseUrl: () => mockBaseUrl,
   subscribeVerityBaseUrl: (listener: () => void) => {
     mockBaseUrlListeners.add(listener);
@@ -34,6 +38,7 @@ jest.mock('../lib/client', () => ({
 jest.mock('../lib/demoMode', () => ({ isDemoMode: () => false }));
 jest.mock('../lib/authToken', () => ({
   getAuthToken: () => mockToken,
+  getAuthTokenId: () => 'd1',
   subscribeAuthToken: (listener: () => void) => {
     mockAuthListeners.add(listener);
     return () => mockAuthListeners.delete(listener);
@@ -43,6 +48,8 @@ jest.mock('../lib/liveAlerts', () => ({
   browserCanPresentAlerts: () => false,
   nativeCanPresentAlerts: async () => mockPresentation,
   presentLiveAlert: jest.fn().mockResolvedValue(undefined),
+  removeRetractedAlert: jest.fn().mockResolvedValue(undefined),
+  removeSettledQuestionAlerts: jest.fn().mockResolvedValue(undefined),
 }));
 
 describe('LiveConnectionLifecycle', () => {
@@ -52,6 +59,8 @@ describe('LiveConnectionLifecycle', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockConnection.onAlert.mockReturnValue(() => undefined);
+    mockConnection.onAlertRetracted.mockReturnValue(() => undefined);
+    mockConnection.onStateChange.mockReturnValue(() => undefined);
     mockToken = null;
     mockBaseUrl = 'https://core.example';
     mockPresentation = true;
@@ -163,6 +172,27 @@ describe('LiveConnectionLifecycle', () => {
     const alert = { sessionId: 's1', kind: 'permission', categoryId: 'PERMISSION_PROMPT' };
     listener(alert);
     expect(presentLiveAlert).toHaveBeenCalledWith(alert);
+  });
+
+  it('removes retracted alerts, and checks the shown ones on every connect', async () => {
+    mockToken = 'bearer';
+    const alerts = jest.requireMock<{
+      removeRetractedAlert: jest.Mock;
+      removeSettledQuestionAlerts: jest.Mock;
+    }>('../lib/liveAlerts');
+    await render(<LiveConnectionLifecycle />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const retraction = { sessionId: 's1', kind: 'question' };
+    (mockConnection.onAlertRetracted.mock.calls[0]?.[0] as (value: unknown) => void)(retraction);
+    expect(alerts.removeRetractedAlert).toHaveBeenCalledWith(retraction);
+
+    const changed = mockConnection.onStateChange.mock.calls[0]?.[0] as (state: string) => void;
+    changed('paused');
+    expect(alerts.removeSettledQuestionAlerts).not.toHaveBeenCalled();
+    changed('connected');
+    expect(alerts.removeSettledQuestionAlerts).toHaveBeenCalledWith(expect.any(Function), 'd1');
   });
 
   it('pauses on unmount instead of stopping, so a remounted tree resumes the same connection', async () => {
