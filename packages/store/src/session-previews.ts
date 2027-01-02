@@ -62,12 +62,28 @@ export class SessionPreviewStore {
     return record(row);
   }
 
-  /** Everything reported in a session, helpers included, oldest first. */
+  /**
+   * Everything reported in a session, helpers included, oldest first. A server stays behind
+   * when its session moves to another project, so its preview could never open there.
+   */
   async list(sessionId: string): Promise<SessionPreviewRecord[]> {
     const rows = await this.db
       .selectFrom('session_previews')
       .selectAll()
       .where('session_id', '=', sessionId)
+      .where((where) =>
+        where.or([
+          where('server_id', 'is', null),
+          where.exists(
+            where
+              .selectFrom('managed_dev_servers as server')
+              .innerJoin('sessions as session', 'session.project_id', 'server.project_id')
+              .select('server.id')
+              .whereRef('server.id', '=', 'session_previews.server_id')
+              .whereRef('session.session_id', '=', 'session_previews.session_id'),
+          ),
+        ]),
+      )
       .orderBy('created_at', 'asc')
       .orderBy('id', 'asc')
       .execute();

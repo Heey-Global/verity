@@ -44,6 +44,37 @@ describe('session previews', () => {
     expect(await store.sessionPreviews.list('s1')).toHaveLength(1);
   });
 
+  it('leaves the server previews behind when the session moves to another project', async () => {
+    const server = await store.managedDevServers.create({
+      projectId: 'p1',
+      name: 'Shop',
+      command: 'npm run dev',
+    });
+    await store.sessionPreviews.show(page);
+    await store.sessionPreviews.show({
+      ...page,
+      name: 'Shop',
+      kind: 'website',
+      path: null,
+      serverId: server.id,
+    });
+    const names = async () => (await store.sessionPreviews.list('s1')).map(({ name }) => name);
+    expect(await names()).toEqual(['Report', 'Shop']);
+    await store.upsertProject({
+      id: 'p2',
+      owner: 'local',
+      repo: 'other',
+      containerName: 'other',
+      state: 'active',
+    });
+    await ctx.db
+      .updateTable('sessions')
+      .set({ project_id: 'p2' })
+      .where('session_id', '=', 's1')
+      .execute();
+    expect(await names()).toEqual(['Report']);
+  });
+
   it('keeps previews to the session that made them', async () => {
     const shown = await store.sessionPreviews.show(page);
     expect(await store.sessionPreviews.list('s2')).toEqual([]);
