@@ -119,11 +119,7 @@ export function PreviewViewer({
       const { links, servers } = await latest.current.previews.refresh();
       const link = previewLink(sessionId, item, links, servers);
       const url = link && signedInLink(link, item.startPage);
-      show(
-        url
-          ? { kind: 'content', content: { type: 'app', url, privateAddress: true }, url }
-          : { kind: 'away' },
-      );
+      show(url ? { kind: 'content', content: { type: 'app', url }, url } : { kind: 'away' });
     };
     open().catch((caught: unknown) => {
       if (caught instanceof PreviewCancelled) {

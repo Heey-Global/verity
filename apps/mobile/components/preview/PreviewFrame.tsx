@@ -85,7 +85,8 @@ export function PreviewFrame({ content, name, client, sessionId, onFailed }: Pre
         // What an app embeds stays in it; where it leads away opens in the browser.
         if (isTopFrame === false || url.startsWith('about:')) return true;
         if (WEB.test(url) && new URL(url).origin === origin) return true;
-        void Linking.openURL(url).catch(() => undefined);
+        // A script can lead away without a tap, so it must not reach other apps or Verity itself.
+        if (WEB.test(url)) void Linking.openURL(url).catch(() => undefined);
         return false;
       }}
       onError={() => onFailed('it did not answer')}

@@ -102,11 +102,11 @@ const state = async (id: string) => {
   const instance = await store.managedDevServers.getInstance(id);
   return [instance?.state, instance?.detail];
 };
-const used = (managedInstanceId: string, lastUsedAt: number | undefined, openSockets = 0) => ({
+const used = (managedInstanceId: string, lastUsedAt: number | undefined, openConnections = 0) => ({
   share: { id: `local-${managedInstanceId}`, sessionId: 's1', staticPath: null } as never,
   managedInstanceId,
   lastUsedAt,
-  openSockets,
+  openConnections,
 });
 
 beforeAll(async () => {
@@ -211,7 +211,7 @@ describe('stopping what nobody uses', () => {
       share: { id, sessionId: 's1', staticPath } as never,
       managedInstanceId: null,
       lastUsedAt: undefined,
-      openSockets: 0,
+      openConnections: 0,
     });
     await store.sessionPreviews.show({
       sessionId: 's1',

@@ -144,7 +144,7 @@ export class PreviewLifecycle {
     const now = this.now();
     const usage = local.usage();
     for (const entry of usage) {
-      const at = entry.openSockets > 0 ? now : entry.lastUsedAt;
+      const at = entry.openConnections > 0 ? now : entry.lastUsedAt;
       if (at !== undefined)
         await this.markUsed(
           entry.managedInstanceId

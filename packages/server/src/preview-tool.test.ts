@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ManagedDevServerError } from './managed-dev-server-error.js';
+import { call as gatewayCall, harness, resultOf } from './mcp-gateway.test-helper.js';
 import {
   showPreviewRequestSchema,
   showSessionPreview,
@@ -83,6 +85,28 @@ describe('showing a preview', () => {
       ).toBe(false);
     },
   );
+
+  // The gateway passes on the message of its own error classes only. Any other class turns
+  // every refusal into "Verity could not serve this call", and the agent cannot correct it.
+  it.each([
+    [{ file: 'out/missing.html' }, 'file does not exist'],
+    [{ file: 'out/site/index.html' }, 'loads app.js'],
+    [{ folder: 'out' }, 'has no index.html'],
+    [{ server: 'Nope' }, 'No server is called Nope'],
+  ])('tells the agent through the gateway why %j was refused', async (source, reason) => {
+    status.mockRejectedValue(new ManagedDevServerError('No server is called Nope', 404));
+    const { gateway } = harness({
+      servedTools: ['verity_show_preview'],
+      hasStandingAuthorization: async () => true,
+      invokeTool: ({ request }) => showSessionPreview(deps(), 's1', request),
+    });
+    const response = await gateway.handle({
+      projectId: 'p1',
+      token: 'session-token',
+      body: gatewayCall({ name: 'X', ...source }, 'verity_show_preview'),
+    });
+    expect(JSON.stringify(resultOf(response.body))).toContain(reason);
+  });
 
   it('needs exactly one source', () => {
     for (const request of [{}, { file: 'a.html', folder: 'a' }, { file: 'a.html', api: true }])

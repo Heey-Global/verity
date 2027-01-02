@@ -240,6 +240,9 @@ describe('opening', () => {
     expect(load({ url: 'https://pay.example', isTopFrame: false })).toBe(true);
     expect(load({ url: 'http://verity.local:8105/', isTopFrame: true })).toBe(false);
     expect(browser).toHaveBeenCalledWith('http://verity.local:8105/');
+    for (const url of ['verity://pair?code=1', 'tel:+49123', 'javascript:alert(1)'])
+      expect(load({ url, isTopFrame: true })).toBe(false);
+    expect(browser).toHaveBeenCalledTimes(1);
     await press('Open in browser');
     expect(browser).toHaveBeenLastCalledWith('http://verity.local:8104/');
   });

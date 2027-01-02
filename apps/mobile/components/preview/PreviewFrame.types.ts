@@ -1,9 +1,6 @@
 import type { VerityClient } from '@verity/mobile';
 
-export type PreviewContent =
-  | { type: 'page'; previewId: string }
-  /** `privateAddress`: the address carries the PIN and must not be repeated anywhere. */
-  | { type: 'app'; url: string; privateAddress?: boolean };
+export type PreviewContent = { type: 'page'; previewId: string } | { type: 'app'; url: string };
 
 export interface PreviewFrameProps {
   content: PreviewContent;

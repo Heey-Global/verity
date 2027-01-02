@@ -175,7 +175,7 @@ export class LocalPreviewManager {
     share: LocalPreviewShare;
     managedInstanceId: string | null;
     lastUsedAt: number | undefined;
-    openSockets: number;
+    openConnections: number;
   }[] {
     return [...this.active.values()]
       .filter((state) => state.ready)
@@ -183,7 +183,7 @@ export class LocalPreviewManager {
         share: state.share,
         managedInstanceId: this.durable.get(state.share.id)?.managedInstanceId ?? null,
         lastUsedAt: state.lastUsedAt,
-        openSockets: state.edge.openSockets(),
+        openConnections: state.edge.openConnections(),
       }));
   }
   /** Where connector containers reach this process. */

@@ -5,8 +5,10 @@ import { isAbsolute, join, posix, resolve } from 'node:path';
 import { isPagePath } from '@verity/preview-tunnel';
 import type { EventStore, SessionPreviewRecord } from '@verity/store';
 import { z } from 'zod';
+import { ManagedDevServerError } from './managed-dev-server-error.js';
 import type { ManagedDevServerManager } from './managed-dev-server-manager.js';
 import { externalPageResources } from './preview-page-check.js';
+import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
 import { readWorktreeFile } from './worktree-file.js';
 
 /** One self-contained page; images and fonts are embedded in it. */
@@ -42,7 +44,8 @@ export const SHOW_PREVIEW_TOOL = 'verity_show_preview';
 export const SHOW_PREVIEW_DESCRIPTION =
   'Show the user something you built as a card in the chat that opens with one tap. Call it at the end of your work whenever there is something to look at, and again under the same name after you changed it. Use the simplest source that works: file for one self-contained HTML page (inline scripts and styles, embedded images and fonts, no network access), folder for a finished website with an index.html, server for anything that needs a running process. For a server, first set it up and start it with verity dev-server, then pass its name as server and the page to open as startPage (default /). For an API set api: true and point startPage at a page that lets the user send requests, such as its generated docs; build a small one if there is none. For a website with an API show only the website, let it forward requests to the API instead of calling another address from the browser, and report the API once with helper: true so Verity knows nobody needs to open it. Do not show databases or background workers. name is what the user reads, such as Shop. Paths are relative to the session worktree, without hidden folders. Opening, starting and sharing stay with the user: never tell them an address or a port.';
 
-export class PreviewToolError extends Error {}
+/** The gateway hands the message of this class to the agent; any other error stays nameless. */
+export class PreviewToolError extends ControlPlaneSessionToolError {}
 
 function visiblePath(value: string, label: string): string {
   const path = posix.normalize(value.replaceAll('\\', '/')).replace(/\/$/u, '');
@@ -62,6 +65,11 @@ async function checkPage(worktree: string, file: string): Promise<string> {
     label: 'file',
     maxBytes: MAX_PAGE_BYTES,
     tooLarge: 'file is larger than 5 MiB; show its folder instead',
+  }).catch((error: unknown) => {
+    // A system error names paths of the Server; the reader's own refusals do not.
+    throw new PreviewToolError(
+      error instanceof Error && !('code' in error) ? error.message : 'file could not be read',
+    );
   });
   const missing = externalPageResources(bytes.toString('utf8'));
   if (missing.length > 0)
@@ -130,7 +138,11 @@ export async function showSessionPreview(
   } else {
     if (!deps.managedDevServerManager)
       throw new PreviewToolError('servers are unavailable here; show a file or folder');
-    const server = await deps.managedDevServerManager.status(sessionId, input.server!);
+    const server = await deps.managedDevServerManager
+      .status(sessionId, input.server!)
+      .catch((error: unknown) => {
+        throw error instanceof ManagedDevServerError ? new PreviewToolError(error.message) : error;
+      });
     entry.kind = input.helper ? 'helper' : input.api ? 'api' : 'website';
     entry.serverId = server.id;
     if (!input.helper) await checkStartPage(server.instance?.url, entry.startPage);

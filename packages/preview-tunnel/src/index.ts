@@ -1394,9 +1394,9 @@ export class PreviewEdge {
     }
   }
 
-  /** Browsers holding a WebSocket open, such as a tab with hot reload. */
-  openSockets(): number {
-    return this.clientSockets.clients.size;
+  /** What is under way right now: open WebSockets and unanswered or streaming requests. */
+  openConnections(): number {
+    return this.clientSockets.clients.size + this.admissions.size;
   }
 
   private expired(): boolean {
