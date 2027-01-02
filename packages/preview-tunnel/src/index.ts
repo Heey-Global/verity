@@ -51,8 +51,7 @@ import { ReconnectWait, ReconnectTimeout, ReconnectFull } from './reconnect-wait
 import { requestPathClass, requestMethod, type PreviewRequestLog } from './request-log.js';
 export type { PreviewRequestLog } from './request-log.js';
 import { cgroupThrottling } from './cgroup-throttling.js';
-export { isPagePath, PAGE_POLICY } from './page-policy.js';
-export { isLeftOpenTab } from './offline-server.js';
+export { isLeftOpenTab, isPagePath, PAGE_POLICY } from './page-policy.js';
 export { offlinePage, PREVIEW_LOGO_FILE, PREVIEW_PAGE_CSP, startingPage } from './preview-page.js';
 import {
   expiredPage,
