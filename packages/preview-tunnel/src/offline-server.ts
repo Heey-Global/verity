@@ -1,7 +1,15 @@
-import { createServer } from 'node:http';
+import { createServer, type IncomingHttpHeaders } from 'node:http';
 import { offlinePage, PREVIEW_PAGE_CSP, startingPage } from './preview-page.js';
 
 const WAKE_TIMEOUT_MS = 5_000;
+
+/**
+ * A tab left open keeps asking for its dev server, over HTTP or by reconnecting a WebSocket.
+ * Nobody is looking at it, so this is no visit.
+ */
+export function isLeftOpenTab(headers: IncomingHttpHeaders): boolean {
+  return headers.upgrade !== undefined || (headers.accept ?? '').includes('vite-ping');
+}
 
 /** Only Verity decides whether this visit may start the preview. */
 async function requestStart(wake: { url: string; token: string }): Promise<boolean> {
@@ -30,7 +38,8 @@ export async function startOfflinePreviewServer(wake?: { url: string; token: str
 }> {
   const server = createServer((request, response) => {
     void (async () => {
-      const starting = wake !== undefined && (await requestStart(wake));
+      const starting =
+        wake !== undefined && !isLeftOpenTab(request.headers) && (await requestStart(wake));
       const method = request.method ?? 'GET';
       // A URL with a query may carry a credential and is not reloaded by itself.
       const reload = ['GET', 'HEAD'].includes(method) && !(request.url ?? '/').includes('?');

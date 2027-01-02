@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  externalPageResources,
   showPreviewRequestSchema,
   showSessionPreview,
   type ShowPreviewDeps,
@@ -89,18 +88,4 @@ describe('showing a preview', () => {
     for (const request of [{}, { file: 'a.html', folder: 'a' }, { file: 'a.html', api: true }])
       expect(showPreviewRequestSchema.safeParse({ name: 'X', ...request }).success).toBe(false);
   });
-});
-
-it('finds what a single page would have to load, and nothing it may keep', () => {
-  expect(
-    externalPageResources(
-      `<link rel="stylesheet" href="a.css"><script src='https://cdn.example/x.js'></script>
-       <img src=photo.png><style>@import "b.css";</style>`,
-    ).sort(),
-  ).toEqual(['a.css', 'b.css', 'https://cdn.example/x.js', 'photo.png']);
-  expect(
-    externalPageResources(
-      '<link rel="canonical" href="https://x.example"><img src="data:image/png;base64,AA"><a href="https://x.example">x</a><script>const s = 1</script>',
-    ),
-  ).toEqual([]);
 });

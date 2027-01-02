@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, request as httpRequest, type Server } from 'node:http';
 import { EventStore, type ManagedDevServerInstanceRecord } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -273,6 +273,18 @@ describe('a visit to a stopped server', () => {
   it('ignores the probes of a tab left open', async () => {
     await paused();
     expect(await open({ headers: { accept: 'text/x-vite-ping' } })).toContain('Currently offline');
+    // Dev servers also reconnect by WebSocket, which fetch cannot send.
+    const status = await new Promise((resolve, reject) => {
+      httpRequest({
+        port,
+        host: '127.0.0.1',
+        headers: { connection: 'Upgrade', upgrade: 'websocket' },
+      })
+        .on('response', (response) => resolve(response.resume().statusCode))
+        .on('error', reject)
+        .end();
+    });
+    expect(status).toBe(503);
     expect(servers.start).not.toHaveBeenCalled();
   });
 

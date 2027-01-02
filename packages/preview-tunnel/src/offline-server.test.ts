@@ -1,4 +1,4 @@
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { startOfflinePreviewServer } from './offline-server.js';
@@ -50,6 +50,22 @@ describe('a visit to a stopped preview', () => {
       expect(await (await fetch(`${preview.origin}/cart?key=1`)).text()).not.toContain(
         'http-equiv="refresh"',
       );
+    } finally {
+      await preview.close();
+    }
+  });
+
+  it('does not take a tab left open for a visit', async () => {
+    const preview = await verity({ starting: true });
+    try {
+      await fetch(preview.origin, { headers: { accept: 'text/x-vite-ping' } });
+      await new Promise((resolve, reject) => {
+        httpRequest(preview.origin, { headers: { connection: 'Upgrade', upgrade: 'websocket' } })
+          .on('response', (response) => resolve(response.resume()))
+          .on('error', reject)
+          .end();
+      });
+      expect(preview.seen).toEqual([]);
     } finally {
       await preview.close();
     }

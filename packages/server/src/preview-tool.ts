@@ -6,6 +6,7 @@ import { isPagePath } from '@verity/preview-tunnel';
 import type { EventStore, SessionPreviewRecord } from '@verity/store';
 import { z } from 'zod';
 import type { ManagedDevServerManager } from './managed-dev-server-manager.js';
+import { externalPageResources } from './preview-page-check.js';
 import { readWorktreeFile } from './worktree-file.js';
 
 /** One self-contained page; images and fonts are embedded in it. */
@@ -42,24 +43,6 @@ export const SHOW_PREVIEW_DESCRIPTION =
   'Show the user something you built as a card in the chat that opens with one tap. Call it at the end of your work whenever there is something to look at, and again under the same name after you changed it. Use the simplest source that works: file for one self-contained HTML page (inline scripts and styles, embedded images and fonts, no network access), folder for a finished website with an index.html, server for anything that needs a running process. For a server, first set it up and start it with verity dev-server, then pass its name as server and the page to open as startPage (default /). For an API set api: true and point startPage at a page that lets the user send requests, such as its generated docs; build a small one if there is none. For a website with an API show only the website, let it forward requests to the API instead of calling another address from the browser, and report the API once with helper: true so Verity knows nobody needs to open it. Do not show databases or background workers. name is what the user reads, such as Shop. Paths are relative to the session worktree, without hidden folders. Opening, starting and sharing stay with the user: never tell them an address or a port.';
 
 export class PreviewToolError extends Error {}
-
-/** References a self-contained page cannot load, so it would open with holes in it. */
-export function externalPageResources(html: string): string[] {
-  const found = new Set<string>();
-  const tags =
-    /<(script|img|link|source|video|audio|iframe|embed|object)\b[^>]*?\s(?:src|href|data)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/giu;
-  for (const [tag, name, double, single, bare] of html.matchAll(tags)) {
-    const target = (double ?? single ?? bare ?? '').trim();
-    if (!target || /^(?:data:|blob:|#|about:)/iu.test(target)) continue;
-    // Only a stylesheet, script or icon is loaded; `rel=canonical` is not.
-    if (/^link$/iu.test(name!) && !/\brel\s*=\s*["']?[^"'>]*(?:stylesheet|preload)/iu.test(tag))
-      continue;
-    found.add(target.slice(0, 120));
-  }
-  for (const [, target] of html.matchAll(/@import\s+(?:url\()?["']?([^"')\s;]+)/giu))
-    if (!/^data:/iu.test(target!)) found.add(target!.slice(0, 120));
-  return [...found];
-}
 
 function visiblePath(value: string, label: string): string {
   const path = posix.normalize(value.replaceAll('\\', '/')).replace(/\/$/u, '');

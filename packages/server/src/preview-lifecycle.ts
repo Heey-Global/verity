@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { readFileSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import {
+  isLeftOpenTab,
   offlinePage,
   PREVIEW_LOGO_FILE,
   PREVIEW_PAGE_CSP,
@@ -356,9 +357,7 @@ export class PreviewLifecycle {
       response.end(logo);
       return;
     }
-    // A tab left open asks every second whether its dev server is back; that is no visit.
-    const probing =
-      path!.startsWith('/__verity/') || (request.headers.accept ?? '').includes('vite-ping');
+    const probing = path!.startsWith('/__verity/') || isLeftOpenTab(request.headers);
     const starting = !probing && (await this.visit(instanceId));
     const reload = request.method === 'GET' && !(request.url ?? '/').includes('?');
     response.writeHead(503, {
