@@ -96,6 +96,26 @@ function setup(
 }
 
 describe('session.summary', () => {
+  it('announces each new question once, after its row', async () => {
+    const w = setup([summary()]);
+    w.record('project:p1');
+    const publish = async (row: SessionSummary): Promise<string[]> => {
+      w.published.length = 0;
+      w.set(row);
+      w.event();
+      w.advance(300);
+      await vi.waitFor(() => expect(w.published.length).toBeGreaterThan(0));
+      await new Promise((resolve) => setImmediate(resolve));
+      return w.published.map((record) => record.event.t);
+    };
+    const asking = (openQuestionSeq: number) =>
+      summary({ status: 'awaiting_input', openQuestionSeq });
+    expect(await publish(asking(4))).toEqual(['session.summary', 'choices.opened']);
+    expect(await publish(asking(4))).toEqual(['session.summary']);
+    expect(await publish(asking(9))).toEqual(['session.summary', 'choices.opened']);
+    expect(await publish(summary())).toEqual(['session.summary']);
+  });
+
   it('publishes the whole row once per burst', async () => {
     const w = setup([summary()]);
     w.record('project:p1');

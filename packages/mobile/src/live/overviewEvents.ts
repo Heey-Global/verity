@@ -11,7 +11,7 @@ import { pullRequestSchema } from '../branch-api.js';
  *   question disappears) and has been applied to `sessions`.
  * - `reload`: the event announces something new whose content only the
  *   overview read may show this viewer (a request's tool and input, a
- *   question's options); read the list again.
+ *   question's options and whom it is for); read the list again.
  * - `none`: the event does not concern these sessions.
  */
 export type OverviewEventEffect =
@@ -32,6 +32,11 @@ export function applyOverviewEvent(
     // it was published, or a later row. Kept events replayed over a read that
     // answered later end here.
     if (held.summaryRev !== undefined && held.summaryRev >= event.rev) return { kind: 'none' };
+    // Everyone receives the same row, but a question is addressed to one person
+    // (ADR 0023) and a session asking nothing counts as addressed to anybody.
+    // Only the list read says whether this viewer is meant.
+    const asked = event.patch['openQuestionSeq'];
+    if (asked !== undefined && asked !== held.openQuestionSeq) return { kind: 'reload' };
     const patched = withSummaryRow(held, event.patch, event.rev);
     // A row this app cannot read is ignored: the list read carries the same
     // fields and would fail on them too, so reading again only adds load.

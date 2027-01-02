@@ -113,7 +113,10 @@ export async function removeSettledQuestionAlerts(
     (await listSessions()).map((session) => [session.sessionId, session.openQuestionSeq]),
   );
   for (const question of shown)
-    if (open.get(question.sessionId) !== question.questionSeq) await question.remove();
+    // The list leaves some sessions out, such as the assistant's: absence proves
+    // nothing about their questions.
+    if (open.has(question.sessionId) && open.get(question.sessionId) !== question.questionSeq)
+      await question.remove();
 }
 
 /**

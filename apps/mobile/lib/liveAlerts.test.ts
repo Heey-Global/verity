@@ -150,8 +150,8 @@ describe('settled questions', () => {
       shown('open', question('s1', { questionSeq: 4, deviceId: 'd1' })),
       shown('answered', question('s2', { questionSeq: 4, deviceId: 'd1' })),
       shown('superseded', question('s3', { questionSeq: 4, deviceId: 'd1' })),
-      shown('deleted', question('s4', { questionSeq: 4 })),
-      // Nothing to compare, or not this server's to judge.
+      // Not listed (the assistant), nothing to compare, or another server's.
+      shown('unlisted', question('assistant', { questionSeq: 4 })),
       shown('older-server', question('s2')),
       shown('other-pairing', question('s2', { questionSeq: 4, deviceId: 'd2' })),
     ]);
@@ -163,7 +163,7 @@ describe('settled questions', () => {
       ],
       'd1',
     );
-    expect(dismissed()).toEqual(['answered', 'superseded', 'deleted']);
+    expect(dismissed()).toEqual(['answered', 'superseded']);
   });
 
   it('removes nothing when the sessions cannot be read', async () => {
