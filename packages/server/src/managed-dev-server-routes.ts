@@ -255,12 +255,23 @@ export function registerManagedDevServerAgentRoute(
   app: FastifyInstance,
   deps: {
     manager?: ManagedDevServerManager | undefined;
+    /** Brings back what was paused beside the server being started. */
+    startGroup?: PreviewLifecycle['startGroup'] | undefined;
     capabilities?: GhTokenCapabilityRegistry | undefined;
     eventStore: EventStore;
   },
 ): void {
   if (deps.capabilities === undefined) return;
   const capabilities = deps.capabilities;
+  const withGroup = async <T>(
+    m: ManagedDevServerManager,
+    sessionId: string,
+    name: string,
+    start: () => Promise<T>,
+  ): Promise<T> =>
+    deps.startGroup
+      ? deps.startGroup(sessionId, (await m.status(sessionId, name)).id, start)
+      : start();
   app.post('/internal/dev-servers', async (request, reply) => {
     const presented = bearerToken(request.headers.authorization) ?? '';
     const binding = presented === '' ? undefined : await capabilities.resolve(presented);
@@ -347,13 +358,17 @@ export function registerManagedDevServerAgentRoute(
         case 'start':
           return {
             server: describeForAgent(
-              await m.start(body.sessionId, name, 'agent', { person: binding.userId }),
+              await withGroup(m, body.sessionId, name, () =>
+                m.start(body.sessionId, name, 'agent', { person: binding.userId }),
+              ),
             ),
           };
         case 'restart':
           return {
             server: describeForAgent(
-              await m.restart(body.sessionId, name, 'agent', binding.userId),
+              await withGroup(m, body.sessionId, name, () =>
+                m.restart(body.sessionId, name, 'agent', binding.userId),
+              ),
             ),
           };
         case 'stop':

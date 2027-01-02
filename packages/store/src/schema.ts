@@ -1244,7 +1244,6 @@ export interface PublicPreviewPinLocksTable {
   created_at: ColumnType<Date, string | undefined, never>;
 }
 
-/** Durable local share intent; connector credentials are encrypted by EventStore. */
 /** One temporary public link to a generation-bound project dev server. Secret
  * material is encrypted by EventStore before it reaches the three *_secret
  * columns. */

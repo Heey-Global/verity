@@ -43,7 +43,7 @@
   "packages/session/src/runner-supervisor-client.ts": 2258,
   "packages/store/src/migrations.ts": 5586,
   "packages/store/src/projects.test.ts": 1766,
-  "packages/store/src/schema.ts": 1981,
+  "packages/store/src/schema.ts": 1980,
   "packages/store/src/store.test.ts": 2605,
   "scripts/ci-workflow.test.ts": 4515,
   "scripts/probes/project-egress/host-smoke.ts": 1523,

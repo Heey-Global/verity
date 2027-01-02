@@ -93,13 +93,15 @@ export function installPreviews(app: FastifyInstance, ctx: ServerContext): void 
       done();
     });
   const previews = installSessionPreviews(app, ctx);
+  const startGroup = previews?.startGroup.bind(previews);
   registerManagedDevServerRoutes(app, {
     manager: deps.managedDevServerManager,
-    startGroup: previews?.startGroup.bind(previews),
+    startGroup,
   });
   registerProjectDnsRoute(app, { resolveDirect: deps.projectEgressResolve });
   registerManagedDevServerAgentRoute(app, {
     manager: deps.managedDevServerManager,
+    startGroup,
     capabilities: deps.ghTokenCapabilities,
     eventStore: deps.eventStore,
   });

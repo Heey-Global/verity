@@ -80,7 +80,10 @@ async function runServer(
   let server = find(await client.listManagedDevServers(sessionId));
   stopIfAborted(signal);
   const running = () => ['running', 'starting'].includes(server.instance?.state ?? '');
-  if (!server.approved && (!running() || server.instance?.awaitingApproval)) {
+  // Running for a link alone, from an older app: the local address needs the approval too.
+  const linkOnly = () =>
+    server.accessSwitches === true && !server.instance?.url && server.instance?.localOn === false;
+  if (!server.approved && (!running() || server.instance?.awaitingApproval || linkOnly())) {
     const approved = await confirmAndApproveManagedServer(
       client,
       sessionId,
@@ -100,8 +103,7 @@ async function runServer(
       'start',
       server.accessSwitches ? { local: true } : {},
     );
-  else if (server.accessSwitches && !server.instance?.url && server.instance?.localOn === false)
-    server = await client.setManagedDevServerLocal(sessionId, serverId, true);
+  else if (linkOnly()) server = await client.setManagedDevServerLocal(sessionId, serverId, true);
   for (const until = Date.now() + START_LIMIT_MS; ;) {
     const { instance } = server;
     if (instance?.state === 'running' && instance.url) return server;

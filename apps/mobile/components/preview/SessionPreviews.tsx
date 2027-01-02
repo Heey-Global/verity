@@ -130,7 +130,23 @@ export function useSessionPreviews({
     else setOpen({ view: 'list' });
   }, [openItem]);
 
-  const shared = { client, sessionId, previews, onAskHelp, onOpenSettings, onClose: close };
+  // Both lead to the screen underneath, which an open preview would keep covered.
+  const shared = {
+    client,
+    sessionId,
+    previews,
+    onAskHelp:
+      onAskHelp &&
+      ((question: string) => {
+        close();
+        onAskHelp(question);
+      }),
+    onOpenSettings: () => {
+      close();
+      onOpenSettings();
+    },
+    onClose: close,
+  };
   const view =
     open === undefined ? null : open.view === 'list' ? (
       <PreviewListSheet

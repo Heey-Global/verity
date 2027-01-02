@@ -16,6 +16,7 @@ import {
   registerManagedDevServerAgentRoute,
   registerManagedDevServerRoutes,
 } from './managed-dev-server-routes.js';
+import type { PreviewLifecycle } from './preview-lifecycle.js';
 import { MANAGED_PLAINTEXT_AUTHORITY_PREFIX } from './managed-dev-server-secrets.js';
 
 const SANDBOX_USER = '00000000-0000-4000-8000-000000000001';
@@ -72,6 +73,7 @@ function agentApp(
   hiddenAliases: string[] = [],
   owner = 'other',
   retired: string[] = [],
+  startGroup?: PreviewLifecycle['startGroup'],
 ) {
   const app = Fastify();
   apps.push(app);
@@ -84,6 +86,7 @@ function agentApp(
   }
   registerManagedDevServerAgentRoute(app, {
     manager: manager as ManagedDevServerManager,
+    startGroup,
     capabilities: {
       resolve: async (token: string) => (token === 'good' ? binding : undefined),
     } as unknown as GhTokenCapabilityRegistry,
@@ -125,6 +128,32 @@ describe('verity-dev-server broker route', () => {
     ).toBe(401);
     expect(start).not.toHaveBeenCalled();
   });
+
+  // The website gets the address of its paused API; started alone it would call a dead port.
+  it.each(['start', 'restart'] as const)(
+    'brings back what was paused beside a server on %s',
+    async (action) => {
+      const group = vi.fn();
+      const act = vi.fn(async () => view({ state: 'starting' }));
+      const app = agentApp(
+        { status: async () => view(null), [action]: act },
+        true,
+        [],
+        'other',
+        [],
+        async (sessionId, serverId, start) => {
+          expect(act).not.toHaveBeenCalled();
+          group(sessionId, serverId);
+          return start();
+        },
+      );
+      const response = await post(app, { action, sessionId: 's1', name: 'Demo' });
+      expect(response.statusCode).toBe(200);
+      // By id: the name would make the server count as its own neighbour.
+      expect(group).toHaveBeenCalledWith('s1', view(null).id);
+      expect(act).toHaveBeenCalledOnce();
+    },
+  );
 
   // The session id is attribution only. One project's sandbox must not drive
   // servers of another project's session.

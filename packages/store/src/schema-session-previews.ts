@@ -31,6 +31,7 @@ interface PreviewRemindersTable {
   reminded_at: Generated<Date>;
 }
 
+/** Durable local share intent; connector credentials are encrypted by EventStore. */
 interface LocalPreviewSharesTable {
   id: string;
   project_id: string;

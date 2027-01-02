@@ -37,6 +37,7 @@ let links: PublicPreviewShare[];
 let shares: LocalPreviewShare[];
 const ask = jest.fn();
 const settings = jest.fn();
+const help = jest.fn();
 
 const preview = (patch: Partial<SessionPreview> = {}): SessionPreview => ({
   id: 'shop',
@@ -140,7 +141,7 @@ function Session({ card, enabled = true }: { card: unknown; enabled?: boolean })
     detected: undefined,
     enabled,
     onAskAgent: ask,
-    onAskHelp: undefined,
+    onAskHelp: help,
     onOpenSettings: settings,
   });
   const { Text } = jest.requireActual<typeof import('react-native')>('react-native');
@@ -340,6 +341,21 @@ describe('sharing', () => {
     expect(screen.queryByRole('button', { name: 'Create link' })).toBeNull();
     await press('Open settings');
     expect(settings).toHaveBeenCalled();
+    // The dialog is a modal: left open, it would hide the settings behind it.
+    await waitFor(() => expect(screen.queryByText(/part of Verity Premium/u)).toBeNull());
+  });
+
+  it('asks before the local address of a server running for a link alone', async () => {
+    run();
+    server = {
+      ...server,
+      approved: false,
+      instance: { ...server.instance!, url: null, localOn: false },
+    };
+    await show();
+    await press(/^Shop/);
+    expect(await screen.findByText('Start Shop?')).toBeTruthy();
+    expect(client.setManagedDevServerLocal).not.toHaveBeenCalled();
   });
 });
 
