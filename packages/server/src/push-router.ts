@@ -1,4 +1,4 @@
-import type { LiveAlert } from '@verity/events';
+import type { LiveAlert, LiveAlertRetraction } from '@verity/events';
 import type { DevicePushTokenRecord } from '@verity/store';
 import type { PushLogger, PushNotification, PushSendResult, PushSender } from './push-sender.js';
 
@@ -6,12 +6,16 @@ import type { PushLogger, PushNotification, PushSendResult, PushSender } from '.
  * before the user's other devices are told as well. The foreground device may
  * be lying on a desk; a request that blocks the agent must not wait for it. */
 const DEFAULT_ESCALATION_MS = 60_000;
+/** Questions whose notification can still be withdrawn. */
+const MAX_SHOWN_QUESTIONS = 4_096;
 
 /** What the router needs to know about open live connections. */
 export interface PushPresence {
   isViewing(userId: string, sessionId: string): boolean;
   foregroundDevices(userId: string): Set<string>;
   deliverAlert(userId: string, alert: LiveAlert): Set<string>;
+  /** Take a settled alert, or the push sent in its place, off the user's devices. */
+  retractAlert(userId: string, retraction: LiveAlertRetraction): void;
 }
 
 export interface PushRouterStore {
@@ -36,6 +40,9 @@ export interface SessionNotification {
    * (no alert) are not shown on a foreground device at all — the app's lists
    * already reflect them — and are not pushed to the user's other devices. */
   alert?: LiveAlert | undefined;
+  /** Asked again right before each push, also the delayed one to other devices:
+   * false once the request is settled although nothing cancelled it. */
+  stillOpen?: (() => boolean) | undefined;
 }
 
 /** No-device and cooldown-only passes do not spend a producer's retry budget. */
@@ -43,7 +50,8 @@ export type PushRouteOutcome = 'delivered' | 'suppressed' | 'undelivered' | 'fai
 
 export interface PushRouter {
   notify(input: SessionNotification): Promise<PushRouteOutcome>;
-  /** The request was answered or superseded: drop its pending escalation. */
+  /** The request was answered or superseded: drop its pending escalation, and
+   * withdraw a question already shown from the connected devices of its users. */
   cancel(key: string): void;
   close(): void;
 }
@@ -81,6 +89,16 @@ export function createPushRouter(options: PushRouterOptions): PushRouter {
     if (active?.size === 0) deliveries.delete(key);
   };
   let closed = false;
+  // Who was shown which question, until it is answered. Lost with the process:
+  // the app then clears a settled notification when it next comes to the front.
+  const shown = new Map<string, { sessionId: string; userIds: Set<string> }>();
+  const rememberShown = (input: SessionNotification, userId: string): void => {
+    if (input.alert?.kind !== 'question') return;
+    const entry = shown.get(input.key) ?? { sessionId: input.sessionId, userIds: new Set() };
+    entry.userIds.add(userId);
+    shown.set(input.key, entry);
+    if (shown.size > MAX_SHOWN_QUESTIONS) shown.delete(shown.keys().next().value!);
+  };
 
   const recipients = async (input: SessionNotification): Promise<string[]> => {
     const session = await options.store.getSession(input.sessionId);
@@ -94,16 +112,18 @@ export function createPushRouter(options: PushRouterOptions): PushRouter {
   };
 
   const push = async (
-    notification: PushNotification,
-    userIds: readonly string[],
+    input: SessionNotification,
+    userId: string,
     delivery: Delivery,
     exclude: ReadonlySet<string> = new Set(),
   ): Promise<PushSendResult | undefined> => {
-    const tokens = (await options.store.listDevicePushTokensForUsers(userIds)).filter(
+    const tokens = (await options.store.listDevicePushTokensForUsers([userId])).filter(
       (token) => !exclude.has(token.authTokenId),
     );
     if (closed || delivery.cancelled || tokens.length === 0) return undefined;
-    return options.sender.send(notification, tokens);
+    if (input.stillOpen?.() === false) return undefined;
+    rememberShown(input, userId);
+    return options.sender.send(input.notification, tokens);
   };
 
   const remember = (key: string, timer: NodeJS.Timeout): void => {
@@ -124,6 +144,7 @@ export function createPushRouter(options: PushRouterOptions): PushRouter {
       if (input.alert === undefined) return 'suppressed';
       const reached = options.presence.deliverAlert(userId, input.alert);
       if (reached.size > 0) {
+        rememberShown(input, userId);
         delivery.pending += 1;
         const timer = setTimeout(() => {
           const timers = escalations.get(input.key)?.filter((entry) => entry !== timer) ?? [];
@@ -135,9 +156,7 @@ export function createPushRouter(options: PushRouterOptions): PushRouter {
           }
           void recipients(input)
             .then((authorized) =>
-              authorized.includes(userId)
-                ? push(input.notification, [userId], delivery, reached)
-                : undefined,
+              authorized.includes(userId) ? push(input, userId, delivery, reached) : undefined,
             )
             .catch(() => {
               options.logger?.warn(
@@ -152,7 +171,7 @@ export function createPushRouter(options: PushRouterOptions): PushRouter {
         return 'delivered';
       }
     }
-    const result = await push(input.notification, [userId], delivery);
+    const result = await push(input, userId, delivery);
     if (result === undefined || result.targets === 0) return 'undelivered';
     if (result.ticketsAccepted > 0) return 'delivered';
     return result.ticketErrors > 0 || result.transportErrors > 0 ? 'failed' : 'deferred';
@@ -195,9 +214,15 @@ export function createPushRouter(options: PushRouterOptions): PushRouter {
       deliveries.delete(key);
       for (const timer of escalations.get(key) ?? []) clearTimeout(timer);
       escalations.delete(key);
+      const question = shown.get(key);
+      if (question === undefined) return;
+      shown.delete(key);
+      for (const userId of question.userIds)
+        options.presence.retractAlert(userId, { sessionId: question.sessionId, kind: 'question' });
     },
     close() {
       closed = true;
+      shown.clear();
       for (const active of deliveries.values())
         for (const delivery of active) delivery.cancelled = true;
       deliveries.clear();

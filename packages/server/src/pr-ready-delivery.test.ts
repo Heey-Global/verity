@@ -62,6 +62,7 @@ it('bounds rejected deliveries across polls and monitor restarts using durable c
       isViewing: () => false,
       foregroundDevices: () => new Set(),
       deliverAlert: () => new Set(),
+      retractAlert: () => undefined,
     },
     store: {
       getSession: async () => session,

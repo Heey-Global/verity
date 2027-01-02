@@ -63,6 +63,15 @@ each recipient:
 
 Another user's activity never suppresses or redirects a notification.
 
+**A settled question is withdrawn.** When the next prompt answers or supersedes a
+question, the server sends `alert_retracted` (session and kind, no content) to every
+connection of the users who were shown it, and the app removes the notification. What
+was settled while the app was closed is not announced: on every connect the app compares
+the question notifications still on the device with a fresh session list, by the
+`questionSeq` both carry, and removes those that are no longer open. Removing a
+notification while the app stays closed would need silent pushes. An app that predates
+the frame ignores it.
+
 ## Consequences
 
 - One socket per device instead of one per open session, which also matters for

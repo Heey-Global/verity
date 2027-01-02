@@ -3,6 +3,7 @@ import {
   decodeLiveServerFrame,
   type AgentEvent,
   type LiveAlert,
+  type LiveAlertRetraction,
   type LiveClientFrame,
   type LiveEndedReason,
   type LiveHint,
@@ -175,6 +176,7 @@ export class LiveConnection implements LiveSessionTransport {
   private readonly sessions = new Map<string, SessionEntry[]>();
   private readonly overviewListeners = new Set<(hints: LiveHint[]) => void>();
   private readonly alertListeners = new Set<(alert: LiveAlert) => void>();
+  private readonly retractionListeners = new Set<(retraction: LiveAlertRetraction) => void>();
   private readonly stateListeners = new Set<(state: LiveConnectionState) => void>();
   private readonly now: () => number;
   private readonly topics = new LiveTopics((frame) => this.sendFrame(frame));
@@ -295,6 +297,12 @@ export class LiveConnection implements LiveSessionTransport {
   onAlert(listener: (alert: LiveAlert) => void): () => void {
     this.alertListeners.add(listener);
     return () => this.alertListeners.delete(listener);
+  }
+
+  /** What an alert or push of this user asked for is settled. */
+  onAlertRetracted(listener: (retraction: LiveAlertRetraction) => void): () => void {
+    this.retractionListeners.add(listener);
+    return () => this.retractionListeners.delete(listener);
   }
 
   subscribeSession(sessionId: string, sink: LiveSessionSink, view: boolean): LiveSessionHandle {
@@ -463,6 +471,9 @@ export class LiveConnection implements LiveSessionTransport {
         return;
       case 'alert':
         for (const listener of [...this.alertListeners]) listener(frame.alert);
+        return;
+      case 'alert_retracted':
+        for (const listener of [...this.retractionListeners]) listener(frame.retraction);
         return;
       case 'error':
         if (frame.message.startsWith('resource ')) {

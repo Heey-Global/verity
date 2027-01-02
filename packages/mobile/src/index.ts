@@ -57,6 +57,7 @@ export {
 export type {
   LiveResource,
   LiveAlert,
+  LiveAlertRetraction,
   LiveHint,
   LiveHintTopic,
   LiveServerFrame,

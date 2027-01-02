@@ -526,6 +526,10 @@ export const agentEventSchema = z.discriminatedUnion('t', [
      * turn had no denials.
      */
     permissionDenials: z.array(permissionDenialSchema).optional(),
+    /** The turn's last prose ended on a question to the operator. Set when the
+     * event is stored, so push and overview agree on whether the session waits.
+     * Absent on turns that asked nothing and on logs written before it existed. */
+    asksUser: z.literal(true).optional(),
   }),
   z.object({
     t: z.literal('rate_limit'),

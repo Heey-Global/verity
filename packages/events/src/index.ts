@@ -232,6 +232,7 @@ export {
   liveResourceSchema,
   type LiveResource,
   type LiveAlert,
+  type LiveAlertRetraction,
   type LiveAlertKind,
   type LiveClientFrame,
   type LiveDecodeResult,

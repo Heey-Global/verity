@@ -1,10 +1,8 @@
-import type { AgentEvent } from '@verity/events';
-import type { SessionEventStats, SessionProjectionFacts } from '@verity/store';
+import type { SequencedEvent, SessionEventStats, SessionProjectionFacts } from '@verity/store';
+import { openQuestionFromLog, type OpenQuestion } from './open-question.js';
 import {
   currentTurnPermissionRequests,
   requestInitiatorFromProjection,
-  unansweredChoicesFromProjection,
-  type OpenChoices,
   type PendingPermissionRequest,
 } from './session-inbox-facts.js';
 import {
@@ -25,23 +23,25 @@ export interface SessionLogProjection {
   readonly status: SessionStatus;
   readonly awaitsPermission: boolean;
   readonly openTasks: boolean;
-  /** The current turn's unanswered choices, before live status decides they are open. */
-  readonly choices: OpenChoices | undefined;
+  /** What the last turn asked, before the conductor decides whether it waits. */
+  readonly question: OpenQuestion | undefined;
   readonly requestInitiator: string | undefined;
   /** Every permission the current turn raised; the conductor picks the open ones. */
   readonly permissionRequests: ReadonlyMap<string, PendingPermissionRequest>;
 }
 
 export function projectSessionLog(
-  events: readonly AgentEvent[],
+  logged: readonly SequencedEvent[],
   facts: Pick<SessionProjectionFacts, 'lastEventSeq'>,
 ): SessionLogProjection {
+  const events = logged.map(({ event }) => event);
+  // Unread counts include only agent text; the seq still identifies a nonempty log.
+  const status = deriveSessionStatusFromProjection(events, facts.lastEventSeq === 0 ? 0 : 1);
   return {
-    // Unread counts include only agent text; the seq still identifies a nonempty log.
-    status: deriveSessionStatusFromProjection(events, facts.lastEventSeq === 0 ? 0 : 1),
+    status,
     awaitsPermission: permissionEventAwaitsInput(events),
     openTasks: sessionHasOpenTasks(events),
-    choices: unansweredChoicesFromProjection(events),
+    question: openQuestionFromLog(logged, status),
     requestInitiator: requestInitiatorFromProjection(events),
     permissionRequests: currentTurnPermissionRequests(events),
   };

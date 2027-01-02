@@ -1,7 +1,5 @@
 import type { AgentEvent, ChoicesPayload, RiskClass } from '@verity/events';
 
-import type { SessionStatus } from './status.js';
-
 /**
  * Inbox facts carried on the session summary, so an overview can answer a
  * session's question or permission without opening its transcript.
@@ -41,56 +39,6 @@ export interface PendingPermissionRequest {
  * ones, which need the full session card to judge anyway.
  */
 export const PERMISSION_INPUT_MAX_BYTES = 4_096;
-
-const ACTIVE: ReadonlySet<SessionStatus> = new Set(['running', 'crashed']);
-
-/**
- * The choices block of the current turn, while nobody has answered it.
- *
- * Answering a choice is a new non-steered `prompt`, so the backward scan ends
- * there; a choices event found before reaching one is unanswered. A session that
- * is still working, or crashed, is not waiting on its last question, so neither
- * offers it. A steered prompt is mid-turn guidance and does not answer anything.
- */
-export function openChoicesFromProjection(
-  events: readonly AgentEvent[],
-  status: SessionStatus,
-  busy: boolean,
-): OpenChoices | undefined {
-  return liveOpenChoices(unansweredChoicesFromProjection(events), status, busy);
-}
-
-/** The live half of {@link openChoicesFromProjection}, for a log-derived block. */
-export function liveOpenChoices(
-  choices: OpenChoices | undefined,
-  status: SessionStatus,
-  busy: boolean,
-): OpenChoices | undefined {
-  return busy || ACTIVE.has(status) ? undefined : choices;
-}
-
-/** The log half of {@link openChoicesFromProjection}: the current turn's
- *  unanswered choices block, whatever the session is doing now. */
-export function unansweredChoicesFromProjection(
-  events: readonly AgentEvent[],
-): OpenChoices | undefined {
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const event = events[i];
-    if (event === undefined) continue;
-    if (event.t === 'prompt') {
-      if (event.steered === true) continue;
-      return undefined;
-    }
-    if (event.t === 'choices') {
-      return {
-        options: event.options,
-        ...(event.question !== undefined ? { question: event.question } : {}),
-        ...(event.multiSelect !== undefined ? { multiSelect: event.multiSelect } : {}),
-      };
-    }
-  }
-  return undefined;
-}
 
 /**
  * Describe each permission the conductor still has parked from its durable

@@ -232,6 +232,11 @@ describe('LiveConnection', () => {
       body: 'A session requests permission to continue.',
     };
     h.sockets[0]?.serve({ k: 'alert', alert });
+    const retracted = vi.fn();
+    h.connection.onAlertRetracted(retracted);
+    const retraction = { sessionId: 's1', kind: 'question' as const };
+    h.sockets[0]?.serve({ k: 'alert_retracted', retraction });
+    expect(retracted).toHaveBeenCalledWith(retraction);
 
     expect(s1.events).toEqual([5]);
     expect(s1.caughtUp).toHaveBeenCalledWith(5);

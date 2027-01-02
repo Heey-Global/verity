@@ -326,6 +326,10 @@ export interface SessionSummary extends SessionRecord {
   /** The current turn's unanswered `verity:choices` block, while the session waits
    * on it. Absent while running, after an answer, and on sessions without one. */
   openChoices?: OpenChoices;
+  /** The event that asked the question the session waits on, offered choices and
+   * prose alike. A prose question also reports `awaiting_input`. A new question
+   * has a new number, so a dismissed or answered one never stands in for it. */
+  openQuestionSeq?: number;
   /** The person the current turn runs for. Used to address the session's requests;
    *  the session list leaves it out. */
   requestInitiator?: string;

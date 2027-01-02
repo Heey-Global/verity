@@ -3,6 +3,8 @@ import type { SessionRecord } from '@verity/store';
 import type { PushSessionContext } from './pr-ready-push.js';
 import { createPushFirePoints, type PushFirePoints } from './push-fire-points.js';
 import { createPushRouter, type PushRouter } from './push-router.js';
+import { sessionRests } from './open-question.js';
+import { PROJECTION_TAIL } from './server-support.js';
 import { createServerUpdateNotifier } from './self-update/server-update-notifier.js';
 import type { ServerDeps } from './server-deps.js';
 import { SecretSafeOutdatedError } from '@verity/vault';
@@ -36,7 +38,7 @@ export function createServerPushRuntime(
     describePushSessionById: (sessionId: string) => Promise<PushSessionContext>;
   },
 ) {
-  const { deps, lifecycle, liveHub, pushSender } = ctx;
+  const { conductor, deps, lifecycle, liveHub, pushSender } = ctx;
   const { describePushSessionById } = wiring;
   const pushRouter: PushRouter | undefined =
     pushSender === undefined
@@ -59,6 +61,9 @@ export function createServerPushRuntime(
           logger: app.log,
           describeSession: describePushSessionById,
           getEvents: (sessionId) => deps.eventStore.getEvents(sessionId),
+          getTurnLog: (sessionId) =>
+            deps.eventStore.listRecentSessionProjectionEvents(sessionId, PROJECTION_TAIL),
+          sessionRests: (sessionId) => sessionRests(conductor, sessionId),
           ...(deps.pushFirePointDebounceMs === undefined
             ? {}
             : { debounceMs: deps.pushFirePointDebounceMs }),
@@ -73,6 +78,12 @@ export function createServerPushRuntime(
       : deps.bus.subscribeAll((sessionId, event) => {
           if (!wikiMaintenanceSessions.has(sessionId)) pushFirePoints.observe(sessionId, event);
         });
+  // The turn lock is released after the turn's last event, and no event says so.
+  lifecycle.onClose(
+    deps.sessionChanges?.subscribe((sessionId, change) => {
+      if (change === 'activity') pushFirePoints?.sessionChanged(sessionId);
+    }) ?? (() => undefined),
+  );
   return { pushRouter, pushFirePoints, wikiMaintenanceSessions, unsubscribePushFirePoints };
 }
 

@@ -35,6 +35,7 @@ import { recentSessionDiagnostics } from './session-observation.js';
 import { registerSessionOrderRoute } from './session-order-route.js';
 import { createProjectViewerRights } from './project-viewer-rights.js';
 import { registerSessionReadRoutes } from './session-read-routes.js';
+import { openQuestionFromLog, sessionRests } from './open-question.js';
 import { permissionEventAwaitsInput } from './status.js';
 import { installServerAttentionEvents } from './live/attention-events.js';
 
@@ -337,7 +338,8 @@ export function installSessionReads(
       const facts =
         (await deps.eventStore.listSessionProjectionFacts([id], PROJECTION_TAIL)).get(id) ??
         emptyProjectionFacts();
-      const events = await projectionEventsFor(id, facts);
+      const logged = await projectionEventsFor(id, facts);
+      const events = logged.map(({ event }) => event);
       // As in `summarizeSessionWithFacts`: the quota states come from their own
       // read, because the newest one for a window can predate any tail.
       const rateLimits = latestRateLimitsFromSequenced(facts.rateLimitEvents);
@@ -352,6 +354,7 @@ export function installSessionReads(
         events,
         facts.lastEventSeq === 0 ? 0 : 1,
       );
+      const question = sessionRests(conductor, id) ? openQuestionFromLog(logged) : undefined;
       const status =
         pendingPermissions.length > 0
           ? 'awaiting_input'
@@ -361,7 +364,9 @@ export function installSessionReads(
             ? conductor.isBusy(id, { turnOnly: true })
               ? 'running'
               : 'completed'
-            : projectedStatus;
+            : question !== undefined && question.choices === undefined
+              ? 'awaiting_input'
+              : projectedStatus;
       const ownModel = await personSessionModel(session, viewer);
       // The account the viewer chose for their turns here; absent: their default.
       const account = await deps.eventStore.userProviderConnections.sessionConnection(id, viewer);

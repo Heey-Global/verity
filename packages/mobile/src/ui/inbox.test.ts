@@ -141,6 +141,27 @@ describe('inboxItems', () => {
     );
   });
 
+  it('shows a prose question, and a later one although the first was dismissed', () => {
+    const view = (openQuestionSeq: number | undefined, inboxDismissed: string[]) =>
+      inboxView({
+        sessions: [
+          session('ask', {
+            status: 'awaiting_input',
+            inboxDismissed,
+            ...(openQuestionSeq === undefined ? {} : { openQuestionSeq }),
+          }),
+        ],
+        projects: [project()],
+        now: NOW,
+      });
+    const first = view(4, []).visible[0];
+    expect(first).toMatchObject({ kind: 'question', title: 'Waiting for your answer' });
+    expect(view(4, [first!.key]).visible).toEqual([]);
+    expect(view(9, [first!.key]).visible).toHaveLength(1);
+    // An older server does not number its questions.
+    expect(view(undefined, []).visible).toHaveLength(1);
+  });
+
   it('decides described permissions in place and opens the rest', () => {
     const items = inboxItems({
       sessions: [

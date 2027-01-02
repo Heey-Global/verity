@@ -23717,7 +23717,11 @@ var agentEventSchema = import_zod.z.discriminatedUnion("t", [
      * surfacing these is how the operator sees what was blocked. Omitted when the
      * turn had no denials.
      */
-    permissionDenials: import_zod.z.array(permissionDenialSchema).optional()
+    permissionDenials: import_zod.z.array(permissionDenialSchema).optional(),
+    /** The turn's last prose ended on a question to the operator. Set when the
+     * event is stored, so push and overview agree on whether the session waits.
+     * Absent on turns that asked nothing and on logs written before it existed. */
+    asksUser: import_zod.z.literal(true).optional()
   }),
   import_zod.z.object({
     t: import_zod.z.literal("rate_limit"),
@@ -25021,7 +25025,7 @@ var SESSION_PROJECTION_EVENT_TYPES = [
   "permission",
   // Read by `aggregateUsage` (`result`, already listed) and `latestRateLimits`.
   "rate_limit",
-  // Read by the summary's open-question fact (`openChoicesFromProjection` in the
+  // Read by the summary's open-question fact (`openQuestionFromLog` in the
   // server), so an overview can answer a session's last question without its log.
   // Status projections skip it; a small payload emitted at most once per turn.
   "choices"
@@ -25355,8 +25359,14 @@ var liveAlertSchema = import_zod10.z.object({
   toolUseId: import_zod10.z.string().min(1).optional(),
   /** Option labels of an agent question that offered fixed choices. */
   choices: import_zod10.z.array(import_zod10.z.string().min(1).max(200)).max(LIVE_ALERT_MAX_CHOICES).optional(),
+  /** Which question of the session a `question` alert is about. */
+  questionSeq: seq.optional(),
   title: import_zod10.z.string(),
   body: import_zod10.z.string()
+});
+var liveAlertRetractionSchema = import_zod10.z.object({
+  sessionId,
+  kind: import_zod10.z.enum(LIVE_ALERT_KINDS)
 });
 var liveServerFrameSchema = import_zod10.z.discriminatedUnion("k", [
   import_zod10.z.object({
@@ -25381,6 +25391,7 @@ var liveServerFrameSchema = import_zod10.z.discriminatedUnion("k", [
   import_zod10.z.object({ k: import_zod10.z.literal("ended"), id: sessionId, reason: import_zod10.z.enum(LIVE_ENDED_REASONS) }),
   import_zod10.z.object({ k: import_zod10.z.literal("hint"), hints: import_zod10.z.array(liveHintSchema).min(1) }),
   import_zod10.z.object({ k: import_zod10.z.literal("alert"), alert: liveAlertSchema }),
+  import_zod10.z.object({ k: import_zod10.z.literal("alert_retracted"), retraction: liveAlertRetractionSchema }),
   import_zod10.z.object({ k: import_zod10.z.literal("invalidate"), path: import_zod10.z.string() }),
   import_zod10.z.object({ k: import_zod10.z.literal("pong"), n: import_zod10.z.number().int().nonnegative() }),
   import_zod10.z.object({ k: import_zod10.z.literal("error"), message: import_zod10.z.string() }),
@@ -31155,6 +31166,31 @@ function redactProcessStderr(text, env = {}, options = {}) {
 // scripts/runner-worker-store-shim.mjs
 var RUNNER_FRAME_PROTOCOL_VERSION = 1;
 
+// packages/session/dist/question-tail.js
+var QUESTION_TAIL_MAX_CHARS = 512;
+function endsWithQuestion(prose) {
+  return prose.replace(/[\s"'`)*_\]]+$/u, "").endsWith("?");
+}
+var QuestionTail = class {
+  tail = "";
+  /** The event to store; a `result` gains `asksUser` when the turn asks. */
+  observe(event) {
+    if (event.t === "text" && event.parentToolId === void 0) {
+      this.tail = (this.tail + event.delta).slice(-QUESTION_TAIL_MAX_CHARS);
+    } else if (event.t === "result") {
+      const asks = event.stopReason !== "cancelled" && endsWithQuestion(this.tail);
+      this.tail = "";
+      if (asks)
+        return { ...event, asksUser: true };
+    }
+    return event;
+  }
+  /** The operator wrote into the running turn: what was asked before is answered. */
+  answered() {
+    this.tail = "";
+  }
+};
+
 // packages/session/dist/ingest.js
 var NoSessionInitError = class extends Error {
   name = "NoSessionInitError";
@@ -31167,6 +31203,7 @@ var SessionWriter = class {
   sessionId;
   boundBackendSessionId;
   pending = [];
+  question = new QuestionTail();
   constructor(store, hooks = {}, storeSessionId) {
     this.store = store;
     this.hooks = hooks;
@@ -31182,7 +31219,12 @@ var SessionWriter = class {
     const { seq: seq2, ts } = await this.store.appendEvent(sessionId2, event);
     this.hooks.bus?.publish(sessionId2, { seq: seq2, ts, event }, this.hooks.turnId);
   }
+  /** The operator steered the running turn, answering whatever it had asked. */
+  steered() {
+    this.question.answered();
+  }
   async write(event) {
+    event = this.question.observe(event);
     let justBound = false;
     if (event.t === "session") {
       const backendSessionId = event.id;
@@ -32010,13 +32052,12 @@ async function runAcpTurn(opts, profile) {
   const background = profile.holdsForBackgroundWork === true ? new BackgroundWork() : void 0;
   let sendHeldPrompt;
   opts.onSteer?.((message) => {
-    if (sendHeldPrompt !== void 0 && !stopped) {
-      sendHeldPrompt(message);
-      return true;
-    }
-    if (!acceptingSteering || !turnHasAgentContent || sendSteering === void 0)
+    const steer = acceptingSteering && turnHasAgentContent ? sendSteering : void 0;
+    const send2 = stopped ? void 0 : sendHeldPrompt ?? steer;
+    if (send2 === void 0)
       return false;
-    sendSteering(message);
+    writer.steered();
+    send2(message);
     return true;
   });
   const stop = (operatorCancel) => {
