@@ -6,6 +6,15 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.143.2](https://github.com/Heey-Global/verity/compare/v4.143.1...v4.143.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **push:** announce a question only when the overview shows it ([#3854](https://github.com/Heey-Global/verity/issues/3854)) ([e9f19f6](https://github.com/Heey-Global/verity/commit/e9f19f67f88486b39541c081012ae7bb8ec7f0a6))
+* **review:** clear dependency automation pull requests in sessions ([#3852](https://github.com/Heey-Global/verity/issues/3852)) ([b2f0d85](https://github.com/Heey-Global/verity/commit/b2f0d855f034ac87b3224bfd3b2e181d3b3bc50c))
+* **session:** deliver changing session state with the message, not the system prompt ([#3842](https://github.com/Heey-Global/verity/issues/3842)) ([0a581d4](https://github.com/Heey-Global/verity/commit/0a581d4c9680c3914a23e77b923094caef3a60ff))
+
 ## [4.143.1](https://github.com/Heey-Global/verity/compare/v4.143.0...v4.143.1) (2027-01-01)
 
 
