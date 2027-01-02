@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.104.1](https://github.com/Heey-Global/verity/compare/mobile-v1.104.0...mobile-v1.104.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **mobile:** show every settings row an administrator has at once ([#3853](https://github.com/Heey-Global/verity/issues/3853)) ([3c7bd27](https://github.com/Heey-Global/verity/commit/3c7bd27a6a99b5e935cdca57533533a8073bba14))
+* **push:** announce a question only when the overview shows it ([#3854](https://github.com/Heey-Global/verity/issues/3854)) ([e9f19f6](https://github.com/Heey-Global/verity/commit/e9f19f67f88486b39541c081012ae7bb8ec7f0a6))
+* **session:** deliver changing session state with the message, not the system prompt ([#3842](https://github.com/Heey-Global/verity/issues/3842)) ([0a581d4](https://github.com/Heey-Global/verity/commit/0a581d4c9680c3914a23e77b923094caef3a60ff))
+
 ## [1.103.10](https://github.com/Heey-Global/verity/compare/mobile-v1.103.9...mobile-v1.103.10) (2026-12-30)
 
 
