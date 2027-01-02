@@ -46,15 +46,20 @@ export function registerPreviewRoutes(app: FastifyInstance, deps: PreviewRouteDe
   };
 
   app.get('/sessions/:id/previews', async (request, reply) => {
-    const { id } = sessionParams.parse(request.params);
-    if (!(await deps.eventStore.getSession(id)))
+    const { id: sessionId } = sessionParams.parse(request.params);
+    if (!(await deps.eventStore.getSession(sessionId)))
       return reply.code(404).send({ error: 'session not found' });
-    const previews = await deps.eventStore.sessionPreviews.list(id);
+    const previews = await deps.eventStore.sessionPreviews.list(sessionId);
     return {
       previews: previews
         .filter((preview) => preview.kind !== 'helper')
-        .map(({ sessionId: _session, updatedAt, ...preview }) => ({
-          ...preview,
+        .map(({ id, name, kind, path, serverId, startPage, updatedAt }) => ({
+          id,
+          name,
+          kind,
+          path,
+          serverId,
+          startPage,
           updatedAt: updatedAt.toISOString(),
         })),
     };
