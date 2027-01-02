@@ -18,7 +18,7 @@ function event(value: AgentEvent, seq = 1): SequencedEvent {
   return { seq, ts: seq * 1_000, event: value };
 }
 
-function resultEvent(): AgentEvent {
+function resultEvent(asksUser?: true): AgentEvent {
   return {
     t: 'result',
     usage: {
@@ -28,6 +28,7 @@ function resultEvent(): AgentEvent {
       cacheCreationTokens: 0,
     },
     stopReason: 'end_turn',
+    ...(asksUser === undefined ? {} : { asksUser }),
   };
 }
 
@@ -374,7 +375,7 @@ describe('PushFirePoints', () => {
       'session-1',
       textEvent('I can do that. Which branch should I base it on?', 2),
     );
-    firePoints.observe('session-1', event(resultEvent(), 3));
+    firePoints.observe('session-1', event(resultEvent(true), 3));
     await vi.advanceTimersByTimeAsync(10);
 
     expect(sender.send).toHaveBeenCalledOnce();
@@ -382,75 +383,14 @@ describe('PushFirePoints', () => {
       title: 'Verity · Reply needed',
       body: 'A session is waiting for your answer.',
       categoryId: 'AGENT_QUESTION',
-      data: { sessionId: 'session-1', kind: 'question' },
+      data: { sessionId: 'session-1', kind: 'question', questionSeq: 3 },
       priority: 'high',
       sound: 'default',
     });
     await firePoints.close();
   });
 
-  it('sees through trailing markdown wrappers around the question mark', async () => {
-    const sender = fakeSender();
-    const firePoints = createPushFirePoints({
-      router: routerFor(sender),
-      debounceMs: 10,
-    });
-    firePoints.observe('session-1', event({ t: 'prompt', text: 'go' }));
-    firePoints.observe('session-1', textEvent('Ready — **shall I proceed?**\n', 2));
-    firePoints.observe('session-1', event(resultEvent(), 3));
-    await vi.advanceTimersByTimeAsync(10);
-
-    expect(sender.send).toHaveBeenCalledWith(
-      expect.objectContaining({
-        categoryId: 'AGENT_QUESTION',
-        data: { sessionId: 'session-1', kind: 'question' },
-      }),
-    );
-    await firePoints.close();
-  });
-
-  it('fires the ordinary completion when the final prose is not a question', async () => {
-    const sender = fakeSender();
-    const firePoints = createPushFirePoints({
-      router: routerFor(sender),
-      debounceMs: 10,
-    });
-    firePoints.observe('session-1', event({ t: 'prompt', text: 'go' }));
-    firePoints.observe('session-1', textEvent('All done — I shipped the change.', 2));
-    firePoints.observe('session-1', event(resultEvent(), 3));
-    await vi.advanceTimersByTimeAsync(10);
-
-    expect(sender.send).toHaveBeenCalledWith(
-      expect.objectContaining({
-        categoryId: 'SESSION_STATUS',
-        data: { sessionId: 'session-1', kind: 'completed' },
-      }),
-    );
-    await firePoints.close();
-  });
-
-  it('ignores tool-nested text when deciding whether a turn asked a question', async () => {
-    const sender = fakeSender();
-    const firePoints = createPushFirePoints({
-      router: routerFor(sender),
-      debounceMs: 10,
-    });
-    firePoints.observe('session-1', event({ t: 'prompt', text: 'audit it' }));
-    // A subagent's own prose (parentToolId) is not a question directed at the operator.
-    firePoints.observe('session-1', textEvent('Should I delete this file?', 2, 'tool-7'));
-    firePoints.observe('session-1', event(resultEvent(), 3));
-    await vi.advanceTimersByTimeAsync(10);
-
-    expect(sender.send).toHaveBeenCalledWith(
-      expect.objectContaining({
-        categoryId: 'SESSION_STATUS',
-        data: { sessionId: 'session-1', kind: 'completed' },
-      }),
-    );
-    await firePoints.close();
-  });
-
-  it('resets the question tail across turns so a prior question does not taint a later completion', async () => {
+  it('forgets the question across turns so a prior question does not taint a later completion', async () => {
     const sender = fakeSender();
     const firePoints = createPushFirePoints({
       router: routerFor(sender),
@@ -458,10 +398,12 @@ describe('PushFirePoints', () => {
     });
     firePoints.observe('session-1', event({ t: 'prompt', text: 'one' }));
     firePoints.observe('session-1', textEvent('What should I name it?', 2));
-    firePoints.observe('session-1', event(resultEvent(), 3));
+    firePoints.observe('session-1', event(resultEvent(true), 3));
     await vi.advanceTimersByTimeAsync(10);
     expect(sender.send).toHaveBeenLastCalledWith(
-      expect.objectContaining({ data: { sessionId: 'session-1', kind: 'question' } }),
+      expect.objectContaining({
+        data: { sessionId: 'session-1', kind: 'question', questionSeq: 3 },
+      }),
     );
 
     firePoints.observe('session-1', event({ t: 'prompt', text: 'call it foo' }, 4));
@@ -472,6 +414,54 @@ describe('PushFirePoints', () => {
     expect(sender.send).toHaveBeenLastCalledWith(
       expect.objectContaining({ data: { sessionId: 'session-1', kind: 'completed' } }),
     );
+    await firePoints.close();
+  });
+
+  it('holds a question back until the session rests, and drops it for the next turn', async () => {
+    const sender = fakeSender();
+    let rests = false;
+    const firePoints = createPushFirePoints({
+      router: routerFor(sender),
+      debounceMs: 10,
+      sessionRests: () => rests,
+    });
+    const ask = (seq: number): void => {
+      firePoints.observe('session-1', event({ t: 'prompt', text: 'go' }, seq));
+      firePoints.observe('session-1', event(resultEvent(true), seq + 1));
+      firePoints.observe('session-1', event({ t: 'status', state: 'completed' }, seq + 2));
+    };
+    ask(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    firePoints.sessionChanged('session-1');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sender.send).not.toHaveBeenCalled();
+
+    // A queued message starts the next turn: the first question is never announced.
+    ask(4);
+    await vi.advanceTimersByTimeAsync(1_000);
+    rests = true;
+    firePoints.sessionChanged('session-1');
+    firePoints.sessionChanged('session-1');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sender.send).toHaveBeenCalledOnce();
+    expect(sender.send.mock.calls[0]?.[0].data).toMatchObject({ kind: 'question', questionSeq: 5 });
+    await firePoints.close();
+  });
+
+  it('announces a crash even while the session is still held', async () => {
+    const sender = fakeSender();
+    const firePoints = createPushFirePoints({
+      router: routerFor(sender),
+      debounceMs: 10,
+      sessionRests: () => false,
+    });
+    firePoints.observe('session-1', event({ t: 'prompt', text: 'go' }));
+    firePoints.observe('session-1', event(resultEvent(true), 2));
+    await vi.advanceTimersByTimeAsync(20);
+    firePoints.observe('session-1', event({ t: 'status', state: 'crashed' }, 3));
+    await vi.advanceTimersByTimeAsync(20);
+    expect(sender.send).toHaveBeenCalledOnce();
+    expect(sender.send.mock.calls[0]?.[0].data).toMatchObject({ kind: 'crashed' });
     await firePoints.close();
   });
 

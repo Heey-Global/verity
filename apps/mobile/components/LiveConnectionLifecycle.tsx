@@ -1,13 +1,15 @@
 import { clearConditionalReads, type LiveConnection } from '@verity/mobile';
 import { useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
-import { getAuthToken, subscribeAuthToken } from '../lib/authToken';
-import { getVerityBaseUrl, subscribeVerityBaseUrl } from '../lib/client';
+import { getAuthToken, getAuthTokenId, subscribeAuthToken } from '../lib/authToken';
+import { createVerityClient, getVerityBaseUrl, subscribeVerityBaseUrl } from '../lib/client';
 import { isDemoMode } from '../lib/demoMode';
 import {
   browserCanPresentAlerts,
   nativeCanPresentAlerts,
   presentLiveAlert,
+  removeRetractedAlert,
+  removeSettledQuestionAlerts,
 } from '../lib/liveAlerts';
 import { liveConnectionFor, stopLiveConnection } from '../lib/liveConnection';
 
@@ -31,7 +33,8 @@ function inForeground(): boolean {
  * (a biometric unlock loads the bearer after mount), closes it in the
  * background — so the server stops counting this device as the one in use the
  * moment the user leaves — and reports whether the user is looking at it.
- * Alerts the server routes to this device are presented here.
+ * Alerts the server routes to this device are presented here, and removed once
+ * their question is settled.
  */
 export function LiveConnectionLifecycle(): null {
   useEffect(() => {
@@ -51,9 +54,28 @@ export function LiveConnectionLifecycle(): null {
       if (baseUrl === null) return;
       if (current === undefined) {
         const connection = liveConnectionFor(baseUrl);
-        const detach = connection.onAlert((alert) => {
-          void presentLiveAlert(alert).catch(() => undefined);
-        });
+        const detachers = [
+          connection.onAlert((alert) => {
+            void presentLiveAlert(alert).catch(() => undefined);
+          }),
+          connection.onAlertRetracted((retraction) => {
+            void removeRetractedAlert(retraction).catch(() => undefined);
+          }),
+          // Every return to the app reconnects: what was settled in between was
+          // not announced to this device.
+          connection.onStateChange((state) => {
+            if (state !== 'connected' || isDemoMode()) return;
+            const client = createVerityClient();
+            if (client === null) return;
+            void removeSettledQuestionAlerts(
+              () => client.listSessions(),
+              getAuthTokenId(baseUrl),
+            ).catch(() => undefined);
+          }),
+        ];
+        const detach = (): void => {
+          for (const remove of detachers) remove();
+        };
         current = { baseUrl, connection, detach };
       }
       const { connection } = current;

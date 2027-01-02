@@ -54,12 +54,14 @@ function fakeStore(overrides: Partial<PushRouterStore> = {}): PushRouterStore {
 function fakePresence(state: {
   viewing?: Record<string, string[]>;
   foreground?: Record<string, string[]>;
-}): Omit<PushPresence, 'deliverAlert'> & {
+}): Omit<PushPresence, 'deliverAlert' | 'retractAlert'> & {
+  retractAlert: ReturnType<typeof vi.fn<PushPresence['retractAlert']>>;
   deliverAlert: ReturnType<typeof vi.fn<PushPresence['deliverAlert']>>;
 } {
   return {
     isViewing: (userId, sessionId) => state.viewing?.[userId]?.includes(sessionId) ?? false,
     foregroundDevices: (userId) => new Set(state.foreground?.[userId] ?? []),
+    retractAlert: vi.fn<PushPresence['retractAlert']>(),
     deliverAlert: vi.fn<PushPresence['deliverAlert']>(
       (userId) => new Set(state.foreground?.[userId] ?? []),
     ),
@@ -353,4 +355,61 @@ it('cancels an alert while its recipient lookup is still outstanding', async () 
   expect(presence.deliverAlert).not.toHaveBeenCalled();
   expect(sender.send).not.toHaveBeenCalled();
   router.close();
+});
+
+describe('a question that gets settled', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const QUESTION: LiveAlert = { ...ALERT, kind: 'question', categoryId: 'AGENT_QUESTION' };
+  const question = (overrides: Partial<SessionNotification> = {}): SessionNotification =>
+    permission({ key: 'question:s1', alert: QUESTION, ...overrides });
+
+  it('withdraws an answered question from whoever was shown it, once', async () => {
+    const presence = fakePresence({ foreground: { alice: ['alice-phone'] } });
+    const router = createPushRouter({
+      sender: senderOf(fakeSender()),
+      presence,
+      store: fakeStore(),
+    });
+    await router.notify(question({ initiatorUserId: undefined }));
+    router.cancel('question:s1');
+    router.cancel('question:s1');
+    expect(presence.retractAlert.mock.calls).toEqual([
+      ['alice', { sessionId: 's1', kind: 'question' }],
+      ['bob', { sessionId: 's1', kind: 'question' }],
+    ]);
+    router.close();
+  });
+
+  it('withdraws nothing from someone who was watching, nor a permission', async () => {
+    const presence = fakePresence({ viewing: { alice: ['s1'] } });
+    const router = createPushRouter({
+      sender: senderOf(fakeSender()),
+      presence,
+      store: fakeStore(),
+    });
+    await router.notify(question());
+    router.cancel('question:s1');
+    await router.notify(permission({ initiatorUserId: 'bob' }));
+    router.cancel('permission:s1:p1');
+    expect(presence.retractAlert).not.toHaveBeenCalled();
+    router.close();
+  });
+
+  it('asks again before telling the other devices', async () => {
+    const sender = fakeSender();
+    let open = true;
+    const router = createPushRouter({
+      sender: senderOf(sender),
+      presence: fakePresence({ foreground: { alice: ['alice-phone'] } }),
+      store: fakeStore(),
+      escalationMs: 100,
+    });
+    await router.notify(question({ stillOpen: () => open }));
+    open = false;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sender.send).not.toHaveBeenCalled();
+    router.close();
+  });
 });

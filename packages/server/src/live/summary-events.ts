@@ -80,6 +80,8 @@ export function installSummaryEvents(
   const lastRevisions = new Map<string, number>();
   const scheduled = new Map<string, { timer: unknown; since: number }>();
   const queues = new Map<string, Promise<void>>();
+  /** The question each session's latest row carried; bounded like the revisions. */
+  const asked = new Map<string, number>();
   let closed = false;
 
   const publish = async (sessionId: string): Promise<void> => {
@@ -109,6 +111,16 @@ export function installSummaryEvents(
       patch: row,
     };
     for (const topic of topics) domainEvents.publish(topic, event);
+    // The row cannot say whom a question is for (ADR 0023). This makes an app that
+    // applies rows without checking read its own list, which does.
+    const question = summary.openQuestionSeq;
+    if (question === undefined) asked.delete(sessionId);
+    else if (asked.get(sessionId) !== question) {
+      asked.set(sessionId, question);
+      if (asked.size > MAX_REMEMBERED_SESSIONS) asked.delete(asked.keys().next().value!);
+      const opened = { t: 'choices.opened' as const, sessionId, rev: revisions.next() };
+      for (const topic of topics) domainEvents.publish(topic, opened);
+    }
   };
 
   // One computation per session at a time, in order, so patches build on the

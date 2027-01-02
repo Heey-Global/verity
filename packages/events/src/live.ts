@@ -105,10 +105,21 @@ export const liveAlertSchema = z.object({
   toolUseId: z.string().min(1).optional(),
   /** Option labels of an agent question that offered fixed choices. */
   choices: z.array(z.string().min(1).max(200)).max(LIVE_ALERT_MAX_CHOICES).optional(),
+  /** Which question of the session a `question` alert is about. */
+  questionSeq: seq.optional(),
   title: z.string(),
   body: z.string(),
 });
 export type LiveAlert = z.infer<typeof liveAlertSchema>;
+
+/** A request an earlier alert or push announced is settled: the app removes its
+ * notification. Sent to every connection of the user, in front or not. An app
+ * that predates the frame ignores it. */
+const liveAlertRetractionSchema = z.object({
+  sessionId,
+  kind: z.enum(LIVE_ALERT_KINDS),
+});
+export type LiveAlertRetraction = z.infer<typeof liveAlertRetractionSchema>;
 
 /** Frames the server sends. */
 export const liveServerFrameSchema = z.discriminatedUnion('k', [
@@ -134,6 +145,7 @@ export const liveServerFrameSchema = z.discriminatedUnion('k', [
   z.object({ k: z.literal('ended'), id: sessionId, reason: z.enum(LIVE_ENDED_REASONS) }),
   z.object({ k: z.literal('hint'), hints: z.array(liveHintSchema).min(1) }),
   z.object({ k: z.literal('alert'), alert: liveAlertSchema }),
+  z.object({ k: z.literal('alert_retracted'), retraction: liveAlertRetractionSchema }),
   z.object({ k: z.literal('invalidate'), path: z.string() }),
   z.object({ k: z.literal('pong'), n: z.number().int().nonnegative() }),
   z.object({ k: z.literal('error'), message: z.string() }),

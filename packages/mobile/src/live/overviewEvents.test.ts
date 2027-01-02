@@ -224,6 +224,24 @@ describe('applyOverviewEvent with session.summary', () => {
     expect(next!.pendingPermissions).toEqual(['tool-1']);
   });
 
+  it('leaves a new question to the list read, which knows whom it is for', () => {
+    // A session that asks nothing is addressed to everyone, so applying the row
+    // would show a teammate somebody else's question as their own.
+    const session = { ...waiting(), addressedToViewer: true } as SessionSummary;
+    const asking = summary(session, { status: 'awaiting_input', openQuestionSeq: 4 });
+    expect(applyOverviewEvent([session], asking)).toEqual({ kind: 'reload' });
+    // Once read, later rows of the same question apply and keep the addressing.
+    const read = { ...session, addressedToViewer: false, openQuestionSeq: 4 } as SessionSummary;
+    const effect = applyOverviewEvent([read], asking);
+    expect((effect as { sessions: SessionSummary[] }).sessions[0]).toMatchObject({
+      status: 'awaiting_input',
+      addressedToViewer: false,
+    });
+    // Answered: nothing to address, so the row is enough.
+    const answered = summary(session, { status: 'running' });
+    expect(applyOverviewEvent([read], answered).kind).toBe('local');
+  });
+
   it('drops a shared field the row lacks, and keeps null where null is a value', () => {
     const session = { ...waiting(), backgroundWorking: true, lastActivityAt: 5 } as SessionSummary;
     const event = summary(session, { lastActivityAt: null });

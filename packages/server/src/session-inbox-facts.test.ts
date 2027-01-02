@@ -1,12 +1,7 @@
-import {
-  SESSION_PROJECTION_EVENT_TYPES,
-  sessionProjectionEvents,
-  type AgentEvent,
-} from '@verity/events';
+import type { AgentEvent } from '@verity/events';
 import { describe, expect, it } from 'vitest';
 
 import {
-  openChoicesFromProjection,
   pendingPermissionRequestsFromProjection,
   PERMISSION_INPUT_MAX_BYTES,
   requestInitiatorFromProjection,
@@ -14,54 +9,12 @@ import {
 
 const prompt: AgentEvent = { t: 'prompt', text: 'Build the form' };
 const steer: AgentEvent = { t: 'prompt', text: 'Use the imprint text', steered: true };
-const choices: AgentEvent = {
-  t: 'choices',
-  question: 'Which validation library?',
-  options: [{ label: 'Zod', recommended: true }, { label: 'Valibot' }],
-};
-const completed: AgentEvent = { t: 'status', state: 'completed' };
 const permission = (id: string, input: unknown): AgentEvent => ({
   t: 'permission',
   id,
   tool: 'verity_http_request',
   input,
   riskClass: 'ask',
-});
-
-describe('openChoicesFromProjection', () => {
-  it('offers the current turn’s choices until a prompt answers them', () => {
-    const open = [prompt, choices, completed];
-    expect(openChoicesFromProjection(open, 'completed', false)).toEqual({
-      question: 'Which validation library?',
-      options: [{ label: 'Zod', recommended: true }, { label: 'Valibot' }],
-    });
-    // Answering a choice IS the next prompt; a stale block must not reappear.
-    expect(
-      openChoicesFromProjection([...open, { t: 'prompt', text: 'Zod' }], 'completed', false),
-    ).toBeUndefined();
-  });
-
-  it('does not treat steering as an answer', () => {
-    expect(
-      openChoicesFromProjection([prompt, choices, steer], 'completed', false)?.options,
-    ).toEqual([{ label: 'Zod', recommended: true }, { label: 'Valibot' }]);
-  });
-
-  it('withholds the question while the session works, is busy or crashed', () => {
-    const events = [prompt, choices];
-    expect(openChoicesFromProjection(events, 'running', false)).toBeUndefined();
-    expect(openChoicesFromProjection(events, 'crashed', false)).toBeUndefined();
-    expect(openChoicesFromProjection(events, 'completed', true)).toBeUndefined();
-    expect(openChoicesFromProjection(events, 'awaiting_input', false)).toBeDefined();
-  });
-
-  it('reads an event kind the overview projection actually loads', () => {
-    // The summary only ever sees the narrowed slice. If `choices` dropped out of
-    // the projection set, every open question would silently vanish from Home.
-    expect(SESSION_PROJECTION_EVENT_TYPES).toContain('choices');
-    const narrowed = sessionProjectionEvents([prompt, { t: 'text', delta: 'Pick one' }, choices]);
-    expect(openChoicesFromProjection(narrowed, 'completed', false)).toBeDefined();
-  });
 });
 
 describe('pendingPermissionRequestsFromProjection', () => {

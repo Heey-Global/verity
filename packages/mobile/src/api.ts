@@ -25,7 +25,7 @@ import {
 } from './branch-api.js';
 export * from './branch-api.js';
 import { sessionIssueLinkClient } from './session-issue-api.js';
-import { addressedToViewerSchema, openChoicesSchema } from './sessionRequests.js';
+import { addressedToViewerSchema, openQuestionFields } from './sessionRequests.js';
 import { changeSubmissionsClient, sessionChangeSubmissionSchema } from './changeSubmissions.js';
 import { sessionFavoriteClient } from './sessionFavorite.js';
 import { repositorySourcesClient } from './repositorySources.js';
@@ -338,9 +338,7 @@ export const sessionSummarySchema = z
     /** What each parked permission asks, so Home can decide it in place. Absent on
      * older servers and when nothing is pending; a malformed list reads as absent. */
     pendingPermissionRequests: z.array(pendingPermissionRequestSchema).optional().catch(undefined),
-    /** The unanswered question of the current turn. Absent on older servers, while
-     * the session works and after an answer. */
-    openChoices: openChoicesSchema.optional().catch(undefined),
+    ...openQuestionFields,
     /** Planning mode, so an overview can mark a session whose plan waits for
      * approval. Absent on older servers and for a session that never planned. */
     planning: sessionPlanningSchema,

@@ -342,7 +342,12 @@ function sessionItems(
   } else if (mine && flags.includes('question') && session.permissionAwaitingInput !== true) {
     items.push({
       ...base,
-      key: `question:${session.sessionId}`,
+      // Keyed by the question asked, so dismissing one never hides a later one. An
+      // older server does not number them.
+      key:
+        session.openQuestionSeq === undefined
+          ? `question:${session.sessionId}`
+          : `question:${session.sessionId}:${String(session.openQuestionSeq)}`,
       kind: 'question',
       tag: 'Question',
       tone: 'attention',

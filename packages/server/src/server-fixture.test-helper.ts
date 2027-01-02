@@ -188,6 +188,7 @@ export const conductor = {
   startSession,
   isBusy,
   queuedItems,
+  queuedCount: (id: string) => queuedItems(id).length,
   dequeue,
   clearQueue,
   cancelTurn,
